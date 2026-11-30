@@ -46,15 +46,17 @@ slice GPR, elettromagnetica - accanto ai prodotti fotogrammetrici dello stesso t
   raster con il nord in alto). Il calcolatore raster mantiene i nomi di prima: `geophysics_<id>` è
   la griglia con tutte le sue bande (`geophysics_<id>@2`, una fetta GPR); la copia è
   `geophysics_<id>_north`. Le altre fette di un rilievo GPR sono record a sé (`..._s<k>`) per il
-  sito web e la mappa delle anomalie. Ogni record è un indizio per la mappa delle anomalie del
+  sito web e la mappa delle anomalie. Ogni record di un rilievo è un indizio per la mappa delle anomalie del
   programma: la grandezza del rilievo (magnetica, resistività, ampiezza GPR, conducibilità,
   suscettività), valori grezzi, i segni sopra un muro e un fossato (magnetometria 0 / +1 - la
   pietra è un dipolo o un'anomalia negativa, vale ogni segno -, resistività +1 / -1, GPR +1 / 0,
   EM -1 / +1), un gruppo per griglia (le fette di un rilievo GPR valgono un voto), la profondità
   di una fetta quando la sua etichetta la dà in metri o centimetri, lo scarto del posizionamento
+  attuale (0,10 m per un posizionamento da origine e azimut o una griglia arrivata già posizionata)
   più mezza cella come incertezza di posizione (più mezza cella della copia per una griglia
-  ruotata). Rimuovere la griglia toglie i suoi record; le griglie posizionate prima entrano quando
-  il pannello si aggiorna. Una griglia in metri locali resta fuori; con un programma più vecchio
+  ruotata). Una griglia di tipo *altro* (forse una topografia) non è segnata come indizio né come
+  priva di quote. Rimuovere la griglia toglie i suoi record; le griglie posizionate prima entrano quando
+  il pannello si aggiorna. Una griglia in metri locali, o posizionata in un sistema diverso da quello del chunk, resta fuori; con un programma più vecchio
   non cambia nulla.
 
 ## Tomografia di resistività elettrica (ERT, 0.2.0)

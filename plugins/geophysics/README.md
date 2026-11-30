@@ -43,15 +43,17 @@ electromagnetic - beside the photogrammetric products of the same ground.
   again and deleted with it (the web site shows north-up rasters). The raster calculator keeps the
   names of before: `geophysics_<id>` is the grid with all its bands (`geophysics_<id>@2`, a GPR
   slice); the copy is `geophysics_<id>_north`. The other slices of a GPR survey are records of
-  their own (`..._s<k>`) for the web site and the anomaly map. Every record is evidence for the
+  their own (`..._s<k>`) for the web site and the anomaly map. Every survey record is evidence for the
   anomaly map of the program: the quantity of the survey (magnetic, resistivity, GPR amplitude,
   conductivity, susceptibility), raw values, the signs over a wall and a ditch (magnetometry 0 / +1
   - stone is a dipole or a negative anomaly, either sign counts -, resistivity +1 / -1, GPR +1 / 0,
   EM -1 / +1), one group per grid (the slices of a GPR survey cast one vote), the depth of a slice
-  when its label gives it in metres or centimetres, the residual of the placement plus half a cell
-  as positional uncertainty (plus half the cell of the copy for a turned grid). Removing the grid
+  when its label gives it in metres or centimetres, the residual of the current placement (0.10 m
+  for a placement by origin and azimuth or a grid that came in placed) plus half a cell as
+  positional uncertainty (plus half the cell of the copy for a turned grid). A grid of kind *other*
+  (perhaps a topography) is not marked as evidence nor as free of heights. Removing the grid
   takes its records out; grids placed before are put in when the pane refreshes. A grid in local
-  metres stays out; with an older program nothing changes.
+  metres, or placed in another system than the chunk's, stays out; with an older program nothing changes.
 
 ## Electrical resistivity tomography (ERT, 0.2.0)
 

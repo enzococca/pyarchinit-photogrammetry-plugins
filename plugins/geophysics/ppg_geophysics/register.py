@@ -32,6 +32,8 @@ QUANTITIES = {"magnetometry": "magnetic", "resistivity": "resistivity", "gpr": "
               "em": "conductivity", "susceptibility": "susceptibility"}
 SIGNS = {"magnetometry": {"wall": 0, "ditch": 1}, "resistivity": {"wall": 1, "ditch": -1},
          "gpr": {"wall": 1, "ditch": 0}, "em": {"wall": -1, "ditch": 1}, "susceptibility": {"wall": 0, "ditch": 1}}
+DEFAULT_PLACEMENT_M = 0.10  # a placement without a residual (by origin and azimuth, or a GeoTIFF already placed):
+#                            the pegs measured with a tape or a GNSS receiver, a few centimetres to a decimetre
 _DEPTH = re.compile(r"(-?\d+(?:[.,]\d+)?)\s*(?:(?:-|–|to)\s*(-?\d+(?:[.,]\d+)?))?\s*(cm|m)\b", re.IGNORECASE)
 
 
@@ -54,9 +56,42 @@ def ramp(kind: str):
     return ["#{:02x}{:02x}{:02x}".format(*rgb) for _pos, rgb in PALETTES[palette]]
 
 
-def placed(entry: dict) -> bool:
-    """The grid lies in the coordinate system of the project (north up or turned): what the register takes."""
-    return bool(entry.get("file")) and entry.get("crs", "LOCAL") != "LOCAL"
+def _horizontal(text):
+    from pyproj import CRS
+
+    crs = CRS.from_user_input(text)
+    return crs.sub_crs_list[0] if crs.is_compound else crs
+
+
+def same_crs(a, b) -> bool:
+    try:
+        return _horizontal(a).equals(_HORIZONTAL_CACHE.setdefault(str(b), _horizontal(b)), ignore_axis_order=True)
+    except Exception:  # noqa: BLE001 - a system pyproj cannot read: not the same
+        return False
+
+
+_HORIZONTAL_CACHE: dict = {}
+_OTHER_CRS: set = set()  # grids placed in another system than the chunk's: said once
+
+
+def placed(entry: dict, chunk=None) -> bool:
+    """The grid lies in the coordinate system of the project (north up or turned): what the register takes. A grid
+    placed in another system than the chunk's (the chunk changed system since) stays out, said once in the log."""
+    from pyarchinit_photogrammetry.core.crs import is_local
+
+    if not entry.get("file") or entry.get("crs", "LOCAL") == "LOCAL":
+        return False
+    if chunk is None:
+        return True
+    ccrs = getattr(chunk, "crs", None)
+    if not is_local(ccrs) and same_crs(entry["crs"], ccrs):
+        return True
+    key = (str(entry.get("id")), str(entry.get("crs")), str(ccrs))
+    if key not in _OTHER_CRS:
+        _OTHER_CRS.add(key)
+        log.warning("geophysics: %s is placed in %s, the chunk in %s: not in the register of the layers",
+                    entry.get("id"), entry.get("crs"), ccrs or "a local frame")
+    return False
 
 
 def turned(entry: dict) -> bool:
@@ -83,13 +118,21 @@ def depth_of(label: str) -> list[float] | None:
     return [round(min(a, b), 4), round(max(a, b), 4)]
 
 
-def _uncertainty(entry: dict, resampled: float | None = None) -> float:
-    """The residual of the placement and half a cell; for a north-up copy also half its cell (the resampling)."""
-    rmse = 0.0
+def placement_rmse(entry: dict) -> float:
+    """The residual of the current placement (the last ``georef`` step of the grid): the RMSE of the fit on the
+    markers or on the typed pairs; :data:`DEFAULT_PLACEMENT_M` for a placement by origin and azimuth (one point, no
+    residual) or a grid that came in already placed."""
     for f in reversed(entry.get("filters") or []):
         if f.get("name") == "georef":
-            rmse = float(f.get("rmse") or 0.0)
-            break
+            if f.get("method") == "origin" or f.get("rmse") is None:
+                return DEFAULT_PLACEMENT_M
+            return float(f["rmse"])
+    return DEFAULT_PLACEMENT_M
+
+
+def _uncertainty(entry: dict, resampled: float | None = None) -> float:
+    """The residual of the placement and half a cell; for a north-up copy also half its cell (the resampling)."""
+    rmse = placement_rmse(entry)
     extra = float(resampled) / 2.0 if resampled else 0.0
     return round(rmse + float(entry.get("cell") or 0.0) / 2.0 + extra, 4)
 
@@ -124,7 +167,9 @@ def records(entry: dict, path: str | None = None, stats: dict | None = None, cel
         if bands > 1:
             name = f"{name} - {label}"
         rec = {"id": rid, "owner": OWNER, "name": {"it": name, "en": name}, "path": path or entry["file"], "band": k,
-               "kind": "continuous", "units": entry.get("units") or "", "heights": False, "grid": str(entry["id"])}
+               "kind": "continuous", "units": entry.get("units") or "", "grid": str(entry["id"])}
+        if kind in QUANTITIES:
+            rec["heights"] = False  # readings of a survey; an "other" grid may be a topography: never said
         legend = {"ramp": ramp(kind)}
         if bands == 1 and "p2" in stats and "p98" in stats and stats["p98"] > stats["p2"]:
             legend.update(min=float(stats["p2"]), max=float(stats["p98"]))
@@ -176,7 +221,7 @@ def publish(chunk, entry: dict, grid=None) -> bool:
     if layers is None:
         return False
     gid = str(entry["id"])
-    if not placed(entry):
+    if not placed(entry, chunk):
         _stale(layers, chunk, gid, set())
         _drop_copy(chunk, entry)
         return False
@@ -204,25 +249,53 @@ def withdraw(chunk, entry_or_id) -> None:
     _drop_copy(chunk, {"id": gid})
 
 
-_FAILED: set = set()  # (file, id) of grids that could not go in the register: said once, not tried again
+_FAILED: set = set()  # (file, id, state of the file) of grids that could not go: said once, tried again when it changes
 
 
-def publish_missing(chunk, entries) -> int:
+def _state(path):
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _wanted(chunk, entries, have) -> list[tuple[dict, tuple]]:
+    out = []
+    for e in entries:
+        if not placed(e, chunk) or set(ids_of(e)) <= have:
+            continue
+        path = chunk.data_dir / e["file"]
+        key = (str(path), str(e.get("id")), _state(path))
+        if key not in _FAILED:
+            out.append((e, key))
+    return out
+
+
+def pending_copies(chunk, entries) -> list[dict]:
+    """The turned grids placed before the register whose north-up copy is still to be made (the slow part: for the
+    background)."""
+    layers = _layers()
+    if layers is None or chunk is None:
+        return []
+    have = {r.get("id") for r in layers.stored(chunk)}
+    return [e for e, key in _wanted(chunk, entries, have) if turned(e) and key[2] is not None]
+
+
+def publish_missing(chunk, entries, turned_too: bool = True) -> int:
     """The placed grids made before the register (or with an older program) put in it; how many went (0: nothing
-    changed). A grid whose file is missing, or that the register refused, is said once in the log and not tried
-    again at every refresh of the pane."""
+    changed). ``turned_too`` False leaves the turned grids (their north-up copy to make) to :func:`pending_copies`.
+    A grid whose file is missing, or that the register refused, is said once in the log and tried again only when
+    its file changes."""
     layers = _layers()
     if layers is None or chunk is None:
         return 0
     have = {r.get("id") for r in layers.stored(chunk)}
     done = 0
-    for e in entries:
-        if not placed(e) or set(ids_of(e)) <= have:
+    for e, key in _wanted(chunk, entries, have):
+        if turned(e) and not turned_too:
             continue
-        key = (str(chunk.data_dir / e["file"]), str(e.get("id")))
-        if key in _FAILED:
-            continue
-        if not (chunk.data_dir / e["file"]).is_file():
+        if key[2] is None:
             _FAILED.add(key)
             log.warning("geophysics: %s has no file %s: not in the register of the layers", e.get("id"), e["file"])
             continue
