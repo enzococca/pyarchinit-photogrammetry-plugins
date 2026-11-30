@@ -25,6 +25,12 @@ decay mapping on the program's elevations.
   of the stretch holding most of each feature when the face belongs to one of its walls (a feature across a corner
   said), else a stand-in band along the trace, faceted round each corner, its thickness shortened (and said) where it
   would fold behind a corner; a later survey is built on the same grid (the same frame and map of `u`).
+* **In the IFC of the project** (0.4.0, program 2.2.0): the campaigns go into the program's *File > Esporta > IFC del
+  progetto (IFC 4.3)* (`ppg ifc-project`); their features adhere to the wall already in the file (the *Masonry*
+  plugin's, by its GlobalId, else the wall that holds them where they are) and a stand-in (`PyArchInit_StandIn`) is
+  written only when no wall holds the face; one `IfcGroup` per campaign. The plugin's own IFC 4.3 file is written by
+  the program's writer with the same GlobalIds (as before with an older program). The set is now
+  `PyArchInit_Conservation` (was `Pset_PyArchInit_Conservation`: `Pset_` is buildingSMART's).
 * **Comparison**: two campaigns of the same face - in the same chunk, or a later survey in another chunk whose
   elevation is built on the same frame (`compare.ensure_elevation`, also along a wall traced on the plan) - per term the area gained and lost, the cracks
   new, longer or wider, the treated areas that show decay again, the colour change of the orthophoto in CIELAB
