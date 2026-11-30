@@ -5,11 +5,14 @@ surface) - as DXF, GeoPackage and SVG.
 
 * *Plugin > PhotoCAD*: *Vettorializza l'ortofoto...*, *... il DEM...*, *... il prospetto mostrato...* (all of it,
   the part on the screen, or an area drawn), *Converti in US / USM...*, *Importa come disegni liberi* (program
-  1.7.2), *Recupera una conversione...*, *Esporta una conversione...*, *Rimuovi una conversione...*, *Chiave API PhotoCAD...*, *Credito PhotoCAD*;
+  1.7.2), *Pietre nel prospetto (Murature)...*, *Recupera una conversione...*, *Esporta una conversione...*, *Rimuovi una conversione...*, *Chiave API PhotoCAD...*, *Credito PhotoCAD*;
 * every conversion a layer "PhotoCAD: <name>" of the 2D view, on the plan or on its elevation, drawn again with
   the raster;
+* the stones of a conversion of an elevation (made from its lines) among the stones the program keeps with that
+  elevation, where the Masonry plugin measures them: sent after each result, the conversion's earlier ones replaced,
+  the others (drawn by hand, by the Stones tool, edited) never touched (:func:`.project.send_stones`);
 * ``ppg plugin photocad key set|forget|status``, ``credit``, ``convert PROJECT --source ortho|dem|elevation:<id>
-  ...``, ``fetch PROJECT --id ID``, ``list``, ``units``, ``export``, ``remove``.
+  ...``, ``fetch PROJECT --id ID``, ``list``, ``units``, ``polygonize``, ``stones``, ``export``, ``remove``.
 
 Before every upload the user confirms (the credits left, the size of the image), unless they chose not to be
 asked again for the project. The API key: the environment variable ``PHOTOCAD_API_KEY``, else the system keychain
@@ -24,7 +27,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import LAYER_PREFIX, layer_name, t
 
-__version__ = "0.1.3"
+__version__ = "0.2.0"
 
 POLYGON_COLOUR = "#e040fb"
 LINE_COLOUR = "#ff4081"
@@ -85,6 +88,10 @@ class PhotoCADPlugin(Plugin):
         add(t("Converti in US / USM...", "Turn into US / USM..."), self.units_dialog,
             tip=t("I poligoni PhotoCAD selezionati (o un layer) diventano unità stratigrafiche",
                   "The PhotoCAD polygons selected (or a layer) become stratigraphic units"))
+        add(t("Pietre nel prospetto (Murature)...", "Stones into the elevation (Masonry)..."), self.stones_dialog,
+            tip=t("Le pietre di una conversione di un prospetto tra le pietre del prospetto, dove Murature le misura",
+                  "The stones of a conversion of an elevation among the elevation's stones, where Masonry measures "
+                  "them"))
         if _has_free_drawings():
             add(t("Importa come disegni liberi...", "Import as free drawings..."), self.free_drawings_dialog)
         add(t("Recupera una conversione...", "Fetch a conversion..."), self.fetch_dialog,
@@ -95,7 +102,7 @@ class PhotoCADPlugin(Plugin):
         add(t("Chiave API PhotoCAD...", "PhotoCAD API key..."), self.key_dialog)
         add(t("Credito PhotoCAD", "PhotoCAD credit"), self.credit)
         context.add_command("photocad", self.command,
-                            help="PhotoCAD vectorisation: key, credit, convert, list, units, export, remove")
+                            help="PhotoCAD vectorisation: key, credit, convert, list, units, stones, export, remove")
         if context.window is not None:
             context.on_raster_loaded(self._raster_loaded)
             context.on_refresh(self._raster_loaded)
@@ -422,13 +429,15 @@ class PhotoCADPlugin(Plugin):
                 if not self._offer_accept(chunk, rec):
                     self._say(str(rec), "warning")
                 return
+            sent = self._send_after(chunk, rec)
             self.draw_layers()
             self.refresh_pane()
             w = self._window()
+            text = "PhotoCAD: " + project.summary(rec) + (f" - {sent}" if sent else "")
             if w is not None and hasattr(w, "log_pane"):
-                w.log_pane.info("PhotoCAD: " + project.summary(rec))
+                w.log_pane.info(text)
             if w is not None and hasattr(w, "statusBar"):
-                w.statusBar().showMessage("PhotoCAD: " + project.summary(rec), 12000)
+                w.statusBar().showMessage(text, 12000)
 
         self.context.run(t("PhotoCAD: vettorializzazione", "PhotoCAD: vectorisation"), work, done)
 
@@ -476,9 +485,10 @@ class PhotoCADPlugin(Plugin):
                 if accept or not self._offer_accept(chunk, rec):
                     self._say(str(rec), "warning")
                 return
+            sent = self._send_after(chunk, rec)
             self.draw_layers()
             self.refresh_pane()
-            self._say("PhotoCAD: " + project.summary(rec))
+            self._say("PhotoCAD: " + project.summary(rec) + (f"\n{sent}" if sent else ""))
 
         self.context.run(t("PhotoCAD: recupero", "PhotoCAD: fetch"), work, done)
 
@@ -623,6 +633,106 @@ class PhotoCADPlugin(Plugin):
         return len(units), skipped
 
     # ------------------------------------------------------------------ free drawings (program 1.7.2)
+    # ------------------------------------------------------------------ stones into the elevation
+    def _stones_writer(self, chunk):
+        """``put(eid, wkts)`` for :func:`project.send_stones`: through the window when it is the chunk shown (it keeps
+        the stones of the elevation it shows and draws them; what it holds is written into the project first), else
+        None: straight into the project."""
+        window = self._window()
+        set_stones = getattr(window, "set_stones", None) if window is not None else None
+        if set_stones is None or chunk is not getattr(window, "chunk", None):
+            return None
+        store = getattr(self.context, "store_drawings", None)
+        if store is not None:
+            store()
+
+        def put(eid, wkts):
+            from shapely import wkt
+
+            set_stones(eid, [wkt.loads(x) for x in wkts], None)
+
+        return put
+
+    def send_stones(self, chunk, rec: dict) -> dict:
+        """The stones of a conversion of an elevation into that elevation's stones (:func:`project.send_stones`),
+        where the Masonry plugin measures them; through the window when it shows the chunk."""
+        from . import project
+
+        out = project.send_stones(chunk, rec, self._stones_writer(chunk))
+        if hasattr(self.context, "mark_modified"):
+            self.context.mark_modified()
+        return out
+
+    def withdraw_stones(self, chunk, rec: dict) -> int:
+        """The stones a conversion sent to its elevation taken out of it (:func:`project.withdraw_stones`)."""
+        from . import project
+
+        n = project.withdraw_stones(chunk, rec, self._stones_writer(chunk))
+        if hasattr(self.context, "mark_modified"):
+            self.context.mark_modified()
+        return n
+
+    @staticmethod
+    def stones_text(out: dict) -> str:
+        text = t("{0} pietre nel prospetto (per Murature), {1} sostituite", "{0} stones into the elevation (for "
+                 "Masonry), {1} replaced").format(out["added"], out["replaced"])
+        if out["skipped"]:
+            text += t("; {0} già presenti, saltate", "; {0} already there, skipped").format(out["skipped"])
+        if out.get("retried"):
+            text += t("; {0} pietre saltate da altre conversioni ora entrate",
+                      "; {0} stones skipped by other conversions now in").format(out["retried"])
+        return text + "."
+
+    def _send_after(self, chunk, rec: dict) -> str:
+        """After a result on an elevation its stones are sent there: the text to say ("" on the plan, no stones)."""
+        from . import project
+
+        rec = project.record(chunk, rec.get("id")) or rec  # the record of the project, not a copy of it
+        if rec.get("frame") is None or not (project.stone_features(chunk, rec) or rec.get("elevation_stones")):
+            return ""  # on the plan, or no stones now nor sent before (a result without stones takes those out)
+        try:
+            return self.stones_text(self.send_stones(chunk, rec))
+        except ValueError as exc:  # the elevation removed meanwhile
+            return str(exc)
+
+    def stones_dialog(self) -> None:
+        """A conversion of an elevation chosen: its stones sent to the elevation again, or taken out of it."""
+        from pyarchinit_photogrammetry.gui import dialogs
+
+        from . import project
+
+        chunk = self._chunk()
+        recs = [r for r in self.records() if r.get("frame") is not None
+                and (project.stone_features(chunk, r) or r.get("elevation_stones"))]
+        if chunk is None or not recs:
+            self._say(t("Nessuna conversione di un prospetto con pietre.", "No conversion of an elevation with "
+                        "stones."), "warning")
+            return
+        k = dialogs.choice(self._window(), "question", "PhotoCAD", t(
+            "Di quale conversione mandare le pietre al suo prospetto (dove Murature le misura)?",
+            "Which conversion's stones to send to its elevation (where Masonry measures them)?"),
+            [project.summary(r) for r in recs])
+        if k is None:
+            return
+        what = dialogs.choice(self._window(), "question", "PhotoCAD", t(
+            "Le pietre che questa conversione aveva mandato sono sostituite; quelle disegnate a mano, trovate con lo "
+            "strumento Pietre o modificate restano.", "The stones this conversion sent before are replaced; those "
+            "drawn by hand, found by the Stones tool or edited stay."),
+            [t("Manda le pietre", "Send the stones"),
+             t("Togli le sue pietre dal prospetto", "Take its stones out of the elevation")])
+        if what is None:
+            return
+        try:
+            if what == 0:
+                text = self.stones_text(self.send_stones(chunk, recs[k]))
+            else:
+                text = t("{0} pietre tolte dal prospetto.", "{0} stones taken out of the elevation.").format(
+                    self.withdraw_stones(chunk, recs[k]))
+        except ValueError as exc:
+            self._say(str(exc), "warning")
+            return
+        self._say("PhotoCAD: " + text)
+
     def free_drawings_dialog(self, rid: str | None = None) -> None:
         from pyarchinit_photogrammetry.gui import dialogs
 
@@ -728,11 +838,12 @@ class PhotoCADPlugin(Plugin):
         else:
             rec = project.record(chunk, rid)
             if rec is None or dialogs.choice(self._window(), "question", "PhotoCAD", t(
-                    "Togliere «{0}» dal progetto, con i suoi file? Le US fatte dai suoi poligoni restano.",
-                    "Remove '{0}' from the project, with its files? The units made from its polygons stay.")
+                    "Togliere «{0}» dal progetto, con i suoi file e le pietre che ha mandato al prospetto? Le US "
+                    "fatte dai suoi poligoni restano.", "Remove '{0}' from the project, with its files and the stones "
+                    "it sent to the elevation? The units made from its polygons stay.")
                     .format(rec["name"]), [t("Togli", "Remove")]) is None:
                 return
-        project.remove(chunk, rid)
+        project.remove(chunk, rid, self._stones_writer(chunk))
         self.context.mark_modified()
         self.draw_layers()
         self.refresh_pane()
@@ -791,6 +902,12 @@ class PhotoCADPlugin(Plugin):
         p.add_argument("--chunk")
         p.add_argument("--snap-px", type=float, default=2.0, help="ends this close (image pixels) are joined")
         p.add_argument("--min-area-px", type=float, default=50.0, help="smaller faces are left out (image pixels)")
+        p = sub.add_parser("stones", help="the stones of a conversion of an elevation into the elevation's stones "
+                                          "(where Masonry measures them), its earlier ones replaced")
+        p.add_argument("project")
+        p.add_argument("id")
+        p.add_argument("--chunk")
+        p.add_argument("--withdraw", action="store_true", help="take the stones it sent out of the elevation")
         p = sub.add_parser("export", help="a conversion as FILE.dxf, .gpkg, .svg or .pdf")
         p.add_argument("project")
         p.add_argument("id")
@@ -908,8 +1025,11 @@ class PhotoCADPlugin(Plugin):
                 print(f"error: {exc}")
                 doc.save()
                 return 1
+            sent = self._send_after(chunk, rec)
             doc.save()
             print(project.summary(rec))
+            if sent:
+                print(sent)
             if ns.out:
                 print(project.export(chunk, rec["id"], ns.out))
             return 0
@@ -919,9 +1039,28 @@ class PhotoCADPlugin(Plugin):
                 print(t("Nessuna conversione finita «{0}».", "No finished conversion '{0}'.").format(ns.id))
                 return 1
             n = project.polygonize(chunk, rec, ns.snap_px, ns.min_area_px)
+            sent = self._send_after(chunk, rec)
             doc.save()
             print(json.dumps(rec["polygonize"], indent=1))
             print(t("{0} pietre in {1}", "{0} stones in {1}").format(n, project.path_of(chunk, rec, "polygons")))
+            if sent:
+                print(sent)
+            return 0
+        if ns.what == "stones":
+            rec = project.record(chunk, ns.id)
+            if rec is None or rec.get("status", "done") != "done":
+                print(t("Nessuna conversione finita «{0}».", "No finished conversion '{0}'.").format(ns.id))
+                return 1
+            try:
+                if ns.withdraw:
+                    print(t("{0} pietre tolte dal prospetto.", "{0} stones taken out of the elevation.").format(
+                        project.withdraw_stones(chunk, rec)))
+                else:
+                    print(self.stones_text(project.send_stones(chunk, rec)))
+            except ValueError as exc:
+                print(exc)
+                return 1
+            doc.save()
             return 0
         if ns.what == "units":
             rec = project.record(chunk, ns.id)
@@ -974,8 +1113,11 @@ class PhotoCADPlugin(Plugin):
             print(f"error: {exc}")
             doc.save()  # a paid conversion that failed afterwards is kept in the project
             return 1
+        sent = self._send_after(chunk, rec)
         doc.save()
         print(project.summary(rec))
+        if sent:
+            print(sent)
         print(f"id: {rec['id']}  folder: {project.folder_of(chunk, rec)}")
         if ns.out:
             try:

@@ -25,9 +25,10 @@ entries below stay.
 | *... > Converti in US / USM...* | The PhotoCAD polygons selected on the view (or a whole PhotoCAD layer) become stratigraphic units of the active chunk - on the plan, or in the drawings of the elevation shown (from the command line, `units` on a conversion of an elevation adds them to that elevation's drawings; with program 1.10.0 through the program, each with its id, and refused once the elevation is removed). Kind (US, USM, ...) and an optional first number; closed polylines count as polygons, open lines are skipped and counted. One entry of *Edit > Undo*. |
 | *(automatic)* Stones | PhotoCAD draws stones as open lines: their ends within 2 px are joined, the lines noded and polygonized; faces under 50 px, thin faces (area / perimeter² under 0.02: the joints between stones) and faces mostly on white
 (no data) are left out; white islands under half a stone stay inside it (its `area_m2` includes them). The stones go to `polygons.gpkg` and to a second layer **"PhotoCAD: \<name\> (pietre)"**; *Converti in US / USM* takes them by default (`--from lines` for PhotoCAD's own closed outlines). Again with other values: `ppg plugin photocad polygonize PROJECT ID --snap-px 3 --min-area-px 80`. |
+| *(automatic, 0.2.0)* Stones of an elevation | On a conversion of an elevation or a section the stones also go **among the stones the program keeps with that elevation** (where its *Stones* tool puts its own, in the elevation's (u, v) metres, layer «Pietre»), so the **Masonry** plugin measures them (*Measure the stones*, courses, mortar) like the stones found by the tool or drawn by hand. Each new result (conversion, *Fetch*, `polygonize`) replaces the stones that conversion sent before and nothing else: the stones drawn by hand, found by the Stones tool, sent by another conversion or edited since stay, and a PhotoCAD stone overlapping one of them by more than half (intersection over union, as Masonry counts duplicates) is skipped, and goes in once the stone covering it leaves (a later result, withdrawal or removal of a conversion). A result without stones takes the previous ones out; removing the conversion takes its stones out. *... > Pietre nel prospetto (Murature)...* sends them again (conversions made before 0.2.0) or takes them out; from the command line `ppg plugin photocad stones PROJECT ID [--withdraw]`. |
 | *... > Importa come disegni liberi...* | (program 1.7.2) The features of a conversion as free 3D drawings in the layer *PhotoCAD*: on the plan at the height of the DEM, on an elevation on its surface. |
 | *... > Recupera una conversione...* | A conversion already paid for downloaded and georeferenced again, without a new upload: one that finished while the network failed or the download broke, or that was cancelled after PhotoCAD had finished. |
-| *... > Esporta una conversione...* / *Rimuovi una conversione...* | A copy as DXF, GeoPackage or SVG; a conversion out of the project with its files (the units made from it stay). |
+| *... > Esporta una conversione...* / *Rimuovi una conversione...* | A copy as DXF, GeoPackage or SVG; a conversion out of the project with its files and the stones it sent to its elevation (the units made from it stay). |
 | *... > Chiave API PhotoCAD...* | The key in the system keychain: *Salva nel portachiavi*, *Dimentica*. |
 | *... > Credito PhotoCAD* | The credits and the free conversions left on the account. |
 
@@ -100,5 +101,9 @@ ppg plugin photocad remove scavo.ppg <id>
   area), or raise `--max-tiles` knowingly.
 - 20 conversions a minute; a refused or failed conversion is said in plain words (a failed one is refunded by
   PhotoCAD).
+- The stones sent to an elevation are known by their outline: once moved to another elevation (*Disegni da un altro
+  prospetto...*) they belong to that one and a new result of the conversion no longer replaces them there.
+- A stone drawn by hand with exactly the outline of a stone a conversion sent (the same coordinates to the last digit)
+  cannot be told from it and is replaced or withdrawn with it.
 
 License: GPL-2.0-or-later.

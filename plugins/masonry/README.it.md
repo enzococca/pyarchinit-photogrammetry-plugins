@@ -16,7 +16,8 @@ muri, edifici e torri in pietra rilevati per facce.
   scelte; l'**asse di una torre tonda** dai cerchi a più quote (inclinazione, direzione, fuori tondo); **due rilievi**
   dello stesso muro confrontati sulla faccia: la differenza come raster, mediana e 90° percentile.
 
-* **Pietre e filari**: sulle pietre disegnate sulla faccia (lo strumento Pietre del programma sul prospetto), per
+* **Pietre e filari**: sulle pietre disegnate sulla faccia (lo strumento Pietre del programma sul prospetto, a mano, o
+  vettorializzate dal plugin PhotoCAD 0.2.0 su quel prospetto, che vi manda le sue pietre), per
   ogni pietra larghezza, altezza, area, ellisse equivalente (allungamento, orientamento) e rettangolarità; la quota di
   malta (1 - unione delle pietre / area del muro: i limiti della faccia o un poligono disegnato; una pietra disegnata
   due volte conta una volta); i filari (ogni pietra unita alla vicina a destra con cui condivide almeno metà
