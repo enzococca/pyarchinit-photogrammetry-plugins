@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ppg-anomalies"
+version = "0.1.0"
+description = "pyarchinit-photogrammetry plugin: the anomaly map - the evidence layers of the register (crop marks, geophysics, relief) crossed on one grid with a concordance score, the concordant anomalies as polygons, checked against the boreholes"
+readme = "README.md"
+license = "GPL-2.0-or-later"
+authors = [{ name = "Enzo Cocca", email = "enzo.ccc@gmail.com" }]
+requires-python = ">=3.10"
+# nothing the program does not already carry (numpy, SciPy, rasterio, shapely, pyproj): the packaged application has no pip
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/tree/main/plugins/anomalies"
+
+[project.entry-points."pyarchinit_photogrammetry.plugins"]
+anomalies = "ppg_anomalies:AnomaliesPlugin"
+
+[tool.setuptools]
+packages = ["ppg_anomalies"]
