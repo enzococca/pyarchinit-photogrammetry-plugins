@@ -32,7 +32,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import clear_dates_left, layer_name, plural, t
 
-__version__ = "0.1.1"
+__version__ = "0.2.0"
 
 
 class Sentinel2Plugin(Plugin):
@@ -207,6 +207,10 @@ class Sentinel2Plugin(Plugin):
         if chunk is None:
             self.pane.set_state({})
             return
+        from . import register
+
+        if register.publish_missing(chunk, project.products(chunk)):
+            self.context.mark_modified()  # products made before the register of the layers (program 2.2.0) put in it
         st = project.peek(chunk)
         chart = project.absolute(chunk, (st.get("series") or {}).get("chart"))
         notice = ""

@@ -280,3 +280,86 @@ def test_acquisitions_out_of_the_cache(fetched):
     statuses = {x["id"]: x["status"] for x in project.scene_rows(ch)}
     assert statuses["20230520_S2B"] == "cloudy" and {s for k, s in statuses.items() if k != "20230520_S2B"} == {"found"}
     assert project.summary(ch)["cache"] == {"files": 0, "megabytes": 0.0, "acquisitions": []}
+
+
+# ------------------------------------------------------------------ the register of the layers (program 2.2.0)
+def test_products_in_the_register_of_the_layers(fetched, monkeypatch, caplog):
+    """With the program 2.2.0 the copy of every product on the chunk's grid goes in the register of the layers: a
+    crop-mark map as evidence for the anomaly map (z-scores, never heights), a composite as context; removed, it
+    leaves it; the products made before are put in it once, a missing file is said once."""
+    layers = pytest.importorskip("pyarchinit_photogrammetry.core.layers")
+    from ppg_sentinel2 import register
+
+    doc, ch, _counts, _tmp = fetched
+    e = project.cropmarks(ch, "NDRE", "2023-summer", 60.0)
+    c = project.composite(ch, "NDVI", "2023-summer")
+    recs = {r["id"]: r for r in layers.stored(ch)}
+    assert set(recs) == {f"sentinel2:{e['id']}_chunk", f"sentinel2:{c['id']}_chunk"}
+    cm = recs[f"sentinel2:{e['id']}_chunk"]
+    assert cm["path"] == e["chunk_file"] and cm["path"].endswith("_chunk.tif") and cm["kind"] == "continuous"
+    assert cm["legend"] == {"ramp": "vegetation", "min": -3.0, "max": 3.0, "symmetric": True}
+    assert cm["units"] == "z" and cm["heights"] is False and cm["role"] == "evidence"
+    assert cm["name"]["en"].startswith("Sentinel-2: Crop marks NDRE") and cm["name"]["it"].startswith("Sentinel-2:")
+    ev = cm["evidence"]
+    assert ev["quantity"] == "ndre_z" and ev["scale"] == "z" and ev["signs"] == {"wall": -1, "ditch": 1}
+    from pyarchinit_photogrammetry.engine import rastercalc
+
+    assert f"sentinel2_{e['id']}_chunk".lower() in {r.name for r in rastercalc.rasters(ch)}  # as named before
+    assert ev["group"] == "sentinel2:2023-summer" and ev["uncertainty_m"] == 5.0 and 0 < ev["reliability"] <= 1
+    assert cm["date"] == "2023-06-14/2023-08-03"
+    comp = recs[f"sentinel2:{c['id']}_chunk"]
+    assert comp["role"] == "context" and "evidence" not in comp and comp["heights"] is False
+    assert comp["legend"]["ramp"] == "vegetation" and comp["legend"]["min"] < comp["legend"]["max"]
+
+    project.remove(ch, c["id"])
+    assert f"sentinel2:{c['id']}_chunk" not in {r["id"] for r in layers.stored(ch)}
+    layers.withdraw(ch, f"sentinel2:{e['id']}_chunk")  # as a product made with an older program
+    assert register.publish_missing(ch, project.products(ch)) == 1
+    assert register.publish_missing(ch, project.products(ch)) == 0
+    doc.save()
+    import pyarchinit_photogrammetry as ppg
+
+    back = ppg.Document.open(doc.path).chunk
+    assert layers.stored(back)[0]["evidence"]["signs"] == {"wall": -1, "ditch": 1}  # kept with the project
+
+    # a product without its file: said once, the project not marked changed
+    layers.withdraw(ch, f"sentinel2:{e['id']}_chunk")
+    project.absolute(ch, e["chunk_file"]).unlink()
+    with caplog.at_level("WARNING"):
+        assert register.publish_missing(ch, project.products(ch)) == 0
+        assert register.publish_missing(ch, project.products(ch)) == 0
+    assert len([r for r in caplog.records if e["id"] in r.getMessage()]) == 1
+    from ppg_sentinel2 import Sentinel2Plugin
+
+    marked = []
+    plugin = Sentinel2Plugin()
+    plugin.pane = type("Pane", (), {"set_state": lambda self, *a: None})()
+    plugin.context = type("Ctx", (), {"mark_modified": lambda self: marked.append(1)})()
+    plugin._chunk = lambda: ch
+    plugin.refresh_pane()
+    assert marked == []
+
+
+def test_no_register_in_an_older_program(fetched, monkeypatch):
+    from ppg_sentinel2 import register
+
+    monkeypatch.setattr(register, "_layers", lambda: None)
+    doc, ch, _counts, _tmp = fetched
+    e = project.cropmarks(ch, "NDVI", "2023-summer")
+    assert "layers" not in ch.meta and project.product(ch, e["id"]) is not None
+    assert register.publish_missing(ch, project.products(ch)) == 0
+    assert len(project.remove(ch, e["id"])) == 2
+
+
+def test_a_local_chunk_has_nothing_in_the_register(tmp_path):
+    import pyarchinit_photogrammetry as ppg
+
+    items = s2synth.world(tmp_path / "cogs")
+    doc = ppg.Document()
+    ch = doc.add_chunk("Locale")
+    doc.save(tmp_path / "locale.ppg")
+    a = area_mod.area_of_bbox(ch, 9.0145, 45.1855, 9.0185, 45.1875, 300)
+    project.search(ch, a, "2023-01-01", "2023-12-31", 30, s2synth.CATALOG, opener=s2synth.FakeCatalog(items))
+    project.fetch(ch)
+    project.cropmarks(ch, "NDVI", "2023-summer")
+    assert not ch.meta.get("layers")

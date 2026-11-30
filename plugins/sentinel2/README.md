@@ -76,6 +76,15 @@ fields show them: two satellites pass every five days, year after year.
   (natural colour for an acquisition, the index of a date, a product; the chart for the series) and
   the pane follows; the context menu has *Show*, *Hide*, *Export...*, *Open in QGIS*, *Remove* and,
   for the acquisitions, *Remove from the cache*. With program 1.3.3 the pane does the same.
+* **The register of the layers** (since 0.2.0, with the program 2.2.0 or later): the copy of every
+  product on the chunk's grid goes in the register of the layers of the project as
+  `sentinel2:<id>_chunk`, with its name in both languages and the red-yellow-green colours of the pane:
+  the web site of the survey (*Pubblica sul web*) offers it as a layer of the plan with its legend
+  and the raster calculator names it `sentinel2_<id>_chunk`. A crop-mark map is marked as evidence for
+  the anomaly map (z-scores: wall -1, ditch +1, one group per period, the share of clear dates of
+  the period as reliability, 5 m of positional uncertainty); a composite is context. Removing a
+  product takes it out; products made before are put in when the pane refreshes. The UTM files and
+  a chunk in a local system stay out; with an older program nothing changes.
 
 ```bash
 pip install "ppg-sentinel2 @ git+https://github.com/enzococca/pyarchinit-photogrammetry-plugins#subdirectory=plugins/sentinel2"
