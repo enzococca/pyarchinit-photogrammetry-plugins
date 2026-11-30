@@ -57,13 +57,23 @@ muri, edifici e torri in pietra rilevati per facce.
 
 * **Uscite**: per faccia una tavola in scala (SVG e PDF: l'ortofoto alla scala normalizzata più grande che sta in
   un A3, pietre, filari, USM, sezioni e curve dello spanciamento, barra di scala e cartiglio con le misure), un DXF
-  con i layer PIETRE, CORSI, USM, SEZIONI, BORDO, QUOTE, i GeoPackage, le tabelle e i raster; per il muro un IFC4
-  `IfcWall` - la lastra fra due facce rilevate (in versi opposti entro 15°, a meno di 3 m), o dietro ogni altra
-  faccia per uno spessore dato (ogni lato di una torre poligonale), uno per tratto di un muro tracciato in pianta -
-  con
-  `Pset_PyArchInit_Masonry` e le USM come `IfcBuildingElementPart`; la faccia aperta in QGIS, spiegata.
+  con i layer PIETRE, CORSI, USM, SEZIONI, BORDO, QUOTE, i GeoPackage, le tabelle e i raster; per il muro un
+  `IfcWall` IFC 4.3 - la lastra fra due facce rilevate (in versi opposti entro 15°, a meno di 3 m), o dietro ogni
+  altra faccia per uno spessore dato (ogni lato di una torre poligonale), uno per tratto di un muro tracciato in
+  pianta - con `PyArchInit_Masonry` e le USM come `IfcBuildingElementPart` (USERDEFINED, "USM", con
+  `PyArchInit_US`); la faccia aperta in QGIS, spiegata.
   Dalla 0.1.2 il muro e le sue USM tengono i loro GlobalId da un'esportazione all'altra, con la regola che il
   plugin conservazione condivide, così i suoi degradi aderiscono allo stesso muro.
+* **Nell'IFC del progetto** (0.3.0, programma 2.2.0): ogni muro del chunk entra in *File > Esporta > IFC del
+  progetto (IFC 4.3)* del programma (`ppg ifc-project`), in un `IfcBuilding` (*Strutture*; uno suo per un edificio
+  o una torre), con gli stessi GlobalId del file del muro, così l'uno sostituisce l'altro in un modello BIM. I degradi
+  di Conservazione aderiscono a questi muri e le porte e finestre di Elementi architettonici li forano; le parti USM
+  stanno per le loro unità (il programma non ne scrive il proxy; una USM la cui scheda PyArchInit ha un `node_uuid` lo
+  prende come GlobalId). Un muro rilevato da una parte sola usa lo spessore dato all'ultimo *IFC del muro...*; senza,
+  resta fuori e il resoconto dell'esportazione lo dice. Il file del muro ora lo scrive il programma (IFC 4.3,
+  verificato con `ifcopenshell.validate`); con un programma più vecchio della 2.2.0 resta IFC4, come prima. I
+  property set ora si chiamano `PyArchInit_Masonry` e `PyArchInit_US` (`Pset_` è riservato a buildingSMART): un
+  abaco costruito sui file vecchi vuole i nomi nuovi.
 
 La prova sulla catena del programma (un muro sintetico fotografato, allineato, densificato, con il modello; pietre
 trovate da SAM 2.1): `proof/make_proof.py`.
