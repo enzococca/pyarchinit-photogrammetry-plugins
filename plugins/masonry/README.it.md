@@ -68,8 +68,8 @@ muri, edifici e torri in pietra rilevati per facce.
   progetto (IFC 4.3)* del programma (`ppg ifc-project`), in un `IfcBuilding` (*Strutture*; uno suo per un edificio
   o una torre), con gli stessi GlobalId del file del muro, così l'uno sostituisce l'altro in un modello BIM. I degradi
   di Conservazione aderiscono a questi muri e le porte e finestre di Elementi architettonici li forano; le parti USM
-  stanno per le loro unità (il programma non ne scrive il proxy; una USM la cui scheda PyArchInit ha un `node_uuid` lo
-  prende come GlobalId). Un muro rilevato da una parte sola usa lo spessore dato all'ultimo *IFC del muro...*; senza,
+  stanno per le loro unità (il programma non ne scrive il proxy); i loro GlobalId sono sempre quelli della suite, il
+  `node_uuid` della scheda PyArchInit va in `PyArchInit_US` come `NodeUUID`. Un muro rilevato da una parte sola usa lo spessore dato all'ultimo *IFC del muro...*; senza,
   resta fuori e il resoconto dell'esportazione lo dice. Il file del muro ora lo scrive il programma (IFC 4.3,
   verificato con `ifcopenshell.validate`); con un programma più vecchio della 2.2.0 resta IFC4, come prima. I
   property set ora si chiamano `PyArchInit_Masonry` e `PyArchInit_US` (`Pset_` è riservato a buildingSMART): un

@@ -67,8 +67,8 @@ walls, buildings and stone towers recorded by their faces.
   Esporta > IFC del progetto (IFC 4.3)* (`ppg ifc-project`), in an `IfcBuilding` (*Strutture*; one of its own for a
   building or a tower), with the same GlobalIds as the wall's own file, so either replaces the other in a BIM model.
   Conservation's features adhere to these walls and Architecture's doors and windows void them; the USM parts stand
-  for their units (the program writes no proxy of them; a USM whose PyArchInit form has a `node_uuid` takes it as
-  GlobalId). A wall surveyed on one side uses the thickness given at its last *IFC del muro...*; without one it is left
+  for their units (the program writes no proxy of them); their GlobalIds are always the suite's, the `node_uuid` of
+  the PyArchInit form goes into `PyArchInit_US` as `NodeUUID`. A wall surveyed on one side uses the thickness given at its last *IFC del muro...*; without one it is left
   out and the export's report says so. The wall's own file is now written by the program's writer (IFC 4.3, checked
   with `ifcopenshell.validate`); with a program older than 2.2.0 it stays IFC4, as before. The property sets are now
   `PyArchInit_Masonry` and `PyArchInit_US` (`Pset_` is reserved by buildingSMART): a schedule built on older files
