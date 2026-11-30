@@ -962,11 +962,20 @@ def test_the_masks_in_the_register_of_the_layers(tmp_path, fake, caplog):
 
     second = _a_run(ch, "sassi")
     layers.withdraw(ch, f"samgeo:{second['id']}_mask")
-    (ch.data_dir / second["files"]["mask"]).unlink()
+    mask = ch.data_dir / second["files"]["mask"]
+    kept = mask.read_bytes()
+    mask.unlink()
     with caplog.at_level("WARNING"):
         assert register.publish_missing(ch, runs.records(ch)) == 0
         assert register.publish_missing(ch, runs.records(ch)) == 0
     assert len([r for r in caplog.records if second["files"]["mask"] in r.getMessage()]) == 1
+    mask.write_bytes(kept)  # the file is back: tried again
+    assert register.publish_missing(ch, runs.records(ch)) == 1
+    # every object deleted: nothing to paint, no record
+    every = [a["n"] for _g, a in runs.features(ch, second)]
+    assert every and runs.remove_objects(ch, second, every) == len(every) and second["count"] == 0
+    assert f"samgeo:{second['id']}_mask" not in {r["id"] for r in layers.stored(ch)}
+    assert register.publish_missing(ch, runs.records(ch)) == 0
 
 
 def test_no_register_in_an_older_program(tmp_path, fake, monkeypatch):
