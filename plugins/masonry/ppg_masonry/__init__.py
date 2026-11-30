@@ -31,7 +31,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import NAME, kind_title, metres, num, t
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 NEGATIVE_VALUES = ("--line", "--side", "--circle", "--heights", "--stations", "--sections", "--slice", "--polygon")
 BARE_ACCEPT = ""  # --accept given without a value (classified: add the stones; usm: an error)
 
@@ -82,6 +82,8 @@ class MasonryPlugin(Plugin):
                                  "list, remove")
         context.add_exporter(t("Muro (IFC)", "Wall (IFC)"), ".ifc", self._export_ifc)
         context.add_exporter(t("Tavola della faccia (PDF)", "Plate of the face (PDF)"), ".pdf", self._export_plate)
+        if getattr(context, "ifc_hook", 0) >= 1:  # 2.2.0 and later: the walls in the IFC of the project
+            context.add_ifc_contributions(self._ifc_contribution, stage="elements")
         if context.window is not None:
             from .pane import MasonryPane
 
@@ -1114,6 +1116,13 @@ class MasonryPlugin(Plugin):
         except ifc.NotReady as exc:  # a thickness never given is never written: the pane asks it
             raise ifc.NotReady(f"{exc} " + t("Usa Murature > IFC del muro..., che chiede lo spessore.",
                                              "Use Masonry > Wall IFC..., which asks the thickness.")) from exc
+
+    @staticmethod
+    def _ifc_contribution(chunk, ifc) -> None:
+        """The walls of ``chunk`` in the program's IFC of the project (stage ``"elements"``)."""
+        from . import ifc as mifc
+
+        mifc.contribute(chunk, ifc)
 
     def _export_plate(self, chunk, path, progress=None):
         """*File > Esporta > Tavola della faccia (PDF)*: the face chosen in the pane (else the first face)."""
