@@ -154,23 +154,72 @@ def validation_points(chunk, record: dict) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def points_crs(record: dict, collection: dict):
+    """The system of the validation points: the record's ``crs``, else the ``crs`` member of the GeoJSON (``{"type":
+    "name", "properties": {"name": ...}}`` or a text), else longitude and latitude (EPSG:4326, RFC 7946)."""
+    if record.get("crs"):
+        return record["crs"]
+    member = collection.get("crs") if isinstance(collection, dict) else None
+    if isinstance(member, dict):
+        name = (member.get("properties") or {}).get("name")
+        if name:
+            return name
+    elif member:
+        return member
+    return "EPSG:4326"
+
+
+# ------------------------------------------------------------------ the area
+def _products_bounds(chunk):
+    import rasterio
+
+    for key in ("dem", "orthomosaic"):
+        rel = (getattr(chunk, "products", None) or {}).get(key)
+        if rel and (chunk.data_dir / rel).exists():
+            with rasterio.open(chunk.data_dir / rel) as src:
+                return tuple(src.bounds)
+    return None
+
+
+def area_choices(chunk, drawings=()) -> list[tuple[str, str]]:
+    """``(key, label)`` of the areas a map can be made on: the union of the inputs, the extent of the DEM (or of the
+    orthophoto) when there is one, each polygon of the plan drawings (``context.free_drawings``)."""
+    out = [("union", t("Unione dei livelli scelti", "Union of the chosen layers"))]
+    if _products_bounds(chunk) is not None:
+        out.append(("products", t("Estensione del DEM o dell'ortofoto", "Extent of the DEM or orthophoto")))
+    for d in drawings or ():
+        if d.get("kind") == "polygon" and len(d.get("xyz") or []) >= 3:
+            out.append((f"drawing:{d['id']}", t(f"Disegno: {d.get('name') or d['id']}",
+                                                f"Drawing: {d.get('name') or d['id']}")))
+    return out
+
+
+def area_of(chunk, key: str | None, drawings=()):
+    """The area of ``key`` (:func:`area_choices`): None (the union), bounds or a shapely polygon."""
+    if not key or key == "union":
+        return None
+    if key == "products":
+        return _products_bounds(chunk)
+    if key.startswith("drawing:"):
+        from shapely.geometry import Polygon
+
+        d = next((d for d in drawings or () if f"drawing:{d.get('id')}" == key), None)
+        if d is None:
+            raise ValueError(t(f"Nessun disegno {key[8:]}", f"No drawing {key[8:]}"))
+        poly = Polygon([(p[0], p[1]) for p in d["xyz"]]).buffer(0)
+        if poly.is_empty:
+            raise ValueError(t("Il poligono del disegno è vuoto", "The polygon of the drawing is empty"))
+        return poly
+    parts = [float(v) for v in str(key).split(",")]
+    if len(parts) != 4:
+        raise ValueError(t("Area: union, products o x0,y0,x1,y1", "Area: union, products or x0,y0,x1,y1"))
+    return tuple(parts)
+
+
 # ------------------------------------------------------------------ a run
-def _next_id(chunk) -> str:
-    used = {r.get("id") for r in _meta(chunk)["runs"]}
-    n = 1
-    while f"run-{n}" in used or (chunk.data_dir / FOLDER / f"run-{n}").exists():
-        n += 1
-    return f"run-{n}"
-
-
-def run(chunk, layer_ids=None, params: engine.Params | None = None, area=None, overrides: dict | None = None,
-        validation: str | None = "auto", masks=None, borehole_depth: float = engine.BOREHOLE_DEPTH_M,
-        borehole_distance: float = engine.BOREHOLE_DISTANCE_M, progress=None, publish: bool = True) -> dict:
-    """The anomaly map of ``chunk`` from the evidence records ``layer_ids`` (None: all), written and recorded; the
-    run's record. ``validation``: the id of a validation record, ``"auto"`` the first one, None none; ``masks``: ids
-    of mask records (None: all), ``overrides``: id -> {threshold, weight, tolerance_m, signs}."""
-    params = params or engine.Params()
-    tick = progress if callable(progress) else (lambda *_a: None)
+def prepare(chunk, layer_ids=None, validation: str | None = "auto", masks=None) -> dict:
+    """What a run reads from the project, taken in the window's thread: copies of the evidence, mask and validation
+    records and the ids already used. :func:`compute_run` then reads files only."""
     crs = _chunk_crs(chunk)
     if engine.is_local(crs):
         raise ValueError(t("Il chunk è in un sistema locale: la mappa delle anomalie ha bisogno di un sistema di "
@@ -185,59 +234,111 @@ def run(chunk, layer_ids=None, params: engine.Params | None = None, area=None, o
                                f"Not evidence layers: {', '.join(missing)}"))
     if not chosen:
         raise ValueError(t("Nessun livello di evidenza nel registro dei livelli", "No evidence layer in the register"))
-    overrides = overrides or {}
-    sources, notes = [], []
-    for k, rec in enumerate(chosen):
-        tick(0.02 + 0.08 * k / len(chosen), title(rec))
-        try:
-            sources.append(source_of(chunk, rec, overrides.get(rec["id"])))
-        except Exception as exc:  # noqa: BLE001 - a file gone or unreadable: left out, said
-            notes.append(t(f"{title(rec)} ({rec['id']}) esclusa: file non leggibile ({exc})",
-                           f"{title(rec)} ({rec['id']}) left out: unreadable file ({exc})"))
-    mask_list = []
-    for rec in mask_records(chunk):
-        if masks is not None and rec["id"] not in masks:
-            continue
-        try:
-            mask_list.append(mask_of(chunk, rec))
-        except Exception as exc:  # noqa: BLE001
-            notes.append(t(f"Maschera {rec['id']} esclusa: {exc}", f"Mask {rec['id']} left out: {exc}"))
-    result = engine.compute(sources, crs, area=area, params=params, masks=mask_list,
-                            progress=lambda f, m="": tick(0.1 + 0.75 * f, m))
-    result.notes[:0] = notes
-    check = None
+    mrecs = [r for r in mask_records(chunk) if masks is None or r["id"] in masks]
     vrec = None
     if validation:
         vals = validation_records(chunk)
         vrec = vals[0] if validation == "auto" and vals else next((r for r in vals if r["id"] == validation), None)
+    return {"crs": crs, "evidence": [dict(r) for r in chosen], "masks": [dict(r) for r in mrecs],
+            "validation": dict(vrec) if vrec else None, "taken": [r.get("id") for r in runs(chunk)]}
+
+
+def _reserve(chunk, taken) -> tuple[str, Path]:
+    """A new run id and its folder, made now (the folder holds the id: no record of the project is read)."""
+    base = chunk.data_dir / FOLDER
+    base.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while True:
+        rid = f"run-{n}"
+        if rid not in set(taken or ()):
+            try:
+                (base / rid).mkdir()
+                return rid, base / rid
+            except FileExistsError:
+                pass
+        n += 1
+
+
+def compute_run(chunk, prepared: dict, params: engine.Params | None = None, area=None,
+                overrides: dict | None = None, borehole_depth: float = engine.BOREHOLE_DEPTH_M,
+                borehole_distance: float = engine.BOREHOLE_DISTANCE_M, progress=None) -> dict:
+    """The map of the records :func:`prepare` took, its files written in a new folder; the run's record, not yet in
+    the project (:func:`commit_run`). Reads files only and never touches ``chunk.meta``: it runs in the worker thread
+    while the window keeps its undo snapshots. A run that fails leaves no folder."""
+    params = params or engine.Params()
+    tick = progress if callable(progress) else (lambda *_a: None)
+    crs = prepared["crs"]
+    overrides = overrides or {}
+    rid, folder = _reserve(chunk, prepared.get("taken"))
+    try:
+        sources, notes = [], []
+        chosen = prepared["evidence"]
+        for k, rec in enumerate(chosen):
+            tick(0.02 + 0.08 * k / len(chosen), title(rec))
+            try:
+                sources.append(source_of(chunk, rec, overrides.get(rec["id"])))
+            except Exception as exc:  # noqa: BLE001 - a file gone or unreadable: left out, said
+                notes.append(t(f"{title(rec)} ({rec['id']}) esclusa: file non leggibile ({exc})",
+                               f"{title(rec)} ({rec['id']}) left out: unreadable file ({exc})"))
+        mask_list = []
+        for rec in prepared.get("masks") or []:
+            try:
+                mask_list.append(mask_of(chunk, rec))
+            except Exception as exc:  # noqa: BLE001
+                notes.append(t(f"Maschera {rec['id']} esclusa: {exc}", f"Mask {rec['id']} left out: {exc}"))
+        result = engine.compute(sources, crs, area=area, params=params, masks=mask_list,
+                                progress=lambda f, m="": tick(0.1 + 0.75 * f, m))
+        result.notes[:0] = notes
+        check, vrec = None, prepared.get("validation")
         if vrec is not None:
             try:
-                check = engine.check_boreholes(result, validation_points(chunk, vrec), borehole_depth,
-                                               borehole_distance)
+                collection = validation_points(chunk, vrec)
+                pts, pnotes = engine.points_in(engine.read_points(collection), points_crs(vrec, collection), crs)
+                result.notes += pnotes
+                if pts:
+                    check = engine.check_boreholes(result, pts, borehole_depth, borehole_distance)
             except Exception as exc:  # noqa: BLE001
                 result.notes.append(t(f"Verifica con i carotaggi non riuscita: {exc}", f"Borehole check failed: {exc}"))
-    rid = _next_id(chunk)
-    folder = chunk.data_dir / FOLDER / rid
-    tick(0.88, t("Scrittura dei file", "Writing the files"))
-    write_rasters(result, folder)
-    write_gpkg(result.polygons, folder / "anomalies.gpkg", crs, result.groups)
-    if check is not None:
-        (folder / "boreholes.json").write_text(json.dumps(check, indent=1, default=_json), encoding="utf-8")
+        tick(0.88, t("Scrittura dei file", "Writing the files"))
+        write_rasters(result, folder)
+        write_gpkg(result.polygons, folder / "anomalies.gpkg", crs, result.groups)
+        if check is not None:
+            (folder / "boreholes.json").write_text(json.dumps(check, indent=1, default=_json), encoding="utf-8")
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
     stamps = {r["id"]: r.get("stamp") for r in chosen}
-    record = {"id": rid, "made": time.strftime("%Y-%m-%dT%H:%M:%S"), "folder": f"{FOLDER}/{rid}",
-              "params": params.as_dict(), "area": _area_json(area), "overrides": overrides,
-              "inputs": [dict(i, stamp=stamps.get(i["id"])) for i in result.inputs],
-              "excluded": result.excluded, "notes": result.notes,
-              "groups": result.groups, "cell": result.grid.cell, "extent": list(result.grid.bounds),
-              "size": [result.grid.width, result.grid.height], "crs": crs,
-              "polygons": [_summary(p) for p in result.polygons],
-              "validation": vrec["id"] if vrec else None, "borehole_depth": float(borehole_depth),
-              "check": _check_summary(check), "site_publish": False, "published": []}
+    tick(1.0, "")
+    return {"id": rid, "made": time.strftime("%Y-%m-%dT%H:%M:%S"), "folder": f"{FOLDER}/{rid}",
+            "params": params.as_dict(), "area": _area_json(area), "overrides": overrides,
+            "inputs": [dict(i, stamp=stamps.get(i["id"])) for i in result.inputs],
+            "excluded": result.excluded, "notes": result.notes,
+            "groups": result.groups, "cell": result.grid.cell, "extent": list(result.grid.bounds),
+            "size": [result.grid.width, result.grid.height], "crs": crs,
+            "polygons": [_summary(p) for p in result.polygons],
+            "validation": vrec["id"] if vrec else None, "borehole_depth": float(borehole_depth),
+            "check": _check_summary(check), "site_publish": False, "published": []}
+
+
+def commit_run(chunk, record: dict, publish: bool = True) -> dict:
+    """The run of :func:`compute_run` into the project (the window's thread): its record in
+    ``chunk.meta["anomalies"]["runs"]`` and its concordance in the register."""
     if publish:
         record["published"] = publish_records(chunk, record)
     _meta(chunk)["runs"].append(record)
-    tick(1.0, "")
     return record
+
+
+def run(chunk, layer_ids=None, params: engine.Params | None = None, area=None, overrides: dict | None = None,
+        validation: str | None = "auto", masks=None, borehole_depth: float = engine.BOREHOLE_DEPTH_M,
+        borehole_distance: float = engine.BOREHOLE_DISTANCE_M, progress=None, publish: bool = True) -> dict:
+    """:func:`prepare`, :func:`compute_run` and :func:`commit_run` in one thread (the command line, the tests): the
+    anomaly map of ``chunk`` from the evidence records ``layer_ids`` (None: all). ``validation``: the id of a
+    validation record, ``"auto"`` the first one, None none; ``masks``: ids of mask records (None: all);
+    ``overrides``: id -> {threshold, weight, tolerance_m, signs}."""
+    prepared = prepare(chunk, layer_ids, validation, masks)
+    record = compute_run(chunk, prepared, params, area, overrides, borehole_depth, borehole_distance, progress)
+    return commit_run(chunk, record, publish)
 
 
 def _json(o):
@@ -306,8 +407,8 @@ def write_rasters(result: engine.Result, folder: Path) -> None:
 def columns_of(groups) -> dict:
     cols = {"id": "TEXT", "target": "TEXT", "area_m2": "REAL", "c_max": "REAL", "c_mean": "REAL",
             "n_sources": "INTEGER", "sources": "TEXT", "boreholes": "TEXT", "check": "TEXT", "tolerance_m": "REAL"}
-    for g in groups:
-        cols[f"z_{engine.slug(g['key'])}"] = "REAL"
+    for name in engine.z_columns(groups).values():
+        cols[name] = "REAL"
     return cols
 
 
@@ -378,7 +479,10 @@ def derived_records(chunk, run: dict, site: bool = False) -> list[dict]:
     """The records of the concordance of ``run`` for the register: role derived, the web site never offered unless
     ``site`` (the user's explicit choice)."""
     out = []
+    targets = (run.get("params") or {}).get("targets") or engine.TARGETS
     for k, T in enumerate(engine.TARGETS, start=1):
+        if T not in targets:
+            continue
         it = {"wall": "muri", "ditch": "fossati"}[T]
         en = {"wall": "walls", "ditch": "ditches"}[T]
         out.append({"id": f"{OWNER}:{run['id']}_{T}", "owner": OWNER,

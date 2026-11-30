@@ -29,9 +29,9 @@ def _tif(path, values, transform, crs=synth.CRS):
     return path
 
 
-def _publish(ch, owner, local_id, path, evidence, role="evidence", kind="continuous"):
+def _publish(ch, owner, local_id, path, evidence, role="evidence", kind="continuous", **extra):
     rec = {"id": local_id, "name": {"it": local_id, "en": local_id}, "path": path, "kind": kind, "band": 1,
-           "role": role, "heights": False}
+           "role": role, "heights": False, **extra}
     if evidence is not None:
         rec["evidence"] = evidence
     return layers.publish(ch, rec, owner=owner)
@@ -78,7 +78,7 @@ def project(tmp_path):
     (d / "geoarchaeology").mkdir()
     (d / "geoarchaeology/validation.geojson").write_text(json.dumps(boreholes()), encoding="utf-8")
     _publish(ch, "geoarchaeology", "validation", "geoarchaeology/validation.geojson", None, role="validation",
-             kind="points")
+             kind="points", crs=synth.CRS)
     doc.save()
     return doc, ch
 
@@ -196,3 +196,101 @@ def test_stale_inputs(project):
     _publish(ch, "terrain", "dev", "terrain/dev.tif", {"quantity": "relief", "scale": "raw", "background_m": 0.0,
                                                         "signs": {"wall": 1, "ditch": -1}})
     assert runs.stale_inputs(ch, rec) == ["terrain:dev"]
+
+
+# ------------------------------------------------------------------ review fixes
+def test_the_worker_part_leaves_the_project_alone(project):
+    """compute_run (the worker thread) writes files only; commit_run (the window's thread) records and publishes."""
+    import copy
+
+    _doc, ch = project
+    prepared = runs.prepare(ch)
+    before = copy.deepcopy(ch.meta)
+    rec = runs.compute_run(ch, prepared)
+    assert ch.meta == before and (ch.data_dir / rec["folder"] / "concordance.tif").exists()
+    assert runs.compute_run(ch, prepared)["id"] != rec["id"]  # the folder reserves the id
+    runs.commit_run(ch, rec)
+    assert [r["id"] for r in runs.runs(ch)] == [rec["id"]] and layers.get(ch, f"anomalies:{rec['id']}_wall")
+
+
+def _move_validation(ch, collection, **record):
+    (ch.data_dir / "geoarchaeology/validation.geojson").write_text(json.dumps(collection), encoding="utf-8")
+    _publish(ch, "geoarchaeology", "validation", "geoarchaeology/validation.geojson", None, role="validation",
+             kind="points", **record)
+
+
+def test_boreholes_in_longitude_and_latitude(project):
+    from pyproj import Transformer
+
+    _doc, ch = project
+    tr = Transformer.from_crs(synth.CRS, "EPSG:4326", always_xy=True)
+    fc = boreholes()
+    for f in fc["features"]:
+        f["geometry"]["coordinates"] = list(tr.transform(*f["geometry"]["coordinates"]))
+    _move_validation(ch, fc)  # GeoJSON without a system: longitude and latitude (RFC 7946)
+    t = runs.run(ch)["check"]["table"]
+    assert (t["tp"], t["tn"], t["fp"], t["fn"]) == (2, 2, 0, 0)
+
+
+def test_boreholes_in_a_local_frame_are_not_checked(project):
+    _doc, ch = project
+    _move_validation(ch, boreholes(), crs="LOCAL")
+    rec = runs.run(ch)
+    assert rec["check"] is None and any("locale" in n for n in rec["notes"])
+    named = boreholes()
+    named["crs"] = {"type": "name", "properties": {"name": synth.CRS}}  # the old GeoJSON member
+    _move_validation(ch, named)
+    assert runs.run(ch)["check"]["table"]["tp"] == 2
+
+
+def test_a_failed_run_leaves_no_folder(project, monkeypatch):
+    _doc, ch = project
+
+    def broken(*_a, **_k):
+        raise OSError("disco pieno")
+
+    monkeypatch.setattr(runs, "write_gpkg", broken)
+    with pytest.raises(OSError):
+        runs.run(ch)
+    assert not list((ch.data_dir / runs.FOLDER).glob("run-*")) and runs.runs(ch) == []
+
+
+def test_only_the_targets_of_the_run_are_published(project):
+    from ppg_anomalies import engine
+
+    _doc, ch = project
+    rec = runs.run(ch, params=engine.Params(targets=("ditch",)))
+    assert [r["id"] for r in layers.list_layers(ch, owner="anomalies", virtual=False)] == [
+        f"anomalies:{rec['id']}_ditch"]
+
+
+def test_the_web_site_does_not_offer_the_concordance(project):
+    site_rasters = pytest.importorskip("pyarchinit_photogrammetry.io.site_rasters")
+    _doc, ch = project
+    rec = runs.run(ch)
+    mine = [c for c in site_rasters.candidates(ch) if str(c.get("id", c.get("name", ""))).find(rec["id"]) >= 0]
+    assert mine == []  # site.publish False: never offered
+    runs.set_site_publish(ch, rec["id"], True)
+    mine = [c for c in site_rasters.candidates(ch) if str(c.get("id", c.get("name", ""))).find(rec["id"]) >= 0]
+    assert mine and all(c.get("ticked") for c in mine)
+
+
+def test_the_area_and_the_masks(project):
+    _doc, ch = project
+    drawings = [{"id": "d1", "kind": "polygon", "name": "Campo est", "layer": "Aree",
+                 "xyz": [[synth.X0 + 62.0, synth.Y0, 0.0], [synth.X0 + 120.0, synth.Y0, 0.0],
+                         [synth.X0 + 120.0, synth.Y0 + 100.0, 0.0], [synth.X0 + 62.0, synth.Y0 + 100.0, 0.0]]},
+                {"id": "d2", "kind": "line", "name": "Fosso", "xyz": [[0, 0, 0], [1, 1, 0]]}]
+    choices = dict(runs.area_choices(ch, drawings))
+    assert list(choices) == ["union", "drawing:d1"] and "Campo est" in choices["drawing:d1"]
+    area = runs.area_of(ch, "drawing:d1", drawings)
+    rec = runs.run(ch, area=area)
+    assert [p["target"] for p in rec["polygons"]] == ["ditch"]  # the wall lies west of the area
+    assert runs.area_of(ch, "union") is None
+    dz = np.zeros((100, 120), "float32")
+    dz[:, :70] = 1.0
+    _tif(ch.data_dir / "landscape/dz.tif", dz, synth.from_origin(synth.X0, synth.Y0 + synth.H, 1.0, 1.0))
+    _publish(ch, "landscape", "dz", "landscape/dz.tif", None, role="mask")
+    assert [r["id"] for r in runs.mask_records(ch)] == ["landscape:dz"]
+    assert "wall" not in [p["target"] for p in runs.run(ch)["polygons"]]
+    assert "wall" in [p["target"] for p in runs.run(ch, masks=[])["polygons"]]
