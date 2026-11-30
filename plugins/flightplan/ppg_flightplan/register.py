@@ -84,7 +84,17 @@ def withdraw(chunk, plan_id: str) -> bool:
     return gone
 
 
-_FAILED: set = set()  # (folder, plan id, stamp) of coverages that could not go in the register: said once
+_FAILED: set = set()  # (folder, plan id, stamp, state of the files) of coverages that could not go: said once, tried
+#                      again when the files change
+
+
+def _state(path):
+    """``(mtime, size)`` of a file, None when there is none: a failure is tried again when it changes."""
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
 
 
 def sync(chunk) -> int:
@@ -103,7 +113,7 @@ def sync(chunk) -> int:
         if cov is None:
             kept = (project.peek(chunk).get("coverage") or {}).get(e["id"]) or {}
             lost = [f for f in (kept.get("files") or {}).values() if not (chunk.data_dir / f).is_file()]
-            key = (str(chunk.data_dir), e["id"], "missing")
+            key = (str(chunk.data_dir), e["id"], "missing", tuple(_state(chunk.data_dir / f) for f in lost))
             if kept.get("stamp") == e.get("stamp") and lost and key not in _FAILED:
                 _FAILED.add(key)
                 log.warning("flightplan: the coverage of %s has no file %s: not in the register of the layers",
@@ -113,7 +123,8 @@ def sync(chunk) -> int:
         want |= ids
         if ids <= have:
             continue
-        key = (str(chunk.data_dir), e["id"], e.get("stamp"))
+        key = (str(chunk.data_dir), e["id"], e.get("stamp"),
+               tuple(_state(chunk.data_dir / f) for f in (cov.get("files") or {}).values()))
         if key in _FAILED:
             continue
         if publish(chunk, e, cov):

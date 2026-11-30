@@ -454,11 +454,15 @@ def test_the_coverage_in_the_register_of_the_layers(tmp_path, caplog):
 
     assert len(layers.stored(ppg.Document.open(doc.path).chunks[0])) == 2
 
-    (ch.data_dir / snapshot["coverage"][a]["files"]["gsd"]).unlink()
+    gsd = ch.data_dir / snapshot["coverage"][a]["files"]["gsd"]
+    kept = gsd.read_bytes()
+    gsd.unlink()
     with caplog.at_level("WARNING"):
         assert register.sync(ch) == 2                                # out of date now: taken out
         assert register.sync(ch) == 0
     assert len([r for r in caplog.records if a in r.getMessage()]) == 1
+    gsd.write_bytes(kept)                                            # the file is back: in again
+    assert register.sync(ch) == 1 and len(layers.stored(ch)) == 2
 
 
 def test_no_register_in_an_older_program(tmp_path, monkeypatch):
