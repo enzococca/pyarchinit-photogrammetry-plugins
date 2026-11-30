@@ -13,7 +13,7 @@ into the program, as the proxies of the units with their volume.
 
 | | What | How |
 |---|---|---|
-| **The matrix** | the em.json of the site, written by PyArchInit (*Extended Matrix → Esporta sito in em.json…*, or *Esporta progetto EM per EMStudio…* with the whole `EM/` tree), EMStudio or EMtools 1.6 | read, never written: the units, their epochs and colours, the shift of the project |
+| **The matrix** | the em.json of the site, written by PyArchInit (*Extended Matrix → Esporta sito in em.json…*, or *Esporta progetto EM per EMStudio…* with the whole `EM/` tree), EMStudio or EMtools 1.6; or built by the plugin from the PyArchInit database connected (*Crea l'em.json da PyArchInit...*, since 0.3.0) | an em.json linked is read, never changed: the units, their relations, epochs and colours, the shift of the project |
 | **The pairing** | each proxy of the chunk (*Strumenti > Proxy 3D delle US*) with its unit | by the `node_uuid` of the US form (a PyArchInit database connected), else by area, type and number, else by name; ambiguities said, not guessed |
 | **The EM project** | `EM/proxies/<unit>.glb`, `RB/<chunk>/<chunk>.glb`, `ppg_scene.json` | the standard tree of s3dgraphy and EMtools 1.6; each proxy named as its node (`1.US12`), the name EMtools pairs a proxy object with |
 | **Blender, live** | Blender opened on the EM project with a script of the plugin | the objects of the manifest imported and followed: a proxy built again is replaced within a second, keeping its object and the material EMtools gave it |
@@ -80,6 +80,38 @@ compute it) and reads the `command_result`. It never sends graph edits: the matr
 and EMStudio. It connects again by itself when Blender restarts. EMtools 1.5 has no sync: the files,
 the cameras, the live script and the way back from Blender work the same.
 
+## The em.json from PyArchInit
+
+Since 0.3.0 the plugin builds the em.json itself from the US forms of the PyArchInit database connected in the
+program (the *PyArchInit* pane), so the units go to Blender and EMtools without leaving the program:
+*Crea l'em.json da PyArchInit...* (menu, pane, the *Progetto EM (Blender)* item) takes the site of the project
+(else the site of the proxies, the one shown in the PyArchInit pane, or the one picked), asks where to write
+`<site>.em.json` (beside the project by default, beside the em.json already linked, in `EM/` when an EM project
+folder is chosen) and links it to
+the chunk; the pane, the export, Blender and the web site then use it as any em.json. It writes the subset of
+PyArchInit's own *Esporta sito in em.json* the plugin reads and EMtools shows:
+
+* a **unit** per US form: id the `node_uuid` of the form (else `<site>_<us>_<unita_tipo>`, as PyArchInit), name
+  `<area>.<unita_tipo><us>` (`1.USM2`), the stratigraphic description, and `us`, `area`, `unita_tipo`, `sito`,
+  `node_uuid` and the periods in `data`;
+* an **epoch** per period and phase (`periodizzazione_table`, and those the forms name): id
+  `epoch_<periodo>_<fase>`, named by `datazione_estesa`, else `descrizione`, else *Periodo P fase F* (one label
+  for two periods gets *(periodo P, fase F)*, as in PyArchInit), with its dates and a colour; `has_first_epoch`
+  to the first period of each unit, `survive_in_epoch` to the later ones up to its last period;
+* the **relations** of the forms (`rapporti`) as edges, through the program's own table: *Copre* / *Coperto da*
+  → `overlies`, *Taglia* / *Tagliato da* → `cuts`, *Riempie* / *Riempito da* → `fills`, *Si appoggia a* /
+  *Gli si appoggia* → `abuts`, `>` / `<` → `is_after`, *Uguale a* → `equals`, *Si lega a* → `bonded_to` (and
+  the English and German words). A fact declared in both forms (*Copre 2* in US 1, *Coperto da 1* in US 2) is
+  one edge, said from the later unit.
+
+A unit without relations or without a period is written all the same (without edges, without an epoch). What
+cannot become an edge is listed at the end, never guessed: a unit of another site (or of an area left out with
+`--area`), a unit with no form, a number two forms could mean (US 2 and USM 2 of one area), a relation the
+table does not know, a form written twice (the first is kept). Cycles of the time order (US 1 over US 2 over
+US 3 over US 1, or a unit over one it *equals*) are reported and the edges written as declared: the matrix is
+the archaeologist's to correct, in PyArchInit. An em.json PyArchInit wrote with its narrative is overwritten
+only after the confirmation of the save dialog: choose another name to keep it.
+
 ## On the web site
 
 With program 2.1.0 or later, a web site of the survey (`ppg web build`, the pane *Pubblica sul web*) colours
@@ -95,7 +127,8 @@ used. On an older program the plugin works as 0.1.3 did.
 
 ## Use
 
-* *Plugin > Blender ed EMtools*: the pane, *Collega l'em.json del sito...*, *Esporta nel progetto
+* *Plugin > Blender ed EMtools*: the pane, *Collega l'em.json del sito...*, *Crea l'em.json da
+  PyArchInit...*, *Esporta nel progetto
   EM*, *Apri in Blender (aggiornato dal vivo)*, *Importa i proxy da Blender*, *Scegli il programma
   Blender...*; in the pane also *Proxy in Blender* and the switches *Aggiornamento dal vivo*,
   *Sincronizza con EMtools*, *Camere e foto*; the *Progetto EM
@@ -109,10 +142,12 @@ used. On an older program the plugin works as 0.1.3 did.
   ppg plugin blender-em export scavo.ppg --cameras --photo-side 3000   # with the cameras and photos
   ppg plugin blender-em open scavo.ppg            # the em.json linked to the chunk
   ppg plugin blender-em take scavo.ppg            # the proxies sent from Blender, into the chunk
+  ppg plugin blender-em emjson scavo.ppg --db pyarchinit_DB_folder/scavo.sqlite   # the em.json from PyArchInit
+  ppg plugin blender-em emjson scavo.ppg --config config.cfg --site Scavo --area 1 --out EM/Scavo.em.json
   ppg plugin blender-em blender                   # the Blender programs found
   ```
 
-Nothing beyond what the program carries: the em.json is read as JSON, the WebSocket is spoken with
+Nothing beyond what the program carries: the em.json is read and written as JSON, the WebSocket is spoken with
 the standard library, the photos are undistorted with pycolmap and OpenCV, the holes are closed with
 numpy (no networkx, which the packaged program lacks), the live script runs in Blender's own Python.
 

@@ -13,7 +13,7 @@ programma, come proxy delle unità con il loro volume.
 
 | | Che cosa | Come |
 |---|---|---|
-| **La matrice** | l'em.json del sito, scritto da PyArchInit (*Extended Matrix → Esporta sito in em.json…*, o *Esporta progetto EM per EMStudio…* con tutto l'albero `EM/`), EMStudio o EMtools 1.6 | letto, mai scritto: le unità, le loro epoche e i colori, lo spostamento del progetto |
+| **La matrice** | l'em.json del sito, scritto da PyArchInit (*Extended Matrix → Esporta sito in em.json…*, o *Esporta progetto EM per EMStudio…* con tutto l'albero `EM/`), EMStudio o EMtools 1.6; oppure creato dal plugin dal database PyArchInit collegato (*Crea l'em.json da PyArchInit...*, dalla 0.3.0) | un em.json collegato è letto, mai modificato: le unità, i loro rapporti, le epoche e i colori, lo spostamento del progetto |
 | **L'abbinamento** | ogni proxy del chunk (*Strumenti > Proxy 3D delle US*) con la sua unità | con il `node_uuid` della scheda US (un database PyArchInit collegato), altrimenti con area, tipo e numero, altrimenti con il nome; le ambiguità sono dette, non indovinate |
 | **Il progetto EM** | `EM/proxies/<unità>.glb`, `RB/<chunk>/<chunk>.glb`, `ppg_scene.json` | l'albero standard di s3dgraphy e di EMtools 1.6; ogni proxy con il nome del suo nodo (`1.US12`), il nome con cui EMtools abbina un oggetto proxy |
 | **Blender, dal vivo** | Blender aperto sul progetto EM con uno script del plugin | gli oggetti del manifest importati e seguiti: un proxy ricostruito è sostituito entro un secondo, tenendo il suo oggetto e il materiale che EMtools gli ha dato |
@@ -80,6 +80,39 @@ EMtools ed EMStudio) e legge il `command_result`. Non manda mai modifiche al gra
 EMtools e di EMStudio. Si ricollega da solo quando Blender riparte. EMtools 1.5 non ha la
 sincronizzazione: i file, le camere, lo script dal vivo e il ritorno da Blender funzionano lo stesso.
 
+## L'em.json da PyArchInit
+
+Dalla 0.3.0 il plugin crea da sé l'em.json dalle schede US del database PyArchInit collegato nel programma (il
+pannello *PyArchInit*), così le unità vanno in Blender e in EMtools senza uscire dal programma: *Crea l'em.json
+da PyArchInit...* (menu, pannello, voce *Progetto EM (Blender)*) prende il sito del progetto (altrimenti quello
+dei proxy, quello mostrato nel pannello PyArchInit o quello scelto), chiede dove scrivere `<sito>.em.json`
+(accanto al progetto, accanto all'em.json già collegato, in `EM/` se è stata scelta la cartella di un
+progetto EM) e lo collega al chunk; il
+pannello, l'esportazione, Blender e il sito web lo usano poi come ogni em.json. Scrive la parte di *Esporta sito
+in em.json* di PyArchInit che il plugin legge ed EMtools mostra:
+
+* un'**unità** per scheda US: id il `node_uuid` della scheda (altrimenti `<sito>_<us>_<unita_tipo>`, come
+  PyArchInit), nome `<area>.<unita_tipo><us>` (`1.USM2`), la descrizione stratigrafica, e `us`, `area`,
+  `unita_tipo`, `sito`, `node_uuid` e i periodi in `data`;
+* un'**epoca** per periodo e fase (`periodizzazione_table` e quelli nominati dalle schede): id
+  `epoch_<periodo>_<fase>`, con il nome da `datazione_estesa`, altrimenti `descrizione`, altrimenti *Periodo P
+  fase F* (un'etichetta di due periodi diventa *(periodo P, fase F)*, come in PyArchInit), le date e un colore;
+  `has_first_epoch` verso il primo periodo di ogni unità, `survive_in_epoch` verso i successivi fino all'ultimo;
+* i **rapporti** delle schede (`rapporti`) come archi, con la tabella del programma: *Copre* / *Coperto da* →
+  `overlies`, *Taglia* / *Tagliato da* → `cuts`, *Riempie* / *Riempito da* → `fills`, *Si appoggia a* / *Gli si
+  appoggia* → `abuts`, `>` / `<` → `is_after`, *Uguale a* → `equals`, *Si lega a* → `bonded_to` (e le parole
+  inglesi e tedesche). Un fatto dichiarato in tutte e due le schede (*Copre 2* nella US 1, *Coperto da 1* nella
+  US 2) è un solo arco, detto dall'unità più recente.
+
+Un'unità senza rapporti o senza periodo è scritta lo stesso (senza archi, senza epoca). Ciò che non può
+diventare un arco è elencato alla fine, mai indovinato: un'unità di un altro sito (o di un'area lasciata fuori
+con `--area`), un'unità senza scheda, un numero che due schede potrebbero indicare (US 2 e USM 2 della stessa
+area), un rapporto che la tabella non conosce, una scheda scritta due volte (si tiene la prima). I cicli
+dell'ordine nel tempo (US 1 copre US 2 che copre US 3 che copre US 1, o un'unità sopra una a cui è *uguale*)
+sono segnalati e gli archi scritti come dichiarati: la matrice la corregge l'archeologo, in PyArchInit. Un
+em.json scritto da PyArchInit con la sua narrativa è sovrascritto solo dopo la conferma della finestra di
+salvataggio: per tenerlo, scegliere un altro nome.
+
 ## Sul sito web
 
 Con il programma 2.1.0 o successivo, il sito web del rilievo (`ppg web build`, il pannello *Pubblica sul
@@ -95,7 +128,8 @@ dal vivo non viene usato. Con un programma più vecchio il plugin funziona come 
 
 ## Uso
 
-* *Plugin > Blender ed EMtools*: il pannello, *Collega l'em.json del sito...*, *Esporta nel progetto
+* *Plugin > Blender ed EMtools*: il pannello, *Collega l'em.json del sito...*, *Crea l'em.json da
+  PyArchInit...*, *Esporta nel progetto
   EM*, *Apri in Blender (aggiornato dal vivo)*, *Importa i proxy da Blender*, *Scegli il programma
   Blender...*; nel pannello anche *Proxy in Blender* e gli interruttori *Aggiornamento dal vivo*,
   *Sincronizza con EMtools*, *Camere e foto*; la voce *Progetto EM
@@ -109,10 +143,12 @@ dal vivo non viene usato. Con un programma più vecchio il plugin funziona come 
   ppg plugin blender-em export scavo.ppg --cameras --photo-side 3000   # con le camere e le foto
   ppg plugin blender-em open scavo.ppg            # l'em.json collegato al chunk
   ppg plugin blender-em take scavo.ppg            # i proxy mandati da Blender, nel chunk
+  ppg plugin blender-em emjson scavo.ppg --db pyarchinit_DB_folder/scavo.sqlite   # l'em.json da PyArchInit
+  ppg plugin blender-em emjson scavo.ppg --config config.cfg --site Scavo --area 1 --out EM/Scavo.em.json
   ppg plugin blender-em blender                   # i Blender trovati
   ```
 
-Niente oltre ciò che il programma porta con sé: l'em.json è letto come JSON, il WebSocket parlato con
+Niente oltre ciò che il programma porta con sé: l'em.json è letto e scritto come JSON, il WebSocket parlato con
 la libreria standard, le foto raddrizzate con pycolmap e OpenCV, i buchi chiusi con numpy (senza
 networkx, che il programma impacchettato non ha), lo script dal vivo gira nel Python di Blender.
 
