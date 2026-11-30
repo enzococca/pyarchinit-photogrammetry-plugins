@@ -123,6 +123,23 @@ def test_the_pane(project, qtbot=None):  # noqa: F811
     assert pane.selected_masks() == ["landscape:dz"]
     pane.masks.item(0).setCheckState(pane.masks.item(0).checkState().Unchecked)
     assert pane.selected_masks() == []
+    assert pane.tuning.rowCount() == 4 and pane.overrides() == {}
+    from PySide6.QtCore import Qt
+
+    row = [pane.tuning.item(i, 0).data(Qt.ItemDataRole.UserRole) for i in range(4)].index("geophysics:mag")
+    pane.tuning.cellWidget(row, 1).setValue(3.0)  # the threshold of the magnetometry
+    pane.tuning.cellWidget(row, 2).setValue(2.0)  # its weight
+    combo = pane.tuning.cellWidget(row, 4)  # its sign over a wall
+    combo.setCurrentIndex(combo.findData(1))
+    assert pane.overrides() == {"geophysics:mag": {"threshold": 3.0, "weight": 2.0,
+                                                   "signs": {"wall": 1, "ditch": 1}}}
+    pane.set_records(ev, val, {})  # refreshed: the user's values kept
+    assert pane.overrides()["geophysics:mag"]["threshold"] == 3.0
+    pane.tuning.cellWidget(row, 1).setValue(0.0)
+    pane.tuning.cellWidget(row, 2).setValue(1.0)
+    combo = pane.tuning.cellWidget(row, 4)  # a new widget after the refresh
+    combo.setCurrentIndex(combo.findData(0))
+    assert pane.overrides() == {}
     p = pane.params()
     assert (p.z_min, p.c_min, p.n_min, p.min_area_m2, p.cell) == (2.0, 0.5, 2, 4.0, None)
     rec = runs.run(ch)
@@ -130,6 +147,9 @@ def test_the_pane(project, qtbot=None):  # noqa: F811
     pane.show_run(rec)
     assert pane.current_run() == rec["id"] and pane.table.rowCount() == 2
     assert "VP 2" in pane.summary.text() and pane.export_button.isEnabled()
+    assert pane.boreholes.rowCount() == 5
+    s1 = next(i for i in range(5) if pane.boreholes.item(i, 0).text() == "S1")
+    assert pane.boreholes.item(s1, 1).text() == "positivo" and pane.boreholes.item(s1, 2).text() == "0.00"
     assert not pane.site.isChecked()
     seen = []
     pane.site_toggled.connect(lambda rid, on: seen.append((rid, on)))
@@ -187,6 +207,10 @@ def test_the_pane_in_the_window(project, tmp_path, monkeypatch):  # noqa: F811
         _wait(w_, app_)
         assert p.current_run() == "run-1" and p.table.rowCount() == 2, said
         assert "VP 2" in p.summary.text()
+        items = plugin._tree_items(ch)
+        assert len(items) == 1 and items[0]["label"] == "Mappa delle anomalie"
+        assert [c["label"] for c in items[0]["children"]] == ["run-1: 2 anomalie"]
+        assert [a[0] for a in items[0]["children"][0]["actions"]] == ["Mostra", "Esporta GeoPackage...", "Elimina"]
         assert plugin.context.show_raster("dem", path=ch.data_dir / "anomalies/run-1/concordance.tif")
         app_.processEvents()
         assert plugin.draw("run-1") == 2 and LAYER in w_.ortho_view.layers

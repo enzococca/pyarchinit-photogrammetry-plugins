@@ -13,6 +13,9 @@ from . import engine
 from .texts import check_name, site_warning, t, target_name
 
 COLUMNS = ("id", "target", "area_m2", "c_max", "sources", "boreholes", "check")
+TUNING = ("layer", "threshold", "weight", "tolerance_m", "wall", "ditch")
+OUTCOMES = {"positive": ("positivo", "positive"), "negative": ("negativo", "negative"),
+            "unknown": ("ignoto", "unknown")}
 
 
 class AnomaliesPane(QWidget):
@@ -39,6 +42,22 @@ class AnomaliesPane(QWidget):
         self.layers.setObjectName("anomaliesLayers")
         bl.addWidget(self.layers)
         lay.addWidget(box)
+
+        box = QGroupBox(t("Regolazioni per livello", "Per-layer settings"))
+        box.setToolTip(t("Soglia z e tolleranza a 0: quelle comuni o del livello; segni: -1 valori bassi, +1 valori "
+                         "alti, 0 qualsiasi scarto (|z|)", "Threshold z and tolerance at 0: the common ones or the "
+                         "layer's; signs: -1 low values, +1 high values, 0 any deviation (|z|)"))
+        bl = QVBoxLayout(box)
+        self.tuning = QTableWidget(0, len(TUNING))
+        self.tuning.setObjectName("anomaliesTuning")
+        self.tuning.setHorizontalHeaderLabels([t("Livello", "Layer"), t("Soglia z", "Threshold z"),
+                                               t("Peso", "Weight"), t("Tolleranza (m)", "Tolerance (m)"),
+                                               t("Segno muro", "Wall sign"), t("Segno fossato", "Ditch sign")])
+        self.tuning.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.tuning.verticalHeader().setVisible(False)
+        bl.addWidget(self.tuning)
+        lay.addWidget(box)
+        self._signs: dict = {}
 
         box = QGroupBox(t("Bersagli e soglie", "Targets and thresholds"))
         form = QFormLayout(box)
@@ -106,6 +125,16 @@ class AnomaliesPane(QWidget):
         self.summary.setWordWrap(True)
         self.summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         bl.addWidget(self.summary)
+        self.boreholes = QTableWidget(0, 8)
+        self.boreholes.setObjectName("anomaliesBoreholes")
+        self.boreholes.setHorizontalHeaderLabels([t("Carotaggio", "Borehole"), t("Esito", "Outcome"),
+                                                  t("Distanza (m)", "Distance (m)"), t("C muri", "C walls"),
+                                                  t("C fossati", "C ditches"), t("n muri", "n walls"),
+                                                  t("n fossati", "n ditches"), t("Gruppi", "Groups")])
+        self.boreholes.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.boreholes.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.boreholes.verticalHeader().setVisible(False)
+        bl.addWidget(self.boreholes)
         row = QHBoxLayout()
         self.show_button = QPushButton(t("Mostra sulla vista", "Show on the view"))
         self.export_button = QPushButton(t("Esporta GeoPackage...", "Export GeoPackage..."))
@@ -152,10 +181,13 @@ class AnomaliesPane(QWidget):
             item = QListWidgetItem(titles.get(rec["id"], rec["id"]))
             item.setData(Qt.ItemDataRole.UserRole, rec["id"])
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(before.get(rec["id"], Qt.CheckState.Checked))
+            # the program's own rasters (a default evidence block) are offered unticked
+            default = Qt.CheckState.Unchecked if rec.get("default_evidence") else Qt.CheckState.Checked
+            item.setCheckState(before.get(rec["id"], default))
             item.setToolTip(f"{rec['id']}\n{t('Grandezza', 'Quantity')}: {ev.get('quantity', '')}\n"
                             f"{t('Gruppo', 'Group')}: {ev.get('group', '')}")
             self.layers.addItem(item)
+        self._fill_tuning(evidence, titles)
         current = self.validation.currentData()
         self.validation.clear()
         self.validation.addItem(t("Nessuno", "None"), None)
@@ -164,6 +196,66 @@ class AnomaliesPane(QWidget):
         k = self.validation.findData(current) if current else (1 if validation else 0)
         self.validation.setCurrentIndex(max(k, 0))
         self._update_buttons()
+
+    def _fill_tuning(self, evidence: list[dict], titles: dict) -> None:
+        """One row per evidence layer: its threshold, weight, tolerance and signs (the user's values kept by id)."""
+        kept = self._tuning_values()
+        self.tuning.setRowCount(len(evidence))
+        self._signs = {}
+        for i, rec in enumerate(evidence):
+            rid = rec["id"]
+            signs = {k: int(v or 0) for k, v in ((rec.get("evidence") or {}).get("signs") or {}).items()}
+            self._signs[rid] = {T: signs.get(T, 0) for T in engine.TARGETS}
+            item = QTableWidgetItem(titles.get(rid, rid))
+            item.setData(Qt.ItemDataRole.UserRole, rid)
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            item.setToolTip(rid)
+            self.tuning.setItem(i, 0, item)
+            old = kept.get(rid, {})
+            thr = self._spin(0.0, 20.0, 0.1, old.get("threshold", 0.0), 2)
+            thr.setSpecialValueText(t("comune", "common"))
+            weight = self._spin(0.0, 10.0, 0.1, old.get("weight", 1.0), 2)
+            tol = self._spin(0.0, 100.0, 0.05, old.get("tolerance_m", 0.0), 2)
+            tol.setSpecialValueText(t("del livello", "the layer's"))
+            for col, w in ((1, thr), (2, weight), (3, tol)):
+                self.tuning.setCellWidget(i, col, w)
+            for col, T in ((4, "wall"), (5, "ditch")):
+                combo = QComboBox()
+                for value, label in ((-1, "-1"), (0, t("0 (|z|)", "0 (|z|)")), (1, "+1")):
+                    combo.addItem(label, value)
+                combo.setCurrentIndex(combo.findData(old.get(T, self._signs[rid][T])))
+                self.tuning.setCellWidget(i, col, combo)
+
+    def _tuning_values(self) -> dict:
+        out = {}
+        for i in range(self.tuning.rowCount()):
+            item = self.tuning.item(i, 0)
+            if item is None:
+                continue
+            out[item.data(Qt.ItemDataRole.UserRole)] = {
+                "threshold": self.tuning.cellWidget(i, 1).value(), "weight": self.tuning.cellWidget(i, 2).value(),
+                "tolerance_m": self.tuning.cellWidget(i, 3).value(),
+                "wall": self.tuning.cellWidget(i, 4).currentData(), "ditch": self.tuning.cellWidget(i, 5).currentData()}
+        return out
+
+    def overrides(self) -> dict:
+        """The user's per-layer settings that differ from the defaults: id -> {threshold, weight, tolerance_m,
+        signs}, as :func:`..runs.compute_run` takes them."""
+        out = {}
+        for rid, v in self._tuning_values().items():
+            d = {}
+            if v["threshold"] > 0:
+                d["threshold"] = round(v["threshold"], 4)
+            if abs(v["weight"] - 1.0) > 1e-9:
+                d["weight"] = round(v["weight"], 4)
+            if v["tolerance_m"] > 0:
+                d["tolerance_m"] = round(v["tolerance_m"], 4)
+            signs = {T: int(v[T]) for T in engine.TARGETS}
+            if signs != self._signs.get(rid):
+                d["signs"] = signs
+            if d:
+                out[rid] = d
+        return out
 
     def set_areas(self, choices) -> None:
         """``(key, label)`` of the areas (the current one kept when still there)."""
@@ -231,6 +323,7 @@ class AnomaliesPane(QWidget):
         self.table.setRowCount(0)
         self.site.setChecked(bool(run and run.get("site_publish")))
         self._quiet = False
+        self._fill_boreholes(run)
         if not run:
             self.summary.setText("")
             self._update_buttons()
@@ -263,6 +356,22 @@ class AnomaliesPane(QWidget):
         lines += list(run.get("notes") or [])
         self.summary.setText("\n".join(lines))
         self._update_buttons()
+
+    def _fill_boreholes(self, run: dict | None) -> None:
+        """Per borehole: its outcome, the distance to the nearest anomaly, C and n at its place, the groups on."""
+        rows = ((run or {}).get("check") or {}).get("boreholes") or []
+        self.boreholes.setRowCount(len(rows))
+
+        def num(v, fmt):
+            return "-" if v is None else format(v, fmt)
+
+        for i, b in enumerate(rows):
+            c, n = b.get("c") or {}, b.get("n") or {}
+            values = (b.get("id"), t(*OUTCOMES.get(b.get("observed"), (b.get("observed"), b.get("observed")))),
+                      num(b.get("distance_m"), ".2f"), num(c.get("wall"), ".2f"), num(c.get("ditch"), ".2f"),
+                      num(n.get("wall"), "d"), num(n.get("ditch"), "d"), ", ".join(b.get("groups") or []))
+            for j, v in enumerate(values):
+                self.boreholes.setItem(i, j, QTableWidgetItem(str(v)))
 
     # ------------------------------------------------------------------ state
     def set_busy(self, busy: bool) -> None:

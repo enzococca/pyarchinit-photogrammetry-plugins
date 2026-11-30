@@ -68,8 +68,36 @@ def records(chunk, role: str) -> list[dict]:
     return [r for r in _layers().list_layers(chunk, virtual=False) if r.get("role") == role]
 
 
-def evidence_records(chunk) -> list[dict]:
-    return [r for r in records(chunk, "evidence") if r.get("kind") == "continuous"]
+# the program's own rasters offered as evidence (virtual records of the register, no role): source -> group
+PROGRAM_SOURCES = {"thermal": "program:thermal", "multispectral": "program:multispectral"}
+
+
+def program_evidence(chunk) -> list[dict]:
+    """The program's thermal anomalies and multispectral indices (virtual records, no ``evidence`` block) with a
+    default block: raw values (the background of their quantity taken away), sign 0 for both targets (|z|: any
+    deviation), one group per source. Not the plain thermal orthophoto, the reflectance or the zonings."""
+    out = []
+    for r in _layers().list_layers(chunk, owner="program"):
+        src = r.get("source")
+        if src not in PROGRAM_SOURCES or r.get("kind") != "continuous" or r.get("role"):
+            continue
+        name = str(r["id"]).split(":", 1)[-1]
+        if name in ("thermal", "reflectance") or name.endswith("_zone"):
+            continue
+        rec = dict(r)
+        if not rec.get("evidence"):
+            rec["evidence"] = {"quantity": name.lower(), "scale": "raw", "signs": {"wall": 0, "ditch": 0},
+                               "group": PROGRAM_SOURCES[src]}
+            rec["default_evidence"] = True
+        out.append(rec)
+    return out
+
+
+def evidence_records(chunk, program: bool = False) -> list[dict]:
+    """The evidence records of the register; ``program``: also the program's own rasters with a default evidence
+    block (:func:`program_evidence`), offered but never taken unless chosen."""
+    out = [r for r in records(chunk, "evidence") if r.get("kind") == "continuous"]
+    return out + program_evidence(chunk) if program else out
 
 
 def validation_records(chunk) -> list[dict]:
@@ -232,7 +260,7 @@ def prepare(chunk, layer_ids=None, validation: str | None = "auto", masks=None) 
     if engine.is_local(crs):
         raise ValueError(t("Il chunk è in un sistema locale: la mappa delle anomalie ha bisogno di un sistema di "
                            "riferimento", "The chunk is in a local frame: the anomaly map needs a reference system"))
-    chosen = evidence_records(chunk)
+    chosen = evidence_records(chunk, program=layer_ids is not None)
     if layer_ids is not None:
         wanted = [str(i) for i in layer_ids]
         chosen = [r for r in chosen if r["id"] in wanted]
@@ -324,7 +352,7 @@ def compute_run(chunk, prepared: dict, params: engine.Params | None = None, area
     stamps = {r["id"]: r.get("stamp") for r in chosen}
     tick(1.0, "")
     return {"id": rid, "made": time.strftime("%Y-%m-%dT%H:%M:%S"), "folder": f"{FOLDER}/{rid}",
-            "params": params.as_dict(), "area": _area_json(area), "overrides": overrides,
+            "params": dict(params.as_dict(), overrides=overrides), "area": _area_json(area), "overrides": overrides,
             "inputs": [dict(i, stamp=stamps.get(i["id"])) for i in result.inputs],
             "excluded": result.excluded, "notes": result.notes,
             "groups": result.groups, "cell": result.grid.cell, "extent": list(result.grid.bounds),

@@ -73,6 +73,8 @@ class AnomaliesPlugin(Plugin):
         if window is not None:
             self._install_pane(window)
             context.on_refresh(self.refresh_pane)
+        if hasattr(context, "add_tree_items"):  # the maps in the project's tree
+            context.add_tree_items(self._tree_items)
 
     def deactivate(self) -> None:
         view = self._view()
@@ -162,7 +164,8 @@ class AnomaliesPlugin(Plugin):
             self.pane.set_runs([])
             self.pane.show_run(None)
             return
-        ev, val, masks = runs.evidence_records(chunk), runs.validation_records(chunk), runs.mask_records(chunk)
+        ev, val = runs.evidence_records(chunk, program=True), runs.validation_records(chunk)
+        masks = runs.mask_records(chunk)
         self.pane.set_records(ev, val, {r["id"]: runs.title(r) for r in ev + val})
         self.pane.set_masks(masks, {r["id"]: runs.title(r) for r in masks})
         self.pane.set_areas(runs.area_choices(chunk, self._drawings(chunk)))
@@ -198,6 +201,7 @@ class AnomaliesPlugin(Plugin):
             return
         params = self.pane.params()
         depth = self.pane.borehole_depth()
+        overrides = self.pane.overrides()
         try:
             # what the run reads from the project, here in the window's thread; the worker reads files only
             prepared = runs.prepare(chunk, ids, self.pane.validation_id() or None, self.pane.selected_masks())
@@ -207,12 +211,13 @@ class AnomaliesPlugin(Plugin):
             return
 
         def work(progress):
-            return runs.compute_run(chunk, prepared, params, area, borehole_depth=depth, progress=progress)
+            return runs.compute_run(chunk, prepared, params, area, overrides, borehole_depth=depth, progress=progress)
 
         def done(record):
             if isinstance(record, dict):
                 runs.commit_run(chunk, record)  # the project changed in the window's thread only
                 self.context.mark_modified()
+                self._refresh_tree()
                 self.refresh_pane()
                 self.pane.set_runs(runs.runs(chunk), record["id"])
                 self.select_run(record["id"])
@@ -268,6 +273,7 @@ class AnomaliesPlugin(Plugin):
                    buttons=yes | QMessageBox.StandardButton.No) != yes:
             return
         runs.remove_run(chunk, run_id)
+        self._refresh_tree()
         view = self._view()
         if view is not None and LAYER in view.layers:
             view.remove_layer(LAYER)
@@ -296,6 +302,47 @@ class AnomaliesPlugin(Plugin):
                 return
         runs.set_site_publish(chunk, run_id, on)
         self.context.mark_modified()
+
+    # ------------------------------------------------------------------ the project's tree
+    def _refresh_tree(self) -> None:
+        if hasattr(self.context, "refresh_tree"):
+            self.context.refresh_tree()
+
+    def _open_run(self, run_id: str) -> None:
+        self.show_pane()
+        if self.pane is not None:
+            self.pane.set_runs(self.pane_runs(), run_id)
+            self.select_run(run_id)
+        self.draw(run_id)
+
+    def pane_runs(self) -> list:
+        from . import runs
+
+        return runs.runs(self._chunk())
+
+    def _tree_items(self, chunk) -> list[dict]:
+        """The *Mappa delle anomalie* node of a chunk: one item per map (double click: shown; menu: show, export,
+        delete). Nothing for a chunk without maps. Reads ``chunk.meta`` only."""
+        from functools import partial
+
+        from . import runs
+
+        maps = runs.runs(chunk)
+        if not maps:
+            return []
+        children = []
+        for r in maps:
+            n = len(r.get("polygons") or [])
+            children.append({
+                "label": t(f"{r['id']}: {n} anomalie", f"{r['id']}: {n} anomalies"), "icon": "index",
+                "tooltip": t(f"Fatta il {str(r.get('made', ''))[:16].replace('T', ' ')}, cella {r.get('cell', 0):.2f} m",
+                             f"Made on {str(r.get('made', ''))[:16].replace('T', ' ')}, cell {r.get('cell', 0):.2f} m"),
+                "activate": partial(self._open_run, r["id"]),
+                "actions": [(t("Mostra", "Show"), partial(self._open_run, r["id"])),
+                            (t("Esporta GeoPackage...", "Export GeoPackage..."), partial(self.export_dialog, r["id"])),
+                            (t("Elimina", "Delete"), partial(self.remove_dialog, r["id"]))]})
+        return [{"label": t("Mappa delle anomalie", "Anomaly map"), "icon": "index", "children": children,
+                 "expanded": True}]
 
     # ------------------------------------------------------------------ exports, site
     def _export(self, chunk, path, progress=None):

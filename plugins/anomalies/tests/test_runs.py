@@ -318,3 +318,34 @@ def test_the_depth_of_the_validation_record_is_the_default(project):
     t = rec["check"]["table"]
     assert (t["tp"], t["fp"], t["n"]) == (1, 0, 3)
     assert next(b for b in rec["check"]["boreholes"] if b["id"] == "S1")["observed"] == "unknown"
+
+
+def test_the_programs_own_rasters_with_a_default_evidence(project):
+    """The thermal anomalies and the multispectral indices of the program are virtual records without a role: they
+    are offered as evidence with a default block (raw, |z|), never taken unless chosen."""
+    _doc, ch = project
+    v, tr = synth.relief(seed=21)
+    _tif(ch.data_dir / "thermal/anomaly.tif", v, tr)
+    _tif(ch.data_dir / "multispectral/ndvi.tif", v, tr)
+    _tif(ch.data_dir / "multispectral/ndre.tif", v, tr)
+    ch.meta["thermal"] = {"anomaly": {"file": "thermal/anomaly.tif"}}
+    ch.meta["multispectral"] = {"indices": {"ndvi": {"file": "multispectral/ndvi.tif"},
+                                            "ndre": {"file": "multispectral/ndre.tif"}}}
+    assert "program:thermal_anomaly" not in [r["id"] for r in runs.evidence_records(ch)]
+    offered = {r["id"]: r for r in runs.evidence_records(ch, program=True)}
+    th = offered["program:thermal_anomaly"]
+    assert th["evidence"]["scale"] == "raw" and th["evidence"]["signs"] == {"wall": 0, "ditch": 0}
+    assert th["evidence"]["group"] == "program:thermal" and th["default_evidence"]
+    assert offered["program:ndvi"]["evidence"]["group"] == offered["program:ndre"]["evidence"]["group"]
+    rec = runs.run(ch, validation=None)
+    assert "program:thermal_anomaly" not in [i["id"] for i in rec["inputs"]]  # not unless chosen
+    rec = runs.run(ch, layer_ids=["sentinel2:cm_chunk", "program:thermal_anomaly"], validation=None)
+    assert [i["id"] for i in rec["inputs"]] == ["sentinel2:cm_chunk", "program:thermal_anomaly"]
+
+
+def test_the_overrides_are_kept_in_the_params(project):
+    _doc, ch = project
+    rec = runs.run(ch, overrides={"geophysics:mag": {"threshold": 3.0, "weight": 2.0}}, validation=None)
+    assert rec["params"]["overrides"] == {"geophysics:mag": {"threshold": 3.0, "weight": 2.0}}
+    mag = next(i for i in rec["inputs"] if i["id"] == "geophysics:mag")
+    assert mag["threshold"] == 3.0 and mag["weight"] == 2.0
