@@ -103,6 +103,37 @@ def test_the_opening_voids_the_wall_already_in_the_file(tmp_path, fake):
     np.testing.assert_allclose(bbox, np.asarray(door["solid"]["bbox"]) + np.r_[shift, shift], atol=0.01)
 
 
+@needs_host
+@pytest.mark.parametrize("case", ["notch", "thinner"])
+def test_the_door_voids_a_masonry_like_wall(tmp_path, fake, case):
+    """A wall whose outline has the door as a notch reaching the ground, or whose thickness was given thinner than the
+    real one: the door voids it, no stand-in."""
+    from pyarchinit_photogrammetry.bim import project
+
+    doc, ch, truth, door = _door(tmp_path)
+    at = truth["door"]["at"]
+    gid = project.stable_global_id("a masonry wall", case)
+    half = truth["door"]["width"] / 2
+    if case == "notch":  # u from the wall's left end (x - 2.5), v up from the ground; the door 0.9 m wide to 2.1 m
+        outline = [(0, 0), (2.5 - half, 0), (2.5 - half, 2.1), (2.5 + half, 2.1), (2.5 + half, 0), (5, 0), (5, 3),
+                   (0, 3)]
+        thickness = WALL_T
+    else:
+        outline, thickness = [(0, 0), (5, 0), (5, 3), (0, 3)], 0.1
+
+    def wall(chunk, f):
+        e = f.create("IfcWall", gid, "Muro delle murature", predefined_type="SOLIDWALL")
+        f.register_wall(e, {"origin": at + [-2.5, 0.0, 0.0], "u": [1.0, 0, 0], "v": [0, 0, 1.0], "into": [0, 1.0, 0],
+                            "thickness": thickness, "outline": outline})
+
+    r = project.write_contributions_ifc(ch, tmp_path / "p.ifc", [("masonry", "elements", wall),
+                                                                 ("architecture", "openings", ifc.contribute)])
+    assert not r.errors and not r.stand_ins, (r.errors[:2], r.stand_ins)
+    m = _open(r.path)
+    assert [w.GlobalId for w in m.by_type("IfcWall")] == [gid]
+    assert m.by_type("IfcOpeningElement")[0].VoidsElements[0].RelatingBuildingElement.GlobalId == gid
+
+
 class _Context:
     def __init__(self, hook, folder):
         self.window, self.ifc, self.data_dir = None, [], folder

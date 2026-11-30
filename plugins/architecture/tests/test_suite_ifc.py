@@ -1,5 +1,6 @@
 """The plugin suite in the program's IFC 4.3 of the project (``bim.project``, 2.2.0): one synthetic project with a
-Masonry wall on a plane face and a wall traced on the plan as an L, a Conservation feature on the plane face and an
+Masonry wall on a plane face (its area drawn with the door as a notch reaching the ground, a thickness given thinner
+than the real one) and a wall traced on the plan as an L, a Conservation feature on the plane face and an
 Architecture door in the same wall. The project file holds exactly one ``IfcWall`` per GlobalId (no stand-in), the
 feature adheres to the Masonry wall, the door's opening voids it; the file is valid (``ifcopenshell.validate`` with
 the express rules), two exports give the same GlobalIds, and the plugins' own files name their elements with the ids
@@ -83,9 +84,16 @@ def test_masonry_conservation_and_architecture_in_one_project_file(tmp_path, fak
     traced = walls.new_wall(ch, "Muro a L")
     entry = S.path_elevation(ch, ltruth["trace"])
     walls.adopt_face(ch, traced["id"], entry["id"])
-    own = {"masonry plane": mifc.export_wall(ch, plane["id"], tmp_path / "m1.ifc", thickness=0.5)["path"],
+    # the wall's area drawn with the door as a notch reaching the ground; a thickness given thinner than the real 0.5 m
+    from ppg_masonry import stones
+
+    u0, v0, u1, v1 = walls.with_bounds(ch, walls.elevation(ch, face["id"]))["bounds"]
+    door_u = 0.5 * (u0 + u1)
+    stones.set_region(ch, plane["id"], face["id"], box(u0, D[2], u1, D[2] + 3.0).difference(
+        box(door_u - 0.45, D[2] - 1.0, door_u + 0.45, D[2] + 2.1)))
+    own = {"masonry plane": mifc.export_wall(ch, plane["id"], tmp_path / "m1.ifc", thickness=0.3)["path"],
            "masonry L": mifc.export_wall(ch, traced["id"], tmp_path / "m2.ifc", thickness=0.6)["path"]}
-    slab = mifc.slab_global_id(ch, plane["id"], face["id"], 0.5)
+    slab = mifc.slab_global_id(ch, plane["id"], face["id"], 0.3)
     stretches = {mifc.stable_global_id(ch.key, traced["id"], entry["id"], "tratto", n) for n in (1, 2)}
     # Conservation: a black crust on the wall left of the door
     c = records.new_campaign(ch, face["id"], surveyor="E. Cocca")

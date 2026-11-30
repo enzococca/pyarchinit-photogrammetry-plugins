@@ -438,14 +438,22 @@ def contribute(chunk, ifc) -> None:
     write_elements(chunk, ifc, chosen, elements.origin(chunk), colours=elements.COLOURS)
 
 
-def _opening_at(e: dict, origin) -> tuple[np.ndarray, np.ndarray]:
-    """The middle of the opening ``e`` (world) and its axis across the wall."""
-    g = e["geometry"]
-    plan = np.asarray(g["plan"], float)[:, :2]
-    centre = np.r_[plan.mean(axis=0), 0.5 * (float(g["bottom"]) + float(g["top"]))]
-    a = np.asarray(g["lines"]["axis"], float).ravel()
+def _opening_at(e: dict, origin) -> tuple[np.ndarray, np.ndarray, float]:
+    """Where to look for the wall an opening voids: the middle of its outer face at mid-height (world), its axis
+    across the wall, and a tolerance of half its width (and 5 cm): a door reaching the ground is a notch in the
+    outline of a wall's face, and a wall surveyed on one side may be thinner than the real one."""
+    g, p = e["geometry"], e.get("params") or {}
+    o = np.asarray(origin, float)
+    if p.get("world_threshold") is not None and p.get("sill") is not None and p.get("lintel") is not None:
+        thr = np.asarray(p["world_threshold"], float)
+        point = np.array([thr[0], thr[1], 0.5 * (float(p["sill"]) + float(p["lintel"]))])
+    else:  # an opening without its outer face measured: the middle of its plan
+        plan = np.asarray(g["plan"], float)[:, :2]
+        point = o + np.r_[plan.mean(axis=0), 0.5 * (float(g["bottom"]) + float(g["top"]))]
+    a = np.asarray(p.get("world_axis") if p.get("world_axis") is not None else g["lines"]["axis"], float).ravel()
     axis = np.array([a[0], a[1], 0.0]) if len(a) >= 2 else np.array([1.0, 0.0, 0.0])
-    return np.asarray(origin, float) + centre, axis / (np.linalg.norm(axis) or 1.0)
+    width = max(float(p.get("width_outer") or 0.0), float(p.get("width") or 0.0), float(p.get("width_inner") or 0.0))
+    return point, axis / (np.linalg.norm(axis) or 1.0), max(0.1, 0.5 * width + 0.05)
 
 
 def _stand_in_slab(slabs: list[dict], group: list[int], shape, z0: float, z1: float, origin) -> dict:
@@ -503,8 +511,8 @@ def write_elements(chunk, ifc, entries: list[dict], origin, mesh=None, colours=N
         if ifc.element(element_global_id(key, e)) is not None:  # one GlobalId, one element
             continue
         if e["kind"] == "opening":
-            centre, axis = _opening_at(e, o)
-            openings.append((k, e, ifc.wall_for(centre, axis, tol=0.1)))
+            at, axis, tol = _opening_at(e, o)
+            openings.append((k, e, ifc.wall_for(at, axis, tol=tol)))
             continue
         cls, ptype, otype = IFC_CLASS[e["kind"]]
         rep, (loc, z_axis, x_axis) = solid_for(w, e)
