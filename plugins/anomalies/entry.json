@@ -1,0 +1,12 @@
+{
+  "title": "Anomaly map",
+  "description": "The evidence layers of the register of the layers (crop marks, geophysics, relief) crossed on one grid: per source a robust z-score, a weighted concordance per target (walls, ditches), the cells where at least two sources agree as polygons, the check against the boreholes with its confusion table; GeoTIFF and GeoPackage, never on the web site unless asked",
+  "i18n": {
+    "it": {
+      "title": "Mappa delle anomalie",
+      "description": "I livelli di evidenza del registro dei livelli (crop mark, geofisica, rilievo) incrociati su una griglia: per ogni fonte uno z-score robusto, una concordanza pesata per bersaglio (muri, fossati), le celle dove almeno due fonti concordano come poligoni, la verifica con i carotaggi e la sua tabella di confusione; GeoTIFF e GeoPackage, mai sul sito web se non richiesto"
+    }
+  },
+  "min_app": "2.2.0",
+  "requires": []
+}
