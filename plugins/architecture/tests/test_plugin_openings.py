@@ -193,7 +193,7 @@ def test_ifc_with_the_opening_elements_and_the_dxf(tmp_path, fake):
     vano_e = [o for o in model.by_type("IfcOpeningElement") if o.Name == "Vano"][0]
     items = vano_e.Representation.Representations[0].Items
     assert len(items) == 2 and any(s.is_a("IfcArcIndex") for s in items[1].SweptArea.OuterCurve.Segments)
-    pset = ifcopenshell.util.element.get_psets(d)["Pset_PyArchInit_Element"]
+    pset = ifcopenshell.util.element.get_psets(d)["PyArchInit_Element"]
     for key in ("P_sill", "P_lintel", "P_reveal_depth", "P_splay_left", "P_splay_right"):
         assert key in pset, key
     assert pset["P_sill"] == pytest.approx(door["params"]["sill"]) and pset["Kind"] == "opening"
@@ -454,9 +454,9 @@ def test_the_ifc_is_valid_with_a_stand_in_wall(tmp_path, fake):
     assert door_e.FillsVoids[0].RelatingOpeningElement.Name == "Porta"
     import ifcopenshell.util.element
 
-    pset = ifcopenshell.util.element.get_psets(walls[0])["Pset_PyArchInit_Element"]
+    pset = ifcopenshell.util.element.get_psets(walls[0])["PyArchInit_Element"]
     assert pset["Kind"] == "host" and "sostitutivo" in pset["Interpretation"]
-    assert "sostitutivo" in ifcopenshell.util.element.get_psets(door_e)["Pset_PyArchInit_Element"]["Host"]
+    assert "sostitutivo" in ifcopenshell.util.element.get_psets(door_e)["PyArchInit_Element"]["Host"]
     assert not model.by_type("IfcRelContainedInSpatialStructure")[0].RelatedElements[0].is_a("IfcOpeningElement")
     for rel in model.by_type("IfcRelContainedInSpatialStructure"):
         assert not any(x.is_a("IfcOpeningElement") for x in rel.RelatedElements)
@@ -571,7 +571,7 @@ def test_a_door_with_a_rebate_in_the_project_and_its_ifc(tmp_path, fake):
         model = ifcopenshell.open(str(ifc.export(ch, tmp_path / "porta.ifc")))
         door = model.by_type("IfcDoor")[0]
         assert door.OverallWidth == pytest.approx(p["clear_width"])
-        pset = ifcopenshell.util.element.get_psets(door)["Pset_PyArchInit_Element"]
+        pset = ifcopenshell.util.element.get_psets(door)["PyArchInit_Element"]
         assert "P_rebate_left" in pset and "P_clear_width" in pset
 
 
