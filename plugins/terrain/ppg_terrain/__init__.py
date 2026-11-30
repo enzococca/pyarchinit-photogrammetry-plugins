@@ -29,7 +29,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 from . import wbt
 from .texts import layer_name, t
 
-__version__ = "0.1.3"
+__version__ = "0.2.0"
 VECTOR_LAYERS = {"hydrology.gpkg": ("reticolo", "bacini"), "depressioni.gpkg": ("depressioni",),
                  "rilievi.gpkg": ("rilievi",)}  # the layers of the view drawn from each GeoPackage
 
@@ -142,6 +142,10 @@ class TerrainPlugin(Plugin):
         if self.pane is None:
             return
         chunk = self._chunk()
+        from . import register
+
+        if register.publish_missing(chunk, terrain.entries(chunk) if chunk is not None else []):
+            self._modified()  # products made before the register of the layers (program 2.2.0) put in it
         self.pane.set_products(terrain.entries(chunk) if chunk is not None else [])
         exe = wbt.binary()
         self.pane.set_status(t("WhiteboxTools: {0}", "WhiteboxTools: {0}").format(wbt.version() or exe) if exe

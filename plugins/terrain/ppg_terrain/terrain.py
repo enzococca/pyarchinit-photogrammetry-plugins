@@ -189,6 +189,9 @@ def store(chunk, values: np.ndarray, pid: str, name: str, kind: str, params: dic
     products = [e for e in meta.get("products", []) if e.get("id") != pid]
     products.append(entry)
     meta["products"] = products
+    from . import register
+
+    register.publish(chunk, entry)  # program 2.2.0: the register of the layers (the web site, the calculator)
     return entry
 
 
@@ -231,6 +234,9 @@ def remove(chunk, pid: str) -> list[str]:
     meta = chunk.meta.setdefault("terrain", {})
     rest = [x for x in meta.get("products", []) if x.get("id") != pid]
     meta["products"] = rest
+    from . import register
+
+    register.withdraw(chunk, pid)
     used = {x.get(k) for x in rest for k in ("file", "vector") if x.get(k)}
     gone = []
     for key in ("file", "vector"):
