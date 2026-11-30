@@ -17,7 +17,8 @@ walls, buildings and stone towers recorded by their faces.
   fitted at several heights (inclination, direction, out-of-round per height); **two surveys** of the same wall (two
   chunks already aligned) compared on the face: the difference as a raster, its median and 90th percentile.
 
-* **Stones and courses**: on the stones drawn on a face (the program's Stones tool on the face's elevation), per stone
+* **Stones and courses**: on the stones drawn on a face (the program's Stones tool on the face's elevation, drawn by hand, or
+  vectorised by the PhotoCAD plugin 0.2.0 on that elevation, which sends its stones there), per stone
   its width, height, area and best-fit ellipse (elongation, orientation) and rectangularity; the mortar share (1 - the
   stones' union over the wall's area: the face's bounds or a polygon drawn on it; a stone drawn twice counts once);
   the courses (each stone joined to its neighbour on the right sharing at least half its height: sloping courses stay
