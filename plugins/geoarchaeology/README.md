@@ -32,8 +32,10 @@ DEM and the orthomosaic of the chunk).
   archaeological, the others natural or sterile; a unit imported later stays unassessed. A borehole is
   *positive* when it meets an archaeological unit whose top lies within the maximum depth (2 m by
   default, below the collar: deeper finds do not count against a surface prospection), *negative* when
-  its log reaches that depth (or the bottom of the hole) without one, *unknown* when none of its units
-  was assessed, it has no log or the log stops above. The pane says the counts.
+  every unit down to that depth is assessed not archaeological and the log covers it without gaps,
+  *unknown* when a unit not assessed comes first, the log has a gap or the log or the hole stops above
+  (a 0.5 m auger hole says nothing about 2 m). The pane says the counts and the units not assessed; a
+  unit name typed wrong in the command is refused and changes nothing.
 * **The register of the layers** (since 0.3.0, with the program 2.2.0 or later): the boreholes go in the
   register of the project as `geoarchaeology:validation`, a set of points (role `validation`, the file
   `geoarchaeology/validation.geojson` in the folder of the chunk, in the system of the chunk) with id, x,

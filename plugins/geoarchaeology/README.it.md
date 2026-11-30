@@ -33,9 +33,11 @@ fotogrammetrico (il DEM e l'ortofoto del chunk).
   archeologiche, le altre naturali o sterili; un'unità importata dopo resta non valutata. Un sondaggio è
   *positivo* quando incontra un'unità archeologica con il tetto entro la profondità massima (2 m dalla
   bocca per difetto: i ritrovamenti più profondi non contano contro una prospezione di superficie),
-  *negativo* quando il suo log arriva a quella profondità (o al fondo del foro) senza incontrarne,
-  *sconosciuto* quando nessuna delle sue unità è stata valutata, non ha un log o il log si ferma prima.
-  Il pannello riporta i conteggi.
+  *negativo* quando tutte le unità fino a quella profondità sono valutate non archeologiche e il log
+  la copre senza vuoti, *sconosciuto* quando viene prima un'unità non valutata, il log ha un vuoto o il
+  log o il foro si fermano prima (una trivellata di 0,5 m non dice nulla dei 2 m). Il pannello riporta i
+  conteggi e le unità non valutate; un nome di unità sbagliato nel comando viene rifiutato e non cambia
+  nulla.
 * **Il registro dei layer** (dalla 0.3.0, con il programma 2.2.0 o successivo): i sondaggi entrano nel
   registro del progetto come `geoarchaeology:validation`, un insieme di punti (ruolo `validation`, il
   file `geoarchaeology/validation.geojson` nella cartella del chunk, nel sistema del chunk) con id, x, y,
