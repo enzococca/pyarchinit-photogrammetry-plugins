@@ -154,19 +154,24 @@ def validation_points(chunk, record: dict) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
-def points_crs(record: dict, collection: dict):
-    """The system of the validation points: the record's ``crs``, else the ``crs`` member of the GeoJSON (``{"type":
-    "name", "properties": {"name": ...}}`` or a text), else longitude and latitude (EPSG:4326, RFC 7946)."""
+def points_crs(record: dict, collection: dict, chunk_crs=None, points=()) -> tuple:
+    """``(system, notes)`` of the validation points: the record's ``crs``, else the ``crs`` member of the GeoJSON
+    (``{"type": "name", "properties": {"name": ...}}`` or a text), else longitude and latitude (EPSG:4326, RFC 7946)
+    - unless a coordinate lies beyond +-180 / +-90: then they are read in the system of the chunk, with a note."""
     if record.get("crs"):
-        return record["crs"]
+        return record["crs"], []
     member = collection.get("crs") if isinstance(collection, dict) else None
     if isinstance(member, dict):
         name = (member.get("properties") or {}).get("name")
         if name:
-            return name
+            return name, []
     elif member:
-        return member
-    return "EPSG:4326"
+        return member, []
+    if chunk_crs is not None and any(abs(p["x"]) > 180.0 or abs(p["y"]) > 90.0 for p in points):
+        return chunk_crs, [t("Carotaggi senza sistema e con coordinate in metri: letti nel sistema del chunk",
+                             "Boreholes without a system and with coordinates in metres: read in the system of the "
+                             "chunk")]
+    return "EPSG:4326", []
 
 
 # ------------------------------------------------------------------ the area
@@ -206,6 +211,9 @@ def area_of(chunk, key: str | None, drawings=()):
         d = next((d for d in drawings or () if f"drawing:{d.get('id')}" == key), None)
         if d is None:
             raise ValueError(t(f"Nessun disegno {key[8:]}", f"No drawing {key[8:]}"))
+        # the free drawings are kept in the coordinates of the chunk - those of the plan and of the evidence
+        # rasters (core.free_drawings: they follow the transform of the chunk) - and neither the Context nor
+        # core.free_drawings has a public accessor in other coordinates: taken as they are
         poly = Polygon([(p[0], p[1]) for p in d["xyz"]]).buffer(0)
         if poly.is_empty:
             raise ValueError(t("Il poligono del disegno è vuoto", "The polygon of the drawing is empty"))
@@ -293,8 +301,10 @@ def compute_run(chunk, prepared: dict, params: engine.Params | None = None, area
         if vrec is not None:
             try:
                 collection = validation_points(chunk, vrec)
-                pts, pnotes = engine.points_in(engine.read_points(collection), points_crs(vrec, collection), crs)
-                result.notes += pnotes
+                read = engine.read_points(collection)
+                pcrs, cnotes = points_crs(vrec, collection, crs, read)
+                pts, pnotes = engine.points_in(read, pcrs, crs)
+                result.notes += cnotes + pnotes
                 if pts:
                     check = engine.check_boreholes(result, pts, borehole_depth, borehole_distance)
             except Exception as exc:  # noqa: BLE001

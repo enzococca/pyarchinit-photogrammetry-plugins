@@ -753,7 +753,7 @@ def check_boreholes(result: Result, points, max_depth: float = BOREHOLE_DEPTH_M,
 
     pts = read_points(points)
     names = result.group_names()
-    rows, pairs = [], []
+    rows, pairs, outside = [], [], []
     per_group = {g["key"]: [] for g in result.groups}
     near_of = {p["id"]: [] for p in result.polygons}
     for p in pts:
@@ -780,6 +780,9 @@ def check_boreholes(result: Result, points, max_depth: float = BOREHOLE_DEPTH_M,
         rows.append({"id": p["id"], "x": p["x"], "y": p["y"], "observed": obs, "predicted": predicted,
                      "distance_m": None if nearest is None else round(nearest, 2), "c": c, "n": n,
                      "groups": sorted(on), "first_depth": p.get("first_depth")})
+        if not result.grid.inside(row, col):  # off the map: nothing could predict it, it is no false negative
+            outside.append(p["id"])
+            continue
         if obs == "unknown":
             continue
         pairs.append((predicted, obs))
@@ -798,6 +801,12 @@ def check_boreholes(result: Result, points, max_depth: float = BOREHOLE_DEPTH_M,
     per_source = [{"group": k, "name": names.get(k, k), **_table(v)} for k, v in per_group.items()]
     notes = [t("I carotaggi di solito sono posti sulle anomalie: il campione è distorto e la precisione sovrastimata",
                "Boreholes are usually sited on anomalies: the sample is biased and the precision overstated")]
+    if pts and len(outside) == len(pts):
+        notes.insert(0, t("Verifica: nessun sondaggio nell'area della mappa (controlla il sistema dei carotaggi)",
+                          "Check: no borehole in the area of the map (check the system of the boreholes)"))
+    elif outside:
+        notes.insert(0, t(f"Carotaggi fuori dall'area della mappa, esclusi dalla tabella: {', '.join(outside)}",
+                          f"Boreholes outside the area of the map, left out of the table: {', '.join(outside)}"))
     return {"boreholes": rows, "table": _table(pairs), "per_source": per_source, "notes": notes,
             "max_depth": float(max_depth), "distance_m": float(distance_m)}
 

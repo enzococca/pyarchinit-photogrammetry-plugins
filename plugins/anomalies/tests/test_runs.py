@@ -294,3 +294,12 @@ def test_the_area_and_the_masks(project):
     assert [r["id"] for r in runs.mask_records(ch)] == ["landscape:dz"]
     assert "wall" not in [p["target"] for p in runs.run(ch)["polygons"]]
     assert "wall" in [p["target"] for p in runs.run(ch, masks=[])["polygons"]]
+
+
+def test_boreholes_without_a_system_in_metres_are_read_in_the_chunks(project):
+    _doc, ch = project
+    _move_validation(ch, boreholes())  # no crs anywhere, coordinates far beyond longitude and latitude
+    rec = runs.run(ch)
+    t = rec["check"]["table"]
+    assert (t["tp"], t["tn"], t["fp"], t["fn"]) == (2, 2, 0, 0)
+    assert any("sistema del chunk" in n for n in rec["notes"])

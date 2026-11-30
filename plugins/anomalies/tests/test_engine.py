@@ -321,3 +321,16 @@ def test_points_in_another_system_are_moved_into_the_chunks():
     assert pts[0]["y"] == pytest.approx(synth.WALL_Y, abs=1e-3)
     none, notes = engine.points_in(engine.read_points([{"id": "S1", "x": 1.0, "y": 2.0}]), "LOCAL", synth.CRS)
     assert none == [] and notes
+
+
+def test_boreholes_off_the_map_are_left_out_and_said(full):
+    far = boreholes()
+    for f in far["features"]:
+        f["geometry"]["coordinates"][0] += 10000.0
+    check = engine.check_boreholes(full, far)
+    assert check["table"]["n"] == 0 and check["table"]["fn"] == 0
+    assert any("nessun sondaggio nell'area" in n for n in check["notes"])
+    some = boreholes()
+    some["features"][0]["geometry"]["coordinates"][0] += 10000.0  # S1 off the map
+    check = engine.check_boreholes(full, some)
+    assert check["table"]["n"] == 3 and any("S1" in n for n in check["notes"])
