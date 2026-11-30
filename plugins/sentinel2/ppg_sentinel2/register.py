@@ -124,13 +124,22 @@ def withdraw(chunk, pid: str) -> None:
         layers.withdraw(chunk, f"{OWNER}:{pid}_chunk")
 
 
-_FAILED: set = set()  # (file, id) of products that could not go in the register: said once, not tried again
+_FAILED: set = set()  # (file, id, state of the file) of products that could not go: said once, tried again on a change
+
+
+def _state(path):
+    """``(mtime, size)`` of a file, None when there is none: a failure is tried again when it changes."""
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
 
 
 def publish_missing(chunk, entries) -> int:
     """The products made before the register (or with an older program) put in it; how many went (0: nothing
-    changed). A product whose file is missing, or that the register refused, is said once in the log and not
-    tried again at every refresh of the pane."""
+    changed). A product whose file is missing, or that the register refused, is said once in the log and tried
+    again only when its file changes."""
     layers = _layers()
     if layers is None or chunk is None:
         return 0
@@ -140,10 +149,10 @@ def publish_missing(chunk, entries) -> int:
         if not e.get("chunk_file") or f"{OWNER}:{e.get('id')}_chunk" in have:
             continue
         path = chunk.data_dir / e["chunk_file"]
-        key = (str(path), str(e.get("id")))
+        key = (str(path), str(e.get("id")), _state(path))
         if key in _FAILED:
             continue
-        if not path.is_file():
+        if key[2] is None:
             _FAILED.add(key)
             log.warning("sentinel2: %s has no file %s: not in the register of the layers", e.get("id"),
                         e["chunk_file"])

@@ -324,6 +324,7 @@ def test_products_in_the_register_of_the_layers(fetched, monkeypatch, caplog):
 
     # a product without its file: said once, the project not marked changed
     layers.withdraw(ch, f"sentinel2:{e['id']}_chunk")
+    kept = project.absolute(ch, e["chunk_file"]).read_bytes()
     project.absolute(ch, e["chunk_file"]).unlink()
     with caplog.at_level("WARNING"):
         assert register.publish_missing(ch, project.products(ch)) == 0
@@ -338,6 +339,9 @@ def test_products_in_the_register_of_the_layers(fetched, monkeypatch, caplog):
     plugin._chunk = lambda: ch
     plugin.refresh_pane()
     assert marked == []
+    project.absolute(ch, e["chunk_file"]).write_bytes(kept)  # the file is back: tried again
+    plugin.refresh_pane()
+    assert marked == [1] and f"sentinel2:{e['id']}_chunk" in {r["id"] for r in layers.stored(ch)}
 
 
 def test_no_register_in_an_older_program(fetched, monkeypatch):
