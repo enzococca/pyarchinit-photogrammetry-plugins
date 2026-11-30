@@ -61,10 +61,9 @@ class LandscapePlugin(Plugin):
                                  "version, compare, remove, install, status")
         context.add_exporter(t("Paesaggio nel tempo (GeoTIFF)", "Landscape through time (GeoTIFF)"), ".tif",
                              self._export_latest)
-        from . import register
-
-        if not register.available() and hasattr(context, "add_rasters"):
-            # program 1.4.0 - 2.1: the layers by name in the raster calculator (since 2.2.0 the register of the layers)
+        if hasattr(context, "add_rasters"):
+            # program 1.4.0: the layers by name in the raster calculator; since 2.2.0 only those of the runs not yet
+            # in the register of the layers (a project not opened in the window since, the command line)
             context.add_rasters(self._rasters)
         window = context.window
         if window is not None:
@@ -523,13 +522,15 @@ class LandscapePlugin(Plugin):
         return rasters, []
 
     def _rasters(self, chunk) -> list[dict]:
-        from . import landscape
+        from . import landscape, register
 
         out = []
+        recorded = register.recorded_paths(chunk)
         for e in landscape.runs(chunk):
             for layer in ("final", "dz", "area"):
                 path = landscape.path_of(chunk, e, layer)
-                if path is not None and path.exists():
+                if path is not None and path.exists() and \
+                        path.relative_to(chunk.data_dir).as_posix() not in recorded:
                     out.append({"name": f"landscape_{e['id']}_{layer}".replace("-", "_"),
                                 "label": f"{e.get('name')}: {layer_title(layer, e)}", "path": str(path)})
         return out

@@ -512,8 +512,9 @@ def test_the_layers_of_a_run_in_the_register_of_the_layers(tmp_path, fake, monke
     e = landscape.run(ch, SCENARIO)
     rid = e["id"]
     recs = {r["id"]: r for r in layers.stored(ch)}
-    assert set(recs) == {f"landscape:{rid}_{x}" for x in ("final", "dz", "area", "snap_5")}
-    final, dz, area, snap = (recs[f"landscape:{rid}_{x}"] for x in ("final", "dz", "area", "snap_5"))
+    assert set(recs) == {f"landscape:{rid}_{x}" for x in ("final", "dz", "area")} | {"landscape:snap_5"}
+    final, dz, area = (recs[f"landscape:{rid}_{x}"] for x in ("final", "dz", "area"))
+    snap = recs["landscape:snap_5"]
     assert final["path"] == e["files"]["final"] and final["kind"] == "continuous" and final["heights"] is True
     assert final["legend"] == {"ramp": "terrain"} and final["units"] == "m" and final["role"] == "context"
     assert snap["heights"] is True and snap["path"] == e["files"]["snapshots"]["5"]
@@ -526,20 +527,9 @@ def test_the_layers_of_a_run_in_the_register_of_the_layers(tmp_path, fake, monke
     names = {r.name for r in rastercalc.rasters(ch)}
     assert f"landscape_{rid}_final".replace("-", "_").lower() in names  # the name the formulas had before
 
-    # since 2.2.0 the provider of add_rasters is not added; before, it is
-    from pyarchinit_photogrammetry.plugins import Context
-    from ppg_landscape import environment
-
-    monkeypatch.setattr(environment, "_DATA", environment._DATA)
-    added = []
-    ctx = Context("landscape", tmp_path / "plugin")
-    monkeypatch.setattr(ctx, "add_rasters", lambda f: added.append(f), raising=False)
-    LandscapePlugin().activate(ctx)
-    assert added == []
-    with monkeypatch.context() as m:
-        m.setattr(register, "_layers", lambda: None)
-        LandscapePlugin().activate(ctx)
-    assert len(added) == 1
+    assert "landscape_snap_5" in names  # the name the calculator gave the file of the snapshot
+    # the provider of add_rasters leaves the runs in the register to it
+    assert LandscapePlugin()._rasters(ch) == []
 
     landscape.remove(ch, rid)
     assert not layers.stored(ch)
@@ -569,3 +559,71 @@ def test_no_register_in_an_older_program(tmp_path, fake, monkeypatch):
     assert "layers" not in ch.meta and landscape.entry(ch, e["id"]) is not None
     assert register.publish_missing(ch, landscape.runs(ch)) == 0
     assert landscape.remove(ch, e["id"]) and landscape.runs(ch) == []
+
+
+def _old_project(tmp_path, monkeypatch, runs: int = 2):
+    """A project whose runs were made with a program without the register."""
+    from ppg_landscape import register
+
+    doc, ch = _project(tmp_path)
+    with monkeypatch.context() as m:
+        m.setattr(register, "_layers", lambda: None)
+        made = [landscape.run(ch, SCENARIO) for _ in range(runs)]
+    doc.save()
+    return doc, ch, made
+
+
+def test_old_formulas_keep_working_after_the_register(tmp_path, fake, monkeypatch):
+    """The names the raster calculator gave the rasters of runs made before the register (the snapshots by their
+    files, ``landscape_snap_5`` and ``landscape_snap_5_2``; the other layers by the provider) are those of their
+    records once the runs are put in the register; a formula written before computes the same."""
+    layers = pytest.importorskip("pyarchinit_photogrammetry.core.layers")
+    from pyarchinit_photogrammetry.engine import rastercalc
+
+    from ppg_landscape import LandscapePlugin, register
+
+    doc, ch, (a, b) = _old_project(tmp_path, monkeypatch)
+    entry = rastercalc.register(LandscapePlugin()._rasters, owner="landscape")
+    try:
+        before = {r.name: r.path for r in rastercalc.rasters(ch)}
+        assert before["landscape_snap_5"].parent.name == a["id"] and before["landscape_snap_5_2"].parent.name == b["id"]
+        old = rastercalc.calculate(ch, "landscape_snap_5 - landscape_snap_5_2", "before")
+        assert register.publish_missing(ch, landscape.runs(ch)) == 2
+        assert {"landscape:snap_5", "landscape:snap_5_2"} <= {r["id"] for r in layers.stored(ch)}
+        after = {r.name: r.path for r in rastercalc.rasters(ch)}
+        for name in ("landscape_snap_5", "landscape_snap_5_2", f"landscape_{a['id']}_final".replace("-", "_")):
+            assert after[name] == before[name], name
+        new = rastercalc.calculate(ch, "landscape_snap_5 - landscape_snap_5_2", "after")
+        assert new["stats"] == old["stats"]
+        # a third run: its snapshot named after the others, the names given stay
+        c = landscape.run(ch, SCENARIO)
+        assert next(r["id"] for r in layers.stored(ch) if r.get("run") == c["id"] and r["layer"] == "snap:5") == \
+            "landscape:snap_5_3"
+        register.publish(ch, landscape.entry(ch, a["id"]))
+        assert next(r["id"] for r in layers.stored(ch) if r.get("run") == a["id"] and r["layer"] == "snap:5") == \
+            "landscape:snap_5"
+    finally:
+        rastercalc.unregister(entry)
+
+
+def test_headless_the_runs_not_yet_recorded_keep_their_names(tmp_path, fake, monkeypatch):
+    """From the command line (no pane, nothing put in the register yet) the provider still names the runs made
+    before: ``landscape_<run>_final``."""
+    pytest.importorskip("pyarchinit_photogrammetry.core.layers")
+    from pyarchinit_photogrammetry.engine import rastercalc
+    from pyarchinit_photogrammetry.plugins import Context
+
+    from ppg_landscape import LandscapePlugin, environment
+
+    doc, ch, (a,) = _old_project(tmp_path, monkeypatch, runs=1)
+    monkeypatch.setattr(environment, "_DATA", environment._DATA)
+    ctx = Context("landscape", tmp_path / "plugin")
+    plugin = LandscapePlugin()
+    plugin.activate(ctx)
+    try:
+        assert ctx.contributions.rasters  # the provider is there with the register too
+        names = {r.name: r.path for r in rastercalc.rasters(ch)}
+        assert names[f"landscape_{a['id']}_final".replace("-", "_")] == landscape.path_of(ch, a, "final")
+    finally:
+        for entry in ctx.contributions.rasters:
+            rastercalc.unregister(entry)
