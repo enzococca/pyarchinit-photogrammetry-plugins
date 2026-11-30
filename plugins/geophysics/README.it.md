@@ -36,6 +36,21 @@ slice GPR, elettromagnetica - accanto ai prodotti fotogrammetrici dello stesso t
   anomalie (*File > Esporta*), le griglie nel progetto QGIS del programma con la loro scala di
   colori.
 * `ppg plugin geophysics import|list|georef|filter|export PROJECT.ppg ...` dalla riga di comando.
+* **Il registro dei layer** (dalla 0.3.0, con il programma 2.2.0 o successivo): ogni griglia
+  posizionata con il nord in alto nel sistema di riferimento del progetto entra nel registro dei
+  layer come `geophysics:<id>` (un rilievo GPR: `geophysics:<id>_s<k>`, un record per fetta), con
+  le unità della griglia e i colori del pannello: il sito web del rilievo (*Pubblica sul web*) la
+  offre come layer della pianta con la sua legenda e il calcolatore raster la chiama per nome. Ogni
+  record è un indizio per la mappa delle anomalie del programma: la grandezza del rilievo
+  (magnetica, resistività, ampiezza GPR, conducibilità, suscettività), valori grezzi, i segni sopra
+  un muro e un fossato (magnetometria 0 / +1 - la pietra è un dipolo o un'anomalia negativa, vale
+  ogni segno -, resistività +1 / -1, GPR +1 / 0, EM -1 / +1), un gruppo per griglia (le fette di un
+  rilievo GPR valgono un voto), la profondità di una fetta quando la sua etichetta la dà in metri o
+  centimetri, lo scarto del posizionamento più mezza cella come incertezza di posizione. Un filtro o
+  un nuovo posizionamento aggiornano i record, rimuovere la griglia li toglie, le griglie
+  posizionate prima entrano quando il pannello si aggiorna. Una griglia in metri locali o ruotata
+  resta fuori (il sito web mostra raster con il nord in alto); con un programma più vecchio non
+  cambia nulla.
 
 ## Tomografia di resistività elettrica (ERT, 0.2.0)
 

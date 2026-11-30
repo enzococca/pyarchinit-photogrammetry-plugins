@@ -513,6 +513,9 @@ def save_grid(chunk, grid: Grid) -> dict:
     else:
         grids.append(entry)
     json.dumps(entry)  # serialisable
+    from . import register
+
+    register.publish(chunk, entry)  # program 2.2.0: the register of the layers (the web site, the anomaly map)
     return entry
 
 
@@ -554,6 +557,9 @@ def remove_grid(chunk, grid_id: str) -> None:
     e = entry_of(chunk, grid_id)
     reg = registry(chunk)
     reg["grids"] = [x for x in reg.get("grids", []) if x["id"] != e["id"]]
+    from . import register
+
+    register.withdraw(chunk, e["id"])
     p = chunk.data_dir / e["file"]
     if p.exists():
         p.unlink()

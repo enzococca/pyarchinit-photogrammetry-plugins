@@ -34,6 +34,20 @@ electromagnetic - beside the photogrammetric products of the same ground.
   north up) of a grid, a GeoPackage with the outlines of the grids and the anomalies (*File >
   Esporta*), the grids in the QGIS project of the program with their ramp.
 * `ppg plugin geophysics import|list|georef|filter|export PROJECT.ppg ...` from the command line.
+* **The register of the layers** (since 0.3.0, with the program 2.2.0 or later): every grid placed
+  north up in the coordinate system of the project goes in the register of the layers as
+  `geophysics:<id>` (a GPR survey: `geophysics:<id>_s<k>`, one record per slice), with the units
+  of the grid and the colours of the pane: the web site of the survey (*Pubblica sul web*) offers
+  it as a layer of the plan with its legend and the raster calculator names it. Every record is
+  evidence for the anomaly map of the program: the quantity of the survey (magnetic, resistivity,
+  GPR amplitude, conductivity, susceptibility), raw values, the signs over a wall and a ditch
+  (magnetometry 0 / +1 - stone is a dipole or a negative anomaly, either sign counts -, resistivity
+  +1 / -1, GPR +1 / 0, EM -1 / +1), one group per grid (the slices of a GPR survey cast one vote),
+  the depth of a slice when its label gives it in metres or centimetres, the residual of the
+  placement plus half a cell as positional uncertainty. A filter or a new placement updates the
+  records, removing the grid takes them out, grids placed before are put in when the pane
+  refreshes. A grid in local metres or turned stays out (the web site shows north-up rasters);
+  with an older program nothing changes.
 
 ## Electrical resistivity tomography (ERT, 0.2.0)
 

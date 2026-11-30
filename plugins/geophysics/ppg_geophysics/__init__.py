@@ -42,7 +42,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 from .ert_plugin import ErtMixin
 from .texts import t
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 
 class GeophysicsPlugin(ErtMixin, Plugin):
@@ -169,6 +169,10 @@ class GeophysicsPlugin(ErtMixin, Plugin):
         if self.pane is None:
             return
         chunk = self._chunk()
+        from . import register
+
+        if register.publish_missing(chunk, entries(chunk) if chunk is not None else []):
+            self._dirty()  # grids placed before the register of the layers (program 2.2.0) put in it
         self.pane.set_grids(entries(chunk) if chunk is not None else [])
         self.ert_refresh()
 

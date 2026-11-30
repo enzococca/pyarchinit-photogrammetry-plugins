@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ppg-geophysics"
-version = "0.2.0"
+version = "0.3.0"
 description = "pyarchinit-photogrammetry plugin: geophysical grids (magnetometry, resistivity, GPR, EM) imported, georeferenced, filtered, overlaid on the orthomosaic and DEM, exported; electrical resistivity tomography inverted with pyGIMLi, sections in 2D and 3D"
 readme = "README.md"
 license = "GPL-2.0-or-later"
