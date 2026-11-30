@@ -183,6 +183,7 @@ class GeoarchaeologyPlugin(Plugin):
             self.pane.set_state([], [], [], "")
             return
         holes = bh.load(chunk)
+        self._follow_undo(chunk, holes)
         reg = sf.registry(chunk)
         if not holes:
             status = t("Nessun sondaggio: importa le tabelle dei collari e degli intervalli (CSV).",
@@ -267,6 +268,19 @@ class GeoarchaeologyPlugin(Plugin):
 
         try:
             register.sync(chunk, self.context)
+        except Exception as exc:  # noqa: BLE001
+            import logging
+
+            logging.getLogger(__name__).warning("geoarchaeology: register of the layers not updated: %s", exc)
+
+    def _follow_undo(self, chunk, holes) -> None:
+        """On a refresh: the validation points written again when they are in the register but no longer say what
+        the chunk says (after an undo); nothing for a project whose points are not in the register."""
+        from . import register
+
+        try:
+            if register.behind(chunk, self.context, holes):
+                register.sync(chunk, self.context, holes)
         except Exception as exc:  # noqa: BLE001
             import logging
 
@@ -433,13 +447,13 @@ class GeoarchaeologyPlugin(Plugin):
                   bh.archaeological_depth(chunk), minimum=0.01, maximum=1000.0, decimals=2),
         ], intro=t("Un sondaggio è positivo quando incontra un'unità archeologica entro la profondità massima, "
                    "negativo quando tutte le unità fino a quella profondità sono non archeologiche e il log la copre "
-                   "senza vuoti, sconosciuto quando viene prima un'unità non valutata, il log ha un vuoto o il log o "
+                   "senza vuoti, sconosciuto quando un'unità entro quella profondità non è valutata, il log ha un vuoto o il log o "
                    "il foro si fermano prima. Le unità non spuntate qui sono non archeologiche; quelle importate dopo "
                    "restano non valutate. Gli esiti servono alla verifica della carta delle anomalie; i ritrovamenti "
                    "più profondi non contano contro una prospezione di superficie.",
                    "A borehole is positive when it meets an archaeological unit within the maximum depth, negative "
                    "when every unit down to that depth is not archaeological and the log covers it without gaps, "
-                   "unknown when a unit not assessed comes first, the log has a gap or the log or the hole stops "
+                   "unknown when a unit within that depth is not assessed, the log has a gap or the log or the hole stops "
                    "above. The units not ticked here are not archaeological; those imported later stay unassessed. "
                    "The outcomes are for the check of the anomaly map; deeper finds do not count against a surface "
                    "prospection."))

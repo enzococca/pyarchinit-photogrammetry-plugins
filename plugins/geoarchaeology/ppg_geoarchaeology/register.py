@@ -49,11 +49,11 @@ def outcome(hole: bh.Borehole, flags: dict, max_depth: float) -> tuple[str, floa
     """``(outcome, first_depth)`` of ``hole``: ``first_depth`` the top of its first unit flagged archaeological (m
     below the collar, None without one); ``outcome``, reading the log from the top down to ``max_depth``:
 
-    * ``positive``: a unit flagged archaeological is met within ``max_depth`` before any unit not assessed;
-    * ``unknown``: a unit not assessed comes first, or the hole has no log;
+    * ``positive``: at least one unit flagged archaeological within ``max_depth`` (whatever lies above it);
     * ``negative``: every unit down to ``max_depth`` is flagged not archaeological and the log covers 0 to
       ``max_depth`` without gaps (larger than :data:`.boreholes.TOLERANCE`);
-    * ``unknown`` otherwise: a gap in the log, a log or a hole that stops above ``max_depth``.
+    * ``unknown`` otherwise: no log, a unit not assessed within ``max_depth``, a gap in the log, a log or a hole
+      that stops above ``max_depth``.
 
     ``flags`` is ``{code: True | False}`` (:func:`.boreholes.archaeological`): a unit absent is not assessed."""
     tol, depth = bh.TOLERANCE, float(max_depth)
@@ -62,14 +62,10 @@ def outcome(hole: bh.Borehole, flags: dict, max_depth: float) -> tuple[str, floa
     first = round(float(min(arch)), 4) if arch else None
     if not ivs:
         return "unknown", first
-    for iv in ivs:
-        if iv.top > depth + tol:
-            break
-        flag = flags.get(iv.unit)
-        if flag is True:
-            return "positive", first
-        if flag is None and iv.top < depth - tol:
-            return "unknown", first
+    if first is not None and first <= depth + tol:
+        return "positive", first
+    if any(flags.get(iv.unit) is None and iv.top < depth - tol for iv in ivs):
+        return "unknown", first
     reached = 0.0
     for iv in ivs:
         if iv.top > reached + tol:
@@ -183,6 +179,30 @@ def _write_if_changed(path: Path, text: str) -> bool:
                                        "register of the layers", exc)
         return False
     return True
+
+
+def behind(chunk, context, holes=None) -> bool:
+    """Whether the validation points of ``chunk`` are already in the register but no longer say what its meta says
+    (an undo restored the meta, another program wrote the file): the file differs from what would be written, or
+    the record from the one that would be published. False without a record: opening a project of 0.2.0 changes
+    nothing."""
+    if chunk is None or not supported(context):
+        return False
+    stored = next((r for r in context.layers(chunk=chunk, owner=OWNER, virtual=False) if r.get("id") == VALIDATION),
+                  None)
+    if stored is None:
+        return False
+    holes = bh.load(chunk) if holes is None else holes
+    path = Path(chunk.data_dir) / VALIDATION_FILE
+    if not holes:
+        return True
+    collection = validation_collection(chunk, holes)
+    try:
+        if path.read_text(encoding="utf-8") != json.dumps(collection, indent=1, ensure_ascii=False) + "\n":
+            return True
+    except OSError:
+        return True
+    return not _same(stored, validation_record(chunk, collection), path)
 
 
 def sync(chunk, context, holes=None) -> bool:

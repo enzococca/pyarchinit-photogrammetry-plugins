@@ -101,7 +101,8 @@ def test_outcome_rules():
     assert register.outcome(hole("S8", []), flags, 2.0) == ("unknown", None)  # not logged
     # an unassessed unit within the maximum depth: unknown, unless an archaeological unit comes before it
     assert register.outcome(s2, {"US1": False}, 2.0) == ("unknown", None)
-    assert register.outcome(s1, {"US1": False, "US3": True}, 2.0)[0] == "unknown"  # US2 unassessed above US3
+    # positive is at least one archaeological unit within the maximum depth, whatever lies above it
+    assert register.outcome(s1, {"US1": False, "US3": True}, 2.0) == ("positive", 1.2)  # US2 unassessed above US3
     first = hole("F1", [(0.0, 0.4, "US3"), (0.4, 3.0, "US9")])  # archaeological first, then unassessed
     assert register.outcome(first, {"US3": True}, 2.0) == ("positive", 0.0)
     not_first = hole("F2", [(0.0, 0.4, "US1"), (0.4, 1.0, "US2"), (1.0, 3.0, "US3")])  # under two natural units
@@ -440,3 +441,40 @@ def test_a_failing_withdrawal_does_not_stop_the_plugin(tmp_path):
 
     ctx.withdraw_layer = refuse
     assert register.sync(ch, ctx) is False
+
+
+@needs_register
+def test_a_refresh_after_an_undo_writes_the_outcomes_back(tmp_path):
+    """An undo restores ``chunk.meta``: the refresh brings the GeoJSON back in line with it, only for a project
+    whose points are already in the register."""
+    import copy
+    from types import SimpleNamespace
+
+    from ppg_geoarchaeology import GeoarchaeologyPlugin
+
+    _doc, ch = project(tmp_path)
+    bh.save(ch, three_holes())
+    ctx = Recorder(tmp_path / "plugin")
+    marked = []
+    ctx.window, ctx.app, ctx.mark_modified = None, SimpleNamespace(document=SimpleNamespace(chunk=ch)), \
+        lambda: marked.append(1)
+    plugin = GeoarchaeologyPlugin()
+    plugin.context, plugin.pane = ctx, _Pane()
+    bh.set_archaeological(ch, ["US3"])
+    plugin._after()
+    before = copy.deepcopy(ch.meta)
+    path = ch.data_dir / "geoarchaeology" / "validation.geojson"
+    outcomes = lambda: {f["properties"]["id"]: f["properties"]["outcome"]  # noqa: E731
+                        for f in json.loads(path.read_text(encoding="utf-8"))["features"]}
+    assert outcomes()["S1"] == "positive"
+    bh.set_archaeological(ch, {"US3": False})
+    plugin._after()
+    assert outcomes()["S1"] == "negative"
+    ch.meta.clear()
+    ch.meta.update(copy.deepcopy(before))  # the undo
+    plugin.refresh_pane()
+    assert outcomes()["S1"] == "positive"
+    assert json.loads(path.read_text(encoding="utf-8")) == register.validation_collection(ch)
+    n = len(ctx.published)
+    plugin.refresh_pane()  # in line: nothing more
+    assert len(ctx.published) == n

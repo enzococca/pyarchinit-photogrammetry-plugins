@@ -34,7 +34,7 @@ fotogrammetrico (il DEM e l'ortofoto del chunk).
   *positivo* quando incontra un'unità archeologica con il tetto entro la profondità massima (2 m dalla
   bocca per difetto: i ritrovamenti più profondi non contano contro una prospezione di superficie),
   *negativo* quando tutte le unità fino a quella profondità sono valutate non archeologiche e il log
-  la copre senza vuoti, *sconosciuto* quando viene prima un'unità non valutata, il log ha un vuoto o il
+  la copre senza vuoti, *sconosciuto* quando un'unità entro quella profondità non è valutata, il log ha un vuoto o il
   log o il foro si fermano prima (una trivellata di 0,5 m non dice nulla dei 2 m). Il pannello riporta i
   conteggi e le unità non valutate; un nome di unità sbagliato nel comando viene rifiutato e non cambia
   nulla.
