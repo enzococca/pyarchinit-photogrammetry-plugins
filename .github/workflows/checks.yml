@@ -19,6 +19,9 @@ env:
   # conservation needs 1.7.1 (engine.elevation.bounds_of), with bim and mesh as masonry: from GitHub main until 1.7.1
   # is on PyPI, then switch to "pyarchinit-photogrammetry[gui,postgis,bim,mesh]>=1.7.1"
   PPG_APP_CONSERVATION: "pyarchinit-photogrammetry[gui,postgis,bim,mesh]>=1.7.1"
+  # architecture: bim and mesh, with masonry and conservation beside it, for the test of the three plugins in the IFC
+  # of the project (it runs with a program 2.2.0 or later, it skips with an older one)
+  PPG_APP_ARCHITECTURE: "pyarchinit-photogrammetry[gui,postgis,bim,mesh]>=1.7.1"
   # shipwreck 0.3.0 builds the hull's relief with the program's elevations (Open3D ray casting: the trimesh fallback
   # took the job past its 45 minutes) and writes IFC
   PPG_APP_SHIPWRECK: "pyarchinit-photogrammetry[gui,postgis,bim,mesh]>=1.7.1"
@@ -83,6 +86,7 @@ jobs:
           if [ "${{ matrix.plugin }}" = "plugins/masonry" ]; then app="$PPG_APP_MASONRY"; fi
           # conservation: masonry too, for the IFC test that hosts the features on the masonry wall
           if [ "${{ matrix.plugin }}" = "plugins/conservation" ]; then app="$PPG_APP_CONSERVATION"; extra="-e plugins/masonry"; fi
+          if [ "${{ matrix.plugin }}" = "plugins/architecture" ]; then app="$PPG_APP_ARCHITECTURE"; extra="-e plugins/masonry -e plugins/conservation"; fi
           if [ "${{ matrix.plugin }}" = "plugins/shipwreck" ]; then app="$PPG_APP_SHIPWRECK"; fi
           if [ "${{ matrix.plugin }}" = "plugins/photocad" ]; then app="$PPG_APP_PHOTOCAD"; fi
           if [ "${{ matrix.plugin }}" = "plugins/flightplan" ]; then app="$PPG_APP_FLIGHTPLAN"; fi

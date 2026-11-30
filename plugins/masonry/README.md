@@ -56,13 +56,23 @@ walls, buildings and stone towers recorded by their faces.
 
 * **Outputs**: per face a plate at scale (SVG and PDF: the orthophoto at the largest standard scale that fits A3, the
   stones, courses, USM, sections and bulge contours, a scale bar and a title block with the measures), a DXF with the
-  layers PIETRE, CORSI, USM, SEZIONI, BORDO, QUOTE, the GeoPackages, the tables and the rasters; for the wall an IFC4
-  `IfcWall` - the slab between two surveyed faces (looking within 15° of opposite ways, less than 3 m apart), or
-  behind each other face by a thickness given (each side of a polygonal tower), one per stretch of a wall traced on
-  the plan - with
-  `Pset_PyArchInit_Masonry` and the USM as `IfcBuildingElementPart`; the face opened in QGIS, unfolded.
+  layers PIETRE, CORSI, USM, SEZIONI, BORDO, QUOTE, the GeoPackages, the tables and the rasters; for the wall an
+  IFC 4.3 `IfcWall` - the slab between two surveyed faces (looking within 15° of opposite ways, less than 3 m apart),
+  or behind each other face by a thickness given (each side of a polygonal tower), one per stretch of a wall traced on
+  the plan - with `PyArchInit_Masonry` and the USM as `IfcBuildingElementPart` (USERDEFINED, "USM", with
+  `PyArchInit_US`); the face opened in QGIS, unfolded.
   From 0.1.2 the wall and its USM keep their GlobalIds from one export to the next, by the rule the conservation
   plugin shares, so its surface features adhere to the same wall.
+* **In the IFC of the project** (0.3.0, program 2.2.0): every wall of the chunk goes into the program's *File >
+  Esporta > IFC del progetto (IFC 4.3)* (`ppg ifc-project`), in an `IfcBuilding` (*Strutture*; one of its own for a
+  building or a tower), with the same GlobalIds as the wall's own file, so either replaces the other in a BIM model.
+  Conservation's features adhere to these walls and Architecture's doors and windows void them; the USM parts stand
+  for their units (the program writes no proxy of them); their GlobalIds are always the suite's, the `node_uuid` of
+  the PyArchInit form goes into `PyArchInit_US` as `NodeUUID`. A wall surveyed on one side uses the thickness given at its last *IFC del muro...*; without one it is left
+  out and the export's report says so. The wall's own file is now written by the program's writer (IFC 4.3, checked
+  with `ifcopenshell.validate`); with a program older than 2.2.0 it stays IFC4, as before. The property sets are now
+  `PyArchInit_Masonry` and `PyArchInit_US` (`Pset_` is reserved by buildingSMART): a schedule built on older files
+  needs the new names.
 
 The proof through the program's pipeline (a synthetic wall photographed, aligned, densified, meshed; stones found by
 SAM 2.1): `proof/make_proof.py`.

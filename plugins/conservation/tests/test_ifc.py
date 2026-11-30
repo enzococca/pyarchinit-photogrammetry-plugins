@@ -53,7 +53,7 @@ def test_a_campaign_read_back(tmp_path):
     cond = host["psets"]["Pset_Condition"]
     assert "CC 2" in cond["AssessmentCondition"] and "UC 1" in cond["AssessmentCondition"]
     assert "RC 2" in cond["AssessmentDescription"] and cond["AssessmentType"] == "EN 16096"
-    mine = host["psets"]["Pset_PyArchInit_Conservation"]
+    mine = host["psets"]["PyArchInit_Conservation"]
     assert mine["ConditionClass"] == 2 and mine["UrgencyClass"] == 1 and mine["RecommendationClass"] == 2
     assert mine["Surveyor"] == "E. Cocca" and mine["Date"] == c["date"] and mine["Campaign"] == c["name"]
 
@@ -83,11 +83,11 @@ def test_a_campaign_read_back(tmp_path):
         assert np.abs(uvd[:, 2]).max() < 0.035
     crust = by_id[ifc43.stable_global_id(ch.key, eid, feats["crust"]["id"])]
     assert crust["name"].endswith(" 1") or crust["name"][-1].isdigit()
-    mine = crust["psets"]["Pset_PyArchInit_Conservation"]
+    mine = crust["psets"]["PyArchInit_Conservation"]
     assert mine["Code"] == "ISCS.CRUST.BLACK_CRUST" and mine["Standard"] == "ICOMOS-ISCS"
     assert mine["Intensity"] == "high" and mine["UrgencyClass"] == 2 and abs(mine["Extent_m2"] - 0.8) < 1e-6
     assert "Black crust" in mine["TermEN"] and mine["Kind"] == "decay"
-    clean = by_id[ifc43.stable_global_id(ch.key, eid, feats["clean"]["id"])]["psets"]["Pset_PyArchInit_Conservation"]
+    clean = by_id[ifc43.stable_global_id(ch.key, eid, feats["clean"]["id"])]["psets"]["PyArchInit_Conservation"]
     assert clean["Technique"] == "INT.CLEANING" and clean["Materials"] == "acqua deionizzata" and clean["Done"] is True
 
     # the hole lifted 3 cm into the wall through the relief
@@ -95,7 +95,7 @@ def test_a_campaign_read_back(tmp_path):
     assert abs(_uv(ch, entry, hole["vertices"])[:, 2].min() + S.HOLE_DEPTH) < 0.002
     # the crack: a band of 5 mm (its 3 mm opening, below the narrowest band) along the groove
     crack = by_id[ifc43.stable_global_id(ch.key, eid, feats["crack"]["id"])]
-    assert crack["psets"]["Pset_PyArchInit_Conservation"]["Width_mm"] == 3.0
+    assert crack["psets"]["PyArchInit_Conservation"]["Width_mm"] == 3.0
     from shapely import distance, points
 
     off = distance(S.groove(), points(_uv(ch, entry, crack["vertices"])[:, :2]))

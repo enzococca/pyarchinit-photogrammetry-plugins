@@ -29,7 +29,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import NAME, arch_title, kind_title, metres, num, t
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"
 NEGATIVE_VALUES = ("--window", "--pick", "--out-side", "--points", "--radii", "--at")
 
 
@@ -60,6 +60,8 @@ class ArchitecturePlugin(Plugin):
                             help="parametric architectural elements: column, moulding, arch, opening, list, show, "
                                  "export, remove, rebuild, install, status")
         context.add_exporter(t("Elementi architettonici (IFC)", "Architectural elements (IFC)"), ".ifc", self._export)
+        if getattr(context, "ifc_hook", 0) >= 1:  # 2.2.0 and later: the elements in the IFC of the project
+            context.add_ifc_contributions(self._ifc_contribution, stage="openings")
         if context.window is not None:
             from .pane import ArchitecturePane
 
@@ -721,6 +723,13 @@ class ArchitecturePlugin(Plugin):
         for i in ids:
             elements.remove(chunk, i)
         self._changed()
+
+    @staticmethod
+    def _ifc_contribution(chunk, ifc) -> None:
+        """The elements of ``chunk`` in the program's IFC of the project (stage ``"openings"``)."""
+        from . import ifc as aifc
+
+        aifc.contribute(chunk, ifc)
 
     def _export(self, chunk, path, progress=None):
         from . import ifc

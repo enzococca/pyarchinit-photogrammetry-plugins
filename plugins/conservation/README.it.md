@@ -28,6 +28,12 @@ la mappatura del degrado sui prospetti del programma.
   si ripiegherebbe; un rilievo successivo si costruisce sulla stessa griglia (stesso riferimento e stessa mappa di
   `u`).
 
+* **Nell'IFC del progetto** (0.4.0, programma 2.2.0): le campagne entrano in *File > Esporta > IFC del progetto
+  (IFC 4.3)* del programma (`ppg ifc-project`); i loro elementi aderiscono al muro già nel file (quello del plugin
+  *Murature*, per il suo GlobalId, altrimenti il muro che li contiene dove sono) e un sostitutivo
+  (`PyArchInit_StandIn`) si scrive solo se nessun muro regge il paramento; un `IfcGroup` per campagna. Il file IFC 4.3
+  del plugin lo scrive il programma, con gli stessi GlobalId (come prima con un programma più vecchio). Il set ora si
+  chiama `PyArchInit_Conservation` (era `Pset_PyArchInit_Conservation`: `Pset_` è di buildingSMART).
 * **Confronto**: due campagne della stessa faccia - nello stesso chunk, o un rilievo successivo in un altro chunk il
   cui prospetto è costruito sullo stesso riferimento (`compare.ensure_elevation`, anche lungo un muro tracciato in
   pianta) - per termine l'area guadagnata e persa,

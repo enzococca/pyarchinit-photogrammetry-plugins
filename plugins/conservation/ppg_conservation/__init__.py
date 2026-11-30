@@ -31,7 +31,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import NAME, num, t
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from .layers import LAYERS  # noqa: E402 - the plugin's layers
 from .vocabulary import UNNAMED  # noqa: E402 - the working term of a proposal not named yet
@@ -91,6 +91,8 @@ class ConservationPlugin(Plugin):
         context.add_exporter(t("Tavola della campagna (PDF)", "Plate of the campaign (PDF)"), ".pdf",
                              self._export_plate)
         context.add_exporter(t("Conservazione (IFC 4.3)", "Conservation (IFC 4.3)"), ".ifc", self._export_ifc)
+        if getattr(context, "ifc_hook", 0) >= 1:  # 2.2.0 and later: the campaigns in the IFC of the project
+            context.add_ifc_contributions(self._ifc_contribution, stage="surfaces")
         hook = getattr(context, "site_hook", 1) if hasattr(context, "add_site_contributions") else 0
         if hook >= 2:  # the frame of the site told: the areas on the drawings of the elevations, two languages
             from .site import contributions_with_site
@@ -868,6 +870,13 @@ class ConservationPlugin(Plugin):
         from . import outputs_ui
 
         return outputs_ui.export_plate(self, chunk, path, progress)
+
+    @staticmethod
+    def _ifc_contribution(chunk, ifc) -> None:
+        """The campaigns of ``chunk`` in the program's IFC of the project (stage ``"surfaces"``)."""
+        from . import ifc43
+
+        ifc43.contribute(chunk, ifc)
 
     def _export_ifc(self, chunk, path, progress=None):
         from . import outputs_ui

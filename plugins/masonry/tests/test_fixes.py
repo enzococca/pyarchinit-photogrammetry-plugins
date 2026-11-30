@@ -87,7 +87,7 @@ def test_the_thickness_of_a_tower_is_never_measured_across_it(tmp_path):
     assert len(model.by_type("IfcWall")) == 6
     import ifcopenshell.util.element
 
-    pset = ifcopenshell.util.element.get_psets(model.by_type("IfcWall")[0])["Pset_PyArchInit_Masonry"]
+    pset = ifcopenshell.util.element.get_psets(model.by_type("IfcWall")[0])["PyArchInit_Masonry"]
     assert pset["Spessore"] == 0.8 and pset["OrigineSpessore"].startswith("dato")
     # a building's two facades 8 m apart are not the two sides of one wall
     front = S.wall(lean=False, bulge=False)

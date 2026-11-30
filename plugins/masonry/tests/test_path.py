@@ -233,7 +233,7 @@ def test_ifc_of_a_path_face_one_wall_per_stretch(tmp_path):
         across = (verts[:, :2] - truth["trace"][0]) @ n
         assert abs(np.ptp(extent) - length) < 0.02, np.ptp(extent)  # the stretch from its end to the corner
         assert np.ptp(across) > THICK - 0.01
-    pset = ifcopenshell.util.element.get_psets(found[1])["Pset_PyArchInit_Masonry"]
+    pset = ifcopenshell.util.element.get_psets(found[1])["PyArchInit_Masonry"]
     assert abs(pset["StrapiomboGradi"] - 3.0) < 0.1 and pset["Tratto"] == 2
     joins = model.by_type("IfcRelConnectsPathElements")
     assert len(joins) == 1 and joins[0].RelatingElement == found[0] and joins[0].RelatedElement == found[1]

@@ -21,17 +21,28 @@ parametric architectural elements made from the photogrammetric model, for an HB
   the ground of the chunk's DEM), depth, the splay of each reveal, area. The outer face is the one the photos see.
 
 Every element is written as **STEP** (AP214 in metres, from CadQuery and OpenCascade), **STL** (no unit in the
-format: its numbers are metres), a parametric **IFC4** solid
+format: its numbers are metres), a parametric **IFC 4.3** solid
 (`IfcColumn` with `IfcRevolvedAreaSolid`, `IfcMember` with `IfcExtrudedAreaSolid` or `IfcFixedReferenceSweptAreaSolid`,
-`IfcBuildingElementProxy` "Arch"/"Vault" with arcs as `IfcArcIndex`, `IfcOpeningElement` voiding a stand-in `IfcWall`
-(the measured stretch of wall) and filled by an `IfcDoor` or an `IfcWindow` (`OverallWidth`, `OverallHeight`),
-`Pset_PyArchInit_Element`, the survey mesh beside on request, `IfcMapConversion` on the chunk's origin) and **DXF** of
-its profile or section. It always carries its **fit**: the median, 90th percentile and maximum distance of the model's
+`IfcBuildingElementProxy` "Arch"/"Vault" with arcs as `IfcArcIndex`, `IfcOpeningElement` voiding the wall and filled
+by an `IfcDoor` or an `IfcWindow` (`OverallWidth`, `OverallHeight`), `PyArchInit_Element` and
+`PyArchInit_Element_Quantities`, the survey mesh beside on request, `IfcMapConversion` on the chunk's origin) and
+**DXF** of its profile or section. It always carries its **fit**: the median, 90th percentile and maximum distance of the model's
 points from the solid. The solid is an interpretation of the measured model; the fit says how far.
 
 The coordinates of the files are those of the chunk's system minus a round origin kept per chunk: an exported STEP
 gets a `<name>.origin.json` beside it with that origin. When the chunk is georeferenced or moved to another system after
 the elements were made, the plugin refuses to export or edit them until *Rebuild* makes them again in the new system.
+
+**In the IFC of the project** (0.3.0, program 2.2.0): the elements of a chunk go into the program's *File > Esporta >
+IFC del progetto (IFC 4.3)* (`ppg ifc-project`), after the *Masonry* and *Conservation* plugins: a door or a window
+voids the wall the file already holds there (the Masonry wall, or Conservation's slab) and only when none holds it a
+stand-in `IfcWall` "Muro (porzione misurata)" is written around the openings of one stretch (`PyArchInit_StandIn`).
+The GlobalIds are stable (they were random before 0.3.0), the same in the plugin's own file and in the project's, so a
+new export replaces the old elements in a BIM model. The plugin's own file is written by the program's writer (IFC 4.3,
+checked with `ifcopenshell.validate`; the volumes read back within 1 %, the moulding's fixed-reference sweep too);
+with a program older than 2.2.0 it stays IFC4, as before. The sets are now `PyArchInit_Element` and
+`PyArchInit_Element_Quantities` (they were `Pset_PyArchInit_Element` and `Qto_PyArchInit_Element`: `Pset_` and `Qto_`
+are reserved by buildingSMART).
 
 ## The proof
 

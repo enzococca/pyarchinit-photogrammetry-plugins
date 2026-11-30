@@ -100,7 +100,7 @@ def test_ifc_of_a_wall_with_one_face(tmp_path):
     if m is not None:
         verts = verts @ m[:3, :3].T + m[:3, 3]
     assert abs(np.ptp(verts[:, 1]) - 0.6) < 0.01  # through the wall: y is across it
-    pset = ifcopenshell.util.element.get_psets(wall)["Pset_PyArchInit_Masonry"]
+    pset = ifcopenshell.util.element.get_psets(wall)["PyArchInit_Masonry"]
     assert pset["Filari"] == S.COURSES and pset["TipoSuggerito"].startswith("Le misure suggeriscono")
     assert pset["StrapiomboGradi"] < 0.1 and "SpanciamentoP90Cm" in pset
     parts = model.by_type("IfcBuildingElementPart")

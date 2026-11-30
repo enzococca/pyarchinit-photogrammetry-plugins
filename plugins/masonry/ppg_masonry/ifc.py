@@ -1,5 +1,10 @@
-"""The wall in IFC4, with the program's conventions (metres, ``IfcMapConversion`` on a round origin when the chunk has
-a CRS, the elements in an ``IfcSite``): an ``IfcWall`` whose solid is parametric - the outline of a face (the wall's
+"""The wall in IFC 4.3, written by the program's IFC writer (``bim.project``, 2.2.0 and later): its own file
+(:func:`export_wall`) and, through ``context.add_ifc_contributions`` (stage ``"elements"``, :func:`contribute`), every
+wall of a chunk in the IFC of the whole project, with the same elements and GlobalIds in both; the slabs are registered
+with ``register_wall``, so the conservation plugin's features adhere to them and the architecture plugin's openings
+void them, and the USM parts with ``register_unit``, so the program writes no proxy of them. With an older program
+the wall's own file is IFC4, written here as before (metres, ``IfcMapConversion`` on a round origin when the chunk has
+a CRS, the elements in an ``IfcSite``). An ``IfcWall`` whose solid is parametric - the outline of a face (the wall's
 area drawn on it, else its bounds) extruded into the wall (``IfcExtrudedAreaSolid``):
 
 * between two surveyed faces (two plane faces of the wall looking away from each other): from the first face's fitted
@@ -14,9 +19,11 @@ stretch of another face as two plane faces are; consecutive stretches are joined
 at a re-entrant one that square is left out. An accepted relation between two USM is written once per face, with a
 stable GlobalId, whichever stretches hold the units.
 
-``Pset_PyArchInit_Masonry`` carries the measures (lean, bulge p90, courses, mortar share, the type the measures
+``PyArchInit_Masonry`` carries the measures (lean, bulge p90, courses, mortar share, the type the measures
 suggest, the counts, the thickness and how it was found); the USM drawn on the face are ``IfcBuildingElementPart`` of
-the wall (``IfcRelAggregates``), the outline of each extruded across the same thickness, with ``Pset_PyArchInit_US``,
+the wall (``IfcRelAggregates``; USERDEFINED, object type "USM"; always the suite's GlobalId, the PyArchInit form's
+``node_uuid`` as ``NodeUUID`` in ``PyArchInit_US`` when the program has the forms), the outline of each extruded across the same thickness, with
+``PyArchInit_US``,
 and the relationships accepted by the user as ``IfcRelConnectsElements``. Only plane faces and the stretches of a wall
 traced on the plan: the developed face of a round tower is not a slab.
 
@@ -374,17 +381,262 @@ def _pset(chunk, w: dict, solid: dict) -> dict:
     return {k: v for k, v in props.items() if v is not None}
 
 
+PSET_MASONRY = "PyArchInit_Masonry"  # "Pset_" is buildingSMART's: renamed in 0.3.0 with the program's sets
+PSET_US = "PyArchInit_US"
+
+
+def host():
+    """The program's IFC writer (``bim.project``, 2.2.0 and later: one IFC 4.3 for the project, the plugins adding to
+    it), or None with an older program (the wall's own IFC4 file is then written here as before)."""
+    try:
+        from pyarchinit_photogrammetry.bim import project
+    except Exception:  # noqa: BLE001 - an older program
+        return None
+    if getattr(project, "HOOK", 0) < 1 or not hasattr(project, "write_contributions_ifc"):
+        return None
+    return project
+
+
 def export_wall(chunk, wid: str, path, thickness: float | None = None, project: str | None = None,
                 site: str | None = None) -> dict:
     """The wall's IFC in ``path``: an ``IfcWall`` per slab of :func:`wall_solids`, written with a decimal point
-    whatever the numeric locale (:func:`c_numbers`). Returns ``{"path", "thickness", "source" (of the first slab),
-    "parts", "relations", "walls", "sources"}``."""
-    with c_numbers():
-        return _export_wall(chunk, wid, path, thickness, project, site)
+    whatever the numeric locale (:func:`c_numbers`). IFC 4.3 through the program's writer (:func:`host`) - the same
+    elements and GlobalIds as in the IFC of the project -, IFC4 with an older program. A thickness given is kept with
+    the wall for the IFC of the project. Returns ``{"path", "thickness", "source" (of the first slab), "parts",
+    "relations", "walls", "sources", "schema", "errors" (of the validation)}``."""
+    w = walls.need(chunk, wid)
+    solids = wall_solids(chunk, w["id"], thickness)
+    if thickness and any(s_.get("other") is None for s_ in solids):
+        walls.set_result(chunk, w["id"], None, "ifc_thickness", float(thickness))
+    hosting = host()
+    if hosting is None:
+        with c_numbers():
+            return _export_wall(chunk, w, solids, path, project, site)
+    return _export_hosted(hosting, chunk, w, solids, path, thickness, project, site)
 
 
-def _export_wall(chunk, wid: str, path, thickness: float | None = None, project: str | None = None,
-                 site: str | None = None) -> dict:
+def _corners(solids) -> np.ndarray:
+    """World points of the slabs (their outlines' bounds on both faces): the origin of a file covers them."""
+    pts = []
+    for s_ in solids:
+        u0, v0, u1, v1 = s_["outline"].bounds
+        for x in (u0, u1):
+            for y in (v0, v1):
+                p = s_["origin"] + x * s_["u"] + y * s_["v"]
+                pts += [p, p + s_["thickness"] * s_["into"]]
+    return np.asarray(pts, np.float64)
+
+
+def _export_hosted(hosting, chunk, w: dict, solids, path, thickness, project, site) -> dict:
+    stats = _stats()
+    failed: list = []
+
+    def provider(ch, ifc):
+        try:
+            write_wall(ch, ifc, w, solids, stats)
+        except Exception as exc:
+            failed.append(exc)
+            raise
+
+    from . import __version__
+
+    doc = getattr(chunk, "document", None)
+    records = None
+    if doc is not None and hasattr(hosting, "load_us_records") and any(
+            _units_of(chunk, s_) for s_ in solids):  # the forms' node_uuid: the same ids as in the project's file
+        records = hosting.load_us_records(doc)
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    report = hosting.write_contributions_ifc(
+        chunk, path, [hosting.Contribution("masonry", "elements", provider, __version__)], extent=_corners(solids),
+        options={"plugins": {"masonry": {"walls": [w["id"]], "thickness": thickness}}}, name=project, site=site,
+        us_records=records)
+    if failed:
+        raise failed[0]
+    return {"path": path, "thickness": solids[0]["thickness"], "source": solids[0]["source"],
+            "parts": stats["parts"], "relations": stats["relations"], "area": float(solids[0]["outline"].area),
+            "walls": len(solids), "sources": [s_["source"] for s_ in solids], "schema": report.schema,
+            "errors": list(report.errors)}
+
+
+def _stats() -> dict:
+    return {"walls": 0, "parts": 0, "relations": 0, "skipped": []}
+
+
+def _units_of(chunk, solid) -> list:
+    """The USM drawn on the slab's face (cut to its stretch for a wall traced on the plan): ``[(polygon, record)]``."""
+    from .usm import face_units
+
+    seg = solid["entry"].get("_segment")
+    out = []
+    for g, rec in face_units(chunk, solid["entry"]["id"]):
+        if seg is not None:
+            from .path import segment_geometry
+
+            g = segment_geometry(solid["entry"], g)
+            if g is None or g.is_empty or g.area <= 0:
+                continue
+        out.append((g if g.geom_type == "Polygon" else max(g.geoms, key=lambda x: x.area), rec))
+    return out
+
+
+def _node_uuid(ifc, rec: dict):
+    """The ``node_uuid`` of the unit's PyArchInit form (the drawing's attributes, else the forms the program loaded),
+    or None: a property of the part, never its GlobalId."""
+    attrs = rec.get("attributes") or {}
+    if attrs.get("node_uuid"):
+        return str(attrs["node_uuid"])
+    records = getattr(ifc, "_records", None)
+    try:
+        form = records.get(rec.get("us"), rec.get("area"), rec.get("tipo") or "USM") if records else {}
+    except Exception:  # noqa: BLE001 - a program without the forms' lookup
+        form = {}
+    return str(form["node_uuid"]) if (form or {}).get("node_uuid") else None
+
+
+def _filled(outline):
+    """The outline without its holes: an opening in the wall's area is still in the wall (for ``wall_for``)."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+
+    return unary_union([Polygon(p.exterior) for p in getattr(outline, "geoms", [outline])
+                        if p.geom_type == "Polygon" and not p.is_empty])
+
+
+def _extrusion(model, body, geom, depth):
+    """The outline ``(u, v)`` extruded ``depth`` along the local z (into the wall): local x = u, local y = z x x =
+    -v, so the outline is written as (u, -v); a wall's area in several parts is one solid per part."""
+    items = []
+    for poly in getattr(geom, "geoms", [geom]):
+        if poly.geom_type != "Polygon" or poly.is_empty:
+            continue
+        ring = [(float(x), float(-y)) for x, y in np.asarray(poly.exterior.coords)[:-1]]
+        pts = model.createIfcCartesianPointList2D(ring + [ring[0]])
+        profile = model.createIfcArbitraryClosedProfileDef("AREA", None, model.createIfcIndexedPolyCurve(pts))
+        items.append(model.createIfcExtrudedAreaSolid(profile, None, model.createIfcDirection((0.0, 0.0, 1.0)),
+                                                      float(depth)))
+    rep = model.createIfcShapeRepresentation(body, "Body", "SweptSolid", items)
+    return model.createIfcProductDefinitionShape(None, None, [rep])
+
+
+def _options(ifc) -> dict:
+    return dict(((getattr(ifc, "options", None) or {}).get("plugins") or {}).get("masonry") or {})
+
+
+def contribute(chunk, ifc) -> None:
+    """``provider(chunk, ifc)`` of the program's IFC of the project (stage ``"elements"``, ``context.ifc_hook`` 1):
+    every wall of the chunk with plane faces or faces along a wall traced on the plan, its slabs as ``IfcWall`` in an
+    ``IfcBuilding`` (*Strutture*; one of its own for a building or a tower), with the GlobalIds of the wall's own IFC.
+    A wall surveyed on one side takes the thickness given at its last export (or ``options["plugins"]["masonry"]
+    ["thickness"]``: a number, or ``{wall id: number}``); without one it is left out and said in the report."""
+    opts = _options(ifc)
+    chosen = opts.get("walls")
+    stats = opts.get("stats") if isinstance(opts.get("stats"), dict) else _stats()
+    for w in walls.walls(chunk):
+        if chosen is not None and w["id"] not in chosen:
+            continue
+        given = opts.get("thickness")
+        if isinstance(given, dict):
+            given = given.get(w["id"])
+        given = given or w.get("ifc_thickness")
+        try:
+            solids = wall_solids(chunk, w["id"], given)
+        except NotReady as exc:
+            stats["skipped"].append(w["name"])
+            ifc.note(t(f"Murature: muro «{w['name']}» non scritto: {exc}",
+                       f"Masonry: wall «{w['name']}» not written: {exc}"))
+            continue
+        write_wall(chunk, ifc, w, solids, stats)
+
+
+def write_wall(chunk, ifc, w: dict, solids: list, stats: dict | None = None) -> dict:
+    """The slabs ``solids`` of the wall ``w`` in the program's file ``ifc`` (a ``bim.project.ProjectIfc``): an
+    ``IfcWall`` per slab (registered with ``register_wall``: the conservation and architecture plugins host on it), its
+    USM as ``IfcBuildingElementPart`` (``register_unit``: the program writes no proxy of them), the accepted relations
+    between USM and the joints of the stretches of a traced wall. A slab whose GlobalId is already in the file is left
+    as it is."""
+    from .usm import unit_label
+
+    stats = stats if stats is not None else _stats()
+    container = ifc.structure(w["name"] if w.get("kind") in ("building", "tower") else None)
+    model, body = ifc.file, ifc.contexts["Body"]
+    seen_by_face: dict = {}
+    by_stretch: dict = {}
+    written: set = set()
+    for solid in solids:
+        gid = solid_global_id(chunk, w["id"], solid, len(solids))
+        if ifc.element(gid) is not None:  # one GlobalId, one element
+            continue
+        name = w["name"] if len(solids) == 1 else f"{w['name']} - {solid['entry'].get('name', '')}"
+        wall_e = ifc.create("IfcWall", gid, name, predefined_type="SOLIDWALL", container=container,
+                            placement=ifc.placement(solid["origin"], x_axis=solid["u"], z_axis=solid["into"],
+                                                    container=container))
+        wall_e.Representation = _extrusion(model, body, solid["outline"], solid["thickness"])
+        ifc.pset(wall_e, PSET_MASONRY, _pset(chunk, w, solid))
+        ifc.register_wall(wall_e, {"origin": solid["origin"], "u": solid["u"], "v": solid["v"],
+                                   "into": solid["into"], "thickness": solid["thickness"],
+                                   "outline": _filled(solid["outline"])})
+        stats["walls"] += 1
+        eid = solid["entry"]["id"]
+        seen = seen_by_face.setdefault(eid, {})  # a USM cut by the corners of a path: one part per stretch
+        for own, e in ((True, solid["entry"]), (False, solid.get("other") or {})):  # both faces of the slab
+            if e.get("_segment") is not None:
+                by_stretch[(e["id"], e["_segment"]["n"])] = (wall_e, own)
+        by_label = {}
+        for poly, rec in _units_of(chunk, solid):
+            us = rec.get("us")
+            seen[us] = seen.get(us, 0) + 1  # a USM drawn in two pieces: the second one numbered
+            # always the suite's id (chunk, wall, face, unit): the same in every file, whatever forms are loaded
+            pid = stable_global_id(chunk.key, w["id"], eid, "usm", us, *((seen[us],) if seen[us] > 1 else ()))
+            first = seen[us] == 1 and ifc.unit(rec.get("tipo") or "USM", us, rec.get("area")) is None
+            if ifc.element(pid) is not None:
+                continue
+            part = ifc.create("IfcBuildingElementPart", pid, unit_label(rec), predefined_type="USERDEFINED",
+                              object_type="USM", container=wall_e,
+                              placement=ifc.placement(solid["origin"], x_axis=solid["u"], z_axis=solid["into"],
+                                                      container=wall_e))
+            part.Representation = _extrusion(model, body, poly, solid["thickness"])
+            attrs = rec.get("attributes") or {}
+            ifc.pset(part, PSET_US, {k: str(v) for k, v in {
+                "us": us, "unita_tipo": rec.get("tipo"), "area": rec.get("area"), "sito": rec.get("sito"),
+                "d_stratigrafica": attrs.get("d_stratigrafica"),
+                "NodeUUID": _node_uuid(ifc, rec)}.items() if v not in (None, "")})
+            if first:
+                ifc.register_unit(part, rec.get("tipo") or "USM", us, rec.get("area"))
+            by_label[unit_label(rec)] = part
+            stats["parts"] += 1
+        usm_res = walls.results(chunk, w["id"], eid).get("usm") or {}
+        for r in usm_res.get("accepted_full") or []:
+            a, b = by_label.get(r["unit"]), by_label.get(r["other"])
+            key = (eid, r["unit"], r["relation"], r["other"])
+            rid = stable_global_id(chunk.key, w["id"], *key)
+            if a is not None and b is not None and key not in written and ifc.element(rid) is None:
+                written.add(key)
+                model.create_entity("IfcRelConnectsElements", GlobalId=rid, Name=r["relation"],
+                                    Description="rapporto stratigrafico proposto dalla geometria e accettato",
+                                    RelatingElement=a, RelatedElement=b)
+                stats["relations"] += 1
+    _joints(chunk, w, by_stretch, model, lambda gid: ifc.element(gid) is None)
+    return stats
+
+
+def _joints(chunk, w, by_stretch: dict, model, free=lambda gid: True) -> None:
+    """``IfcRelConnectsPathElements`` between consecutive stretches of a wall traced on the plan, once per pair."""
+    joined: set = set()
+    # the stretches of the faces that own their slabs first: their order along the wall is that of the joints
+    for (eid, n), (wall_a, _own) in sorted(by_stretch.items(), key=lambda kv: (not kv[1][1], kv[0][0], kv[0][1])):
+        wall_b = (by_stretch.get((eid, n + 1)) or (None,))[0]
+        pair = None if wall_b is None or wall_b is wall_a else frozenset((wall_a.GlobalId, wall_b.GlobalId))
+        gid = stable_global_id(chunk.key, w["id"], eid, "angolo", n)
+        if pair is not None and pair not in joined and free(gid):  # two stretches meet at the trace's corner: once
+            joined.add(pair)
+            model.create_entity("IfcRelConnectsPathElements", GlobalId=gid, Name=f"angolo {n}",
+                                RelatingElement=wall_a, RelatedElement=wall_b, RelatingPriorities=[],
+                                RelatedPriorities=[], RelatingConnectionType="ATEND", RelatedConnectionType="ATSTART")
+
+
+def _export_wall(chunk, w: dict, solids: list, path, project: str | None = None, site: str | None = None) -> dict:
+    """The wall's own IFC4 file, with a program older than 2.2.0 (no IFC writer to host the plugins)."""
     import ifcopenshell
     import ifcopenshell.api.aggregate
     import ifcopenshell.api.context
@@ -393,14 +645,11 @@ def _export_wall(chunk, wid: str, path, thickness: float | None = None, project:
     import ifcopenshell.api.root
     import ifcopenshell.api.spatial
     import ifcopenshell.api.unit
-    import ifcopenshell.guid
 
     from pyarchinit_photogrammetry.core import crs as crs_mod
 
-    from .usm import face_units, unit_label
+    from .usm import unit_label
 
-    w = walls.need(chunk, wid)
-    solids = wall_solids(chunk, w["id"], thickness)
     solid = solids[0]
     doc = getattr(chunk, "document", None)
     model = ifcopenshell.file(schema="IFC4")
@@ -432,21 +681,6 @@ def _export_wall(chunk, wid: str, path, thickness: float | None = None, project:
             model.createIfcDirection(tuple(map(float, solid["into"]))),
             model.createIfcDirection(tuple(map(float, solid["u"])))))
 
-    def extrusion(geom, depth):
-        # local x = u, local z = into the wall, local y = z x x = -v: the outline as (u, -v); a wall's area in several
-        # parts is one solid per part
-        items = []
-        for poly in getattr(geom, "geoms", [geom]):
-            if poly.geom_type != "Polygon" or poly.is_empty:
-                continue
-            ring = [(float(x), float(-y)) for x, y in np.asarray(poly.exterior.coords)[:-1]]
-            pts = model.createIfcCartesianPointList2D(ring + [ring[0]])
-            profile = model.createIfcArbitraryClosedProfileDef("AREA", None, model.createIfcIndexedPolyCurve(pts))
-            items.append(model.createIfcExtrudedAreaSolid(profile, None, model.createIfcDirection((0.0, 0.0, 1.0)),
-                                                          float(depth)))
-        rep = model.createIfcShapeRepresentation(body, "Body", "SweptSolid", items)
-        return model.createIfcProductDefinitionShape(None, None, [rep])
-
     parts_n = relations = 0
     seen_by_face: dict = {}
     by_stretch: dict = {}
@@ -457,34 +691,26 @@ def _export_wall(chunk, wid: str, path, thickness: float | None = None, project:
                                                      predefined_type="SOLIDWALL")
         wall_e.GlobalId = solid_global_id(chunk, w["id"], solid, len(solids))
         eid = solid["entry"]["id"]
-        seen = seen_by_face.setdefault(eid, {})  # a USM cut by the corners of a path: one part per stretch
-        seg = solid["entry"].get("_segment")
-        for own, e in ((True, solid["entry"]), (False, solid.get("other") or {})):  # both faces of the slab
+        seen = seen_by_face.setdefault(eid, {})
+        for own, e in ((True, solid["entry"]), (False, solid.get("other") or {})):
             if e.get("_segment") is not None:
                 by_stretch[(e["id"], e["_segment"]["n"])] = (wall_e, own)
         ifcopenshell.api.spatial.assign_container(model, products=[wall_e], relating_structure=site_e)
         wall_e.ObjectPlacement = placement(solid)
-        wall_e.Representation = extrusion(solid["outline"], solid["thickness"])
-        pset = ifcopenshell.api.pset.add_pset(model, product=wall_e, name="Pset_PyArchInit_Masonry")
+        wall_e.Representation = _extrusion(model, body, solid["outline"], solid["thickness"])
+        pset = ifcopenshell.api.pset.add_pset(model, product=wall_e, name=PSET_MASONRY)
         ifcopenshell.api.pset.edit_pset(model, pset=pset, properties=_pset(chunk, w, solid))
         parts, by_label = [], {}
-        for g, rec in face_units(chunk, solid["entry"]["id"]):
-            if seg is not None:
-                from .path import segment_geometry
-
-                g = segment_geometry(solid["entry"], g)
-                if g is None or g.is_empty or g.area <= 0:
-                    continue
-            poly = g if g.geom_type == "Polygon" else max(g.geoms, key=lambda x: x.area)
+        for poly, rec in _units_of(chunk, solid):
             part = ifcopenshell.api.root.create_entity(model, ifc_class="IfcBuildingElementPart",
                                                        name=unit_label(rec))
             us = rec.get("us")
-            seen[us] = seen.get(us, 0) + 1  # a USM drawn in two pieces: the second one numbered
+            seen[us] = seen.get(us, 0) + 1
             part.GlobalId = stable_global_id(chunk.key, w["id"], eid, "usm", us,
                                              *((seen[us],) if seen[us] > 1 else ()))
             part.ObjectPlacement = placement(solid)
-            part.Representation = extrusion(poly, solid["thickness"])
-            ps = ifcopenshell.api.pset.add_pset(model, product=part, name="Pset_PyArchInit_US")
+            part.Representation = _extrusion(model, body, poly, solid["thickness"])
+            ps = ifcopenshell.api.pset.add_pset(model, product=part, name=PSET_US)
             attrs = rec.get("attributes") or {}
             ifcopenshell.api.pset.edit_pset(model, pset=ps, properties={k: str(v) for k, v in {
                 "us": rec.get("us"), "unita_tipo": rec.get("tipo"), "area": rec.get("area"), "sito": rec.get("sito"),
@@ -494,7 +720,7 @@ def _export_wall(chunk, wid: str, path, thickness: float | None = None, project:
         if parts:
             ifcopenshell.api.aggregate.assign_object(model, products=parts, relating_object=wall_e)
         parts_n += len(parts)
-        usm_res = walls.results(chunk, w["id"], solid["entry"]["id"]).get("usm") or {}
+        usm_res = walls.results(chunk, w["id"], eid).get("usm") or {}
         for r in usm_res.get("accepted_full") or []:
             a, b = by_label.get(r["unit"]), by_label.get(r["other"])
             key = (eid, r["unit"], r["relation"], r["other"])
@@ -505,21 +731,11 @@ def _export_wall(chunk, wid: str, path, thickness: float | None = None, project:
                                     Description="rapporto stratigrafico proposto dalla geometria e accettato",
                                     RelatingElement=a, RelatedElement=b)
                 relations += 1
-    joined: set = set()
-    # the stretches of the faces that own their slabs first: their order along the wall is that of the joints
-    for (eid, n), (wall_a, _own) in sorted(by_stretch.items(), key=lambda kv: (not kv[1][1], kv[0][0], kv[0][1])):
-        wall_b = (by_stretch.get((eid, n + 1)) or (None,))[0]
-        pair = None if wall_b is None or wall_b is wall_a else frozenset((wall_a.GlobalId, wall_b.GlobalId))
-        if pair is not None and pair not in joined:  # two stretches of a traced wall meet at its corner: once
-            joined.add(pair)
-            model.create_entity("IfcRelConnectsPathElements", GlobalId=stable_global_id(chunk.key, w["id"], eid,
-                                                                                        "angolo", n),
-                                Name=f"angolo {n}", RelatingElement=wall_a, RelatedElement=wall_b,
-                                RelatingPriorities=[], RelatedPriorities=[], RelatingConnectionType="ATEND",
-                                RelatedConnectionType="ATSTART")
+    _joints(chunk, w, by_stretch, model)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     model.write(str(path))
-    return {"path": path, "thickness": solid["thickness"], "source": solid["source"], "parts": parts_n,
-            "relations": relations, "area": float(solid["outline"].area), "walls": len(solids),
-            "sources": [s_["source"] for s_ in solids]}
+    first = solids[0]
+    return {"path": path, "thickness": first["thickness"], "source": first["source"], "parts": parts_n,
+            "relations": relations, "area": float(first["outline"].area), "walls": len(solids),
+            "sources": [s_["source"] for s_ in solids], "schema": "IFC4", "errors": []}

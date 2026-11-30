@@ -219,7 +219,7 @@ def test_ifc_round_trip_and_dxf(tmp_path, fake):
     assert len(model.by_type("IfcGeographicElement")) == 1
     import ifcopenshell.util.element
 
-    pset = ifcopenshell.util.element.get_psets(model.by_type("IfcColumn")[0])["Pset_PyArchInit_Element"]
+    pset = ifcopenshell.util.element.get_psets(model.by_type("IfcColumn")[0])["PyArchInit_Element"]
     assert pset["Kind"] == "column" and pset["Fit_median_m"] == pytest.approx(col["fit"]["median"])
     assert pset["P_radius_base"] == pytest.approx(col["params"]["radius_base"])
     dxf = drawings.write_dxf(arch, tmp_path / "out" / "volta.dxf")
