@@ -15,7 +15,16 @@ relative to the host. No orthophoto, no texture.
 
 The GlobalIds follow the rule of the plugin suite (:func:`stable_global_id`, the same constant in the masonry
 plugin): the host ``(chunk key, wall id or "face", elevation id)``, a feature ``(chunk key, elevation id, feature
-id)``."""
+id)``.
+
+With the program 2.2.0 and later (``bim.project``, :func:`host`) the file is written by the program's IFC writer, and
+the campaigns go into the IFC of the whole project too (``context.add_ifc_contributions``, stage ``"surfaces"``,
+:func:`contribute`): the features adhere to the wall another plugin wrote - looked up by its GlobalId (the masonry
+plugin's), then by ``wall_for`` - and a host is written only when the file holds none; a stand-in carries
+``PyArchInit_StandIn`` and a slab is registered with ``register_wall`` (the architecture plugin's openings void it).
+Each campaign is an ``IfcGroup`` of its features. The sets are ``Pset_Condition``, ``Qto_SurfaceFeatureBaseQuantities``
+(buildingSMART's) and ``PyArchInit_Conservation`` (``Pset_PyArchInit_Conservation`` before 0.4.0: ``Pset_`` is
+reserved by buildingSMART)."""
 from __future__ import annotations
 
 import locale
@@ -33,6 +42,19 @@ SUITE_NAMESPACE = uuid.UUID("6f1c2b0e-5a1d-4c8e-9b7a-3d2e1f0c9b8a")  # the plugi
 STEP = 0.10  # metres: the grid of inner points of a lifted polygon
 SAGITTA = 0.002  # metres: the most a facet of a cylinder's band leaves its surface
 SECTION = ("una sezione è un taglio, non una faccia", "a section is a cut, not a face")
+PSET = "PyArchInit_Conservation"
+
+
+def host():
+    """The program's IFC writer (``bim.project``, 2.2.0 and later), or None with an older program (the file is then
+    written here, as before)."""
+    try:
+        from pyarchinit_photogrammetry.bim import project
+    except Exception:  # noqa: BLE001 - an older program
+        return None
+    if getattr(project, "HOOK", 0) < 1 or not hasattr(project, "write_contributions_ifc"):
+        return None
+    return project
 
 
 def stable_global_id(*parts) -> str:
@@ -314,7 +336,7 @@ def _feature_props(f: dict, c: dict, names: dict) -> dict:
 
 
 def _host_classes(chunk, c: dict) -> tuple[dict, dict]:
-    """``(Pset_Condition, Pset_PyArchInit_Conservation)`` of a host from its campaign ``c``."""
+    """``(Pset_Condition, PyArchInit_Conservation)`` of a host from its campaign ``c``."""
     classes = c.get("classes") or {}
     cc, uc = classes.get("cc"), classes.get("uc")
     rc_rec = records.assessment(chunk, c["date"]) or {}
@@ -332,14 +354,36 @@ def _host_classes(chunk, c: dict) -> tuple[dict, dict]:
 
 
 # ---------------------------------------------------------------- the file
-def export(chunk, cids: list[str], path, thickness: float = 0.5, project: str = "Rilievo", site=None) -> dict:
+def export(chunk, cids: list[str], path, thickness: float = 0.5, project: str | None = None, site=None) -> dict:
     """The campaigns ``cids`` in one IFC 4.3 file at ``path``: a host wall per elevation, the accepted features
-    adhering to it (those still to be named left out and counted). Returns ``{"path", "hosts", "features",
-    "warnings"}``; NotReady when no campaign is on a face (a section is refused) or when IfcOpenShell is missing."""
+    adhering to it (those still to be named left out and counted). Written by the program's IFC writer (:func:`host`;
+    the same GlobalIds as in the IFC of the project), here with an older program. Returns ``{"path", "hosts",
+    "features", "warnings", "errors" (of the validation)}``; NotReady when no campaign is on a face (a section is
+    refused) or when IfcOpenShell is missing."""
+    need_ifcopenshell()
+    hosts, warnings = collect(chunk, cids, thickness)
+    every = np.vstack([h["points"] for h in hosts.values()] + [f["verts"] for h in hosts.values()
+                                                                  for f in h["features"]])
+    hosting = host()
+    if hosting is not None:
+        return _export_hosted(hosting, chunk, cids, hosts, warnings, every, Path(path), thickness, project, site)
+    from pyarchinit_photogrammetry.core import crs as crs_mod
+
+    local = crs_mod.is_local(chunk.crs)
+    origin = np.zeros(3) if local else np.floor(every.min(axis=0))
+    with c_numbers():
+        n_feat = _write(chunk, Path(path), hosts, origin, local, project or "Rilievo", site)
+    return {"path": Path(path), "hosts": len(hosts), "features": n_feat, "warnings": warnings, "schema": "IFC4X3_ADD2",
+            "errors": []}
+
+
+def collect(chunk, cids: list[str], thickness: float = 0.5) -> tuple[dict, list[str]]:
+    """The hosts of the campaigns ``cids`` with their features: ``({GlobalId: host}, warnings)``; a host is
+    ``{"gid", "name", "wall" (the masonry wall's id, or None for a stand-in), "kind" ("slab": "outline", "origin",
+    "u", "into", "thickness"; "band": "grid"), "points", "campaigns", "features", "entry"}``."""
     from .geometry import lift
     from .outputs import _context, _order, glossary_names
 
-    need_ifcopenshell()
     if thickness is None or float(thickness) <= 0:
         raise ValueError(t("Lo spessore della parete di appoggio è una lunghezza positiva.",
                            "The host wall's thickness is a positive length."))
@@ -376,11 +420,11 @@ def export(chunk, cids: list[str], path, thickness: float = 0.5, project: str = 
             from .geometry import frame_of
 
             frame = frame_of(chunk, entry)
-            stretches = {n: hosts.setdefault(h["gid"], dict(h, campaigns=[], features=[]))
+            stretches = {n: hosts.setdefault(h["gid"], dict(h, campaigns=[], features=[], entry=entry))
                          for n, h in stretches.items()}
         else:
             host = _host_of(chunk, entry, thickness, warnings)
-            host = hosts.setdefault(host["gid"], dict(host, campaigns=[], features=[]))
+            host = hosts.setdefault(host["gid"], dict(host, campaigns=[], features=[], entry=entry))
         on_plane = 0
         for ctx in ctxs:
             c, vocab = ctx["campaign"], ctx["vocab"]
@@ -416,16 +460,211 @@ def export(chunk, cids: list[str], path, thickness: float = 0.5, project: str = 
             warnings.append(t(f"«{where}»: {on_plane} vertici sul piano del prospetto, dove il rilievo non ha valore",
                               f"«{where}»: {on_plane} vertices on the elevation's plane, where the relief has no "
                               "value"))
+    return hosts, warnings
 
-    from pyarchinit_photogrammetry.core import crs as crs_mod
 
-    local = crs_mod.is_local(chunk.crs)
-    every = np.vstack([h["points"] for h in hosts.values()] + [f["verts"] for h in hosts.values()
-                                                                  for f in h["features"]])
-    origin = np.zeros(3) if local else np.floor(every.min(axis=0))
-    with c_numbers():
-        n_feat = _write(chunk, Path(path), hosts, origin, local, project, site)
-    return {"path": Path(path), "hosts": len(hosts), "features": n_feat, "warnings": warnings}
+# ---------------------------------------------------------------- through the program's IFC writer (2.2.0)
+def _export_hosted(hosting, chunk, cids, hosts: dict, warnings: list, every, path: Path, thickness, project,
+                   site) -> dict:
+    from . import __version__
+
+    stats: dict = {}
+    failed: list = []
+
+    def provider(ch, ifc):
+        try:
+            write_hosts(ch, ifc, hosts, stats)
+        except Exception as exc:
+            failed.append(exc)
+            raise
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    report = hosting.write_contributions_ifc(
+        chunk, path, [hosting.Contribution("conservation", "surfaces", provider, __version__)], extent=every,
+        options={"plugins": {"conservation": {"campaigns": list(cids), "thickness": thickness}}}, name=project,
+        site=site)
+    if failed:
+        raise failed[0]
+    return {"path": path, "hosts": stats.get("hosts", 0), "features": stats.get("features", 0),
+            "warnings": warnings, "schema": report.schema, "errors": list(report.errors)}
+
+
+def _options(ifc) -> dict:
+    return dict(((getattr(ifc, "options", None) or {}).get("plugins") or {}).get("conservation") or {})
+
+
+def contribute(chunk, ifc) -> None:
+    """``provider(chunk, ifc)`` of the program's IFC of the project (stage ``"surfaces"``, ``context.ifc_hook`` 1):
+    every campaign of the chunk on a face (``options["plugins"]["conservation"]["campaigns"]``: the ids, else all;
+    ``["thickness"]`` of the stand-ins, 0.5 m), its features adhering to the walls already in the file."""
+    from . import records
+
+    opts = _options(ifc)
+    faces = {e["id"] for e in chunk.meta.get("elevations") or [] if e.get("kind") != "section"}
+    cids = opts.get("campaigns")
+    if cids is None:
+        cids = [c["id"] for c in records.campaigns(chunk) if c.get("elevation") in faces]
+    if not cids:
+        return
+    hosts, warnings = collect(chunk, cids, float(opts.get("thickness") or 0.5))
+    for w in warnings:
+        ifc.note(t(f"Conservazione: {w}", f"Conservation: {w}"))
+    write_hosts(chunk, ifc, hosts)
+
+
+def _wall_at(ifc, h: dict):
+    """The wall of the file (registered by another plugin) that holds the host's features, or None."""
+    pts = [f["verts"] for f in h["features"] if len(f["verts"])]
+    if not pts:
+        return None
+    centre = np.vstack(pts).mean(axis=0)
+    normal = h["into"] if h["kind"] == "slab" else None
+    return ifc.wall_for(centre, normal, tol=0.1)
+
+
+def _container_of(chunk, ifc, h: dict):
+    """Where the plugin puts a host it writes: a masonry wall rebuilt where the masonry plugin puts it (its
+    ``IfcBuilding``), a stand-in in the site."""
+    if not h.get("wall"):
+        return None
+    try:
+        from ppg_masonry import walls as mwalls
+
+        w = mwalls.find(chunk, h["wall"]) or {}
+    except ImportError:
+        w = {}
+    return ifc.structure(w.get("name") if w.get("kind") in ("building", "tower") else None)
+
+
+def _write_host(chunk, ifc, h: dict):
+    """The host ``h`` written in the file: the masonry wall's slab rebuilt with its GlobalId when the masonry plugin
+    did not write it, else a stand-in (``PyArchInit_StandIn``); a slab registered with ``register_wall``."""
+    model, body = ifc.file, ifc.contexts["Body"]
+    container = _container_of(chunk, ifc, h)
+    stand_in = False if h.get("wall") else t(
+        f"nessun muro rilevato per «{h['entry'].get('name') or h['entry']['id']}»",
+        f"no surveyed wall for «{h['entry'].get('name') or h['entry']['id']}»")
+    ptype = "SOLIDWALL" if h.get("wall") else "NOTDEFINED"
+    if h["kind"] == "slab":
+        wall = ifc.create("IfcWall", h["gid"], h["name"], predefined_type=ptype, container=container,
+                          stand_in=stand_in, placement=ifc.placement(h["origin"], x_axis=h["u"], z_axis=h["into"],
+                                                                     container=container))
+        items = []
+        for poly in getattr(h["outline"], "geoms", [h["outline"]]):
+            if poly.geom_type != "Polygon" or poly.is_empty:
+                continue
+            # local x = u, local z = into the wall, local y = z x x = -v: the outline as (u, -v)
+            ring = [(float(x), float(-y)) for x, y in np.asarray(poly.exterior.coords)[:-1]]
+            curve = model.createIfcIndexedPolyCurve(model.createIfcCartesianPointList2D(ring + [ring[0]]))
+            profile = model.createIfcArbitraryClosedProfileDef("AREA", None, curve)
+            items.append(model.createIfcExtrudedAreaSolid(profile, None, model.createIfcDirection((0.0, 0.0, 1.0)),
+                                                          float(h["thickness"])))
+        rep = model.createIfcShapeRepresentation(body, "Body", "SweptSolid", items)
+        wall.Representation = model.createIfcProductDefinitionShape(None, None, [rep])
+        from shapely.geometry import Polygon
+        from shapely.ops import unary_union
+
+        filled = unary_union([Polygon(p.exterior) for p in getattr(h["outline"], "geoms", [h["outline"]])
+                              if p.geom_type == "Polygon" and not p.is_empty])
+        ifc.register_wall(wall, {"origin": h["origin"], "u": h["u"], "v": np.cross(h["u"], h["into"]),
+                                 "into": h["into"], "thickness": h["thickness"], "outline": filled})
+        return wall
+    wall = ifc.create("IfcWall", h["gid"], h["name"], predefined_type=ptype, container=container,
+                      stand_in=stand_in)
+    g = ifc.to_local(wall, h["grid"].reshape(-1, 3)).reshape(h["grid"].shape)
+
+    def point(p):
+        return model.createIfcCartesianPoint(tuple(float(x) for x in p))
+
+    pts = [[[point(g[i, j, k]) for k in range(2)] for j in range(2)] for i in range(len(g))]
+    loops = []
+    for i in range(len(g) - 1):
+        a, b = pts[i], pts[i + 1]
+        loops += [[a[0][0], b[0][0], b[1][0], a[1][0]], [a[0][1], a[1][1], b[1][1], b[0][1]],
+                  [a[0][0], a[0][1], b[0][1], b[0][0]], [a[1][0], b[1][0], b[1][1], a[1][1]]]
+    first, last = pts[0], pts[-1]
+    loops += [[first[0][0], first[1][0], first[1][1], first[0][1]],
+              [last[0][0], last[0][1], last[1][1], last[1][0]]]
+    faces = [model.createIfcFace([model.createIfcFaceOuterBound(model.createIfcPolyLoop(loop), True)])
+             for loop in loops]
+    brep = model.createIfcFacetedBrep(model.createIfcClosedShell(faces))
+    rep = model.createIfcShapeRepresentation(body, "Body", "Brep", [brep])
+    wall.Representation = model.createIfcProductDefinitionShape(None, None, [rep])
+    return wall
+
+
+def campaign_group(c: dict) -> str:
+    """The name of a campaign's ``IfcGroup`` (one per campaign, its features in it)."""
+    return f"Campagna {c.get('name') or c.get('id')} ({c.get('date') or ''})"
+
+
+def write_hosts(chunk, ifc, hosts: dict, stats: dict | None = None) -> dict:
+    """The hosts of :func:`collect` and their features in the program's file ``ifc`` (``bim.project.ProjectIfc``):
+    each feature adheres to the wall already in the file with the host's GlobalId (the masonry plugin's), else to the
+    wall ``wall_for`` finds where it is, else to the host written here (:func:`_write_host`)."""
+    import ifcopenshell.api.pset
+
+    stats = stats if stats is not None else {}
+    stats.setdefault("hosts", 0)
+    stats.setdefault("features", 0)
+    model, body = ifc.file, ifc.contexts["Body"]
+    on: dict = {}  # step id of the wall -> (wall, [hosts])
+    for h in hosts.values():
+        wall = ifc.element(h["gid"])
+        if wall is None:
+            wall = _wall_at(ifc, h)
+        if wall is None:
+            wall = _write_host(chunk, ifc, h)
+        on.setdefault(wall.id(), (wall, []))[1].append(h)
+    lg = lang()
+    for wall, hs in on.values():
+        latest = max((c for h in hs for c in h["campaigns"]), key=lambda c: (c.get("date") or "", c.get("made") or ""))
+        cond, mine = _host_classes(chunk, latest)
+        ifc.pset(wall, "Pset_Condition", cond)
+        ifc.pset(wall, PSET, mine)
+        related = []
+        for h in hs:
+            for f in h["features"]:
+                rec, c = f["record"], f["campaign"]
+                if ifc.element(f["gid"]) is not None:  # one GlobalId, one element
+                    continue
+                kind = "TREATMENT" if rec["kind"] == "treatment" else "DEFECT"
+                feat = ifc.create("IfcSurfaceFeature", f["gid"], f["name"], predefined_type=kind,
+                                  object_type=rec["code"], container=False, placement=ifc.placement(container=wall))
+                feat.Description = rec.get("notes") or None
+                xyz = ifc.to_local(feat, f["verts"])
+                vp = [model.createIfcCartesianPoint(tuple(float(x) for x in p)) for p in xyz]
+                shell = model.createIfcOpenShell([
+                    model.createIfcFace([model.createIfcFaceOuterBound(model.createIfcPolyLoop(
+                        [vp[a], vp[b], vp[c_]]), True)]) for a, b, c_ in f["tris"]])
+                rep = model.createIfcShapeRepresentation(body, "Body", "SurfaceModel",
+                                                         [model.createIfcShellBasedSurfaceModel([shell])])
+                feat.Representation = model.createIfcProductDefinitionShape(None, None, [rep])
+                names = f["names"]
+                text = " - ".join(x for x in (names["it"] if lg == "it" else names["en"], rec.get("notes")) if x)
+                ifc.pset(feat, "Pset_Condition", _clean({
+                    "AssessmentDate": c["date"], "AssessmentType": "EN 16096",
+                    "AssessmentCondition": None if f["condition"] is None else f"CC {f['condition']}",
+                    "AssessmentDescription": text}))
+                ifc.pset(feat, PSET, _feature_props(rec, c, names))
+                if rec.get("extent") is not None:
+                    line = (rec.get("geometry") or "").upper().startswith(("LINESTRING", "MULTILINESTRING"))
+                    qto = ifcopenshell.api.pset.add_qto(model, product=feat, name="Qto_SurfaceFeatureBaseQuantities")
+                    ifcopenshell.api.pset.edit_qto(model, qto=qto, properties={
+                        ("Length" if line else "Area"): float(rec["extent"])})
+                ifc.group(feat, campaign_group(c))
+                related.append(feat)
+        if related:
+            rid = stable_global_id(wall.GlobalId, "adheres")
+            rel = ifc.element(rid)
+            if rel is None:
+                model.create_entity("IfcRelAdheresToElement", GlobalId=rid, RelatingElement=wall,
+                                    RelatedSurfaceFeatures=related)
+            else:  # the same wall reached from another face: one relation
+                rel.RelatedSurfaceFeatures = list(rel.RelatedSurfaceFeatures) + related
+        stats["hosts"] += 1
+        stats["features"] += len(related)
+    return stats
 
 
 def _write(chunk, path: Path, hosts: dict, origin, local: bool, project, site) -> int:
@@ -518,7 +757,7 @@ def _write(chunk, path: Path, hosts: dict, origin, local: bool, project, site) -
         wall.Representation = model.createIfcProductDefinitionShape(None, None, [rep])
         latest = max(host["campaigns"], key=lambda c: (c.get("date") or "", c.get("made") or ""))
         cond, mine = _host_classes(chunk, latest)
-        psets(wall, {"Pset_Condition": cond, "Pset_PyArchInit_Conservation": mine})
+        psets(wall, {"Pset_Condition": cond, PSET: mine})
 
         # the features: their shells in the host's axes, placed relative to it
         y_axis = np.cross(z_axis, x_axis)
@@ -546,7 +785,7 @@ def _write(chunk, path: Path, hosts: dict, origin, local: bool, project, site) -
                 "Pset_Condition": _clean({"AssessmentDate": c["date"], "AssessmentType": "EN 16096",
                                           "AssessmentCondition": None if f["condition"] is None
                                           else f"CC {f['condition']}", "AssessmentDescription": text}),
-                "Pset_PyArchInit_Conservation": _feature_props(rec, c, names)})
+                PSET: _feature_props(rec, c, names)})
             if rec.get("extent") is not None:
                 line = (rec.get("geometry") or "").upper().startswith(("LINESTRING", "MULTILINESTRING"))
                 qto = ifcopenshell.api.pset.add_qto(model, product=feat, name="Qto_SurfaceFeatureBaseQuantities")
