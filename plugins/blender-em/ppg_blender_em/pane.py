@@ -15,6 +15,7 @@ COLUMNS = (("Unità", "Unit"), ("Tipo", "Type"), ("Epoca", "Epoch"), ("Proxy", "
 
 class BlenderEmPane(QWidget):
     link_requested = Signal()  # link an em.json
+    build_requested = Signal()  # build the em.json from the PyArchInit database
     export_requested = Signal()  # write the EM project
     open_requested = Signal()  # Blender on the EM project
     take_requested = Signal()  # the proxies sent from Blender into the chunk
@@ -47,6 +48,11 @@ class BlenderEmPane(QWidget):
                                  "EMtools 1.6)",
                                  "The em.json of the site (PyArchInit: Extended Matrix > Esporta sito in em.json; EMStudio; "
                                  "EMtools 1.6)"))
+        self.b_build = QPushButton(t("Crea em.json da PyArchInit...", "Build em.json from PyArchInit..."))
+        self.b_build.setToolTip(t("L'em.json del sito costruito dalle schede US del database PyArchInit collegato: "
+                                  "unità, rapporti ed epoche; poi collegato al chunk",
+                                  "The em.json of the site built from the US forms of the PyArchInit database "
+                                  "connected: units, relations and epochs; then linked to the chunk"))
         self.b_export = QPushButton(t("Esporta nel progetto EM", "Export into the EM project"))
         self.b_export.setToolTip(t("EM/proxies/<unità>.glb e RB/<chunk>/<chunk>.glb, spostati di un numero intero di "
                                    "metri, e il manifest per Blender",
@@ -68,7 +74,7 @@ class BlenderEmPane(QWidget):
                                   "to its node) to model in Blender; it needs the sync and, in EMtools, Accept commands "
                                   "from EMStudio"))
         self.b_proxy.setEnabled(False)
-        for b in (self.b_link, self.b_export, self.b_open, self.b_take, self.b_proxy):
+        for b in (self.b_link, self.b_build, self.b_export, self.b_open, self.b_take, self.b_proxy):
             bar.addWidget(b)
         lay.addWidget(holder)
         holder2 = QWidget()
@@ -109,6 +115,7 @@ class BlenderEmPane(QWidget):
         self.l_unit.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.l_unit)
         self.b_link.clicked.connect(self.link_requested)
+        self.b_build.clicked.connect(self.build_requested)
         self.b_export.clicked.connect(self.export_requested)
         self.b_open.clicked.connect(self.open_requested)
         self.b_take.clicked.connect(self.take_requested)
