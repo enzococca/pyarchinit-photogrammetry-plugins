@@ -86,7 +86,7 @@ Since 0.3.0 the plugin builds the em.json itself from the US forms of the PyArch
 program (the *PyArchInit* pane), so the units go to Blender and EMtools without leaving the program:
 *Crea l'em.json da PyArchInit...* (menu, pane, the *Progetto EM (Blender)* item) takes the site of the project
 (else the site of the proxies, the one shown in the PyArchInit pane, or the one picked), asks where to write
-`<site>.em.json` (beside the project by default, beside the em.json already linked, in `EM/` when an EM project
+`<site>.ppg.em.json`, never the name of PyArchInit's or EMtools' file (beside the project by default, beside the em.json already linked, in `EM/` when an EM project
 folder is chosen) and links it to
 the chunk; the pane, the export, Blender and the web site then use it as any em.json. It writes the subset of
 PyArchInit's own *Esporta sito in em.json* the plugin reads and EMtools shows:
@@ -95,7 +95,8 @@ PyArchInit's own *Esporta sito in em.json* the plugin reads and EMtools shows:
   `<area>.<unita_tipo><us>` (`1.USM2`), the stratigraphic description, and `us`, `area`, `unita_tipo`, `sito`,
   `node_uuid` and the periods in `data`;
 * an **epoch** per period and phase (`periodizzazione_table`, and those the forms name): id
-  `epoch_<periodo>_<fase>`, named by `datazione_estesa`, else `descrizione`, else *Periodo P fase F* (one label
+  `epoch_<periodo>_<fase>` (a form with the period and no phase goes to the only phase of that period, else to the
+  period itself), named by `datazione_estesa`, else `descrizione`, else *Periodo P fase F* (one label
   for two periods gets *(periodo P, fase F)*, as in PyArchInit), with its dates and a colour; `has_first_epoch`
   to the first period of each unit, `survive_in_epoch` to the later ones up to its last period;
 * the **relations** of the forms (`rapporti`) as edges, through the program's own table: *Copre* / *Coperto da*
@@ -106,11 +107,15 @@ PyArchInit's own *Esporta sito in em.json* the plugin reads and EMtools shows:
 
 A unit without relations or without a period is written all the same (without edges, without an epoch). What
 cannot become an edge is listed at the end, never guessed: a unit of another site (or of an area left out with
-`--area`), a unit with no form, a number two forms could mean (US 2 and USM 2 of one area), a relation the
-table does not know, a form written twice (the first is kept). Cycles of the time order (US 1 over US 2 over
-US 3 over US 1, or a unit over one it *equals*) are reported and the edges written as declared: the matrix is
-the archaeologist's to correct, in PyArchInit. An em.json PyArchInit wrote with its narrative is overwritten
-only after the confirmation of the save dialog: choose another name to keep it.
+`--area`), a unit with no form, a relation the table does not know. A relation without its area looks in the
+other areas of the site when its own has no such unit, as PyArchInit does. A number two forms share (US 2 and
+USM 2 of one area) follows PyArchInit's exporter - the type written in the relation when it has one, else the
+first form - and the choice is listed. A form written twice keeps the first, with the relations of both; a
+`node_uuid` copied into a second form stays with the first (the second gets a node id of its own, and the
+pairing of the proxies does not use a uuid two forms share). Cycles of the time order (US 1 over US 2 over US 3
+over US 1, or a unit over one it *equals*) are reported and the edges written as declared: the matrix is the
+archaeologist's to correct, in PyArchInit. A file already there is never written over without asking (the
+command line wants `--force`).
 
 ## On the web site
 
@@ -143,7 +148,7 @@ used. On an older program the plugin works as 0.1.3 did.
   ppg plugin blender-em open scavo.ppg            # the em.json linked to the chunk
   ppg plugin blender-em take scavo.ppg            # the proxies sent from Blender, into the chunk
   ppg plugin blender-em emjson scavo.ppg --db pyarchinit_DB_folder/scavo.sqlite   # the em.json from PyArchInit
-  ppg plugin blender-em emjson scavo.ppg --config config.cfg --site Scavo --area 1 --out EM/Scavo.em.json
+  ppg plugin blender-em emjson scavo.ppg --config config.cfg --site Scavo --area 1 --out EM/Scavo.ppg.em.json --force
   ppg plugin blender-em blender                   # the Blender programs found
   ```
 

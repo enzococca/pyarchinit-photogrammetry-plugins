@@ -85,7 +85,7 @@ sincronizzazione: i file, le camere, lo script dal vivo e il ritorno da Blender 
 Dalla 0.3.0 il plugin crea da sé l'em.json dalle schede US del database PyArchInit collegato nel programma (il
 pannello *PyArchInit*), così le unità vanno in Blender e in EMtools senza uscire dal programma: *Crea l'em.json
 da PyArchInit...* (menu, pannello, voce *Progetto EM (Blender)*) prende il sito del progetto (altrimenti quello
-dei proxy, quello mostrato nel pannello PyArchInit o quello scelto), chiede dove scrivere `<sito>.em.json`
+dei proxy, quello mostrato nel pannello PyArchInit o quello scelto), chiede dove scrivere `<sito>.ppg.em.json`, mai il nome del file di PyArchInit o di EMtools,
 (accanto al progetto, accanto all'em.json già collegato, in `EM/` se è stata scelta la cartella di un
 progetto EM) e lo collega al chunk; il
 pannello, l'esportazione, Blender e il sito web lo usano poi come ogni em.json. Scrive la parte di *Esporta sito
@@ -95,7 +95,8 @@ in em.json* di PyArchInit che il plugin legge ed EMtools mostra:
   PyArchInit), nome `<area>.<unita_tipo><us>` (`1.USM2`), la descrizione stratigrafica, e `us`, `area`,
   `unita_tipo`, `sito`, `node_uuid` e i periodi in `data`;
 * un'**epoca** per periodo e fase (`periodizzazione_table` e quelli nominati dalle schede): id
-  `epoch_<periodo>_<fase>`, con il nome da `datazione_estesa`, altrimenti `descrizione`, altrimenti *Periodo P
+  `epoch_<periodo>_<fase>` (una scheda con il periodo e senza fase va all'unica fase di quel periodo, altrimenti
+  al periodo stesso), con il nome da `datazione_estesa`, altrimenti `descrizione`, altrimenti *Periodo P
   fase F* (un'etichetta di due periodi diventa *(periodo P, fase F)*, come in PyArchInit), le date e un colore;
   `has_first_epoch` verso il primo periodo di ogni unità, `survive_in_epoch` verso i successivi fino all'ultimo;
 * i **rapporti** delle schede (`rapporti`) come archi, con la tabella del programma: *Copre* / *Coperto da* →
@@ -106,12 +107,15 @@ in em.json* di PyArchInit che il plugin legge ed EMtools mostra:
 
 Un'unità senza rapporti o senza periodo è scritta lo stesso (senza archi, senza epoca). Ciò che non può
 diventare un arco è elencato alla fine, mai indovinato: un'unità di un altro sito (o di un'area lasciata fuori
-con `--area`), un'unità senza scheda, un numero che due schede potrebbero indicare (US 2 e USM 2 della stessa
-area), un rapporto che la tabella non conosce, una scheda scritta due volte (si tiene la prima). I cicli
-dell'ordine nel tempo (US 1 copre US 2 che copre US 3 che copre US 1, o un'unità sopra una a cui è *uguale*)
-sono segnalati e gli archi scritti come dichiarati: la matrice la corregge l'archeologo, in PyArchInit. Un
-em.json scritto da PyArchInit con la sua narrativa è sovrascritto solo dopo la conferma della finestra di
-salvataggio: per tenerlo, scegliere un altro nome.
+con `--area`), un'unità senza scheda, un rapporto che la tabella non conosce. Un rapporto senza area cerca nelle
+altre aree del sito quando la sua non ha quell'unità, come fa PyArchInit. Un numero di due schede (US 2 e USM 2
+della stessa area) segue l'esportazione di PyArchInit - il tipo scritto nel rapporto se c'è, altrimenti la prima
+scheda - e la scelta è elencata. Una scheda scritta due volte tiene la prima, con i rapporti di tutte e due; un
+`node_uuid` copiato in una seconda scheda resta alla prima (la seconda ha un id di nodo suo, e l'abbinamento dei
+proxy non usa un uuid di due schede). I cicli dell'ordine nel tempo (US 1 copre US 2 che copre US 3 che copre US
+1, o un'unità sopra una a cui è *uguale*) sono segnalati e gli archi scritti come dichiarati: la matrice la
+corregge l'archeologo, in PyArchInit. Un file che c'è già non è mai sovrascritto senza chiedere (la riga di
+comando vuole `--force`).
 
 ## Sul sito web
 
@@ -144,7 +148,7 @@ dal vivo non viene usato. Con un programma più vecchio il plugin funziona come 
   ppg plugin blender-em open scavo.ppg            # l'em.json collegato al chunk
   ppg plugin blender-em take scavo.ppg            # i proxy mandati da Blender, nel chunk
   ppg plugin blender-em emjson scavo.ppg --db pyarchinit_DB_folder/scavo.sqlite   # l'em.json da PyArchInit
-  ppg plugin blender-em emjson scavo.ppg --config config.cfg --site Scavo --area 1 --out EM/Scavo.em.json
+  ppg plugin blender-em emjson scavo.ppg --config config.cfg --site Scavo --area 1 --out EM/Scavo.ppg.em.json --force
   ppg plugin blender-em blender                   # i Blender trovati
   ```
 
