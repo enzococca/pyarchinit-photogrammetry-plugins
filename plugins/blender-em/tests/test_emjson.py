@@ -112,3 +112,13 @@ def test_an_em_json_of_s3dgraphy(tmp_path):
     assert [(u.id, u.name, u.node_type, u.tipo, u.us) for u in matrix.units] == [
         ("a", "1.US1", "US", "US", "1"), ("b", "1.USVs101", "USVs", "USVs", "101")]
     assert matrix.units[0].epoch.name == "Età romana" and matrix.units[1].epoch is None
+
+
+def test_a_node_uuid_two_forms_share_is_not_used(tmp_path):
+    """Two US forms with one node_uuid in the database: the proxies are paired by their forms, and it is said."""
+    ids = emjson(tmp_path / "p.em.json")
+    matrix = em.load(tmp_path / "p.em.json")
+    first = next(k for k, v in ids.items() if v == ("1", "US", "1"))
+    found = em.match(_entries(), matrix, node_uuids={("1", "US", "1"): first, ("1", "USM", "2"): first})
+    assert [(m.name, m.how) for m in found] == [("1.US1", "form"), ("1.USM2", "form"), ("1.US3", "form")]
+    assert found[0].warning == found[1].warning != "" and found[2].warning == ""

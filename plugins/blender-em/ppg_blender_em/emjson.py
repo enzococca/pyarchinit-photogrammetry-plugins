@@ -230,6 +230,7 @@ class Match:
     unit: Unit | None
     how: str  # "node_uuid", "form", "name", "" when not found
     problem: str = ""
+    warning: str = ""  # the node_uuid of its form is shared by another form of the database: not used
 
     @property
     def name(self) -> str:
@@ -244,8 +245,9 @@ def _same(a, b) -> bool:
 def match(entries: list[dict], matrix: Matrix | None, node_uuids: dict | None = None) -> list[Match]:
     """The proxies of the chunk paired with the units of ``matrix``. ``node_uuids``: the ``node_uuid``
     of the US form of each proxy (``{(area, tipo, us): uuid}``), when a PyArchInit database is at
-    hand. A unit is claimed by one proxy at most; two candidates for one proxy are a problem, said,
-    not a guess."""
+    hand; a uuid two forms share is not used (``Match.warning`` names them) and the pairing goes on by the
+    forms. A unit is claimed by one proxy at most; two candidates for one proxy are a problem, said, not a
+    guess."""
     out = [Match(e, None, "") for e in entries]
     if matrix is None:
         return out
@@ -261,9 +263,17 @@ def match(entries: list[dict], matrix: Matrix | None, node_uuids: dict | None = 
             m.problem = ", ".join(sorted(u.name for u in free))
         return False
 
-    for m in out:  # 1. the node_uuid of the US form
+    shared: dict[str, list] = {}
+    for form, uid in (node_uuids or {}).items():
+        if uid:
+            shared.setdefault(str(uid), []).append(form)
+    for m in out:  # 1. the node_uuid of the US form, when no other form of the database has it
         e = m.entry
         uid = (node_uuids or {}).get((str(e.get("area") or ""), str(e.get("tipo") or "US"), str(e.get("us") or "")))
+        if uid and len(shared.get(str(uid), ())) > 1:
+            m.warning = "node_uuid {0}: {1}".format(uid, ", ".join(
+                f"{a}.{t}{u}" if a else f"{t}{u}" for a, t, u in sorted(shared[str(uid)])))
+            continue
         if uid:
             claim(m, [u for u in matrix.units if uid in (u.id, u.node_uuid)], "node_uuid")
     for m in out:  # 2. the fields of the form

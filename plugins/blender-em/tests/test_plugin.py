@@ -266,7 +266,18 @@ def test_the_em_json_built_from_pyarchinit_on_the_command_line(tmp_path, capsys)
     assert plugin.command("emjson", str(doc.path), "--db", str(db)) == 0  # the site of the proxies
     out = capsys.readouterr().out
     assert "Sito «Scavo»: 3 unità, 2 rapporti, 1 epoche" in out
-    path = tmp_path / "Scavo.em.json"
+    path = tmp_path / "Scavo.ppg.em.json"  # never the name of PyArchInit's export
+    # a file already there is not overwritten without --force
+    before = path.read_text(encoding="utf-8")
+    path.write_text("{}", encoding="utf-8")
+    assert plugin.command("emjson", str(doc.path), "--db", str(db)) == 2
+    assert "--force" in capsys.readouterr().out and path.read_text(encoding="utf-8") == "{}"
+    assert plugin.command("emjson", str(doc.path), "--db", str(db), "--force") == 0
+    assert path.read_text(encoding="utf-8") == before
+    capsys.readouterr()
+    # a file where the folder should be: said, not a traceback
+    assert plugin.command("emjson", str(doc.path), "--db", str(db), "--out", str(doc.path / "x.em.json")) == 2
+    assert "not written" in capsys.readouterr().out
     matrix = em.load(path)
     assert [u.name for u in matrix.units] == ["1.US1", "1.USM2", "1.US3"]
     # linked to the chunk and saved: the export uses it without --emjson
@@ -292,7 +303,8 @@ def test_the_em_json_built_from_pyarchinit_in_the_window(tmp_path, window, monke
     messages = []
     monkeypatch.setattr(plugin, "_message", lambda kind, text, details="": messages.append((kind, text)))
     target = tmp_path / "EM" / "Scavo.em.json"
-    asked = []
+    asked, confirm = [], []
+    monkeypatch.setattr(plugin, "_confirm_overwrite", lambda path: confirm.append(path) or False)
 
     def save(parent, title, start, filters):
         asked.append(start)
@@ -306,12 +318,19 @@ def test_the_em_json_built_from_pyarchinit_in_the_window(tmp_path, window, monke
         assert messages[-1][0] == "warning" and "PyArchInit" in messages[-1][1] and not asked
         w.pa = PyArchInit.connect(str(_demo_db(tmp_path)))
         plugin.build_emjson()
-        assert asked == [str(tmp_path / "Scavo.em.json")]  # beside the project by default
+        assert asked == [str(tmp_path / "Scavo.ppg.em.json")]  # beside the project by default
+        assert confirm == []  # the name chosen in the dialog, which asked itself
         assert messages[-1][0] == "info" and str(target) in messages[-1][1]
         assert plugin._resolve(doc.chunk, plugin.linked(doc.chunk), "emjson") == target.resolve()
         pane = plugin.pane
         assert [pane.table.item(r, 0).text() for r in range(pane.table.rowCount())] == ["1.US1", "1.USM2", "1.US3"]
         assert all(m.how == "form" for m in em.match(doc.chunk.meta["proxies"], plugin.matrix(doc.chunk)))
+        # a name without the suffix: the file with it already there is not overwritten without asking
+        target.write_text("{}", encoding="utf-8")
+        target = tmp_path / "EM" / "Scavo"
+        plugin.build_emjson()
+        assert confirm == [tmp_path / "EM" / "Scavo.em.json"]
+        assert (tmp_path / "EM" / "Scavo.em.json").read_text(encoding="utf-8") == "{}"
         assert not problems
     finally:
         plugin.deactivate()

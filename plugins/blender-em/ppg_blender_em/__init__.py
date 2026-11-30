@@ -73,6 +73,8 @@ def rows_for(chunk, matrix, node_uuids=None) -> list[dict]:
                           "proxy: {0} m³, {1} m²; top {2}-{3} m, bottom {4} m").format(
                 _number(e.get("volume_m3")), _number(e.get("area_m2"), 2), _number((e.get("z_top") or [None])[0]),
                 _number((e.get("z_top") or [None, None])[1]), _number((e.get("z_bottom") or [None])[0])))
+        if m is not None and m.warning:
+            info.append(t("Abbinato dalla scheda: lo stesso {0}", "Paired by the form: the same {0}").format(m.warning))
         rows.append({"name": u.name, "tipo": u.tipo, "epoch": u.epoch.name if u.epoch else "",
                      "proxy": proxy_text(m.entry) if m is not None else "", "node_id": u.id,
                      "color": u.color, "info": "\n".join(info)})
@@ -559,6 +561,18 @@ class BlenderEmPlugin(Plugin):
             return
         self.write_emjson(chunk, pa, site, path)
 
+    def _confirm_overwrite(self, path: Path) -> bool:
+        """Whether the file ``path``, already there, may be written over (a non-native box of the program)."""
+        window = self.context.window if self.context is not None else None
+        if window is None:
+            return False
+        from pyarchinit_photogrammetry.gui.dialogs import choice
+
+        text = t("{0} c'è già (forse l'em.json di PyArchInit o di EMtools). Sostituirlo?",
+                 "{0} is already there (PyArchInit's or EMtools' em.json, perhaps). Replace it?").format(path)
+        return choice(window, "question", self.title, text, [t("Sostituisci", "Replace")], 0,
+                      t("Annulla", "Cancel")) == 0
+
     def write_emjson(self, chunk, pa, site: str, path, areas=None):
         """Build the em.json of ``site`` from ``pa``, write it at ``path`` and link it to ``chunk``; the report,
         or None when nothing was written (said to the user)."""
@@ -567,6 +581,9 @@ class BlenderEmPlugin(Plugin):
         path = Path(path)
         if not path.name.lower().endswith((".json", ".emj")):
             path = path.with_name(path.name + ".em.json")
+            # the dialog asked about the name typed, not this one: asked again before writing over a file
+            if path.exists() and not self._confirm_overwrite(path):
+                return None
         try:
             doc, report = build.from_pyarchinit(pa, site, areas)
             build.write(doc, path)
@@ -936,7 +953,8 @@ class BlenderEmPlugin(Plugin):
         p.add_argument("--config", help="PyArchInit's config.cfg (PyArchInit's own by default)")
         p.add_argument("--site", help="the site (else the site of the project or of its proxies)")
         p.add_argument("--area", action="append", help="keep only this area (repeatable)")
-        p.add_argument("--out", help="the em.json to write (else <site>.em.json beside the project)")
+        p.add_argument("--out", help="the em.json to write (else <site>.ppg.em.json beside the project)")
+        p.add_argument("--force", action="store_true", help="write over an em.json already there")
         sub.add_parser("blender", help="the Blender programs found")
         a = parser.parse_args(list(args))
         if a.what == "blender":
@@ -1009,7 +1027,15 @@ class BlenderEmPlugin(Plugin):
             print(f"PyArchInit database not read: {exc}")
             return 2
         path = Path(a.out) if a.out else Path(doc.path).parent / build.default_name(site)
-        build.write(matrix, path)
+        if path.exists() and not a.force:
+            print(f"{path} is already there (PyArchInit's or EMtools' em.json, perhaps): --force to write over it, "
+                  "or --out another file")
+            return 2
+        try:
+            build.write(matrix, path)
+        except OSError as exc:
+            print(f"em.json not written: {exc}")
+            return 2
         self._store(chunk, emjson=path, root=None)
         doc.save()
         print(build.report_text(report))

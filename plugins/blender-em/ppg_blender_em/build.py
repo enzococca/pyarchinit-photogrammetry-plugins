@@ -20,7 +20,10 @@ writes the same subset of it the plugin reads (:mod:`.emjson`) and EMtools shows
   unit: ``Coperto da 1`` in the form of US 2 is the edge ``Copre 2`` of US 1 already has.
 
 What cannot become an edge is reported, never guessed: a unit of another site or of an area left out, a unit
-with no form, two forms a relation could mean, a relation the table does not know, two forms of one unit.
+with no form, a relation the table does not know. A number two forms share (US 2 and USM 2 of one area) is resolved
+as PyArchInit's exporter does - the type written in the relation, else the first form - and said; a relation
+without its area looks in the other areas when its own has no such unit, as PyArchInit; a form written twice keeps
+the first, with the relations of both; a ``node_uuid`` copied into a second form stays with the first.
 Cycles of the time order (``A`` later than ``B`` later than ``A``, or a unit later than one it equals) are
 reported and the edges written as declared: the matrix is the archaeologist's to correct.
 """
@@ -42,7 +45,8 @@ SAME_TIME = frozenset({"equals", "bonded_to"})
 PARADATA = frozenset({">>", "<<"})
 # node types of the matrix written as they are (an event, a continuity), beside the units with a body
 OTHER_TYPES = frozenset({"SE", "BR"})
-NOT_UNITS = frozenset({"DOC"})  # a document of PyArchInit's US form is paradata, not a unit
+# the paradata a US form of PyArchInit can be (graph_projector._PARADATA_UNITA_TIPO): not units
+NOT_UNITS = frozenset({"DOC", "COMBINAR", "EXTRACTOR", "PROPERTY"})
 # the colours of the epochs, in time order (EMtools keeps its own once the matrix is in it)
 EPOCH_COLOURS = ["#C8553D", "#2A9D8F", "#E9C46A", "#3D5A80", "#F4A261", "#8E7DBE", "#6A994E", "#BC4749",
                  "#4D908E", "#F28482"]
@@ -63,9 +67,10 @@ class BuildReport:
     no_period: list[str] = field(default_factory=list)  # units without a period (kept, without an epoch)
     outside: list[str] = field(default_factory=list)  # relations to another site or an area left out
     missing: list[str] = field(default_factory=list)  # relations to a unit with no form
-    ambiguous: list[str] = field(default_factory=list)  # relations two forms could mean
+    chosen: list[str] = field(default_factory=list)  # relations two forms could mean: the first taken, as PyArchInit
     unknown: list[str] = field(default_factory=list)  # relations the table does not know
-    duplicates: list[str] = field(default_factory=list)  # two forms of one unit (the first kept)
+    duplicates: list[str] = field(default_factory=list)  # two forms of one unit (the first kept, relations merged)
+    shared_uuid: list[str] = field(default_factory=list)  # a node_uuid of two forms (the second given a node id)
     cycles: list[list[str]] = field(default_factory=list)  # units in a loop of the time order
 
     def problems(self) -> list[str]:
@@ -73,9 +78,13 @@ class BuildReport:
         out = []
         for key, it, en in (("outside", "fuori dal sito o dall'area", "outside the site or the area"),
                             ("missing", "unità senza scheda", "unit without a form"),
-                            ("ambiguous", "più schede possibili", "several forms possible"),
+                            ("chosen", "più schede possibili, presa la prima come PyArchInit",
+                             "several forms possible, the first taken as PyArchInit does"),
                             ("unknown", "rapporto sconosciuto", "unknown relation"),
-                            ("duplicates", "scheda doppia, tenuta la prima", "form twice, the first kept")):
+                            ("duplicates", "scheda doppia, tenuta la prima con i rapporti di tutte e due",
+                             "form twice, the first kept with the relations of both"),
+                            ("shared_uuid", "node_uuid di un'altra scheda, non usato",
+                             "node_uuid of another form, not used")):
             out += [f"{item}: {t(it, en)}" for item in getattr(self, key)]
         out += [t("Ciclo: {0}", "Cycle: {0}").format(" > ".join(c + c[:1] if len(c) > 1 else c)) for c in self.cycles]
         return out
@@ -135,8 +144,25 @@ def _name(area: str, tipo: str, us: str) -> str:
 
 
 def default_name(site: str) -> str:
-    """The file name of the em.json of ``site``."""
-    return (_UNSAFE.sub("_", _text(site)).strip(" .") or "site") + ".em.json"
+    """The file name of the em.json of ``site`` built here: ``<site>.ppg.em.json``, never the name PyArchInit's
+    export (``<site>.em.json``) or EMtools give theirs."""
+    return (_UNSAFE.sub("_", _text(site)).strip(" .") or "site") + ".ppg.em.json"
+
+
+def _phase_of(periods):
+    """``(periodo, "") -> (periodo, fase)`` for the periods of the database that have exactly one phase."""
+    phases: dict[str, set] = {}
+    for p in periods or []:
+        per = _key(p.get("periodo"))
+        if per:
+            phases.setdefault(per, set()).add(_key(p.get("fase")))
+
+    def resolve(key):
+        if key[0] and not key[1] and len(phases.get(key[0], ())) == 1:
+            return (key[0], next(iter(phases[key[0]])))
+        return key
+
+    return resolve
 
 
 def _epochs(periods, used) -> dict[tuple[str, str], dict]:
@@ -267,10 +293,11 @@ def from_rows(rows, site: str, periods=None, areas=None) -> tuple[dict, BuildRep
     report = BuildReport(site)
     units: dict[tuple[str, str, str], dict] = {}  # (area, tipo, us) -> node
     forms: dict[tuple[str, str, str], dict] = {}
-    ids: set[str] = set()
-    for row in rows or []:
-        if _text(row.get("sito")) not in ("", site):
-            continue
+    taken: set[str] = set()  # the node ids given
+    uuids: dict[str, str] = {}  # node_uuid -> the name of the form that keeps it
+    site_rows = [r for r in rows or [] if _text(r.get("sito")) in ("", site)]
+    database_ids = {_text(r.get("node_uuid")) for r in site_rows if _text(r.get("node_uuid"))}
+    for row in site_rows:
         area, tipo, us = _text(row.get("area")), _text(row.get("unita_tipo")) or "US", _text(row.get("us"))
         if not us or tipo.upper() in NOT_UNITS or (keep_areas is not None and area not in keep_areas):
             continue
@@ -279,31 +306,49 @@ def from_rows(rows, site: str, periods=None, areas=None) -> tuple[dict, BuildRep
         if key in units:
             if name not in report.duplicates:
                 report.duplicates.append(name)
+            forms[key].append(row)  # its relations are merged into the unit kept
             continue
-        uid = _text(row.get("node_uuid")) or f"{site}_{us}_{tipo}"
-        if uid in ids:  # a node_uuid copied into two forms: each unit keeps a node of its own
-            uid = f"{site}_{area}_{us}_{tipo}"
-        ids.add(uid)
+        node_uuid = _text(row.get("node_uuid"))
+        if node_uuid and node_uuid in uuids:  # copied into a second form: that one is not the node of the uuid
+            report.shared_uuid.append(f"{name} ({node_uuid}, " + t("di", "of") + f" {uuids[node_uuid]})")
+            node_uuid = ""
+        if node_uuid:
+            uuids[node_uuid] = name
+            uid = node_uuid
+        else:  # the id PyArchInit gives a form without node_uuid, never one of the database's or one given
+            uid = base = f"{site}_{us}_{tipo}" if f"{site}_{us}_{tipo}" not in taken else f"{site}_{area}_{us}_{tipo}"
+            n = 1
+            while uid in taken or uid in database_ids:
+                n += 1
+                uid = f"{base}_{n}"
+        taken.add(uid)
         node_type = tipo if tipo in UNIT_TYPES or tipo in OTHER_TYPES else "US"
-        data = {"node_uuid": uid, "us": us, "area": area, "unita_tipo": tipo, "sito": site}
+        data = {"us": us, "area": area, "unita_tipo": tipo, "sito": site}
+        if node_uuid:
+            data["node_uuid"] = node_uuid
         for col in ("periodo_iniziale", "fase_iniziale", "periodo_finale", "fase_finale", "d_interpretativa"):
             if _text(row.get(col)):
                 data[col] = _text(row.get(col))
         units[key] = {"id": uid, "node_type": node_type, "name": name,
                       "description": _text(row.get("d_stratigrafica")) or _text(row.get("descrizione")), "data": data}
-        forms[key] = row
+        forms[key] = [row]
     if not units:
         raise BuildError(t("Il sito «{0}» non ha schede US da cui costruire la matrice.",
                            "The site '{0}' has no US forms to build the matrix from.").format(site))
-    by_number: dict[tuple[str, str], list] = {}
+    by_number: dict[tuple[str, str], list] = {}  # (area, us) -> the units, in the order of the forms
+    by_us: dict[str, list] = {}  # us -> the units of every area
     for key in units:
         by_number.setdefault((key[0], key[2]), []).append(key)
+        by_us.setdefault(key[2], []).append(key)
 
     edges, seen, related = [], set(), set()
     later, same = [], []
-    for key, row in forms.items():
+    for key, rows_of in forms.items():
         node = units[key]
-        for rel in relations(row.get("rapporti")):
+        declared = []
+        for row in rows_of:  # a form written twice: the relations of both, once
+            declared += [r for r in relations(row.get("rapporti")) if r not in declared]
+        for rel in declared:
             word, us, area, sito, tipo = rel
             word_key = word.lower()
             if not word or not us or word in PARADATA:
@@ -312,19 +357,24 @@ def from_rows(rows, site: str, periods=None, areas=None) -> tuple[dict, BuildRep
             if word_key not in RELATION_EDGES:
                 report.unknown.append(said)
                 continue
-            area = area or key[0]
             if sito and sito != site:
                 report.outside.append(f"{said} ({sito})")
                 continue
+            declared_area = area
+            area = area or key[0]
             candidates = [k for k in by_number.get((area, us), []) if not tipo or k[1] == tipo]
+            if not candidates and not declared_area:  # PyArchInit looks for the number in the whole site
+                candidates = [k for k in by_us.get(us, []) if not tipo or k[1] == tipo]
             if not candidates:
                 outside = keep_areas is not None and area not in keep_areas
                 (report.outside if outside else report.missing).append(f"{said} (area {area})")
                 continue
-            if len(candidates) > 1:
-                report.ambiguous.append(f"{said} ({', '.join(units[k]['name'] for k in candidates)})")
-                continue
+            # PyArchInit's exporter (graph_projector._build_rapporti_edges): the first form of the same family,
+            # stratigraphic or paradata - every unit here is stratigraphic, so the first form; said when it chose
             other = candidates[0]
+            if len(candidates) > 1:
+                report.chosen.append(f"{said} -> {units[other]['name']} (" + t("anche", "also") + " "
+                                     + ", ".join(units[k]["name"] for k in candidates[1:]) + ")")
             if other == key:
                 continue
             _forward, edge_type, inverse = RELATION_EDGES[word_key]
@@ -342,12 +392,14 @@ def from_rows(rows, site: str, periods=None, areas=None) -> tuple[dict, BuildRep
     # the epochs: the first period of each unit, and the later ones up to its last
     used = set()
     spans = {}
-    for key, row in forms.items():
-        first = (_key(row.get("periodo_iniziale")), _key(row.get("fase_iniziale")))
+    phase = _phase_of(periods)
+    for key, rows_of in forms.items():
+        row = rows_of[0]
+        first = phase((_key(row.get("periodo_iniziale")), _key(row.get("fase_iniziale"))))
         if not first[0]:
             report.no_period.append(units[key]["name"])
             continue
-        last = (_key(row.get("periodo_finale")), _key(row.get("fase_finale")))
+        last = phase((_key(row.get("periodo_finale")), _key(row.get("fase_finale"))))
         used.add(first)
         if last[0]:
             used.add(last)
@@ -392,8 +444,12 @@ def write(doc: dict, path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    try:
+        tmp.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return path
 
 

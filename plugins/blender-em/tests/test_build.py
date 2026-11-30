@@ -105,17 +105,66 @@ def test_cycles_are_said_not_a_crash(tmp_path):
 
 def test_unknown_relations_duplicates_and_paradata(tmp_path):
     rows = [_row("1", rapporti="[['Sta sopra', '2', '1', 'Scavo'], ['>>', '2', '1', 'Scavo'], ['Copre', '1', '1', 'Scavo']]"),
-            _row("2"), _row("2"), _row("2", tipo="USM"), _row("8", rapporti="[['Copre', '2', '1', 'Scavo']]"),
-            _row("", tipo="US")]
+            _row("2"), _row("2", rapporti="[['Copre', '9', '1', 'Scavo']]"), _row("9"), _row("", tipo="US"),
+            _row("4", tipo="Extractor")]
     doc, report = build.from_rows(rows, "Scavo")
     matrix = _round_trip(tmp_path, doc)
-    assert [u.name for u in matrix.units] == ["1.US1", "1.US2", "1.USM2", "1.US8"]
-    assert matrix.edges == []
+    assert [u.name for u in matrix.units] == ["1.US1", "1.US2", "1.US9"]  # an extractor is paradata, not a unit
     assert report.unknown == ["1.US1 Sta sopra 2"] and report.duplicates == ["1.US2"]
-    assert report.ambiguous == ["1.US8 Copre 2 (1.US2, 1.USM2)"]
-    # a node_uuid copied into two forms: two nodes all the same
-    doc, _report = build.from_rows([_row("1", node_uuid="u"), _row("2", node_uuid="u")], "Scavo")
-    assert len({u.id for u in _round_trip(tmp_path, doc).units}) == 2
+    # the relations of a form written twice are not lost: they go to the unit kept, once
+    assert _edges(matrix) == [("1.US2", "overlies", "1.US9")]
+
+
+def test_a_number_two_forms_share_follows_pyarchinit(tmp_path):
+    """US 2 and USM 2 in one area: PyArchInit's exporter takes the first form of the same family (stratigraphic or
+    paradata) - the type written in the relation first, when it has one; the choice is said."""
+    rows = [_row("2"), _row("2", tipo="USM"), _row("8", rapporti="[['Copre', '2', '1', 'Scavo']]"),
+            _row("7", rapporti="[['Si appoggia a', '2', '1', 'Scavo', 'USM']]")]
+    doc, report = build.from_rows(rows, "Scavo")
+    assert _edges(_round_trip(tmp_path, doc)) == [("1.US7", "abuts", "1.USM2"), ("1.US8", "overlies", "1.US2")]
+    assert report.chosen == ["1.US8 Copre 2 -> 1.US2 (anche 1.USM2)"]
+
+
+def test_a_relation_without_its_area_looks_in_the_other_areas(tmp_path):
+    rows = [_row("1", rapporti="copre 5"), _row("5", area="2")]
+    doc, report = build.from_rows(rows, "Scavo")
+    assert _edges(_round_trip(tmp_path, doc)) == [("1.US1", "overlies", "2.US5")] and not report.problems()
+
+
+def test_a_node_uuid_shared_by_two_forms(tmp_path):
+    rows = [_row("1", node_uuid="u"), _row("2", node_uuid="u"), _row("3", node_uuid="Scavo_2_US")]
+    doc, report = build.from_rows(rows, "Scavo")
+    matrix = _round_trip(tmp_path, doc)
+    assert len({u.id for u in matrix.units}) == 3  # the id made up for US 2 is not one of the database's
+    us2 = matrix.named("1.US2")
+    assert us2.id == "Scavo_2_US_2" and "node_uuid" not in us2.data
+    assert matrix.named("1.US1").data["node_uuid"] == "u"
+    assert report.shared_uuid == ["1.US2 (u, di 1.US1)"]
+
+
+def test_a_period_without_its_phase(tmp_path):
+    periods = [{"periodo": 1, "fase": "1", "datazione_estesa": "Età romana"},
+               {"periodo": 2, "fase": "1", "datazione_estesa": "Tardoantico I"},
+               {"periodo": 2, "fase": "2", "datazione_estesa": "Tardoantico II"}]
+    rows = [_row("1", per="1"), _row("2", per="2")]
+    doc, _report = build.from_rows(rows, "Scavo", periods=periods)
+    matrix = _round_trip(tmp_path, doc)
+    assert matrix.named("1.US1").epoch.id == "epoch_1_1"  # the only phase of period 1
+    assert matrix.named("1.US2").epoch.id == "epoch_2_"  # period 2 has two: the period itself
+
+
+def test_a_failed_write_leaves_no_temporary_file(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    doc, _report = build.from_rows([_row("1")], "Scavo")
+
+    def broken(self, *a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "replace", broken)
+    with pytest.raises(OSError):
+        build.write(doc, tmp_path / "Scavo.ppg.em.json")
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_epochs_span_from_the_first_to_the_last_period(tmp_path):
@@ -143,4 +192,4 @@ def test_the_file_is_an_em_json_container(tmp_path):
     assert set(data["graphs"]) == {"Scavo"}
     with pytest.raises(ValueError):
         build.from_rows([], "Scavo")  # a site without forms: nothing to build, said
-    assert build.default_name("Villa / dei Volusii") == "Villa _ dei Volusii.em.json"
+    assert build.default_name("Villa / dei Volusii") == "Villa _ dei Volusii.ppg.em.json"
