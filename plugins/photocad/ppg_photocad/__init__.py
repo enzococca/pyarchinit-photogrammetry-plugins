@@ -678,6 +678,9 @@ class PhotoCADPlugin(Plugin):
                  "Masonry), {1} replaced").format(out["added"], out["replaced"])
         if out["skipped"]:
             text += t("; {0} già presenti, saltate", "; {0} already there, skipped").format(out["skipped"])
+        if out.get("retried"):
+            text += t("; {0} pietre saltate da altre conversioni ora entrate",
+                      "; {0} stones skipped by other conversions now in").format(out["retried"])
         return text + "."
 
     def _send_after(self, chunk, rec: dict) -> str:
@@ -685,8 +688,8 @@ class PhotoCADPlugin(Plugin):
         from . import project
 
         rec = project.record(chunk, rec.get("id")) or rec  # the record of the project, not a copy of it
-        if rec.get("frame") is None or not project.stone_features(chunk, rec):
-            return ""
+        if rec.get("frame") is None or not (project.stone_features(chunk, rec) or rec.get("elevation_stones")):
+            return ""  # on the plan, or no stones now nor sent before (a result without stones takes those out)
         try:
             return self.stones_text(self.send_stones(chunk, rec))
         except ValueError as exc:  # the elevation removed meanwhile
@@ -699,7 +702,8 @@ class PhotoCADPlugin(Plugin):
         from . import project
 
         chunk = self._chunk()
-        recs = [r for r in self.records() if r.get("frame") is not None and project.stone_features(chunk, r)]
+        recs = [r for r in self.records() if r.get("frame") is not None
+                and (project.stone_features(chunk, r) or r.get("elevation_stones"))]
         if chunk is None or not recs:
             self._say(t("Nessuna conversione di un prospetto con pietre.", "No conversion of an elevation with "
                         "stones."), "warning")

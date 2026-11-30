@@ -724,16 +724,70 @@ def _covered(g, others: list, tree) -> bool:
     return False
 
 
+class _Cover:
+    """The stones of an elevation as shapely polygons, to ask whether a new one is covered; grows as stones join."""
+
+    def __init__(self, wkts: list[str]):
+        from shapely import wkt
+
+        self.polys = []
+        for text in wkts:
+            try:
+                g = wkt.loads(text)
+            except Exception:  # noqa: BLE001 - a broken outline stays as it is and covers nothing
+                continue
+            if not g.is_empty:
+                self.polys.append(g)
+        self._tree = None
+
+    def covers(self, g) -> bool:
+        from shapely.strtree import STRtree
+
+        if self._tree is None and self.polys:
+            self._tree = STRtree(self.polys)
+        return _covered(g, self.polys, self._tree)
+
+    def add(self, g) -> None:
+        self.polys.append(g)
+        self._tree = None
+
+
+def _retry_skipped(chunk, eid: str, after: list[str], cover: _Cover, exclude) -> int:
+    """The stones the other conversions of the elevation ``eid`` skipped (``rec["elevation_stones"]["skipped"]``)
+    that no stone of ``after`` covers any more appended to ``after``, each now its conversion's own. Returns how
+    many."""
+    from shapely import wkt
+
+    n = 0
+    for r in records(chunk):
+        sent = r.get("elevation_stones") or {}
+        if r.get("id") == exclude or sent.get("frame") != eid or not isinstance(sent.get("skipped"), list):
+            continue
+        still = []
+        for text in sent["skipped"]:
+            g = wkt.loads(text)
+            if cover.covers(g):
+                still.append(text)
+                continue
+            after.append(text)
+            cover.add(g)
+            sent.setdefault("wkt", []).append(text)
+            n += 1
+        sent["skipped"] = still
+    return n
+
+
 def send_stones(chunk, rec: dict, put=None) -> dict:
     """The stones of a conversion of an elevation (:func:`stone_features`) into the stones the program keeps with that
     elevation, where its Stones tool puts its own and the Masonry plugin measures them. The stones this conversion
     sent before are replaced (the record keeps them: ``rec["elevation_stones"]``); the others - drawn by hand, found
     by the Stones tool, sent by another conversion, or one of these edited since - stay, and a stone of this
-    conversion that one of them already covers (overlapping by more than :data:`DUPLICATE_IOU`) is not sent.
-    ``put(eid, wkts)`` writes the whole list (the window's; the project's by default). ``{"added", "replaced",
-    "skipped", "total"}``; ``ValueError`` for a conversion of the plan or of an elevation no longer in the chunk."""
+    conversion that one of them already covers (overlapping by more than :data:`DUPLICATE_IOU`) is not sent but kept
+    in the record (``skipped``): it goes in once the stone covering it leaves with a later send, withdrawal or removal
+    of a conversion (``retried``). A result without stones takes the previous ones out. ``put(eid, wkts)`` writes the
+    whole list (the window's; the project's by default). ``{"added", "replaced", "skipped", "total", "retried"}``;
+    ``ValueError`` for a conversion of the plan or of an elevation no longer in the chunk."""
     from shapely import wkt
-    from shapely.strtree import STRtree
 
     eid = rec.get("frame")
     if eid is None:
@@ -746,34 +800,30 @@ def send_stones(chunk, rec: dict, put=None) -> dict:
     own = set(sent.get("wkt") or []) if sent.get("frame") == eid else set()
     before = elevation_stones(chunk, eid)
     kept = [s for s in before if s not in own]
-    others = []
-    for text in kept:
-        try:
-            g = wkt.loads(text)
-        except Exception:  # noqa: BLE001 - a broken outline stays as it is and covers nothing
-            continue
-        if not g.is_empty:
-            others.append(g)
-    tree = STRtree(others) if others else None
-    new, skipped = [], 0
+    cover = _Cover(kept)
+    new, skipped = [], []
     for g, _a in stone_features(chunk, rec):
         if g.is_empty or g.area <= 0:
             continue
-        if _covered(g, others, tree):
-            skipped += 1
+        if cover.covers(g):
+            skipped.append(g.wkt)
             continue
         new.append(g.wkt)
+    for text in new:  # the stones of one result never cover each other (faces of one polygonization)
+        cover.add(wkt.loads(text))
     after = kept + new
-    if after != before:
-        (put or (lambda e, w: _put_elevation_stones(chunk, e, w)))(eid, after)
     rec["elevation_stones"] = {"frame": eid, "wkt": new, "skipped": skipped,
                                "date": datetime.now(timezone.utc).isoformat(timespec="seconds")}
-    return {"added": len(new), "replaced": len(before) - len(kept), "skipped": skipped, "total": len(after)}
+    retried = _retry_skipped(chunk, eid, after, cover, rec.get("id"))
+    if after != before:
+        (put or (lambda e, w: _put_elevation_stones(chunk, e, w)))(eid, after)
+    return {"added": len(new), "replaced": len(before) - len(kept), "skipped": len(skipped), "total": len(after),
+            "retried": retried}
 
 
 def withdraw_stones(chunk, rec: dict, put=None) -> int:
-    """The stones this conversion sent to its elevation (:func:`send_stones`) out of it again, the others untouched.
-    Returns how many left."""
+    """The stones this conversion sent to its elevation (:func:`send_stones`) out of it again, the others untouched;
+    the stones the other conversions skipped because these covered them go in. Returns how many left."""
     sent = rec.pop("elevation_stones", None) or {}
     eid = sent.get("frame")
     own = set(sent.get("wkt") or [])
@@ -781,9 +831,10 @@ def withdraw_stones(chunk, rec: dict, put=None) -> int:
         return 0
     before = elevation_stones(chunk, eid)
     after = [s for s in before if s not in own]
-    if len(after) != len(before):
+    _retry_skipped(chunk, eid, after, _Cover(after), rec.get("id"))
+    if after != before:
         (put or (lambda e, w: _put_elevation_stones(chunk, e, w)))(eid, after)
-    return len(before) - len(after)
+    return len(before) - len([s for s in after if s in before])
 
 
 def unit_features(chunk, rec: dict, source: str | None = None):
