@@ -20,6 +20,7 @@ anything else:
 | **Classes of the dense cloud** | The points inside the proposals (in plan view) get the class `samgeo: <name>` (codes from 150); the points labelled by hand keep theirs; done again, the class follows the proposals left |
 | **GeoPackage** | The runs chosen, a layer each (`MULTIPOLYGON`: `n`, `prompt`, `label`, `score`, `quality`, `area_m2`) |
 | **The mask** | The objects numbered in a GeoTIFF the raster calculator reads by itself (`samgeo_<run>_mask`) |
+| **The register of the layers** | Since 0.5.0, with the program 2.2.0 or later: the mask of every run in the register of the layers of the project (`samgeo:<run>_mask`), categorical, every object in the colour of the run with its name in the legend, not heights: the web site of the survey (*Pubblica sul web*) offers it as a layer of the plan, the raster calculator keeps its name; objects deleted leave its legend, a run removed leaves the register, runs made before are put in when the pane refreshes; a run with nothing left in it has no record. The legend has one item per object (the web site paints by value), so a run of thousands of objects makes a large record in the project. With an older program nothing changes |
 
 A run asks for:
 

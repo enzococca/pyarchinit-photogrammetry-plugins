@@ -82,6 +82,16 @@ anno dopo anno.
   e il pannello lo segue; il menu del tasto destro ha *Mostra*, *Nascondi*, *Esporta...*, *Apri in
   QGIS*, *Rimuovi* e, per le acquisizioni, *Rimuovi dalla cache*. Con il programma 1.3.3 fa tutto il
   pannello.
+* **Il registro dei layer** (dalla 0.2.0, con il programma 2.2.0 o successivo): la copia di ogni
+  prodotto sulla griglia del chunk entra nel registro dei layer del progetto come
+  `sentinel2:<id>_chunk`, con il nome nelle due lingue e i colori rosso-giallo-verde del pannello: il sito
+  web del rilievo (*Pubblica sul web*) la offre come layer della pianta con la sua legenda e il
+  calcolatore raster la chiama `sentinel2_<id>_chunk`. Una mappa dei crop mark è segnata come indizio per
+  la mappa delle anomalie (z-score: muro -1, fossato +1, un gruppo per periodo, la quota di date
+  serene del periodo come affidabilità, 5 m di incertezza di posizione); un composito è contesto.
+  Rimuovere un prodotto lo toglie; i prodotti fatti prima entrano quando il pannello si aggiorna.
+  I file UTM e un chunk in un sistema locale restano fuori; con un programma più vecchio non cambia
+  nulla.
 
 ```bash
 pip install "ppg-sentinel2 @ git+https://github.com/enzococca/pyarchinit-photogrammetry-plugins#subdirectory=plugins/sentinel2"

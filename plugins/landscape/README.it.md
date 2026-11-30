@@ -143,6 +143,17 @@ almeno 1: sotto 1 l'incisione sarebbe più rapida sulle celle piatte e nessuna s
   chunk...*, *Esporta...*, *Rimuovi*;
 * le simulazioni nell'albero dell'area di lavoro, nel progetto QGIS del programma, nel calcolatore
   raster (programma 1.4.0 o successivo); *File > Esporta > Paesaggio nel tempo (GeoTIFF)*;
+* dalla 0.2.0, con il programma 2.2.0 o successivo, ogni raster di una simulazione nel registro dei
+  layer del progetto (`landscape:<simulazione>_final`, `_dz`, `_area`; un'istantanea
+  `landscape:snap_<anni>`, `snap_<anni>_2`... per le simulazioni successive), con il nome
+  nelle due lingue e la sua legenda: la superficie finale e le istantanee come quote con i colori del
+  terreno (un sito web in un sistema locale le trasla e non ne mostra i numeri), dz con colori
+  divergenti simmetrici attorno allo zero (segnato come maschera per la mappa delle anomalie: ciò che
+  sta in profondità sotto i depositi), l'area drenata in m² con i colori dell'acqua. Il sito web del
+  rilievo (*Pubblica sul web*) li offre come layer della pianta, il calcolatore raster mantiene i nomi
+  che dava prima (`landscape_<simulazione>_<layer>`, `landscape_snap_<anni>`); rimuovere una
+  simulazione li toglie, quelle fatte prima entrano quando il pannello si aggiorna (fino ad allora, e
+  con un programma più vecchio, i raster arrivano al calcolatore come prima);
 * *Plugin > Paesaggio nel tempo (Landlab)* nel menu;
 * la riga di comando:
 

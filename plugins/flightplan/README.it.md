@@ -14,6 +14,10 @@ i piani di volo del drone, progettati prima di andare sul campo e controllati do
   posto): ogni punto con la sua quota sul decollo, i decolli delle tratte corretti con il loro suolo.
 - **Copertura prevista** sul DEM del chunk: foto per cella e GSD per cella, celle con copertura bassa, una mappa RGBA
   sulla vista 2D. Senza occlusioni.
+  Dalla 0.2.0, con il programma 2.2.0 o successivo, la copertura di ogni piano entra nel registro dei layer del
+  progetto (`flightplan:<piano>_count`, foto per cella, e `flightplan:<piano>_gsd`, GSD in cm, non quote): il sito
+  web del rilievo (*Pubblica sul web*) li offre come layer della pianta con la loro legenda, il calcolatore raster ne
+  mantiene i nomi; un piano cambiato o rimosso li toglie, la copertura rifatta li rimette.
 - **Target GNSS** da un CSV (gradi, UTM, qualsiasi EPSG) o dai marker del chunk, come discese con una scala di foto.
 - **Esportazioni** per i droni e per il GIS, una scheda del volo in Excel e HTML, una mappa per tratta sopra l'ortofoto
   del chunk, la cartella dei waypoint di DJI Fly riempita con le tratte.

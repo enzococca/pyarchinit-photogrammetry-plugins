@@ -707,3 +707,218 @@ def test_a_small_anomaly_closed_with_enter(window, monkeypatch):
         QTest.mouseClick(v.viewport(), Qt.MouseButton.LeftButton, pos=v.mapFromScene(v.scene_pt(x, y)))
     QTest.keyClick(v, Qt.Key.Key_Return)
     assert len(anomalies.entries(ch)) == 1 and anomalies.entries(ch)[0]["area_m2"] == pytest.approx(4.5, rel=0.1)
+
+
+# ------------------------------------------------------------------ the register of the layers (program 2.2.0)
+def test_placed_grids_in_the_register_of_the_layers(tmp_path, monkeypatch, caplog):
+    """With the program 2.2.0 a placed grid goes in the register of the layers (one record per GPR slice) as
+    evidence for the anomaly map; a local grid stays out; removed, it leaves it; the grids placed before are put in
+    it once, a missing file is said once and the project is not marked changed."""
+    layers = pytest.importorskip("pyarchinit_photogrammetry.core.layers")
+    from ppg_geophysics import register
+
+    doc, ch = _project(tmp_path)
+    g, _, _ = synthetic()
+    georef.local_to_corner_frame(g)
+    e = grids.save_grid(ch, g)
+    assert not layers.stored(ch)  # local metres: not in the register
+    back = grids.load_grid(ch, e["id"])
+    georef.place_by_origin(back, 500100.0, 4500800.0, 95.0, CRS)  # turned by 5 degrees: a north-up copy
+    grids.save_grid(ch, back)
+    (turned,) = layers.stored(ch)
+    north = ch.data_dir / "geophysics" / f"{e['id']}_north.tif"
+    assert turned["id"] == f"geophysics:{e['id']}_north" and turned["path"] == f"geophysics/{e['id']}_north.tif"
+    assert north.is_file() and turned["evidence"]["uncertainty_m"] == 0.6  # + half the copy's cell
+    copy = grids.read_raster(north)
+    assert copy.rotation == 0.0 and copy.crs.endswith("32633") and copy.cell == pytest.approx(0.5)
+    assert abs(copy.bounds()[0] - back.bounds()[0]) < 1e-6 and np.isfinite(copy.values).mean() > 0.8
+    georef.place_by_origin(back, 500100.0, 4500800.0, 100.0, CRS)  # placed again: the copy made again
+    grids.save_grid(ch, back)
+    again = grids.read_raster(north).bounds()
+    assert abs(again[0] - back.bounds()[0]) < 1e-6 and abs(again[3] - back.bounds()[3]) < 1e-6
+    assert max(abs(a - b) for a, b in zip(again, copy.bounds())) > 0.1  # not the copy of before
+    from pyarchinit_photogrammetry.engine import rastercalc
+
+    names = {r.name: r for r in rastercalc.rasters(ch)}
+    assert names[f"geophysics_{e['id']}"].path.name == f"{e['id']}.tif"  # the grid keeps its name in the formulas
+    assert names[f"geophysics_{e['id']}_north"].path == north
+    georef.place_by_origin(back, 500100.0, 4500800.0, 90.0, CRS)  # north up: the copy goes
+    grids.save_grid(ch, back)
+    assert not north.exists()
+    (mag,) = layers.stored(ch)
+    assert mag["id"] == f"geophysics:{e['id']}" and mag["path"] == e["file"] and mag["band"] == 1
+    assert mag["kind"] == "continuous" and mag["units"] == "nT" and mag["heights"] is False
+    assert mag["legend"]["ramp"] == "greys" and mag["legend"]["min"] < mag["legend"]["max"]
+    assert mag["role"] == "evidence" and mag["evidence"] == {
+        "quantity": "magnetic", "scale": "raw", "signs": {"wall": 0, "ditch": 1}, "group": f"geophysics:{e['id']}",
+        "uncertainty_m": 0.35}  # half a cell + the default of a placement by origin (no residual)
+    filtered = filters.apply(back, "destripe")  # a filter keeps the id: the record follows the new file
+    grids.save_grid(ch, filtered)
+    assert len(layers.stored(ch)) == 1 and layers.stored(ch)[0]["stamp"] != mag["stamp"]
+
+    # a GPR survey: one record per slice, one group, the depth from the labels
+    rng = np.random.default_rng(3)
+    gpr = grids.Grid("GPR 1", rng.standard_normal((3, 40, 30)).astype(np.float32), 0.25, (500200.0, 4500900.0), CRS,
+                     0.0, "gpr", "", slices=["0-20 cm", "20-40 cm", "0.4-0.6 m"])
+    ge = grids.save_grid(ch, gpr)
+    recs = {r["id"]: r for r in layers.stored(ch) if r["id"].startswith(f"geophysics:{ge['id']}")}
+    assert sorted(recs) == [f"geophysics:{ge['id']}"] + [f"geophysics:{ge['id']}_s{k}" for k in (2, 3)]
+    assert recs[f"geophysics:{ge['id']}"]["band"] == 1 and recs[f"geophysics:{ge['id']}"]["evidence"]["depth"] == [0, 0.2]
+    # a formula written before the register keeps working: the whole grid by its name, a slice by its band
+    from pyarchinit_photogrammetry.engine import rastercalc
+
+    out = rastercalc.calculate(ch, f"geophysics_{ge['id']}@2 * 2", "gpr_twice")
+    import rasterio
+
+    with rasterio.open(ch.data_dir / out["file"]) as src:
+        np.testing.assert_allclose(src.read(1), gpr.values[1] * 2, rtol=1e-5)
+    s2 = recs[f"geophysics:{ge['id']}_s2"]
+    assert s2["band"] == 2 and s2["name"]["en"] == "GPR 1 - 20-40 cm" and s2["evidence"]["depth"] == [0.2, 0.4]
+    assert s2["evidence"]["signs"] == {"wall": 1, "ditch": 0} and s2["evidence"]["quantity"] == "gpr_amplitude"
+    assert {r["evidence"]["group"] for r in recs.values()} == {f"geophysics:{ge['id']}"}
+    gpr2 = grids.like(gpr, gpr.values[:2], slices=gpr.slices[:2])  # a slice less: its record goes
+    grids.save_grid(ch, gpr2)
+    assert len([r for r in layers.stored(ch) if r["id"].startswith(f"geophysics:{ge['id']}")]) == 2
+    res = grids.Grid("ERT", rng.uniform(10, 200, (1, 20, 20)).astype(np.float32), 1.0, (500300.0, 4500900.0), CRS,
+                     0.0, "resistivity", "ohm m")
+    re_ = grids.save_grid(ch, res)
+    rr = next(r for r in layers.stored(ch) if r["id"] == f"geophysics:{re_['id']}")
+    assert rr["units"] == "ohm m" and rr["evidence"]["signs"] == {"wall": 1, "ditch": -1}
+    assert isinstance(rr["legend"]["ramp"], list) and rr["legend"]["ramp"][0] == "#003c30"
+    assert register.depth_of("12 ns") is None and register.depth_of("1,5 m") == [1.5, 1.5]
+
+    grids.remove_grid(ch, ge["id"])
+    assert not [r for r in layers.stored(ch) if r["id"].startswith(f"geophysics:{ge['id']}")]
+    layers.withdraw(ch, f"geophysics:{e['id']}")  # as a grid placed with an older program
+    assert register.publish_missing(ch, grids.entries(ch)) == 1
+    assert register.publish_missing(ch, grids.entries(ch)) == 0
+    doc.save()
+    back_doc = ppg.Document.open(doc.path)
+    assert {r["id"] for r in layers.stored(back_doc.chunks[0])} == {f"geophysics:{e['id']}", f"geophysics:{re_['id']}"}
+
+    layers.withdraw(ch, f"geophysics:{re_['id']}")
+    (ch.data_dir / re_["file"]).unlink()
+    with caplog.at_level("WARNING"):
+        assert register.publish_missing(ch, grids.entries(ch)) == 0
+        assert register.publish_missing(ch, grids.entries(ch)) == 0
+    assert len([r for r in caplog.records if re_["id"] in r.getMessage()]) == 1
+    from ppg_geophysics import GeophysicsPlugin
+
+    marked = []
+    plugin = GeophysicsPlugin()
+    plugin.pane = type("Pane", (), {"set_grids": lambda self, e: None})()
+    plugin._chunk = lambda: ch
+    monkeypatch.setattr(plugin, "_dirty", lambda: marked.append(1))
+    monkeypatch.setattr(plugin, "ert_refresh", lambda: None)
+    plugin.refresh_pane()
+    assert marked == []
+
+
+def test_no_register_in_an_older_program(tmp_path, monkeypatch):
+    from ppg_geophysics import register
+
+    monkeypatch.setattr(register, "_layers", lambda: None)
+    doc, ch = _project(tmp_path)
+    g, _, _ = synthetic()
+    georef.place_by_origin(g, 500100.0, 4500800.0, 90.0, CRS)
+    e = grids.save_grid(ch, g)
+    assert "layers" not in ch.meta and grids.entries(ch)[0]["id"] == e["id"]
+    assert register.publish_missing(ch, grids.entries(ch)) == 0
+    grids.remove_grid(ch, e["id"])
+    assert grids.entries(ch) == []
+
+
+def test_a_turned_grid_through_its_north_up_copy(tmp_path, monkeypatch):
+    """A turned grid placed before the register gets its north-up copy when the pane refreshes; removed, the copy
+    goes with it; with an older program no copy is written."""
+    layers = pytest.importorskip("pyarchinit_photogrammetry.core.layers")
+    from ppg_geophysics import register
+
+    doc, ch = _project(tmp_path)
+    g, _, _ = synthetic()
+    georef.place_by_origin(g, 500100.0, 4500800.0, 60.0, CRS)
+    with monkeypatch.context() as m:
+        m.setattr(register, "_layers", lambda: None)
+        e = grids.save_grid(ch, g)
+    north = ch.data_dir / register.north_file(e)
+    assert not north.exists() and not layers.stored(ch)
+    assert register.publish_missing(ch, grids.entries(ch)) == 1 and north.is_file()
+    assert register.publish_missing(ch, grids.entries(ch)) == 0
+    assert [r["id"] for r in layers.stored(ch)] == [f"geophysics:{e['id']}_north"]
+    grids.remove_grid(ch, e["id"])
+    assert not north.exists() and not layers.stored(ch) and not (ch.data_dir / e["file"]).exists()
+
+
+def test_what_a_record_says_of_heights_placement_and_system(tmp_path, monkeypatch, caplog):
+    """An "other" grid (a topography, perhaps) never says it holds no heights; the uncertainty follows the residual
+    of the current placement; a grid placed in another system than the chunk's stays out, said once; a grid whose
+    file was missing is tried again once the file is back."""
+    layers = pytest.importorskip("pyarchinit_photogrammetry.core.layers")
+    from ppg_geophysics import register
+
+    doc, ch = _project(tmp_path)
+    rng = np.random.default_rng(5)
+    topo = grids.Grid("Quote GNSS", rng.uniform(410, 412, (1, 20, 20)).astype(np.float32), 0.5,
+                      (500100.0, 4500810.0), CRS, 0.0, "other", "m")
+    te = grids.save_grid(ch, topo)
+    (rec,) = layers.stored(ch)
+    assert "heights" not in rec and "role" not in rec and rec["id"] == f"geophysics:{te['id']}"
+
+    g, _, _ = synthetic()
+    georef.place_by_origin(g, 500200.0, 4500800.0, 90.0, CRS)
+    g.filters.append({"name": "georef", "method": "markers", "rmse": 0.04, "scale": 1.0})
+    ge = grids.save_grid(ch, g)
+    mag = next(r for r in layers.stored(ch) if r["id"] == f"geophysics:{ge['id']}")
+    assert mag["heights"] is False and mag["evidence"]["uncertainty_m"] == pytest.approx(0.29)
+    g.filters.append({"name": "georef", "method": "origin", "rmse": 0.0})  # placed again by origin: no residual
+    grids.save_grid(ch, g)
+    mag = next(r for r in layers.stored(ch) if r["id"] == f"geophysics:{ge['id']}")
+    assert mag["evidence"]["uncertainty_m"] == pytest.approx(0.25 + register.DEFAULT_PLACEMENT_M)
+
+    other = grids.like(g, g.values, id="", name="Altrove", crs="EPSG:32632")
+    with caplog.at_level("WARNING"):
+        oe = grids.save_grid(ch, other)
+        assert register.publish_missing(ch, grids.entries(ch)) == 0
+    assert not [r for r in layers.stored(ch) if r["id"].startswith(f"geophysics:{oe['id']}")]
+    assert len([r for r in caplog.records if oe["id"] in r.getMessage() and "32632" in r.getMessage()]) == 1
+
+    layers.withdraw(ch, f"geophysics:{ge['id']}")
+    path = ch.data_dir / ge["file"]
+    kept = path.read_bytes()
+    path.unlink()
+    assert register.publish_missing(ch, grids.entries(ch)) == 0
+    path.write_bytes(kept)  # the file is back: tried again
+    assert register.publish_missing(ch, grids.entries(ch)) == 1
+
+
+def test_old_turned_grids_are_copied_in_the_background(tmp_path, monkeypatch):
+    """In the window the north-up copies of turned grids placed before the register are made by a task in the
+    background, not while the pane refreshes."""
+    layers = pytest.importorskip("pyarchinit_photogrammetry.core.layers")
+    from ppg_geophysics import GeophysicsPlugin, register
+
+    doc, ch = _project(tmp_path)
+    g, _, _ = synthetic()
+    georef.place_by_origin(g, 500100.0, 4500800.0, 60.0, CRS)
+    with monkeypatch.context() as m:
+        m.setattr(register, "_layers", lambda: None)
+        e = grids.save_grid(ch, g)
+    tasks, marked = [], []
+
+    class Window:
+        def run_task(self, label, fn, on_done=None, refresh=True, save=True, undo=False, on_failed=None):
+            tasks.append((fn, on_done))
+            return True
+
+    plugin = GeophysicsPlugin()
+    plugin.context = type("Ctx", (), {"window": Window(), "mark_modified": lambda self: marked.append(1)})()
+    plugin.pane = type("Pane", (), {"set_grids": lambda self, e: None})()
+    plugin._chunk = lambda: ch
+    monkeypatch.setattr(plugin, "ert_refresh", lambda: None)
+    plugin.refresh_pane()
+    plugin.refresh_pane()  # one task at a time
+    assert len(tasks) == 1 and not layers.stored(ch) and not (ch.data_dir / register.north_file(e)).exists()
+    fn, done = tasks[0]
+    done(fn(lambda *a: None))
+    assert [r["id"] for r in layers.stored(ch)] == [f"geophysics:{e['id']}_north"] and marked == [1]
+    assert (ch.data_dir / register.north_file(e)).is_file() and len(tasks) == 1

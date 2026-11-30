@@ -42,7 +42,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 from .ert_plugin import ErtMixin
 from .texts import t
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 
 class GeophysicsPlugin(ErtMixin, Plugin):
@@ -169,8 +169,42 @@ class GeophysicsPlugin(ErtMixin, Plugin):
         if self.pane is None:
             return
         chunk = self._chunk()
+        from . import register
+
+        known = entries(chunk) if chunk is not None else []
+        window = self.context.window if self.context is not None else None
+        background = window is not None and hasattr(window, "run_task")
+        if register.publish_missing(chunk, known, turned_too=not background):
+            self._dirty()  # grids placed before the register of the layers (program 2.2.0) put in it
+        if background:
+            self._copy_turned(chunk, register.pending_copies(chunk, known))
         self.pane.set_grids(entries(chunk) if chunk is not None else [])
         self.ert_refresh()
+
+    def _copy_turned(self, chunk, pending) -> None:
+        """The north-up copies of the turned grids placed before the register made in the background (a grid can
+        be large), then those grids put in the register."""
+        from . import register
+
+        if not pending or getattr(self, "_copying", False):
+            return
+        self._copying = True
+
+        def done(count):
+            self._copying = False
+            if count:
+                self._dirty()
+                self.refresh_pane()
+
+        def failed():
+            self._copying = False
+
+        started = self.context.window.run_task(
+            t("Griglie geofisiche nel registro dei layer", "Geophysical grids in the register of the layers"),
+            lambda progress: register.publish_missing(chunk, pending), done, refresh=False, save=False,
+            on_failed=failed)
+        if started is False:
+            self._copying = False
 
     def show_pane(self) -> None:
         window = self.context.window

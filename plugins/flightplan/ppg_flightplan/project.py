@@ -128,9 +128,14 @@ def set_active(chunk, id_: str) -> None:
 def update_plan(chunk, id_: str, piano: dict) -> str:
     """The plan ``id_`` replaced by ``piano`` (its name follows ``nome``); its new stamp."""
     e = _require(chunk, id_)
+    before = e.get("stamp")
     e["piano"] = piano
     e["name"] = piano.get("nome") or e.get("name")
     e["stamp"] = stamp(piano)
+    if e["stamp"] != before:
+        from . import register
+
+        register.withdraw(chunk, id_)  # its coverage is no longer the plan's
     return e["stamp"]
 
 
@@ -144,6 +149,9 @@ def remove_plan(chunk, id_: str) -> None:
     if st.get("active") == id_:
         st["active"] = st["plans"][-1]["id"] if st["plans"] else None
     _move_away(chunk, id_)
+    from . import register
+
+    register.withdraw(chunk, id_)
 
 
 def _move_away(chunk, id_: str) -> None:
@@ -373,6 +381,9 @@ def coverage_for(chunk, id_: str, progress: Optional[Callable] = None, cell: Opt
         restore_files(chunk)
         return rec
     state(chunk)["coverage"][id_] = rec
+    from . import register
+
+    register.publish(chunk, entry(chunk, id_), rec)  # program 2.2.0: the register of the layers (the web site)
     return rec
 
 

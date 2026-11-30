@@ -469,6 +469,9 @@ def run(chunk, params: dict, progress=None, name: str | None = None, python=None
              "versions": dict(result.get("versions") or {}), "seconds": result.get("seconds"),
              "created": datetime.now().isoformat(timespec="seconds"), "stats": stats}
         _save_entry(chunk, e)
+        from . import register
+
+        register.publish(chunk, e)  # program 2.2.0: the register of the layers (the web site, the calculator)
         progress(1.0, t("Fatto", "Done"))
         return e
     except BaseException:
@@ -665,6 +668,9 @@ def remove(chunk, run_id: str) -> bool:
     e = entry(chunk, run_id)
     meta = chunk.meta.setdefault(FOLDER, {})
     meta["runs"] = [x for x in meta.get("runs", []) if x.get("id") != run_id]
+    from . import register
+
+    register.withdraw(chunk, run_id)
     target = folder(chunk) / run_id
     if run_id and "/" not in run_id and "\\" not in run_id and run_id not in (".", "..") and \
             _inside(target, folder(chunk)) and target.is_dir():

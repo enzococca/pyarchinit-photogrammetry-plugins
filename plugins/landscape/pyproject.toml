@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ppg-landscape"
-version = "0.1.0"
+version = "0.2.0"
 description = "pyarchinit-photogrammetry plugin: how the surveyed surface changes over time with Landlab - hillslope diffusion and running water (SPACE erosion and deposition) on the DEM of the chunk, final surface, erosion/deposition, drainage area, snapshots and the mass balance"
 readme = "README.md"
 license = "GPL-3.0-or-later"

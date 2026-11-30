@@ -666,6 +666,9 @@ def _slug(text: str) -> str:
 def _register(chunk, entry: dict) -> dict:
     st = state(chunk)
     st["products"] = [p for p in st.get("products") or [] if p.get("id") != entry["id"]] + [entry]
+    from . import register
+
+    register.publish(chunk, entry)  # program 2.2.0: the register of the layers (the web site, the calculator)
     return entry
 
 
@@ -739,6 +742,9 @@ def remove(chunk, pid: str) -> list[str]:
         return []
     st = state(chunk)
     st["products"] = [p for p in st.get("products") or [] if p.get("id") != pid]
+    from . import register
+
+    register.withdraw(chunk, pid)
     gone = []
     for key in ("file", "chunk_file"):
         p = absolute(chunk, e.get(key))
