@@ -24,6 +24,7 @@ where at least two sources agree and the concordance is at least 0.5. All thresh
 * The polygons are shown on the view as the layer *Anomalie concordanti*.
 * Nothing goes on the web site unless the user explicitly chooses it, after a warning: the anomalies show
   unexcavated sites.
-* From the command line: `ppg plugin anomalies layers|run|list|export|site|remove PROJECT.ppg ...`
+* From the command line: `ppg plugin anomalies layers|run|list|export|site|remove PROJECT.ppg ...`. `run` takes
+  `--area` (union, products, `drawing:<id>` or `x0,y0,x1,y1`) and `--masks`. `site RUN on` publishes only with `--yes`.
 
 Licence GPL-2.0-or-later.

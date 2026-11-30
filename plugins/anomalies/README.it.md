@@ -25,6 +25,7 @@ possono cambiare.
 * I poligoni si vedono sulla vista nel livello *Anomalie concordanti*.
 * Niente va sul sito web se l'utente non lo sceglie esplicitamente, dopo un avviso: le anomalie mostrano siti non
   scavati, e pubblicarle può favorire scavi clandestini.
-* Da riga di comando: `ppg plugin anomalies layers|run|list|export|site|remove PROGETTO.ppg ...`
+* Da riga di comando: `ppg plugin anomalies layers|run|list|export|site|remove PROGETTO.ppg ...`. `run` accetta
+  `--area` (union, products, `drawing:<id>` o `x0,y0,x1,y1`) e `--masks`. `site MAPPA on` pubblica solo con `--yes`.
 
 Licenza GPL-2.0-or-later.
