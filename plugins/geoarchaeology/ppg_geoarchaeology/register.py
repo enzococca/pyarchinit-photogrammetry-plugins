@@ -47,25 +47,35 @@ def supported(context) -> bool:
 # ------------------------------------------------------------------ the outcome of a borehole
 def outcome(hole: bh.Borehole, flags: dict, max_depth: float) -> tuple[str, float | None]:
     """``(outcome, first_depth)`` of ``hole``: ``first_depth`` the top of its first unit flagged archaeological (m
-    below the collar, None without one); ``outcome``
+    below the collar, None without one); ``outcome``, reading the log from the top down to ``max_depth``:
 
-    * ``positive``: a unit flagged archaeological whose top lies within ``max_depth``;
-    * ``negative``: none, and the log reaches ``max_depth`` or the bottom of the hole;
-    * ``unknown``: no unit of the hole has a flag (not assessed), the hole has no log, or the log stops above
-      ``max_depth`` and above the bottom of the hole without an archaeological unit.
+    * ``positive``: a unit flagged archaeological is met within ``max_depth`` before any unit not assessed;
+    * ``unknown``: a unit not assessed comes first, or the hole has no log;
+    * ``negative``: every unit down to ``max_depth`` is flagged not archaeological and the log covers 0 to
+      ``max_depth`` without gaps (larger than :data:`.boreholes.TOLERANCE`);
+    * ``unknown`` otherwise: a gap in the log, a log or a hole that stops above ``max_depth``.
 
-    Units without a flag in a hole with some flags count as not archaeological."""
+    ``flags`` is ``{code: True | False}`` (:func:`.boreholes.archaeological`): a unit absent is not assessed."""
+    tol, depth = bh.TOLERANCE, float(max_depth)
     ivs = sorted(hole.intervals, key=lambda i: (i.top, i.base))
-    if not ivs or not any(flags.get(iv.unit) is not None for iv in ivs):
-        return "unknown", None
     arch = [iv.top for iv in ivs if flags.get(iv.unit) is True]
     first = round(float(min(arch)), 4) if arch else None
-    if first is not None and first <= float(max_depth) + bh.TOLERANCE:
-        return "positive", first
-    logged = max(iv.base for iv in ivs)
-    if logged >= float(max_depth) - bh.TOLERANCE or logged >= hole.bottom - bh.TOLERANCE:
-        return "negative", first
-    return "unknown", first
+    if not ivs:
+        return "unknown", first
+    for iv in ivs:
+        if iv.top > depth + tol:
+            break
+        flag = flags.get(iv.unit)
+        if flag is True:
+            return "positive", first
+        if flag is None and iv.top < depth - tol:
+            return "unknown", first
+    reached = 0.0
+    for iv in ivs:
+        if iv.top > reached + tol:
+            break
+        reached = max(reached, iv.base)
+    return ("negative" if reached >= depth - tol else "unknown"), first
 
 
 def _crs(chunk) -> str:
@@ -98,7 +108,7 @@ def validation_record(chunk, collection: dict) -> dict:
     return {"id": VALIDATION, "name": {"it": "Sondaggi: verifica archeologica", "en": "Boreholes: archaeological check"},
             "path": VALIDATION_FILE, "kind": "points", "role": "validation",
             "crs": collection["crs"]["properties"]["name"], "max_depth": bh.archaeological_depth(chunk),
-            "counts": counts, "site": {"publish": False}}
+            "counts": counts, "unassessed": bh.unassessed(chunk), "site": {"publish": False}}
 
 
 # ------------------------------------------------------------------ the surfaces
@@ -147,22 +157,40 @@ def _same(old: dict | None, new: dict, path: Path) -> bool:
     return strip(old) == strip(new)
 
 
-def _write_if_changed(path: Path, text: str) -> None:
+_SAID: set = set()  # what was already said in the log: a read-only folder or a refusal is said once
+
+
+def _say_once(key, text: str, *args) -> None:
+    if key not in _SAID:
+        _SAID.add(key)
+        log.warning(text, *args)
+
+
+def _write_if_changed(path: Path, text: str) -> bool:
+    """``text`` in ``path`` unless it is there already; False when the folder cannot be written (said once)."""
     try:
         if path.read_text(encoding="utf-8") == text:
-            return
+            return True
     except OSError:
         pass
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:
+        _say_once(("write", str(path)), "geoarchaeology: the validation points cannot be written (%s): not in the "
+                                       "register of the layers", exc)
+        return False
+    return True
 
 
-def sync(chunk, context) -> bool:
+def sync(chunk, context, holes=None) -> bool:
     """The validation points and the surfaces of ``chunk`` in the register through ``context`` (its
     ``publish_layer``, ``withdraw_layer``, ``layers``); whether the register changed. Nothing with an older
-    program, nor without a chunk."""
+    program, nor without a chunk. Called by the steps that change the boreholes, the flags or the surfaces (each
+    publishes only what changed), never by a mere refresh: opening a project changes nothing. A folder that cannot
+    be written or a record refused is said once in the log; the plugin goes on."""
     if chunk is None or not supported(context):
         return False
     from . import surfaces as sf
@@ -170,14 +198,20 @@ def sync(chunk, context) -> bool:
     data = Path(chunk.data_dir)
     stored = {r["id"]: r for r in context.layers(chunk=chunk, owner=OWNER, virtual=False)}
     wanted: dict[str, tuple[dict, Path]] = {}
-    holes = bh.load(chunk)
+    holes = bh.load(chunk) if holes is None else holes
     vpath = data / VALIDATION_FILE
+    keep = set()
     if holes:
         collection = validation_collection(chunk, holes)
-        _write_if_changed(vpath, json.dumps(collection, indent=1, ensure_ascii=False) + "\n")
-        wanted[VALIDATION] = (validation_record(chunk, collection), vpath)
+        if _write_if_changed(vpath, json.dumps(collection, indent=1, ensure_ascii=False) + "\n"):
+            wanted[VALIDATION] = (validation_record(chunk, collection), vpath)
+        else:
+            keep.add(VALIDATION)  # the record as it was: the file could not be written again
     elif vpath.exists():
-        vpath.unlink()
+        try:
+            vpath.unlink()
+        except OSError as exc:
+            _say_once(("unlink", str(vpath)), "geoarchaeology: %s cannot be removed: %s", vpath, exc)
     for e in sf.entries(chunk):
         rec = surface_record(e)
         if rec is not None and (data / rec["path"]).is_file():
@@ -190,9 +224,13 @@ def sync(chunk, context) -> bool:
             context.publish_layer(rec, chunk=chunk)
             changed = True
         except Exception as exc:  # noqa: BLE001 - the plugin's work is kept all the same
-            log.warning("geoarchaeology: %s not in the register of the layers: %s", rid, exc)
+            _say_once(("publish", rid, str(exc)), "geoarchaeology: %s not in the register of the layers: %s", rid, exc)
     for rid in stored:
-        if rid not in wanted:
-            context.withdraw_layer(rid, chunk=chunk)
-            changed = True
+        if rid not in wanted and rid not in keep:
+            try:
+                if context.withdraw_layer(rid, chunk=chunk):
+                    changed = True
+            except Exception as exc:  # noqa: BLE001
+                _say_once(("withdraw", rid, str(exc)), "geoarchaeology: %s not withdrawn from the register of the "
+                                                      "layers: %s", rid, exc)
     return changed

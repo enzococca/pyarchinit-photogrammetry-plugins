@@ -170,10 +170,9 @@ class GeoarchaeologyPlugin(Plugin):
         from . import section as section_mod
         from . import surfaces as sf
 
-        chunk = self._chunk()
-        self._sync_register(chunk)
         if self.pane is None:
             return
+        chunk = self._chunk()
         problem = environment.unsupported()
         kind = environment.where()[0]
         status = t("Non disponibile: ", "Not available: ") + problem if problem else environment.status_text()
@@ -202,7 +201,7 @@ class GeoarchaeologyPlugin(Plugin):
                 if reg.get("stale"):
                     status += " " + t("I sondaggi o l'ordine sono cambiati: ricostruiscile.",
                                       "The boreholes or the order changed: build them again.")
-            status += " " + self.archaeological_text(chunk)
+            status += " " + self.archaeological_text(chunk, holes)
         self.pane.set_state(holes, sf.entries(chunk), section_mod.entries(chunk), status,
                             has_model=model_mod.has_model(chunk))
         self._sync_traces()
@@ -274,6 +273,9 @@ class GeoarchaeologyPlugin(Plugin):
             logging.getLogger(__name__).warning("geoarchaeology: register of the layers not updated: %s", exc)
 
     def _after(self, text: str = "") -> None:
+        # a step that changed the project: the register follows (a project of 0.2.0 gets its records here, not
+        # when it is opened)
+        self._sync_register(self._chunk())
         self.refresh_pane()
         if self.context is not None:
             self.context.mark_modified()
@@ -385,25 +387,31 @@ class GeoarchaeologyPlugin(Plugin):
 
     # ------------------------------------------------------------------ archaeological units
     @staticmethod
-    def archaeological_text(chunk) -> str:
-        """The units flagged archaeological, the maximum depth and the outcomes of the boreholes, in one line."""
+    def archaeological_text(chunk, holes=None) -> str:
+        """The units flagged archaeological, the maximum depth, the outcomes of the boreholes and the units not
+        assessed, in one line; ``holes``: the boreholes when already read."""
         from . import boreholes as bh
         from . import register
 
         flags = bh.archaeological(chunk)
+        left = bh.unassessed(chunk)
         if not flags:
-            return t("Nessuna unità segnata come archeologica: esito dei sondaggi sconosciuto.",
-                     "No unit flagged archaeological: outcome of the boreholes unknown.")
+            return t("Nessuna unità valutata (archeologica o no): esito dei sondaggi sconosciuto.",
+                     "No unit assessed (archaeological or not): outcome of the boreholes unknown.") + " " + \
+                t("Unità non valutate: {0}.", "Units not assessed: {0}.").format(", ".join(left))
         depth = bh.archaeological_depth(chunk)
         arch = [c for c, v in flags.items() if v]
         counts = {k: 0 for k in register.OUTCOMES}
-        for b in bh.load(chunk):
+        for b in (bh.load(chunk) if holes is None else holes):
             counts[register.outcome(b, flags, depth)[0]] += 1
         head = (t("Unità archeologiche: {0}", "Archaeological units: {0}").format(", ".join(arch)) if arch
                 else t("Nessuna unità archeologica", "No archaeological unit"))
-        return (head + " " + t("(entro {0} m): {1} positivi, {2} negativi, {3} sconosciuti.",
+        text = (head + " " + t("(entro {0} m): {1} positivi, {2} negativi, {3} sconosciuti.",
                                "(within {0} m): {1} positive, {2} negative, {3} unknown.")
                 .format(num(depth), counts["positive"], counts["negative"], counts["unknown"]))
+        if left:
+            text += " " + t("Unità non valutate: {0}.", "Units not assessed: {0}.").format(", ".join(left))
+        return text
 
     def archaeological_dialog(self) -> None:
         from pyarchinit_photogrammetry.gui.dialogs import Field, ParamDialog
@@ -424,14 +432,17 @@ class GeoarchaeologyPlugin(Plugin):
             Field("depth", t("Profondità massima (m dalla bocca)", "Maximum depth (m below the collar)"),
                   bh.archaeological_depth(chunk), minimum=0.01, maximum=1000.0, decimals=2),
         ], intro=t("Un sondaggio è positivo quando incontra un'unità archeologica entro la profondità massima, "
-                   "negativo quando arriva a quella profondità (o al fondo) senza incontrarne, sconosciuto quando "
-                   "nessuna delle sue unità è stata valutata o il log si ferma prima. Gli esiti servono alla verifica "
-                   "della carta delle anomalie; i ritrovamenti più profondi non contano contro una prospezione di "
-                   "superficie.",
+                   "negativo quando tutte le unità fino a quella profondità sono non archeologiche e il log la copre "
+                   "senza vuoti, sconosciuto quando viene prima un'unità non valutata, il log ha un vuoto o il log o "
+                   "il foro si fermano prima. Le unità non spuntate qui sono non archeologiche; quelle importate dopo "
+                   "restano non valutate. Gli esiti servono alla verifica della carta delle anomalie; i ritrovamenti "
+                   "più profondi non contano contro una prospezione di superficie.",
                    "A borehole is positive when it meets an archaeological unit within the maximum depth, negative "
-                   "when it reaches that depth (or its bottom) without one, unknown when none of its units was "
-                   "assessed or its log stops above. The outcomes are for the check of the anomaly map; deeper finds "
-                   "do not count against a surface prospection."))
+                   "when every unit down to that depth is not archaeological and the log covers it without gaps, "
+                   "unknown when a unit not assessed comes first, the log has a gap or the log or the hole stops "
+                   "above. The units not ticked here are not archaeological; those imported later stay unassessed. "
+                   "The outcomes are for the check of the anomaly map; deeper finds do not count against a surface "
+                   "prospection."))
         if not v:
             return
         bh.set_archaeological(chunk, list(v["units"] or []))

@@ -1114,7 +1114,7 @@ def _refresh_units(chunk, boreholes: list[Borehole]) -> None:
         m["order_manual"] = False
     m["order_conflicts"] = conflicts
     old_colours = {u["code"]: u.get("colour") for u in m.get("units", [])}
-    old_flags = {u["code"]: u.get("archaeological") for u in m.get("units", [])}
+    old_flags = {unit_norm(u["code"]): u.get("archaeological") for u in m.get("units", [])}  # any spelling
     out = []
     for k, code in enumerate(codes):
         ivs = [iv for b in boreholes for iv in b.intervals if iv.unit == code]
@@ -1126,8 +1126,8 @@ def _refresh_units(chunk, boreholes: list[Borehole]) -> None:
         out.append({"code": code, "colour": colour, "description": desc[0][0] if desc else "",
                     "lithology": lith[0][0] if lith else "",
                     "boreholes": len({b.id for b in boreholes if any(iv.unit == code for iv in b.intervals)})})
-        if old_flags.get(code) is not None:
-            out[-1]["archaeological"] = bool(old_flags[code])
+        if old_flags.get(unit_norm(code)) is not None:
+            out[-1]["archaeological"] = bool(old_flags[unit_norm(code)])
     m["units"] = out
 
 
@@ -1146,21 +1146,25 @@ def set_archaeological(chunk, flags) -> dict[str, bool]:
     """Set the flags of the units: a list (or other iterable) of codes, in any spelling, flags those units
     archaeological and every other unit of the chunk not archaeological (the units assessed all at once, as the
     dialog does); a dict ``{code: True | False | None}`` sets only the units named (None clears); None clears
-    every flag. Unknown codes are ignored. Returns :func:`archaeological`. The surfaces stay as they are."""
+    every flag. A code that matches no unit raises ValueError and nothing changes. Returns
+    :func:`archaeological`. The surfaces stay as they are."""
     m = meta(chunk)
     units_ = m.get("units", [])
     codes = [u["code"] for u in units_]
     if flags is None:
         given = {c: None for c in codes}
-    elif isinstance(flags, dict):
-        given = {}
-        for c, v in flags.items():
-            u = resolve_unit(str(c).strip(), codes)
-            if u is not None:
-                given[u] = None if v is None else bool(v)
     else:
-        picked = {resolve_unit(str(c).strip(), codes) for c in flags}
-        given = {c: c in picked for c in codes}
+        named = list(flags.items()) if isinstance(flags, dict) else [(c, True) for c in flags]
+        found = [(resolve_unit(str(c).strip(), codes), c, v) for c, v in named]
+        unknown = [str(c) for u, c, _v in found if u is None]
+        if unknown:
+            raise ValueError(t("Unità sconosciute: {0} (le unità: {1})", "Unknown units: {0} (the units: {1})")
+                             .format(", ".join(unknown), ", ".join(codes)))
+        if isinstance(flags, dict):
+            given = {u: None if v is None else bool(v) for u, _c, v in found}
+        else:
+            picked = {u for u, _c, _v in found}
+            given = {c: c in picked for c in codes}
     for u in units_:
         if u["code"] in given:
             if given[u["code"]] is None:
@@ -1168,6 +1172,11 @@ def set_archaeological(chunk, flags) -> dict[str, bool]:
             else:
                 u["archaeological"] = given[u["code"]]
     return archaeological(chunk)
+
+
+def unassessed(chunk) -> list[str]:
+    """The units without a flag, in their order."""
+    return [u["code"] for u in meta(chunk).get("units", []) if u.get("archaeological") is None]
 
 
 def archaeological_depth(chunk) -> float:

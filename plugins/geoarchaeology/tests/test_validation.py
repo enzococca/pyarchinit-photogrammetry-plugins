@@ -85,14 +85,56 @@ def test_outcome_rules():
     deep = hole("S4", [(0.0, 2.5, "US2"), (2.5, 4.0, "US3")])
     assert register.outcome(deep, flags, 2.0) == ("negative", 2.5)  # deeper finds do not count
     assert register.outcome(deep, flags, 3.0) == ("positive", 2.5)  # the maximum depth is the user's
-    assert register.outcome(hole("S5", [(0.0, 1.5, "US2")], depth=1.5), flags, 2.0) == ("negative", None)  # whole hole
+    # a hole shallower than the maximum depth says nothing below its bottom
+    assert register.outcome(hole("S5", [(0.0, 1.5, "US2")], depth=1.5), flags, 2.0) == ("unknown", None)
+    assert register.outcome(hole("A1", [(0.0, 0.5, "US1")], depth=0.5), flags, 2.0) == ("unknown", None)  # 0.5 m auger
+    # a gap in the log within the maximum depth: unknown; a gap within the tolerance is no gap
+    assert register.outcome(hole("G1", [(0.0, 0.3, "US1"), (1.8, 3.0, "US2")]), flags, 2.0) == ("unknown", None)
+    assert register.outcome(hole("G2", [(0.0, 0.3, "US1"), (0.304, 3.0, "US2")]), flags, 2.0) == ("negative", None)
+    assert register.outcome(hole("G3", [(0.3, 3.0, "US2")]), flags, 2.0) == ("unknown", None)  # the top not logged
+    # a gap does not hide an archaeological unit met within the maximum depth
+    assert register.outcome(hole("G4", [(0.0, 0.3, "US1"), (1.0, 3.0, "US3")]), flags, 2.0) == ("positive", 1.0)
     assert register.outcome(hole("S6", [(0.0, 2.0, "US2")]), flags, 2.0) == ("negative", None)  # to the max depth
     assert register.outcome(hole("S7", [(0.0, 2.0, "US2"), (2.0, 3.0, "US3")]), flags, 2.0) == ("positive", 2.0)
     assert register.outcome(s1, {}, 2.0) == ("unknown", None)  # no flag on any of its units
     assert register.outcome(s1, {"US9": True}, 2.0) == ("unknown", None)
     assert register.outcome(hole("S8", []), flags, 2.0) == ("unknown", None)  # not logged
-    # one unit flagged in the hole: the others count as not archaeological
-    assert register.outcome(s2, {"US1": False}, 2.0) == ("negative", None)
+    # an unassessed unit within the maximum depth: unknown, unless an archaeological unit comes before it
+    assert register.outcome(s2, {"US1": False}, 2.0) == ("unknown", None)
+    assert register.outcome(s1, {"US1": False, "US3": True}, 2.0)[0] == "unknown"  # US2 unassessed above US3
+    first = hole("F1", [(0.0, 0.4, "US3"), (0.4, 3.0, "US9")])  # archaeological first, then unassessed
+    assert register.outcome(first, {"US3": True}, 2.0) == ("positive", 0.0)
+    not_first = hole("F2", [(0.0, 0.4, "US1"), (0.4, 1.0, "US2"), (1.0, 3.0, "US3")])  # under two natural units
+    assert register.outcome(not_first, flags, 2.0) == ("positive", 1.0)
+    below = hole("F3", [(0.0, 2.0, "US1"), (2.0, 3.0, "US9")])  # unassessed only below the maximum depth
+    assert register.outcome(below, flags, 2.0) == ("negative", None)
+
+
+def test_flags_follow_the_units_added_and_their_spellings(tmp_path):
+    _doc, ch = project(tmp_path)
+    bh.save(ch, three_holes())
+    bh.set_archaeological(ch, ["US3"])
+    # imported again with other spellings of the same units, and a new unit
+    holes = [hole("S1", [(0.0, 0.4, "us 1"), (0.4, 1.2, "US 2"), (1.2, 3.0, "us3")]),
+             hole("S2", [(0.0, 0.4, "us 1"), (0.4, 3.0, "US 4")])]
+    bh.save(ch, holes)
+    flags = bh.archaeological(ch)
+    by_norm = {bh.unit_norm(c): v for c, v in flags.items()}
+    assert by_norm == {bh.unit_norm("US1"): False, bh.unit_norm("US2"): False, bh.unit_norm("US3"): True}
+    assert bh.unassessed(ch) == [c for c in bh.order(ch) if bh.unit_norm(c) == bh.unit_norm("US4")]
+    text = __import__("ppg_geoarchaeology").GeoarchaeologyPlugin.archaeological_text(ch)
+    assert "US 4" in text.split("non valutate")[1]
+
+
+def test_an_unknown_code_changes_nothing(tmp_path):
+    _doc, ch = project(tmp_path)
+    bh.save(ch, three_holes())
+    bh.set_archaeological(ch, ["US3"])
+    with pytest.raises(ValueError, match="US33"):
+        bh.set_archaeological(ch, ["US2", "US33"])
+    with pytest.raises(ValueError, match="US7"):
+        bh.set_archaeological(ch, {"US7": True})
+    assert bh.archaeological(ch) == {"US1": False, "US2": False, "US3": True}
 
 
 def test_flags_and_maximum_depth_are_kept(tmp_path):
@@ -145,6 +187,7 @@ def test_validation_points_in_the_register(tmp_path):
     assert feats["S2"]["properties"]["outcome"] == "negative" and feats["S2"]["properties"]["first_depth"] is None
     assert feats["S3"]["properties"]["outcome"] == "unknown" and feats["S3"]["properties"]["depth"] == 4.0
     assert rec["counts"] == {"positive": 1, "negative": 1, "unknown": 1}
+    assert rec["unassessed"] == []
 
 
 @needs_register
@@ -275,6 +318,10 @@ def test_command_line_flags_and_register(tmp_path, capsys):
     ch2 = ppg.Document.open(p).chunk
     assert bh.archaeological(ch2) == {"1": False, "2": False, "3": True}
     assert layers.get(ch2, "geoarchaeology:validation")["counts"] == {"positive": 1, "negative": 1, "unknown": 0}
+    capsys.readouterr()
+    assert plugin.command("archaeological", p, "3,33") == 1  # a typo: said, nothing changed
+    assert "33" in capsys.readouterr().out
+    assert bh.archaeological(ppg.Document.open(p).chunk) == {"1": False, "2": False, "3": True}
     assert plugin.command("archaeological", p, "--clear") == 0
     assert bh.archaeological(ppg.Document.open(p).chunk) == {}
     assert plugin.command("remove", p) == 0
@@ -307,3 +354,89 @@ def test_the_dialog_sets_flags_and_depth(tmp_path, monkeypatch):
     assert bh.archaeological_depth(ch) == 1.0 and marked
     text = plugin.archaeological_text(ch)
     assert "US3" in text and "0 positivi, 3 negativi, 0 sconosciuti" in text  # S1: US3 at 1.2 m, deeper; S3 logged to 1 m
+
+
+class _Pane:
+    def set_implicit(self, *a, **k):
+        pass
+
+    def set_state(self, *a, **k):
+        self.status = a[3] if len(a) > 3 else k.get("status")
+
+
+@needs_register
+def test_opening_a_project_publishes_nothing_the_first_change_does(tmp_path):
+    """A project of 0.2.0 (boreholes, no record) is not marked changed by refreshing the pane; its first real change
+    puts the boreholes in the register."""
+    from types import SimpleNamespace
+
+    from ppg_geoarchaeology import GeoarchaeologyPlugin
+    from pyarchinit_photogrammetry.core import layers
+
+    _doc, ch = project(tmp_path)
+    bh.save(ch, three_holes())
+    ctx = Recorder(tmp_path / "plugin")
+    marked = []
+    ctx.window, ctx.app, ctx.mark_modified = None, SimpleNamespace(document=SimpleNamespace(chunk=ch)), \
+        lambda: marked.append(1)
+    plugin = GeoarchaeologyPlugin()
+    plugin.context, plugin.pane = ctx, _Pane()
+    loads = []
+    real_load = bh.load
+    import ppg_geoarchaeology.boreholes as bh_mod
+
+    def counted(chunk):
+        loads.append(1)
+        return real_load(chunk)
+
+    bh_mod.load = counted
+    try:
+        plugin.refresh_pane()
+    finally:
+        bh_mod.load = real_load
+    assert len(loads) == 1  # the boreholes read once per refresh
+    assert ctx.published == [] and not marked and layers.get(ch, "geoarchaeology:validation") is None
+    assert "non valutate" in plugin.pane.status
+    plugin._after()  # a step that changed the project
+    assert ctx.published == ["geoarchaeology:validation"] and marked
+
+
+@needs_register
+def test_a_read_only_folder_is_said_once(tmp_path, caplog):
+    import logging
+    import os
+    import stat
+
+    from pyarchinit_photogrammetry.core import layers
+
+    _doc, ch = project(tmp_path)
+    bh.save(ch, three_holes())
+    folder = ch.data_dir / "geoarchaeology"
+    folder.mkdir(parents=True, exist_ok=True)
+    os.chmod(folder, stat.S_IRUSR | stat.S_IXUSR)
+    try:
+        ctx = Recorder(tmp_path / "plugin")
+        with caplog.at_level(logging.WARNING):
+            assert register.sync(ch, ctx) is False
+            bh.set_archaeological(ch, ["US3"])
+            assert register.sync(ch, ctx) is False
+        said = [r for r in caplog.records if "validation" in r.getMessage()]
+        assert len(said) == 1
+        assert layers.get(ch, "geoarchaeology:validation") is None
+    finally:
+        os.chmod(folder, stat.S_IRWXU)
+
+
+@needs_register
+def test_a_failing_withdrawal_does_not_stop_the_plugin(tmp_path):
+    _doc, ch = project(tmp_path)
+    bh.save(ch, three_holes())
+    ctx = Recorder(tmp_path / "plugin")
+    register.sync(ch, ctx)
+    bh.remove(ch)
+
+    def refuse(layer_id, chunk=None):
+        raise ValueError("refused")
+
+    ctx.withdraw_layer = refuse
+    assert register.sync(ch, ctx) is False
