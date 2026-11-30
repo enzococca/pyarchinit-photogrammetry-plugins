@@ -64,12 +64,24 @@ class AnomaliesPane(QWidget):
         self.cell = self._spin(0.0, 100.0, 0.05, 0.0, 2)
         self.cell.setSpecialValueText(t("automatica", "automatic"))
         form.addRow(t("Cella (m)", "Cell (m)"), self.cell)
+        self.area = QComboBox()
+        self.area.setObjectName("anomaliesArea")
+        form.addRow(t("Area", "Area"), self.area)
         self.validation = QComboBox()
         form.addRow(t("Carotaggi", "Boreholes"), self.validation)
         self.depth = self._spin(0.1, 50.0, 0.1, engine.BOREHOLE_DEPTH_M, 1)
         self.depth.setToolTip(t("Un carotaggio è positivo se incontra un'unità archeologica entro questa profondità",
                                 "A borehole is positive when it meets an archaeological unit within this depth"))
         form.addRow(t("Profondità dei carotaggi (m)", "Borehole depth (m)"), self.depth)
+        lay.addWidget(box)
+
+        box = QGroupBox(t("Maschere", "Masks"))
+        box.setToolTip(t("Le celle sotto una maschera (es. depositi oltre 0,5 m) restano fuori",
+                         "The cells under a mask (e.g. deposits over 0.5 m) are left out"))
+        bl = QVBoxLayout(box)
+        self.masks = QListWidget()
+        self.masks.setMaximumHeight(80)
+        bl.addWidget(self.masks)
         lay.addWidget(box)
 
         self.run_button = QPushButton(t("Calcola la mappa delle anomalie", "Compute the anomaly map"))
@@ -151,6 +163,34 @@ class AnomaliesPane(QWidget):
         k = self.validation.findData(current) if current else (1 if validation else 0)
         self.validation.setCurrentIndex(max(k, 0))
         self._update_buttons()
+
+    def set_areas(self, choices) -> None:
+        """``(key, label)`` of the areas (the current one kept when still there)."""
+        keep = self.area.currentData()
+        self.area.clear()
+        for key, label in choices:
+            self.area.addItem(label, key)
+        k = self.area.findData(keep) if keep else 0
+        self.area.setCurrentIndex(max(k, 0))
+
+    def area_key(self) -> str:
+        return self.area.currentData() or "union"
+
+    def set_masks(self, records: list[dict], titles: dict) -> None:
+        """The mask records (ticked, those unticked by the user kept so)."""
+        before = {self.masks.item(i).data(Qt.ItemDataRole.UserRole): self.masks.item(i).checkState()
+                  for i in range(self.masks.count())}
+        self.masks.clear()
+        for rec in records:
+            item = QListWidgetItem(titles.get(rec["id"], rec["id"]))
+            item.setData(Qt.ItemDataRole.UserRole, rec["id"])
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(before.get(rec["id"], Qt.CheckState.Checked))
+            self.masks.addItem(item)
+
+    def selected_masks(self) -> list[str]:
+        return [self.masks.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.masks.count())
+                if self.masks.item(i).checkState() == Qt.CheckState.Checked]
 
     def selected_ids(self) -> list[str]:
         return [self.layers.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.layers.count())

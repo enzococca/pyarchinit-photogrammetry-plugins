@@ -76,7 +76,12 @@ def test_the_command(project, tmp_path, capsys):  # noqa: F811
     assert plugin.command("list", path) == 0 and '"run-1"' in capsys.readouterr().out
     gpkg = tmp_path / "out.gpkg"
     assert plugin.command("export", path, "run-1", str(gpkg)) == 0 and gpkg.exists()
-    assert plugin.command("site", path, "run-1", "on") == 0
+    assert plugin.command("site", path, "run-1", "on") == 1  # the warning, then nothing without --yes
+    assert "scavi clandestini" in capsys.readouterr().out
+    import pyarchinit_photogrammetry as ppg
+
+    assert not runs.get_run(ppg.Document.open(path).chunks[0], "run-1")["site_publish"]
+    assert plugin.command("site", path, "run-1", "on", "--yes") == 0
     import pyarchinit_photogrammetry as ppg
 
     back = ppg.Document.open(path).chunks[0]
@@ -85,6 +90,11 @@ def test_the_command(project, tmp_path, capsys):  # noqa: F811
     assert plugin.command("remove", path, "run-1") == 0
     assert plugin.command("remove", path, "run-1") == 1
     assert plugin.command("run", path, "--layers", "nessuno") == 1
+    capsys.readouterr()
+    x0, y0 = 500062.0, 4500000.0
+    assert plugin.command("run", path, "--area", f"{x0},{y0},500120,4500100", "--masks", "none") == 0
+    out = json.loads(capsys.readouterr().out)
+    assert [p["target"] for p in out["polygons"]] == ["ditch"] and out["area"] == [x0, y0, 500120.0, 4500100.0]
 
 
 def test_the_pane(project, qtbot=None):  # noqa: F811
@@ -104,6 +114,15 @@ def test_the_pane(project, qtbot=None):  # noqa: F811
     pane.layers.item(2).setCheckState(pane.layers.item(2).checkState().Unchecked)
     pane.set_records(ev, val, {})  # refreshed: the user's choice kept
     assert len(pane.selected_ids()) == 3
+    pane.set_areas([("union", "Unione"), ("drawing:d1", "Disegno: Campo")])
+    assert pane.area_key() == "union"
+    pane.area.setCurrentIndex(1)
+    pane.set_areas([("union", "Unione"), ("drawing:d1", "Disegno: Campo")])  # kept on a refresh
+    assert pane.area_key() == "drawing:d1"
+    pane.set_masks([{"id": "landscape:dz"}], {"landscape:dz": "Deposito"})
+    assert pane.selected_masks() == ["landscape:dz"]
+    pane.masks.item(0).setCheckState(pane.masks.item(0).checkState().Unchecked)
+    assert pane.selected_masks() == []
     p = pane.params()
     assert (p.z_min, p.c_min, p.n_min, p.min_area_m2, p.cell) == (2.0, 0.5, 2, 4.0, None)
     rec = runs.run(ch)

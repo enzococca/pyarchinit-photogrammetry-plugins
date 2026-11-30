@@ -118,6 +118,16 @@ class AnomaliesPlugin(Plugin):
         window = self.context.window if self.context is not None else None
         return getattr(window, "ortho_view", None) if window is not None else None
 
+    def _drawings(self, chunk) -> list:
+        """The free drawings of the plan (their polygons can be the area of a map); none with an older program."""
+        getter = getattr(self.context, "free_drawings", None)
+        if getter is None:
+            return []
+        try:
+            return [d for d in getter(chunk) if d.get("kind") == "polygon"]
+        except Exception:  # noqa: BLE001 - no drawing: the other areas
+            return []
+
     def _say(self, title: str, text: str, kind: str = "info") -> None:
         window = self.context.window if self.context else None
         if window is None:
@@ -147,11 +157,15 @@ class AnomaliesPlugin(Plugin):
         chunk = self._chunk()
         if chunk is None:
             self.pane.set_records([], [], {})
+            self.pane.set_masks([], {})
+            self.pane.set_areas([("union", t("Unione dei livelli scelti", "Union of the chosen layers"))])
             self.pane.set_runs([])
             self.pane.show_run(None)
             return
-        ev, val = runs.evidence_records(chunk), runs.validation_records(chunk)
+        ev, val, masks = runs.evidence_records(chunk), runs.validation_records(chunk), runs.mask_records(chunk)
         self.pane.set_records(ev, val, {r["id"]: runs.title(r) for r in ev + val})
+        self.pane.set_masks(masks, {r["id"]: runs.title(r) for r in masks})
+        self.pane.set_areas(runs.area_choices(chunk, self._drawings(chunk)))
         self.pane.set_runs(runs.runs(chunk))
         self.select_run(self.pane.current_run())
         if not ev:
@@ -183,14 +197,21 @@ class AnomaliesPlugin(Plugin):
                       "warning")
             return
         params = self.pane.params()
-        validation = self.pane.validation_id()
         depth = self.pane.depth.value()
+        try:
+            # what the run reads from the project, here in the window's thread; the worker reads files only
+            prepared = runs.prepare(chunk, ids, self.pane.validation_id() or None, self.pane.selected_masks())
+            area = runs.area_of(chunk, self.pane.area_key(), self._drawings(chunk))
+        except ValueError as exc:
+            self._say(self.title, str(exc), "warning")
+            return
 
         def work(progress):
-            return runs.run(chunk, ids, params, validation=validation, borehole_depth=depth, progress=progress)
+            return runs.compute_run(chunk, prepared, params, area, borehole_depth=depth, progress=progress)
 
         def done(record):
             if isinstance(record, dict):
+                runs.commit_run(chunk, record)  # the project changed in the window's thread only
                 self.context.mark_modified()
                 self.refresh_pane()
                 self.pane.set_runs(runs.runs(chunk), record["id"])
@@ -315,6 +336,10 @@ class AnomaliesPlugin(Plugin):
         r.add_argument("--validation", default="auto", help="validation layer id, auto (default) or none")
         r.add_argument("--depth", type=float, default=engine.BOREHOLE_DEPTH_M,
                        help="a borehole is positive when an archaeological unit begins within this depth (2 m)")
+        r.add_argument("--area", default="union",
+                       help="union of the layers (default), products (extent of the DEM or orthophoto), "
+                            "drawing:<id> (a polygon of the plan drawings) or x0,y0,x1,y1")
+        r.add_argument("--masks", default=None, help="mask layer ids, comma separated, or none (default: all)")
         sub.add_parser("list", help="the anomaly maps of the chunk")
         e = sub.add_parser("export", help="the polygons of a map into a GeoPackage")
         e.add_argument("run")
@@ -322,6 +347,7 @@ class AnomaliesPlugin(Plugin):
         s = sub.add_parser("site", help="publish a map on the web site (on) or not (off, the default)")
         s.add_argument("run")
         s.add_argument("state", choices=("on", "off"))
+        s.add_argument("--yes", action="store_true", help="confirm the warning about illicit digging (needed for on)")
         d = sub.add_parser("remove", help="delete a map and its files")
         d.add_argument("run")
         return parser
@@ -386,8 +412,11 @@ class AnomaliesPlugin(Plugin):
                                        targets=tuple(x.strip() for x in ns.targets.split(",") if x.strip()))
                 ids = [x.strip() for x in ns.layers.split(",") if x.strip()] if ns.layers else None
                 validation = None if ns.validation.lower() == "none" else ns.validation
-                rec = runs.run(chunk, ids, params, validation=validation, borehole_depth=ns.depth,
-                               progress=_stderr_progress)
+                masks = None if ns.masks is None else (
+                    [] if ns.masks.lower() == "none" else [x.strip() for x in ns.masks.split(",") if x.strip()])
+                area = runs.area_of(chunk, ns.area, self._drawings(chunk) if self.context is not None else [])
+                rec = runs.run(chunk, ids, params, area=area, validation=validation, masks=masks,
+                               borehole_depth=ns.depth, progress=_stderr_progress)
                 print(json.dumps(rec, indent=1, ensure_ascii=False, default=str))
                 changed = True
             elif ns.what == "list":
@@ -398,6 +427,9 @@ class AnomaliesPlugin(Plugin):
             elif ns.what == "site":
                 if ns.state == "on":
                     print(f"warning: {site_warning()}")
+                    if not ns.yes:
+                        print("not published: add --yes to publish all the same")
+                        return 1
                 runs.set_site_publish(chunk, ns.run, ns.state == "on")
                 changed = True
             elif ns.what == "remove":
