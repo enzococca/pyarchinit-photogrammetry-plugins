@@ -28,7 +28,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 from . import environment
 from .texts import NAME, lang, layer_title, number, t
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 
 class LandscapePlugin(Plugin):
@@ -61,7 +61,10 @@ class LandscapePlugin(Plugin):
                                  "version, compare, remove, install, status")
         context.add_exporter(t("Paesaggio nel tempo (GeoTIFF)", "Landscape through time (GeoTIFF)"), ".tif",
                              self._export_latest)
-        if hasattr(context, "add_rasters"):  # program 1.4.0: the layers by name in the raster calculator
+        from . import register
+
+        if not register.available() and hasattr(context, "add_rasters"):
+            # program 1.4.0 - 2.1: the layers by name in the raster calculator (since 2.2.0 the register of the layers)
             context.add_rasters(self._rasters)
         window = context.window
         if window is not None:
@@ -122,6 +125,10 @@ class LandscapePlugin(Plugin):
         status = t("Non disponibile: ", "Not available: ") + problem if problem else environment.status_text()
         self.pane.set_status(status, can_install=problem is None and kind is None, available=problem is None)
         chunk = self._chunk()
+        from . import register
+
+        if register.publish_missing(chunk, landscape.runs(chunk) if chunk is not None else []):
+            self.context.mark_modified()  # runs made before the register of the layers (program 2.2.0) put in it
         sources = landscape.dem_sources(chunk) if chunk is not None else []
         self.pane.set_sources(sources, None)
         self.pane.set_dem(self._dem_info(chunk) if sources else None)

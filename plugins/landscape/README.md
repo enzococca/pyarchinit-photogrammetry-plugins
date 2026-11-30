@@ -141,6 +141,15 @@ incision would be fastest on flat cells and no estimate would hold.
   another chunk...*, *Export...*, *Remove*;
 * the runs in the workspace tree, in the QGIS project of the program, in the raster calculator
   (program 1.4.0 or later); *File > Esporta > Paesaggio nel tempo (GeoTIFF)*;
+* since 0.2.0, with the program 2.2.0 or later, every raster of a run in the register of the layers
+  of the project (`landscape:<run>_final`, `_dz`, `_area`, `_snap_<years>`), with its name in both
+  languages and its legend: the final surface and the snapshots as heights with the terrain colours
+  (a web site in a local frame shifts them and shows no number of them), dz with diverging colours
+  symmetric around zero (marked as a mask for the anomaly map: what lies deep under the deposits),
+  the drainage area in m² with the water colours. The web site of the survey (*Pubblica sul web*)
+  offers them as layers of the plan, the raster calculator keeps their names
+  (`landscape_<run>_<layer>`); removing a run takes them out, runs made before are put in when the
+  pane refreshes. With an older program the rasters reach the calculator as before;
 * *Plugin > Paesaggio nel tempo (Landlab)* in the menu;
 * the command line:
 

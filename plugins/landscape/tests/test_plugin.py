@@ -498,3 +498,74 @@ def test_a_run_through_landlab(tmp_path):
     np.testing.assert_allclose(_read(landscape.path_of(ch, e, "final"))[0][ok] - z[ok], dz[ok], atol=1e-5)
     assert dz[N // 2, N // 2] < 0
     assert not {"landlab", "richdem", "netCDF4"} & set(sys.modules)  # Landlab ran in the worker only
+
+
+# ------------------------------------------------------------------ the register of the layers (program 2.2.0)
+def test_the_layers_of_a_run_in_the_register_of_the_layers(tmp_path, fake, monkeypatch, caplog):
+    """With the program 2.2.0 every raster of a run goes in the register of the layers (the surfaces as heights,
+    dz and the drainage area not), named in the raster calculator as the provider named them before; removed, the
+    run leaves it; the runs made before are put in it once, a missing file is said once."""
+    layers = pytest.importorskip("pyarchinit_photogrammetry.core.layers")
+    from ppg_landscape import LandscapePlugin, register
+
+    doc, ch = _project(tmp_path)
+    e = landscape.run(ch, SCENARIO)
+    rid = e["id"]
+    recs = {r["id"]: r for r in layers.stored(ch)}
+    assert set(recs) == {f"landscape:{rid}_{x}" for x in ("final", "dz", "area", "snap_5")}
+    final, dz, area, snap = (recs[f"landscape:{rid}_{x}"] for x in ("final", "dz", "area", "snap_5"))
+    assert final["path"] == e["files"]["final"] and final["kind"] == "continuous" and final["heights"] is True
+    assert final["legend"] == {"ramp": "terrain"} and final["units"] == "m" and final["role"] == "context"
+    assert snap["heights"] is True and snap["path"] == e["files"]["snapshots"]["5"]
+    assert snap["name"] == {"it": f"{e['name']}: Superficie dopo 5 anni", "en": f"{e['name']}: Surface after 5 years"}
+    assert dz["legend"] == {"ramp": "diverging", "symmetric": True} and dz["heights"] is False and dz["units"] == "m"
+    assert dz["role"] == "mask"
+    assert area["heights"] is False and area["legend"]["ramp"] == "water" and area["units"] == "m²"
+    from pyarchinit_photogrammetry.engine import rastercalc
+
+    names = {r.name for r in rastercalc.rasters(ch)}
+    assert f"landscape_{rid}_final".replace("-", "_").lower() in names  # the name the formulas had before
+
+    # since 2.2.0 the provider of add_rasters is not added; before, it is
+    from pyarchinit_photogrammetry.plugins import Context
+    from ppg_landscape import environment
+
+    monkeypatch.setattr(environment, "_DATA", environment._DATA)
+    added = []
+    ctx = Context("landscape", tmp_path / "plugin")
+    monkeypatch.setattr(ctx, "add_rasters", lambda f: added.append(f), raising=False)
+    LandscapePlugin().activate(ctx)
+    assert added == []
+    with monkeypatch.context() as m:
+        m.setattr(register, "_layers", lambda: None)
+        LandscapePlugin().activate(ctx)
+    assert len(added) == 1
+
+    landscape.remove(ch, rid)
+    assert not layers.stored(ch)
+    e2 = landscape.run(ch, {**SCENARIO, "snapshots": []})
+    for r in layers.stored(ch):
+        layers.withdraw(ch, r["id"])  # as a run made with an older program
+    assert register.publish_missing(ch, landscape.runs(ch)) == 1
+    assert register.publish_missing(ch, landscape.runs(ch)) == 0
+    doc.save()
+    assert len(layers.stored(ppg.Document.open(doc.path).chunks[0])) == 3
+
+    for r in layers.stored(ch):
+        layers.withdraw(ch, r["id"])
+    (ch.data_dir / e2["files"]["area"]).unlink()
+    with caplog.at_level("WARNING"):
+        assert register.publish_missing(ch, landscape.runs(ch)) == 0
+        assert register.publish_missing(ch, landscape.runs(ch)) == 0
+    assert len([r for r in caplog.records if e2["id"] in r.getMessage()]) == 1
+
+
+def test_no_register_in_an_older_program(tmp_path, fake, monkeypatch):
+    from ppg_landscape import register
+
+    monkeypatch.setattr(register, "_layers", lambda: None)
+    doc, ch = _project(tmp_path)
+    e = landscape.run(ch, SCENARIO)
+    assert "layers" not in ch.meta and landscape.entry(ch, e["id"]) is not None
+    assert register.publish_missing(ch, landscape.runs(ch)) == 0
+    assert landscape.remove(ch, e["id"]) and landscape.runs(ch) == []
