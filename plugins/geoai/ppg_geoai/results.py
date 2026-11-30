@@ -89,6 +89,9 @@ def predict(chunk, raster, model, min_area=0.0, device=None, progress=None, pyth
 
 def add(chunk, run):
     chunk.meta.setdefault("geoai", {}).setdefault("runs", []).append(run)
+    from . import register
+
+    register.publish(chunk, run)  # program 2.2.0: the register of the layers (the web site, the calculator)
 
 
 def remove_proposals(chunk, run, numbers):

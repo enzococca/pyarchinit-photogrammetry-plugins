@@ -44,6 +44,12 @@ versioni installate di PyTorch e GeoAI. Non servono i pesi SAM 3 né il relativo
    mostrano di nuovo l'ortofoto o il DEM (dalla 0.2.1; con il programma 1.10.1 le US vanno alla pianta e la vista resta dov'è, dalla 0.2.2). **GeoPackage...** esporta le proposte corrette. Il raster mantiene la classificazione
    originale del modello anche quando elimini proposte vettoriali.
 
+Dalla 0.3.0, con il programma 2.2.0 o successivo, il raster delle classi di ogni previsione entra nel registro dei
+layer del progetto (`geoai:<previsione>_classes`), categorico con le classi del modello nella legenda (sfondo e
+celle senza dati trasparenti), non quote: il sito web del rilievo (*Pubblica sul web*) lo offre come layer della
+pianta, il calcolatore raster ne mantiene il nome (`geoai_<previsione>_classes`); le previsioni fatte prima entrano
+quando il pannello si aggiorna. Con un programma più vecchio non cambia nulla.
+
 La cartella `.ppgseg` contiene `model.json`, `weights.pt` e `history.json`: trasferiscila intera.
 Le classi, i tipi US, la risoluzione, la normalizzazione, la divisione spaziale, le versioni dei
 pacchetti e le metriche accompagnano il modello. Un dataset o addestramento fallito non riceve il

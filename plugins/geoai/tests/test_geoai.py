@@ -174,3 +174,56 @@ def test_pane_preserves_class_mapping_and_resets_reviewed_area_on_chunk_change(s
     assert pane.area is None
     pane.close()
     app.processEvents()
+
+
+# ------------------------------------------------------------------ the register of the layers (program 2.2.0)
+def _predicted(sample, tmp_path, monkeypatch):
+    monkeypatch.setenv("PPG_GEOAI_FAKE", "1")
+    folder, _meta = prepare(sample, tmp_path)
+    model = tmp_path / "model.ppgseg"
+    client.run({"op": "train", "dataset": str(folder), "output": str(model)}, python=sys.executable)
+    chunk = SimpleNamespace(data_dir=tmp_path / "chunk", meta={}, crs="EPSG:32632")
+    return chunk, results.predict(chunk, sample[0], model, python=sys.executable)
+
+
+def test_the_class_rasters_in_the_register_of_the_layers(sample, tmp_path, monkeypatch, caplog):
+    """With the program 2.2.0 the class raster of every prediction goes in the register of the layers, categorical
+    with the classes of the model (background and no data transparent), not heights; runs made before are put in
+    it once, a missing file is said once."""
+    layers = pytest.importorskip("pyarchinit_photogrammetry.core.layers")
+    from ppg_geoai import register
+
+    chunk, run = _predicted(sample, tmp_path, monkeypatch)
+    results.add(chunk, run)
+    (rec,) = layers.stored(chunk)
+    assert rec["id"] == f"geoai:{run['id']}_classes" and rec["path"] == run["files"]["mask"]
+    assert rec["kind"] == "categorical" and rec["heights"] is False
+    assert [(i["value"], i["title"]["en"]) for i in rec["legend"]] == [(1, "ground"), (2, "wall")]
+    assert len({i["colour"] for i in rec["legend"]}) == 2
+    layers.withdraw(chunk, rec["id"])  # as a run made with an older program
+    assert register.publish_missing(chunk, results.records(chunk)) == 1
+    assert register.publish_missing(chunk, results.records(chunk)) == 0
+    layers.withdraw(chunk, rec["id"])
+    (chunk.data_dir / run["files"]["mask"]).unlink()
+    with caplog.at_level("WARNING"):
+        assert register.publish_missing(chunk, results.records(chunk)) == 0
+        assert register.publish_missing(chunk, results.records(chunk)) == 0
+    assert len([r for r in caplog.records if run["files"]["mask"] in r.getMessage()]) == 1
+    marked = []
+    plugin = GeoaiPlugin()
+    plugin.context = SimpleNamespace(mark_modified=lambda: marked.append(1), window=None,
+                                     on_features_deleted=lambda name, f: None)
+    plugin.chunk = lambda: chunk
+    monkeypatch.setattr(plugin, "draw_all", lambda: None)
+    plugin.refresh()
+    assert marked == []
+
+
+def test_no_register_in_an_older_program(sample, tmp_path, monkeypatch):
+    from ppg_geoai import register
+
+    monkeypatch.setattr(register, "_layers", lambda: None)
+    chunk, run = _predicted(sample, tmp_path, monkeypatch)
+    results.add(chunk, run)
+    assert "layers" not in chunk.meta and results.records(chunk) == [run]
+    assert register.publish_missing(chunk, results.records(chunk)) == 0

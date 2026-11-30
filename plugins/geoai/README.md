@@ -44,6 +44,12 @@ CPU is suitable for small trials. CUDA and Metal support depend on the installed
    the view shows an elevation or a section, the orthophoto or the DEM is shown again first (since 0.2.1; with program 1.10.1 the units go to the plan and the view stays where it is, since 0.2.2). **GeoPackage...** exports the reviewed
    proposals. The class raster remains the original model output when proposals are deleted.
 
+Since 0.3.0, with the program 2.2.0 or later, the class raster of every prediction goes in the register of the
+layers of the project (`geoai:<run>_classes`), categorical with the classes of the model in the legend (background
+and cells without data transparent), not heights: the web site of the survey (*Pubblica sul web*) offers it as a
+layer of the plan, the raster calculator keeps its name (`geoai_<run>_classes`); predictions made before are put in
+when the pane refreshes. With an older program nothing changes.
+
 The model folder contains `model.json`, `weights.pt` and `history.json`. Keep the directory together
 when transferring a model. Metadata records classes, unit types, bands, resolution, normalization,
 spatial split, package versions and metrics. Loading uses a weights-only state dictionary.

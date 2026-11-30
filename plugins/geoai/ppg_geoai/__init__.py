@@ -12,7 +12,7 @@ from .texts import t
 
 from . import dataset, results
 
-__version__ = "0.2.2"
+__version__ = "0.3.0"
 
 
 def plan_shown(context) -> bool:
@@ -106,6 +106,10 @@ class GeoaiPlugin(Plugin):
             self.context.show_pane(self.pane)
 
     def refresh(self):
+        from . import register
+
+        if register.publish_missing(self.chunk(), results.records(self.chunk())):
+            self.context.mark_modified()  # runs made before the register of the layers (program 2.2.0) put in it
         if self.pane is not None:
             self.pane.refresh()
         for run in results.records(self.chunk()):
