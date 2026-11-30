@@ -953,12 +953,14 @@ def tower_axis(chunk, wid: str, heights=None, levels: int = 5, progress=None) ->
         near = (frame.centre[:2], frame.radius)
         if not heights:
             heights = default_heights(frame, cyl, levels)
-    if cyl is None and any((e or {}).get("frame", {}).get("kind") == "path"
-                           for e in (walls.elevation(chunk, f) for f in w["faces"])):
+    if cyl is None and not heights and any((e or {}).get("frame", {}).get("kind") == "path"
+                                           for e in (walls.elevation(chunk, f) for f in w["faces"])):
         raise NotReady(t("L'asse della torre si misura su una faccia cilindrica: un muro tracciato in pianta non ha "
-                         "un asse; la sua forma si misura tratto per tratto (Forma).",
+                         "un asse; la sua forma si misura tratto per tratto (Forma). Per l'asse di una torre dai le "
+                         "quote delle sezioni.",
                          "The axis of a tower is measured on a cylindrical face: a wall traced on the plan has no "
-                         "axis; its shape is measured stretch by stretch (Shape)."))
+                         "axis; its shape is measured stretch by stretch (Shape). For the axis of a tower give the "
+                         "heights of the sections."))
     if not heights:
         raise NotReady(t("Dai le quote delle sezioni (il muro non ha una faccia cilindrica).",
                          "Give the heights of the sections (the wall has no cylindrical face)."))

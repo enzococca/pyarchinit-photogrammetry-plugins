@@ -191,8 +191,12 @@ def test_the_plate_of_a_path_face(tmp_path):
 
 def test_the_axis_of_a_tower_is_refused_on_a_path_face(tmp_path):
     doc, ch, w, entry, _truth = _l_face(tmp_path)
-    with pytest.raises(walls.NotReady, match="cilindr"):
+    with pytest.raises(walls.NotReady, match="un muro tracciato in pianta non ha un asse"):
+        shape.tower_axis(ch, w["id"])  # no heights given: the face cannot give them
+    try:  # heights given: tried as before, on the slices of the model at those heights
         shape.tower_axis(ch, w["id"], heights=[Z0 + 0.5, Z0 + 1.5, Z0 + 2.5])
+    except walls.NotReady as exc:
+        assert "muro tracciato" not in str(exc)
 
 
 @pytest.mark.skipif(not HAS_IFC, reason="the program's bim extra (ifcopenshell)")
@@ -420,3 +424,30 @@ def test_the_other_face_of_a_slab_overlaps_it_and_is_the_nearest(tmp_path, monke
     solids = ifc.wall_solids(ch, w["id"], thickness=0.5)
     first = next(s for s in solids if s["entry"]["id"] == front["id"])
     assert first["other"]["name"] == "Retro" and abs(first["thickness"] - 0.6) < 0.001
+
+
+@pytest.mark.skipif(not HAS_IFC, reason="the program's bim extra (ifcopenshell)")
+def test_ifc_joints_of_both_faces_and_relations_written_once(tmp_path):
+    import ifcopenshell
+
+    from ppg_masonry import ifc
+    from shapely.geometry import box
+
+    doc, ch, w, a, b, _outer, _inner = _two_faced_l(tmp_path)
+    frame = shape._frame(a)
+    corner = frame.corners()[0]["u"]
+    # two USM across the corner of the outer face, one on top of the other, the relation accepted
+    S.put_drawings(ch, a["id"], units={"10": box(corner - 1.0, Z0, corner + 1.0, Z0 + 1.0),
+                                       "11": box(corner - 1.0, Z0 + 1.0, corner + 1.0, Z0 + 2.0)})
+    rel = {"unit": "USM 11", "other": "USM 10", "relation": "Si appoggia a"}
+    walls.set_result(ch, w["id"], a["id"], "usm", {"accepted_full": [rel]})
+    r = ifc.export_wall(ch, w["id"], tmp_path / "w.ifc")
+    model = ifcopenshell.open(r["path"])
+    rels = model.by_type("IfcRelConnectsElements", include_subtypes=False)
+    assert r["relations"] == 1 and len(rels) == 1  # once, not once per stretch
+    again = ifcopenshell.open(ifc.export_wall(ch, w["id"], tmp_path / "w2.ifc")["path"])
+    assert again.by_type("IfcRelConnectsElements", include_subtypes=False)[0].GlobalId == rels[0].GlobalId  # stable
+    joins = model.by_type("IfcRelConnectsPathElements")
+    assert len(joins) == 1  # the two slabs meet once, whichever face holds the stretches
+    names = sorted(p.Name for p in model.by_type("IfcBuildingElementPart"))
+    assert names == ["USM 10", "USM 10", "USM 11", "USM 11"]  # each USM in both stretches

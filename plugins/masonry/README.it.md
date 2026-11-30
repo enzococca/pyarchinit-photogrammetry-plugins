@@ -23,8 +23,10 @@ muri, edifici e torri in pietra rilevati per facce.
   accanto a quello tracciato; lo spanciamento dal piano di ogni tratto (nell'arco di un angolo, il più vicino dei
   due). Sezioni, stazioni, pietre, filari, USM, tavole e confronto fra rilievi funzionano come su un piano, nelle sue
   `(u, v)`; l'IFC del muro è **un `IfcWall` per tratto**, tagliato agli angoli della traccia e unito da
-  `IfcRelConnectsPathElements`, con lo spessore dato o misurato tratto per tratto contro l'altra faccia del muro.
-  L'asse di una torre lì non ha senso ed è rifiutato dicendo perché.
+  `IfcRelConnectsPathElements` (senza taglio a 45°: in un angolo convesso due lastre condividono un quadrato dello
+  spessore, in uno rientrante quel quadrato manca), con lo spessore dato o misurato tratto per tratto contro l'altra
+  faccia del muro (la faccia più vicina rivolta all'opposto che corre accanto al tratto).
+  L'asse di una torre lì non ha senso: senza quote è rifiutato dicendo perché.
 
 * **Pietre e filari**: sulle pietre disegnate sulla faccia (lo strumento Pietre del programma sul prospetto), per
   ogni pietra larghezza, altezza, area, ellisse equivalente (allungamento, orientamento) e rettangolarità; la quota di

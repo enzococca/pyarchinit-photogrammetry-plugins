@@ -9,7 +9,10 @@ area drawn on it, else its bounds) extruded into the wall (``IfcExtrudedAreaSoli
 A face along a wall traced on the plan (an elevation of kind ``"path"``) is a wall per straight stretch
 (:func:`.path.segment_entries`): each stretch is a plane face of its own - its outline the face's cut at the corners
 (the middle of each corner's arc, where the trace has its corner), on the plane fitted to that stretch -, paired with a
-stretch of another face as two plane faces are; consecutive stretches are joined by ``IfcRelConnectsPathElements``.
+stretch of another face as two plane faces are; consecutive stretches are joined by ``IfcRelConnectsPathElements``
+(once per pair of walls). The slabs are not mitred: at a convex corner two of them share a square of the thickness,
+at a re-entrant one that square is left out. An accepted relation between two USM is written once per face, with a
+stable GlobalId, whichever stretches hold the units.
 
 ``Pset_PyArchInit_Masonry`` carries the measures (lean, bulge p90, courses, mortar share, the type the measures
 suggest, the counts, the thickness and how it was found); the USM drawn on the face are ``IfcBuildingElementPart`` of
@@ -447,6 +450,7 @@ def _export_wall(chunk, wid: str, path, thickness: float | None = None, project:
     parts_n = relations = 0
     seen_by_face: dict = {}
     by_stretch: dict = {}
+    written: set = set()  # the accepted relations of a face, once whichever stretches hold their units
     for solid in solids:
         name = w["name"] if len(solids) == 1 else f"{w['name']} - {solid['entry'].get('name', '')}"
         wall_e = ifcopenshell.api.root.create_entity(model, ifc_class="IfcWall", name=name,
@@ -455,8 +459,9 @@ def _export_wall(chunk, wid: str, path, thickness: float | None = None, project:
         eid = solid["entry"]["id"]
         seen = seen_by_face.setdefault(eid, {})  # a USM cut by the corners of a path: one part per stretch
         seg = solid["entry"].get("_segment")
-        if seg is not None:
-            by_stretch[(eid, seg["n"])] = wall_e
+        for own, e in ((True, solid["entry"]), (False, solid.get("other") or {})):  # both faces of the slab
+            if e.get("_segment") is not None:
+                by_stretch[(e["id"], e["_segment"]["n"])] = (wall_e, own)
         ifcopenshell.api.spatial.assign_container(model, products=[wall_e], relating_structure=site_e)
         wall_e.ObjectPlacement = placement(solid)
         wall_e.Representation = extrusion(solid["outline"], solid["thickness"])
@@ -492,14 +497,21 @@ def _export_wall(chunk, wid: str, path, thickness: float | None = None, project:
         usm_res = walls.results(chunk, w["id"], solid["entry"]["id"]).get("usm") or {}
         for r in usm_res.get("accepted_full") or []:
             a, b = by_label.get(r["unit"]), by_label.get(r["other"])
-            if a is not None and b is not None:
-                model.create_entity("IfcRelConnectsElements", GlobalId=ifcopenshell.guid.new(), Name=r["relation"],
+            key = (eid, r["unit"], r["relation"], r["other"])
+            if a is not None and b is not None and key not in written:
+                written.add(key)
+                model.create_entity("IfcRelConnectsElements", GlobalId=stable_global_id(chunk.key, w["id"], *key),
+                                    Name=r["relation"],
                                     Description="rapporto stratigrafico proposto dalla geometria e accettato",
                                     RelatingElement=a, RelatedElement=b)
                 relations += 1
-    for (eid, n), wall_a in sorted(by_stretch.items(), key=lambda kv: (kv[0][0], kv[0][1])):
-        wall_b = by_stretch.get((eid, n + 1))
-        if wall_b is not None:  # the two stretches of a wall traced on the plan meet at its corner
+    joined: set = set()
+    # the stretches of the faces that own their slabs first: their order along the wall is that of the joints
+    for (eid, n), (wall_a, _own) in sorted(by_stretch.items(), key=lambda kv: (not kv[1][1], kv[0][0], kv[0][1])):
+        wall_b = (by_stretch.get((eid, n + 1)) or (None,))[0]
+        pair = None if wall_b is None or wall_b is wall_a else frozenset((wall_a.GlobalId, wall_b.GlobalId))
+        if pair is not None and pair not in joined:  # two stretches of a traced wall meet at its corner: once
+            joined.add(pair)
             model.create_entity("IfcRelConnectsPathElements", GlobalId=stable_global_id(chunk.key, w["id"], eid,
                                                                                         "angolo", n),
                                 Name=f"angolo {n}", RelatingElement=wall_a, RelatedElement=wall_b,

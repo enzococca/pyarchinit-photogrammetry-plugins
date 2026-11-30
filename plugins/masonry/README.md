@@ -24,8 +24,10 @@ walls, buildings and stone towers recorded by their faces.
   beside the angle traced; the bulge from the plane of each stretch (in a corner's arc, the nearer of the two).
   Sections, stations, stones, courses, USM, plates and the comparison of two surveys work on it as on a plane, in its
   `(u, v)`; the IFC wall is **one `IfcWall` per stretch**, cut at the corners of the trace and joined by
-  `IfcRelConnectsPathElements`, its thickness given or measured stretch by stretch against the other face of the
-  wall. The axis of a tower has no meaning there and is refused with the reason.
+  `IfcRelConnectsPathElements` (not mitred: at a convex corner two slabs share a square of the thickness, at a
+  re-entrant one it is left out), its thickness given or measured stretch by stretch against the other face of the
+  wall (the nearest face looking the other way that runs beside the stretch). The axis of a tower has no meaning
+  there: without heights it is refused with the reason.
 
 * **Stones and courses**: on the stones drawn on a face (the program's Stones tool on the face's elevation), per stone
   its width, height, area and best-fit ellipse (elongation, orientation) and rectangularity; the mortar share (1 - the
