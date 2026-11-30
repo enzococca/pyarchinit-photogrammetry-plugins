@@ -38,7 +38,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import plural, t
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 META = "blender_em"  # chunk.meta: the em.json linked and the EM project of the chunk
 LIVE_MS = 2000  # how often the live update looks at the chunk
 

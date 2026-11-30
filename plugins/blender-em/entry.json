@@ -1,10 +1,10 @@
 {
   "title": "Blender and EMtools",
-  "description": "The unit proxies, the survey and the cameras with their photos into an Extended Matrix project, named after the nodes of the em.json of PyArchInit or EMStudio; Blender kept up to date as the proxies change; the proxies modelled in Blender back with their volume; the selection shared live with EMtools 1.6, which starts the proxies of units without one; the epochs group the volumes on the web site",
+  "description": "The unit proxies, the survey and the cameras with their photos into an Extended Matrix project, named after the nodes of the em.json of PyArchInit or EMStudio, or of one built from the PyArchInit database; Blender kept up to date; proxies modelled in Blender back with their volume; the selection shared live with EMtools 1.6, which starts missing proxies; epochs group the volumes on the web site",
   "i18n": {
     "it": {
       "title": "Blender ed EMtools",
-      "description": "I proxy delle US, il rilievo e le camere con le foto in un progetto Extended Matrix, con i nomi dei nodi dell'em.json di PyArchInit o EMStudio; Blender aggiornato dal vivo; i proxy modellati in Blender di ritorno con il volume; la selezione condivisa dal vivo con EMtools 1.6, che crea i proxy delle unità che non ne hanno; le epoche colorano i volumi delle US sul sito web"
+      "description": "I proxy delle US, il rilievo e le camere con le foto in un progetto Extended Matrix, con i nomi dei nodi dell'em.json di PyArchInit o EMStudio, o di uno creato dal database PyArchInit; Blender aggiornato dal vivo; i proxy modellati in Blender di ritorno con il volume; la selezione condivisa dal vivo con EMtools 1.6, che crea i proxy mancanti; le epoche colorano i volumi delle US sul sito web"
     }
   },
   "min_app": "2.1.0",
