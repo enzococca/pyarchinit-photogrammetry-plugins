@@ -21,10 +21,10 @@ decay mapping on the program's elevations.
 * **Walls traced on the plan** (0.3.0, program 2.0.0 or later): an elevation along a wall traced on the plan (the
   program's elevation that follows a polyline round its corners) is a face like any other - campaigns, features,
   plates and tables in its (u, v), a feature across a corner measured on the face; in the 3D GeoPackage the features
-  follow the trace round the corner (densified before being placed); in the IFC the host stand-in is a band along the
-  trace, faceted round each corner, its thickness shortened (and said) where it would fold behind a corner; a later
-  survey is built on the same grid (the same frame and map of `u`).
-
+  follow the trace round the corner (densified before being placed); in the IFC the host is the masonry plugin's wall
+  of the stretch holding most of each feature when the face belongs to one of its walls (a feature across a corner
+  said), else a stand-in band along the trace, faceted round each corner, its thickness shortened (and said) where it
+  would fold behind a corner; a later survey is built on the same grid (the same frame and map of `u`).
 * **Comparison**: two campaigns of the same face - in the same chunk, or a later survey in another chunk whose
   elevation is built on the same frame (`compare.ensure_elevation`, also along a wall traced on the plan) - per term the area gained and lost, the cracks
   new, longer or wider, the treated areas that show decay again, the colour change of the orthophoto in CIELAB

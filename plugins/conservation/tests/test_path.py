@@ -98,3 +98,32 @@ def test_a_second_survey_of_a_traced_wall_on_the_same_grid(tmp_path):
         da, db = a.read(1), b.read(1)
     straight = np.isfinite(da) & np.isfinite(db)
     assert np.nanmedian((db - da)[straight]) == pytest.approx(0.02, abs=0.002)  # the second wall 2 cm forward
+
+
+def test_the_hosts_are_the_masonry_walls_of_the_stretches(tmp_path):
+    """A traced wall that is a face of a Masonry wall: each feature adheres to the Masonry wall of the stretch that
+    holds it (the same GlobalId as Masonry's own file), one across the corner to the stretch holding most of it."""
+    pytest.importorskip("ifcopenshell", reason="the program's bim extra (ifcopenshell)")
+    pytest.importorskip("ppg_masonry", reason="the masonry plugin")
+    from ppg_masonry import ifc as masonry_ifc
+    from ppg_masonry import walls
+
+    from ppg_conservation import ifc43
+
+    doc, ch, entry, c, f, frame = _campaign(tmp_path)  # f: 0.8 m each side of the corner
+    corner = frame.corners()[0]["u"]
+    a = records.add_feature(ch, c["id"], "decay", "ISCS.CRUST.BLACK_CRUST", S.box((1.0, Z0 + 2.0, 1.5, Z0 + 2.5)))
+    b = records.add_feature(ch, c["id"], "decay", "ISCS.CRUST.BLACK_CRUST",
+                            S.box((corner - 0.2, Z0 + 2.0, corner + 0.6, Z0 + 2.5)))  # mostly on stretch 2
+    w = walls.new_wall(ch, "Muro a L")
+    walls.add_face(ch, w["id"], entry["id"])
+    r = ifc43.export(ch, [c["id"]], tmp_path / "c.ifc", thickness=0.4)
+    rb = ifc43.read_back(r["path"])
+    gid = [masonry_ifc.stable_global_id(ch.key, w["id"], entry["id"], "tratto", n) for n in (1, 2)]
+    assert sorted(h["id"] for h in rb["hosts"]) == sorted(gid)
+    host_of = {feat["id"]: feat["host"] for feat in rb["features"]}
+    assert host_of[ifc43.stable_global_id(ch.key, entry["id"], a["id"])] == gid[0]
+    assert host_of[ifc43.stable_global_id(ch.key, entry["id"], b["id"])] == gid[1]
+    assert sum("angolo" in x for x in r["warnings"]) == 2, r["warnings"]  # f (half and half) and b straddle it
+    m = masonry_ifc.export_wall(ch, w["id"], tmp_path / "m.ifc", thickness=0.4)
+    assert sorted(h["id"] for h in ifc43.read_back(m["path"])["hosts"]) == sorted(gid)

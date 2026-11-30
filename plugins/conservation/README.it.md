@@ -21,8 +21,10 @@ la mappatura del degrado sui prospetti del programma.
 * **Muri tracciati in pianta** (0.3.0, programma 2.0.0 o successivo): un prospetto lungo un muro tracciato in pianta
   (il prospetto del programma che segue una spezzata negli angoli) è una faccia come le altre - campagne, elementi,
   tavole e tabelle nelle sue (u, v), un elemento a cavallo di un angolo misurato sulla faccia; nel GeoPackage 3D gli
-  elementi seguono la traccia attorno all'angolo (infittiti prima di essere posati); nell'IFC la parete di appoggio è
-  una fascia lungo la traccia, a facce attorno a ogni angolo, con lo spessore ridotto (e detto) dove dietro un angolo
+  elementi seguono la traccia attorno all'angolo (infittiti prima di essere posati); nell'IFC il muro di appoggio è
+  quello del plugin murature del tratto che tiene la maggior parte di ogni elemento quando la faccia è di un suo muro
+  (un elemento a cavallo di un angolo viene detto), altrimenti una fascia lungo la traccia, a facce attorno a ogni
+  angolo, con lo spessore ridotto (e detto) dove dietro un angolo
   si ripiegherebbe; un rilievo successivo si costruisce sulla stessa griglia (stesso riferimento e stessa mappa di
   `u`).
 
