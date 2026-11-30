@@ -546,7 +546,8 @@ def write_world_gpkg(chunk, entry: dict, path, stones, rows) -> None:
 
 def add_to_export(chunk, entry: dict, paths: dict, rows: list[dict], stones: list) -> None:
     """The stones' measures as the table ``pietre_misure`` beside the ``pietre`` table of the GeoPackages the program's
-    ``export_drawings`` wrote: in ``(u, v)`` in the unfolded one, in 3D on the plane of the face in the world one."""
+    ``export_drawings`` wrote: in ``(u, v)`` in the unfolded one, in 3D on the plane of the face in the world one
+    (on the trace of a wall traced on the plan, round its corners)."""
     import shapely
 
     from pyarchinit_photogrammetry.engine.elevation import frame_from_dict
@@ -561,8 +562,10 @@ def add_to_export(chunk, entry: dict, paths: dict, rows: list[dict], stones: lis
             continue
         if z:
             srs = gpkg.srs_of(entry.get("crs") or chunk.crs)[0]
-            geoms = [shapely.transform(shapely.force_3d(p), lambda c: frame.point(c[:, 0], c[:, 1],
-                                                                                   np.zeros(len(c))), include_z=True)
+            # along a wall traced on the plan a stone round a corner follows it: its outline densified first
+            step = max(2.0 * float(entry.get("resolution") or 0.0), 0.02) if frame.kind == "path" else None
+            geoms = [shapely.transform(shapely.force_3d(p if step is None else shapely.segmentize(p, step)),
+                                       lambda c: frame.point(c[:, 0], c[:, 1], np.zeros(len(c))), include_z=True)
                      for p in stones]
         else:
             srs, geoms = -1, stones

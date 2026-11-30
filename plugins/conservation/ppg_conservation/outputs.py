@@ -422,16 +422,31 @@ def dxf(chunk, cid: str, path) -> Path:
 
 
 # ---------------------------------------------------------------- the GeoPackages
+PATH_STEP = 0.02  # m: along a wall traced on the plan a geometry is densified at least this finely before placing it
+
+
 def _on_plane(chunk, entry):
     """The function placing a ``(u, v)`` geometry on the elevation's plane (``d`` = 0), 3D in the chunk's system - as
-    the program places its drawings in the 3D GeoPackage."""
+    the program places its drawings in the 3D GeoPackage. Along a wall traced on the plan, on the line of the frame
+    round its corners: the geometry densified first (every two cells of the elevation, :data:`PATH_STEP` at least),
+    so that a feature across a corner follows the corner instead of cutting it."""
     import shapely
 
     from .geometry import frame_of
 
     frame = frame_of(chunk, entry)
-    return lambda geom: shapely.transform(shapely.force_3d(geom), lambda xy: frame.point(
-        xy[:, 0], xy[:, 1], np.zeros(len(xy))), include_z=True)
+    step = max(2.0 * float(entry.get("resolution") or 0.0), PATH_STEP) if frame.kind == "path" else None
+
+    def place(geom):
+        if step is not None:
+            dense = shapely.segmentize(shapely.force_2d(geom), step)
+            if dense.geom_type != geom.geom_type and geom.geom_type.startswith("Multi"):
+                dense = type(geom)([dense])
+            geom = dense
+        return shapely.transform(shapely.force_3d(geom), lambda xy: frame.point(
+            xy[:, 0], xy[:, 1], np.zeros(len(xy))), include_z=True)
+
+    return place
 
 
 def feature_rows(chunk, cid: str) -> dict:

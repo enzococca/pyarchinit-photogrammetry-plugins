@@ -31,7 +31,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import NAME, num, t
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"
 
 from .layers import LAYERS  # noqa: E402 - the plugin's layers
 from .vocabulary import UNNAMED  # noqa: E402 - the working term of a proposal not named yet

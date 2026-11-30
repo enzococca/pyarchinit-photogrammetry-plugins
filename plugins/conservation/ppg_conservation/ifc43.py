@@ -4,9 +4,11 @@
 the minimum when the chunk has a CRS, the walls in an ``IfcSite``).
 
 The host of an elevation is the masonry plugin's wall when the face belongs to one and that plugin is installed (its
-slab rebuilt by the same rules, with the same GlobalId); else a stand-in ``IfcWall``: behind a plane a slab of the
-thickness given (``IfcExtrudedAreaSolid``), on a cylinder a faceted band of the surface over the face's bounds, as
-thick (``IfcFacetedBrep``). A section is a cut, not a face: refused. A feature's shape is the documented shell
+slab rebuilt by the same rules, with the same GlobalId; along a wall traced on the plan, the masonry wall of the
+stretch that holds most of the feature, a feature across a corner said in the warnings); else a stand-in ``IfcWall``:
+behind a plane a slab of the thickness given (``IfcExtrudedAreaSolid``), on a cylinder a faceted band of the surface
+over the face's bounds, as thick (``IfcFacetedBrep``), along a wall traced on the plan a band along the line of its
+frame, faceted round its corners. A section is a cut, not a face: refused. A feature's shape is the documented shell
 concept: ``Body`` / ``SurfaceModel``, an ``IfcShellBasedSurfaceModel`` of one ``IfcOpenShell`` of the triangles of
 its polygon lifted on the surface through the relief (a crack the band of its opening, a note a disc), placed
 relative to the host. No orthophoto, no texture.
@@ -123,6 +125,63 @@ def _masonry_host(chunk, entry, thickness, warnings) -> dict | None:
     return None
 
 
+def _masonry_stretch_hosts(chunk, entry, thickness, warnings) -> dict | None:
+    """The masonry plugin's walls of the stretches of a face along a wall traced on the plan, when the face belongs to
+    one of its walls (plugin 0.2.0 or later): ``{stretch number: host}``, the same slabs and GlobalIds as the masonry
+    file - ``(chunk key, wall id, face id, "tratto", n)``. None otherwise."""
+    try:
+        from ppg_masonry import ifc as mifc
+        from ppg_masonry import path as mpath  # noqa: F401 - a masonry plugin that knows traced walls
+        from ppg_masonry import walls as mwalls
+    except ImportError:
+        return None
+    w = mwalls.wall_of_face(chunk, entry["id"])
+    if w is None or (entry.get("frame") or {}).get("kind") != "path":
+        return None
+    try:
+        solids = mifc.wall_solids(chunk, w["id"], thickness)
+    except Exception as exc:  # noqa: BLE001 - the masonry plugin says why in its own words
+        warnings.append(t(f"«{entry.get('name')}»: il muro «{w['name']}» del plugin murature non dà le sue lastre "
+                          f"({exc}): parete di appoggio", f"«{entry.get('name')}»: the masonry plugin's wall "
+                          f"«{w['name']}» gives no slabs ({exc}): host wall stand-in"))
+        return None
+    out = {}
+    for solid in solids:
+        for side in (solid["entry"], solid.get("other") or {}):
+            seg = side.get("_segment")
+            if seg is None or side.get("id") != entry["id"]:
+                continue
+            name = w["name"] if len(solids) == 1 else f"{w['name']} - {solid['entry'].get('name', '')}"
+            outline = solid["outline"]
+            if outline.geom_type != "Polygon":
+                outline = max(outline.geoms, key=lambda g: g.area)
+            host = _slab(mifc.solid_global_id(chunk, w["id"], solid, len(solids)), name, w["id"], outline,
+                         solid["origin"], solid["u"], solid["into"], solid["thickness"])
+            host["outline"] = solid["outline"]
+            out[seg["n"]] = host
+    return out or None
+
+
+def _stretch_of(frame, shape, n_hosts: dict) -> tuple[int, float]:
+    """The stretch of a traced wall holding most of the polygon ``shape`` (``(u, v)``) among those with a host, and
+    the share of the polygon it holds."""
+    from shapely.geometry import box
+
+    from ppg_masonry.path import runs
+
+    best, share = None, 0.0
+    area = max(shape.area, 1e-12)
+    for r in runs(frame):
+        if r["n"] not in n_hosts:
+            continue
+        lo = r["u0"] if np.isfinite(r["u0"]) else -1e7
+        hi = r["u1"] if np.isfinite(r["u1"]) else 1e7
+        part = shape.intersection(box(lo, -1e7, hi, 1e7)).area / area
+        if best is None or part > share + 1e-9:
+            best, share = r["n"], part
+    return best, share
+
+
 def _stand_in_name(entry) -> str:
     return t(f"{entry.get('name') or entry['id']} (parete di appoggio)", f"{entry.get('name') or entry['id']} "
              "(host wall)")
@@ -152,6 +211,37 @@ def _cylinder_band(chunk, entry, frame, gid, thickness, warnings) -> dict:
             "thickness": float(thickness), "points": pts.reshape(-1, 3)}
 
 
+PATH_STEP = 0.05  # m: the facets of a band along a wall traced on the plan, round the arc of a corner
+
+
+def _path_band(chunk, entry, frame, gid, thickness, warnings) -> dict:
+    """The stand-in of a wall traced on the plan: a band along the line of its frame over the face's bounds - flat
+    along a straight stretch, faceted round the arc of a corner every :data:`PATH_STEP` -, as thick behind it as given,
+    less where the frame ends behind a corner (``min_depth_at``: there it would fold on itself), which is said;
+    ``points`` (n+1, 2, 2, 3) indexed by u, v, depth."""
+    u0, v0, u1, v1 = _bounds(chunk, entry)
+    corners = frame.corners()
+    us = [u0, u1]
+    for c in corners:  # every arc sampled from its start to its end, past the bounds left out
+        half = np.radians(abs(c["angle_deg"])) / 2 * c["radius"]
+        s = np.linspace(c["s"] - half, c["s"] + half, max(2, int(np.ceil(2 * half / PATH_STEP)) + 1))
+        us += list(np.asarray(frame.u_of(s), np.float64).ravel())
+    us = np.unique(np.clip(np.asarray(us, np.float64), u0, u1))
+    depth = np.maximum(-float(thickness), np.asarray(frame.min_depth_at(us), np.float64))
+    if (depth > -float(thickness) + 1e-9).any():
+        least = num(-float(depth.max()))
+        warnings.append(t(f"«{entry.get('name')}»: spessore ridotto a {least} m dietro un angolo del muro "
+                          "tracciato, dove il prospetto finisce", f"«{entry.get('name')}»: thickness reduced to "
+                          f"{least} m behind a corner of the traced wall, where the elevation ends"))
+    n = len(us) - 1
+    uu = np.repeat(us, 4)
+    vv = np.tile(np.repeat([v0, v1], 2), n + 1)
+    dd = np.column_stack([np.zeros(n + 1), depth, np.zeros(n + 1), depth]).ravel()
+    pts = frame.point(uu, vv, dd).reshape(n + 1, 2, 2, 3)
+    return {"gid": gid, "name": _stand_in_name(entry), "wall": None, "kind": "band", "grid": pts,
+            "thickness": float(thickness), "points": pts.reshape(-1, 3)}
+
+
 def _host_of(chunk, entry, thickness, warnings) -> dict:
     from .geometry import frame_of
 
@@ -171,6 +261,8 @@ def _host_of(chunk, entry, thickness, warnings) -> dict:
     frame = frame_of(chunk, entry)
     if frame.kind == "cylinder":
         return _cylinder_band(chunk, entry, frame, gid, thickness, warnings)
+    if frame.kind == "path":
+        return _path_band(chunk, entry, frame, gid, thickness, warnings)
     from shapely.geometry import box
 
     return _slab(gid, _stand_in_name(entry), None, box(*_bounds(chunk, entry)), frame.origin, frame.u_axis,
@@ -279,13 +371,33 @@ def export(chunk, cids: list[str], path, thickness: float = 0.5, project: str = 
     lg = lang()
     for eid, ctxs in by_face.items():
         entry = ctxs[0]["entry"]
-        host = _host_of(chunk, entry, thickness, warnings)
-        host = hosts.setdefault(host["gid"], dict(host, campaigns=[], features=[]))
+        stretches = _masonry_stretch_hosts(chunk, entry, thickness, warnings)
+        if stretches:  # a traced wall of the masonry plugin: a wall per stretch, each feature on its stretch's
+            from .geometry import frame_of
+
+            frame = frame_of(chunk, entry)
+            stretches = {n: hosts.setdefault(h["gid"], dict(h, campaigns=[], features=[]))
+                         for n, h in stretches.items()}
+        else:
+            host = _host_of(chunk, entry, thickness, warnings)
+            host = hosts.setdefault(host["gid"], dict(host, campaigns=[], features=[]))
         on_plane = 0
         for ctx in ctxs:
             c, vocab = ctx["campaign"], ctx["vocab"]
-            host["campaigns"].append(c)
+            for h in (stretches.values() if stretches else [host]):
+                h["campaigns"].append(c)
             for f in _order(ctx):
+                if stretches:
+                    n_, share = _stretch_of(frame, _shape_of(f), stretches)
+                    if n_ is None:  # on no stretch with a wall: the first one
+                        n_, share = min(stretches), 0.0
+                    host = stretches[n_]
+                    if share < 1.0 - 1e-6:
+                        warnings.append(t(
+                            f"Elemento {f['id']} a cavallo di un angolo del muro tracciato: attaccato al tratto "
+                            f"{n_}, che ne tiene il {num(100 * share, 0)} %",
+                            f"Feature {f['id']} across a corner of the traced wall: attached to stretch "
+                            f"{n_}, which holds {num(100 * share, 0)} % of it"))
                 verts, tris, flat = lift(chunk, entry, _shape_of(f), STEP)
                 if not len(tris):
                     warnings.append(t(f"Elemento {f['id']} senza area: escluso", f"Feature {f['id']} with no area: "

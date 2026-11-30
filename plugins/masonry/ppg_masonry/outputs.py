@@ -83,7 +83,8 @@ def course_lines(courses: list[dict]):
 
 
 def section_lines(entry: dict, sections: dict | None):
-    """``[(height, [(u0, v), (u1, v)])]`` of a plane face: where each horizontal section crosses the face."""
+    """``[(height, [(u0, v), (u1, v)])]`` of a face whose ``v`` grows with the height (a plane, a wall traced on the
+    plan): where each horizontal section crosses the face."""
     if not sections:
         return []
     from .shape import _frame, _v_at_height
@@ -129,7 +130,15 @@ def measures_lines(ctx: dict) -> list[str]:
     res = ctx["results"]
     sh = res.get("shape") or {}
     lines = []
-    if sh.get("surface") == "plane":
+    if sh.get("surface") == "path":
+        from .shape import segment_text
+
+        lines += [segment_text(sg).rstrip(".") for sg in sh.get("segments") or []]
+        lines.append(t(f"Spanciamento dai piani dei tratti: p90 {num(sh.get('bulge_p90_cm', 0), 1)} cm, da "
+                       f"{num(sh.get('bulge_min_cm', 0), 1)} a {num(sh.get('bulge_max_cm', 0), 1)} cm",
+                       f"Bulge from the planes of the stretches: p90 {num(sh.get('bulge_p90_cm', 0), 1)} cm, from "
+                       f"{num(sh.get('bulge_min_cm', 0), 1)} to {num(sh.get('bulge_max_cm', 0), 1)} cm"))
+    elif sh.get("surface") == "plane":
         deg, cmm = sh.get("lean_deg") or 0.0, num(sh.get("lean_cm_per_m", 0), 1)
         if deg < 0.05:
             lean = t("A piombo (entro 0,05°)", "Plumb (within 0.05°)")

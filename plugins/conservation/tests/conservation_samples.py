@@ -318,3 +318,69 @@ def put_marker(chunk, label: str, u: float, v: float, d: float = 0.0, du: float 
     """A marker of ``chunk`` on the face of the wall at ``(u + du, v)`` of the elevation (``d`` towards the viewer)."""
     world = WORLD + np.array([u + du, -d, v - Z0])
     chunk.add_marker(label, position=chunk.to_internal(world[None])[0])
+
+
+# ------------------------------------------------------------------ a wall traced on the plan: an L
+L_A, L_B, L_HEIGHT = 4.0, 3.0, 3.0  # the first stretch along +x seen from -y, then 3 m along +y seen from +x
+
+
+def l_mesh(base=None, step: float = 0.025):
+    """The outer face of an L wall: ``L_A`` metres along +x from ``base`` (seen from -y), then ``L_B`` along +y (seen
+    from +x), plumb, ``L_HEIGHT`` high: (vertices, faces)."""
+    base = WORLD if base is None else np.asarray(base, np.float64)
+    verts, faces = [], []
+    for start, along, length in ((np.zeros(2), np.array([1.0, 0.0]), L_A),
+                                 (np.array([L_A, 0.0]), np.array([0.0, 1.0]), L_B)):
+        nu, nv = int(round(length / step)) + 1, int(round(L_HEIGHT / step)) + 1
+        s, t = np.meshgrid(np.linspace(0, 1, nu), np.linspace(0, 1, nv), indexing="ij")
+        xy = start + (s.ravel() * length)[:, None] * along
+        v = base + np.column_stack([xy, t.ravel() * L_HEIGHT])
+        idx = np.arange(nu * nv).reshape(nu, nv)
+        a, b, c, d = idx[:-1, :-1].ravel(), idx[1:, :-1].ravel(), idx[1:, 1:].ravel(), idx[:-1, 1:].ravel()
+        faces.append(np.concatenate([np.column_stack([a, b, c]), np.column_stack([a, c, d])]) + sum(map(len, verts)))
+        verts.append(v)
+    return np.concatenate(verts), np.concatenate(faces)
+
+
+def l_trace():
+    return np.array([WORLD[:2], WORLD[:2] + [L_A, 0.0], WORLD[:2] + [L_A, L_B]])
+
+
+def off_the_l(points) -> np.ndarray:
+    """The distance of world points from the outer face of the L (within its two stretches)."""
+    p = np.asarray(points, np.float64)[:, :2] - WORLD[:2]
+    da = np.where((p[:, 0] >= -1e-9) & (p[:, 0] <= L_A + 1e-9), np.abs(p[:, 1]), np.inf)
+    db = np.where((p[:, 1] >= -1e-9) & (p[:, 1] <= L_B + 1e-9), np.abs(p[:, 0] - L_A), np.inf)
+    return np.minimum(da, db)
+
+
+def add_l_chunk(doc, label: str, offset: float = 0.0):
+    """A chunk of ``doc`` holding the L wall (moved ``offset`` metres towards -y)."""
+    from pyarchinit_photogrammetry.io.mesh_ply import write_mesh_ply
+
+    ch = doc.add_chunk(label)
+    ch.crs = CRS
+    ch.transform = transform()
+    verts, faces = l_mesh(WORLD + np.array([0.0, -offset, 0.0]))
+    path = write_mesh_ply(ch.data_dir / "model.ply", ch.to_internal(verts), faces, double=True)
+    ch._set_product("model", path)
+    ch.meta["metric"] = True
+    ch.meta["date"] = DATE
+    return ch
+
+
+def traced(folder: Path, resolution: float = 0.02):
+    """``(doc, chunk, entry)``: a project holding the L wall and the program's elevation along its trace on the
+    plan (the trace not snapped: it is on the face)."""
+    import pyarchinit_photogrammetry as ppg
+    from pyarchinit_photogrammetry.engine.elevation import build_elevation
+    from pyarchinit_photogrammetry.engine.wall_trace import path_from_trace
+
+    doc = ppg.Document()
+    doc.save(Path(folder) / "muro_a_l.ppg")
+    ch = add_l_chunk(doc, "Muro a L")
+    doc.chunk = ch
+    frame, _report = path_from_trace(ch, l_trace(), side="right", snap=False)
+    entry = build_elevation(ch, frame, resolution, "Muro tracciato")
+    doc.save()
+    return doc, ch, entry

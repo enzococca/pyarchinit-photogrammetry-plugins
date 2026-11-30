@@ -18,9 +18,19 @@ la mappatura del degrado sui prospetti del programma.
 * **Elementi**: aree di degrado, lesioni come linee con la loro apertura, interventi, note - disegnati sul prospetto
   nei suoi metri (u, v), con estensione, intensità, le foto che li vedono e le unità stratigrafiche su cui stanno; nel
   mondo vengono adagiati sulla superficie attraverso il rilievo del prospetto.
+* **Muri tracciati in pianta** (0.3.0, programma 2.0.0 o successivo): un prospetto lungo un muro tracciato in pianta
+  (il prospetto del programma che segue una spezzata negli angoli) è una faccia come le altre - campagne, elementi,
+  tavole e tabelle nelle sue (u, v), un elemento a cavallo di un angolo misurato sulla faccia; nel GeoPackage 3D gli
+  elementi seguono la traccia attorno all'angolo (infittiti prima di essere posati); nell'IFC il muro di appoggio è
+  quello del plugin murature del tratto che tiene la maggior parte di ogni elemento quando la faccia è di un suo muro
+  (un elemento a cavallo di un angolo viene detto), altrimenti una fascia lungo la traccia, a facce attorno a ogni
+  angolo, con lo spessore ridotto (e detto) dove dietro un angolo
+  si ripiegherebbe; un rilievo successivo si costruisce sulla stessa griglia (stesso riferimento e stessa mappa di
+  `u`).
 
 * **Confronto**: due campagne della stessa faccia - nello stesso chunk, o un rilievo successivo in un altro chunk il
-  cui prospetto è costruito sullo stesso piano (`compare.ensure_elevation`) - per termine l'area guadagnata e persa,
+  cui prospetto è costruito sullo stesso riferimento (`compare.ensure_elevation`, anche lungo un muro tracciato in
+  pianta) - per termine l'area guadagnata e persa,
   le lesioni nuove, più lunghe o più larghe, le aree trattate che mostrano di nuovo degrado, il cambiamento di colore
   dell'ortofoto in CIELAB (`change.tif`) e, con due rilievi, il cambiamento del rilievo (`relief_change.tif`, cm);
   tabelle e una pagina PDF in `<prospetto>/compare_<A>_<B>/`. I due chunk devono essere già allineati dal programma

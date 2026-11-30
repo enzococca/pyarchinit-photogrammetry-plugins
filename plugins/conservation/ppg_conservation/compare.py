@@ -114,7 +114,9 @@ def find_elevation(other, entry: dict) -> dict | None:
 
 def ensure_elevation(other, entry: dict, progress=None) -> dict:
     """The elevation of the chunk ``other`` with the frame, resolution, bounds and depth band of ``entry``: found
-    when it is there, built with the program's ``build_elevation`` when it is not (the two grids then coincide)."""
+    when it is there, built with the program's ``build_elevation`` when it is not (the two grids then coincide). Along
+    a wall traced on the plan the frame is kept as it is, its map of ``u`` on the face of the first survey with it
+    (``scale="keep"``): the same grid, the second wall read on it."""
     from pyarchinit_photogrammetry.engine.elevation import build_elevation, frame_from_dict
 
     found = find_elevation(other, entry)
@@ -123,7 +125,8 @@ def ensure_elevation(other, entry: dict, progress=None) -> dict:
     if not entry.get("bounds"):
         raise NotReady(t("Il prospetto non ha i suoi limiti (fatto prima della 1.5.5): rifallo, poi confronta.",
                          "The elevation has no bounds (made before 1.5.5): make it again, then compare."))
-    if entry.get("scale") == "wall":
+    path = (entry.get("frame") or {}).get("kind") == "path"
+    if entry.get("scale") == "wall" and not path:
         raise NotReady(t("Uno sviluppo misurato sul muro non si rifà uguale su un altro rilievo: fai sul secondo "
                          "chunk lo sviluppo sul cilindro, o confronta due campagne dello stesso prospetto.",
                          "A development measured on the wall cannot be made again the same on another survey: make "
@@ -137,7 +140,8 @@ def ensure_elevation(other, entry: dict, progress=None) -> dict:
                            name=entry.get("name"), depth=tuple(entry["depth"]), bounds=tuple(entry["bounds"]),
                            kind=entry.get("kind", "elevation"), blending=how["blending"],
                            colour_correction=bool(how["colour_correction"]), max_angle=float(how["max_angle"]),
-                           ghosting=bool(how["ghosting"]), fill_holes=bool(how["fill_holes"]), progress=progress)
+                           ghosting=bool(how["ghosting"]), fill_holes=bool(how["fill_holes"]), progress=progress,
+                           **({"scale": "keep"} if path else {}))
 
 
 def _grid(chunk, entry: dict):

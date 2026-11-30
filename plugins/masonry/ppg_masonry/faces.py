@@ -4,7 +4,9 @@
 * a vertical cylinder - through three or more points of the plan, or the circle fitted to a horizontal slice of the
   model at a given height - seen from outside (a round tower) or from inside (a well, an apse);
 * one plane per side of a polygonal tower: the outline of the horizontal slice at a given height simplified into a
-  polygon, a face for every side longer than a minimum, each seen from outside.
+  polygon, a face for every side longer than a minimum, each seen from outside;
+* the line of a wall traced on the plan (the program's ``wall_trace.path_from_trace``, its corners rounded): the wall
+  unrolled along the trace, round its corners, ``v`` = the height (:func:`path_face`).
 
 A face of a stretch is limited to that stretch (``u`` between the two points, or along the side); its depth band
 (``back`` behind the plane, ``front`` in front of it) keeps what stands in front of the wall out of it."""
@@ -235,6 +237,51 @@ def cylinder_face(chunk, wid: str, points=None, height: float | None = None, ins
         return {"resolution": resolution, "bounds": bounds, "depth": depth, "radius": frame.radius}
     title = t("sviluppo interno", "inner development") if inside else t("sviluppo esterno", "outer development")
     return _build(chunk, w["id"], frame, name or f"{w['name']} - {title}", resolution, depth, bounds, progress)
+
+
+PATH_BAND = 0.5  # m: the band of a face along a wall traced on the plan, in front and behind (the program's default)
+
+
+def path_face(chunk, wid: str, points, side="auto", resolution: float | None = None, front: float = PATH_BAND,
+              back: float = PATH_BAND, name: str | None = None, snap: bool = True, progress=None, force: bool = False,
+              dry_run: bool = False) -> dict:
+    """The face of a wall traced on the plan through ``points`` (two or more plan points, chunk CRS, in the order
+    clicked): the program's elevation along the trace, round its corners (``path_from_trace``: the line snapped onto
+    the face of the model when ``snap``; the viewer on ``side`` - "left" or "right" of the line as clicked, a plan
+    point, or "auto": the side of the photos), from one end of the trace to the other, ``v`` = the height, ``u`` the
+    length on the face. ``resolution``, ``force``, ``dry_run``: as :func:`plane_face`; the dry run gives
+    ``{"resolution", "bounds", "length", "corners"}``."""
+    from pyarchinit_photogrammetry.engine.elevation import build_elevation, height_range
+    from pyarchinit_photogrammetry.engine.wall_path import TraceRefused
+    from pyarchinit_photogrammetry.engine.wall_trace import path_from_trace
+
+    w = need(chunk, wid)
+    pts = np.asarray(points, np.float64)
+    pts = pts[:, :2] if pts.ndim == 2 else pts.reshape(-1, 2)
+    if len(pts) < 2:
+        raise NotReady(t("Servono almeno due punti sulla pianta.", "Two points at least are needed on the plan."))
+    try:
+        frame, report = path_from_trace(chunk, pts, side=side, front=float(front), back=float(back), snap=snap)
+    except TraceRefused as exc:
+        raise NotReady(t(f"La traccia non può essere quella di un muro: {exc}",
+                         f"The trace cannot be that of a wall: {exc}")) from exc
+    depth = (-float(back), float(front))
+    try:
+        v0, v1 = height_range(chunk, frame, depth)
+    except ValueError:
+        raise NotReady(t("Nessuna parte del modello lungo la traccia entro la fascia di profondità: allarga la fascia "
+                         "o traccia la faccia sul muro.", "No part of the model along the trace within the depth band: "
+                         "widen the band or trace the face on the wall.")) from None
+    bounds = (0.0, v0, float(frame.length), v1)
+    resolution = check_size(chunk, bounds, resolution, force)
+    if dry_run:
+        return {"resolution": resolution, "bounds": bounds, "length": float(frame.length),
+                "corners": len(frame.corners()), "report": report}
+    entry = build_elevation(chunk, frame, resolution, name or t(f"{w['name']} - faccia {len(w['faces']) + 1}",
+                                                                 f"{w['name']} - face {len(w['faces']) + 1}"),
+                            depth, progress=progress)
+    add_face(chunk, w["id"], entry["id"])
+    return entry
 
 
 def closed_rings(lines: list[np.ndarray], gap: float = 0.05) -> list[np.ndarray]:

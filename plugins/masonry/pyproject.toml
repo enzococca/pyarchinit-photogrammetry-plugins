@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ppg-masonry"
-version = "0.1.5"
+version = "0.2.0"
 description = """\
 pyarchinit-photogrammetry plugin: walls, buildings and stone towers recorded by their faces - elevations on planes, \
-cylinders and the sides of polygonal towers; lean, bulge, sections, the axis of a round tower and two surveys compared; \
+cylinders, the sides of polygonal towers and along walls traced on the plan (measured stretch by stretch); lean, bulge, sections, the axis of a round tower and two surveys compared; \
 stones, courses and mortar share with the type the measures suggest; USM relationships proposed for the user to check \
 and saved in PyArchInit; plates at scale, DXF, GeoPackages and an IFC wall"""
 readme = "README.md"
