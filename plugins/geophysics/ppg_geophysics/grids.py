@@ -515,7 +515,7 @@ def save_grid(chunk, grid: Grid) -> dict:
     json.dumps(entry)  # serialisable
     from . import register
 
-    register.publish(chunk, entry)  # program 2.2.0: the register of the layers (the web site, the anomaly map)
+    register.publish(chunk, entry, grid)  # program 2.2.0: the register of the layers (the web site, the anomaly map)
     return entry
 
 

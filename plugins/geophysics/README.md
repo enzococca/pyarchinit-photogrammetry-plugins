@@ -35,19 +35,23 @@ electromagnetic - beside the photogrammetric products of the same ground.
   Esporta*), the grids in the QGIS project of the program with their ramp.
 * `ppg plugin geophysics import|list|georef|filter|export PROJECT.ppg ...` from the command line.
 * **The register of the layers** (since 0.3.0, with the program 2.2.0 or later): every grid placed
-  north up in the coordinate system of the project goes in the register of the layers as
-  `geophysics:<id>` (a GPR survey: `geophysics:<id>_s<k>`, one record per slice), with the units
-  of the grid and the colours of the pane: the web site of the survey (*Pubblica sul web*) offers
-  it as a layer of the plan with its legend and the raster calculator names it. Every record is
-  evidence for the anomaly map of the program: the quantity of the survey (magnetic, resistivity,
-  GPR amplitude, conductivity, susceptibility), raw values, the signs over a wall and a ditch
-  (magnetometry 0 / +1 - stone is a dipole or a negative anomaly, either sign counts -, resistivity
-  +1 / -1, GPR +1 / 0, EM -1 / +1), one group per grid (the slices of a GPR survey cast one vote),
-  the depth of a slice when its label gives it in metres or centimetres, the residual of the
-  placement plus half a cell as positional uncertainty. A filter or a new placement updates the
-  records, removing the grid takes them out, grids placed before are put in when the pane
-  refreshes. A grid in local metres or turned stays out (the web site shows north-up rasters);
-  with an older program nothing changes.
+  in the coordinate system of the project goes in the register of the layers, with the units of
+  the grid and the colours of the pane: the web site of the survey (*Pubblica sul web*) offers it
+  as a layer of the plan with its legend. A grid placed north up is recorded on its own GeoTIFF
+  (`geophysics:<id>`); a turned grid on a north-up copy beside it (`<id>_north.tif`, bilinear, the
+  cell of the grid; `geophysics:<id>_north`), made again whenever the grid is filtered or placed
+  again and deleted with it (the web site shows north-up rasters). The raster calculator keeps the
+  names of before: `geophysics_<id>` is the grid with all its bands (`geophysics_<id>@2`, a GPR
+  slice); the copy is `geophysics_<id>_north`. The other slices of a GPR survey are records of
+  their own (`..._s<k>`) for the web site and the anomaly map. Every record is evidence for the
+  anomaly map of the program: the quantity of the survey (magnetic, resistivity, GPR amplitude,
+  conductivity, susceptibility), raw values, the signs over a wall and a ditch (magnetometry 0 / +1
+  - stone is a dipole or a negative anomaly, either sign counts -, resistivity +1 / -1, GPR +1 / 0,
+  EM -1 / +1), one group per grid (the slices of a GPR survey cast one vote), the depth of a slice
+  when its label gives it in metres or centimetres, the residual of the placement plus half a cell
+  as positional uncertainty (plus half the cell of the copy for a turned grid). Removing the grid
+  takes its records out; grids placed before are put in when the pane refreshes. A grid in local
+  metres stays out; with an older program nothing changes.
 
 ## Electrical resistivity tomography (ERT, 0.2.0)
 
