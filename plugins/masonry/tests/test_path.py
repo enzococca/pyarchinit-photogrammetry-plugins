@@ -395,3 +395,28 @@ def test_sections_and_plate_of_a_path_face_with_the_other_face_behind(tmp_path):
     assert "nan" not in svg.lower() and all(n > 0 for n in r["lines"])
     out = outputs.plate(ch, w["id"], a["id"])
     assert out["svg"].exists() and "nan" not in out["svg"].read_text(encoding="utf-8").lower()
+
+
+@pytest.mark.skipif(not HAS_IFC, reason="the program's bim extra (ifcopenshell)")
+def test_the_other_face_of_a_slab_overlaps_it_and_is_the_nearest(tmp_path, monkeypatch):
+    """A stepped wall: the faces looking the other way are a stretch further on (no overlap along the wall), a face
+    2 m behind and the true back face 60 cm behind. Where the model cannot say what lies between (``_solid_between``
+    None) the first one that looks the other way was taken; now the nearest that overlaps along the wall."""
+    from ppg_masonry import ifc
+
+    parts = [S.wall(lean=False, bulge=False),
+             S.wall(base=S.WORLD + [8.0, 1.0, 0.0], lean=False, bulge=False),  # further on: no overlap
+             S.wall(base=S.WORLD + [0.0, 2.0, 0.0], lean=False, bulge=False),  # overlapping, 2 m behind
+             S.wall(base=S.WORLD + [0.0, 0.6, 0.0], lean=False, bulge=False)]  # the back face, 60 cm behind
+    offsets = np.cumsum([0] + [len(v) for v, _f in parts[:-1]])
+    mesh = (np.vstack([v for v, _f in parts]), np.vstack([f + o for (_v, f), o in zip(parts, offsets)]))
+    doc, ch = S.project(tmp_path, mesh)
+    w = walls.new_wall(ch, "Muro a gradoni")
+    kw = {"resolution": 0.05, "back": 0.2, "front": 0.2}
+    front = faces.plane_face(ch, w["id"], W, W + [6.0, 0.0], side=W + [3, -5], name="Fronte", **kw)
+    for name, x, y in (("Gradone", 8.0, 1.0), ("Lontana", 0.0, 2.0), ("Retro", 0.0, 0.6)):
+        faces.plane_face(ch, w["id"], W + [x, y], W + [x + 6.0, y], side=W + [x + 3, y + 5], name=name, **kw)
+    monkeypatch.setattr(ifc, "_solid_between", lambda *a, **k: None)  # the model says nothing
+    solids = ifc.wall_solids(ch, w["id"], thickness=0.5)
+    first = next(s for s in solids if s["entry"]["id"] == front["id"])
+    assert first["other"]["name"] == "Retro" and abs(first["thickness"] - 0.6) < 0.001

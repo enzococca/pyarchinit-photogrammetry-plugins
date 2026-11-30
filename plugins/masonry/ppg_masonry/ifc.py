@@ -220,11 +220,30 @@ def _solid_between(chunk, wid: str, a: dict, b: dict) -> bool | None:
     return not inner.intersects(MultiLineString([r for r in rings if len(r) >= 2]))
 
 
+PAIR_OVERLAP_MIN, PAIR_OVERLAP_SHARE = 0.10, 0.2  # m, and share of the shorter face: two sides overlap this much
+
+
+def _overlap(chunk, wid: str, solid: dict, b: dict) -> float:
+    """How long the face ``b`` runs beside the face of ``solid`` along the wall: the outline of ``b`` put on the plane
+    of ``solid``'s face, the length its ``u`` range shares with that of ``solid``'s outline (metres)."""
+    from .shape import _frame
+
+    fa, fb = _frame(solid["entry"]), _frame(b)
+    ob = _outline(chunk, wid, b)
+    corners = np.asarray(ob.envelope.exterior.coords)[:, :2] if not ob.is_empty else np.zeros((0, 2))
+    if not len(corners):
+        return 0.0
+    ua = fa.coords(fb.point(corners[:, 0], corners[:, 1], np.zeros(len(corners))))[:, 0]
+    a0, _v0, a1, _v1 = solid["outline"].bounds
+    return float(max(0.0, min(a1, ua.max()) - max(a0, ua.min())))
+
+
 def _pair_thickness(chunk, w: dict, solid: dict, b: dict) -> tuple[float | None, str]:
     """The thickness between the face of ``solid`` and the face ``b`` when they are the two sides of one wall: never in
     a tower nor between faces of one slice (the sides of a polygonal tower); they look within ``PAIR_ANGLE_DEG`` of
-    opposite ways, are closer than ``PAIR_MAX_DISTANCE`` and the space between them is solid
-    (:func:`_solid_between`). ``(None, why)`` otherwise."""
+    opposite ways, run beside each other along the wall (:func:`_overlap`: at least ``PAIR_OVERLAP_MIN`` and
+    ``PAIR_OVERLAP_SHARE`` of the shorter of the two), are closer than ``PAIR_MAX_DISTANCE`` and the space between them
+    is solid (:func:`_solid_between`). ``(None, why)`` otherwise."""
     from .shape import _frame
 
     if b["id"] == solid["entry"]["id"]:
@@ -245,6 +264,10 @@ def _pair_thickness(chunk, w: dict, solid: dict, b: dict) -> tuple[float | None,
         return None, "side"
     if thick > PAIR_MAX_DISTANCE:
         return None, "far"
+    shorter = min(solid["outline"].bounds[2] - solid["outline"].bounds[0],
+                  b["bounds"][2] - b["bounds"][0])
+    if _overlap(chunk, w["id"], solid, b) < max(PAIR_OVERLAP_MIN, PAIR_OVERLAP_SHARE * shorter):
+        return None, "beside"  # a face further along the wall, not behind this one
     solid_between = _solid_between(chunk, w["id"], solid["entry"], b)
     if solid_between is False:
         return None, "hollow"
@@ -255,8 +278,8 @@ def wall_solids(chunk, wid: str, thickness: float | None = None) -> list[dict]:
     """The slabs of the wall: ``[{"entry", "other", "outline" (u, v), "origin", "u", "v", "into", "thickness",
     "source"}]``. A face along a wall traced on the plan counts as a plane face per straight stretch (an entry of
     :func:`.path.segment_entries`). Two plane faces of a wall or a building that are the two sides of one wall (they
-    look within 15 degrees of opposite ways, lie less than 3 m apart and the model between them is solid) make one
-    slab, its thickness measured between their fitted planes; every other plane face (a wall surveyed on one side,
+    look within 15 degrees of opposite ways, run beside each other along the wall, lie less than 3 m apart and the
+    model between them is solid; of several, the nearest) make one slab, its thickness measured between their fitted planes; every other plane face (a wall surveyed on one side,
     each side of a tower) makes a slab of the ``thickness`` given - without it the faces that need it are named."""
     from .path import segment_entries
 
@@ -278,18 +301,21 @@ def wall_solids(chunk, wid: str, thickness: float | None = None) -> list[dict]:
         if i in used:
             continue
         solid = _solid_of(chunk, w["id"], a)
+        found = []
         for j in range(i + 1, len(planes)):
             if j in used:
                 continue
             thick, why = _pair_thickness(chunk, w, solid, planes[j])
             if thick is not None:
-                used.add(j)
-                solid.update(other=planes[j], thickness=thick,
-                             source=t(f"misurato fra le facce «{a['name']}» e «{planes[j]['name']}»",
-                                      f"measured between the faces «{a['name']}» and «{planes[j]['name']}»"))
-                break
-            if why in ("far", "hollow"):
+                found.append((thick, j))
+            elif why in ("far", "hollow"):
                 refused.append(planes[j]["name"])
+        if found:  # the nearest face behind this one is its other side
+            thick, j = min(found)
+            used.add(j)
+            solid.update(other=planes[j], thickness=thick,
+                         source=t(f"misurato fra le facce «{a['name']}» e «{planes[j]['name']}»",
+                                  f"measured between the faces «{a['name']}» and «{planes[j]['name']}»"))
         if solid["other"] is None:
             if not thickness or thickness <= 0:
                 need.append(a["name"])
