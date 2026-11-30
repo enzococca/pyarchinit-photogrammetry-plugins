@@ -21,7 +21,12 @@ where at least two sources agree and the concordance is at least 0.5. All thresh
 * The boreholes come from a validation layer of the register. A borehole is positive when an archaeological unit
   begins within 2 m of the surface; the depth can be changed. The plugin gives a confusion table (TP, FP, FN, TN,
   precision, recall) and the same table for each source.
-* The polygons are shown on the view as the layer *Anomalie concordanti*.
+* The polygons are shown on the view as the layer *Anomalie concordanti*, and each map is an item of the project
+  tree.
+* The pane sets, for each layer, its threshold, weight, tolerance and signs. It chooses the area: the union of the
+  layers, the extent of the DEM or orthophoto, or a polygon drawn on the plan. It also chooses the masks (for
+  example, deposits over 0.5 m).
+* The program's thermal anomalies and multispectral indices can be added as evidence. They are offered unticked.
 * Nothing goes on the web site unless the user explicitly chooses it, after a warning: the anomalies show
   unexcavated sites.
 * From the command line: `ppg plugin anomalies layers|run|list|export|site|remove PROJECT.ppg ...`. `run` takes

@@ -22,7 +22,13 @@ possono cambiare.
 * I carotaggi vengono da un livello di validazione del registro. Un carotaggio è positivo se incontra un'unità
   archeologica entro 2 m di profondità; la profondità si può cambiare. Il plugin dà la tabella di confusione (VP, FP,
   FN, VN, precisione, richiamo) e la stessa tabella per ogni fonte.
-* I poligoni si vedono sulla vista nel livello *Anomalie concordanti*.
+* I poligoni si vedono sulla vista nel livello *Anomalie concordanti*, e ogni mappa è una voce dell'albero del
+  progetto.
+* Il pannello regola per ogni livello soglia, peso, tolleranza e segni. Sceglie l'area: l'unione dei livelli,
+  l'estensione del DEM o dell'ortofoto, oppure un poligono disegnato in pianta. Sceglie anche le maschere (per
+  esempio, depositi oltre 0,5 m).
+* Le anomalie termiche e gli indici multispettrali del programma si possono aggiungere come evidenza. Sono proposti
+  non spuntati.
 * Niente va sul sito web se l'utente non lo sceglie esplicitamente, dopo un avviso: le anomalie mostrano siti non
   scavati, e pubblicarle può favorire scavi clandestini.
 * Da riga di comando: `ppg plugin anomalies layers|run|list|export|site|remove PROGETTO.ppg ...`. `run` accetta
