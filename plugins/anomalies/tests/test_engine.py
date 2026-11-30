@@ -272,3 +272,52 @@ def test_a_positive_deeper_than_the_depth_counts_as_negative(full):
     assert (t["tp"], t["fp"]) == (1, 1)
     t = engine.check_boreholes(full, deep, max_depth=3.0)["table"]
     assert (t["tp"], t["fp"]) == (2, 0)
+
+
+# ------------------------------------------------------------------ review fixes
+def test_a_polygon_names_at_least_n_min_sources():
+    """Three parts agreeing by different pairs (AB, CD, EF): no group covers half of the polygon, yet every cell has
+    two agreeing groups - those of the cell of the highest concordance are named."""
+    from rasterio.transform import from_origin
+
+    grid = engine.Grid(from_origin(0.0, 10.0, 1.0, 1.0), 30, 10, 1.0, synth.CRS)
+    shape = (10, 30)
+    bits = np.zeros(shape, np.uint16)
+    bits[3:7, 0:10], bits[3:7, 10:20], bits[3:7, 20:30] = 0b11, 0b1100, 0b110000
+    count = np.where(bits > 0, 2, 0).astype(np.uint8)
+    conc = np.where(bits > 0, 1.0, 0.0).astype(np.float32)
+    conc[5, 15] = 1.0
+    keys = ["A", "B", "C", "D", "E", "F"]
+    groups = [{"key": k, "name": k, "members": [k], "bit": i, "weight": 1.0, "tolerance_m": 0.5}
+              for i, k in enumerate(keys)]
+    ev = {("wall", k): np.full(shape, np.nan, np.float16) for k in keys}
+    result = engine.Result(grid, {"wall": conc}, {"wall": count}, count, {"wall": bits}, groups, [], [], [], [],
+                           engine.Params(targets=("wall",)), ev)
+    polys = engine.polygons(result)
+    assert len(polys) == 1 and polys[0]["n_sources"] >= 2 and len(polys[0]["sources"]) == polys[0]["n_sources"]
+
+
+def test_the_columns_of_the_groups_are_unique():
+    cols = engine.z_columns([{"key": "geo:mag"}, {"key": "geo_mag"}, {"key": "Geo-Mag"}])
+    assert cols == {"geo:mag": "z_geo_mag", "geo_mag": "z_geo_mag_2", "Geo-Mag": "z_geo_mag_3"}
+
+
+def test_the_cell_of_a_turned_grid_in_another_system():
+    from rasterio.transform import Affine
+
+    tr = Affine.translation(500000.0, 4500000.0) * Affine.rotation(45.0) * Affine.scale(1.0, -1.0)
+    s = engine.Source("g", np.ones((200, 200), "float32"), tr, "EPSG:32632")
+    assert engine._cell_in(s, "EPSG:32633") == pytest.approx(1.0, rel=0.02)
+    assert engine._cell_in(s, "EPSG:32632") == pytest.approx(1.0)
+
+
+def test_points_in_another_system_are_moved_into_the_chunks():
+    from pyproj import Transformer
+
+    tr = Transformer.from_crs(synth.CRS, "EPSG:4326", always_xy=True)
+    lon, lat = tr.transform(synth.X0 + 40.0, synth.WALL_Y)
+    pts, notes = engine.points_in(engine.read_points([{"id": "S1", "x": lon, "y": lat}]), "EPSG:4326", synth.CRS)
+    assert not notes and pts[0]["x"] == pytest.approx(synth.X0 + 40.0, abs=1e-3)
+    assert pts[0]["y"] == pytest.approx(synth.WALL_Y, abs=1e-3)
+    none, notes = engine.points_in(engine.read_points([{"id": "S1", "x": 1.0, "y": 2.0}]), "LOCAL", synth.CRS)
+    assert none == [] and notes

@@ -327,11 +327,23 @@ def footprint(source: Source, crs) -> tuple[float, float, float, float]:
 
 
 def _cell_in(source: Source, crs) -> float:
+    """The cell of ``source`` in ``crs``: the area of one cell at the centre of the grid, its two sides carried into
+    ``crs`` (a turned grid too: a bounding box would count the empty corners)."""
     if same_crs(source.crs, crs):
         return source.cell
-    x0, y0, x1, y1 = footprint(source, crs)
+    from pyproj import Transformer
+
     rows, cols = source.values.shape
-    return float(math.sqrt(max((x1 - x0) * (y1 - y0), 1e-12) / (rows * cols)))
+    c, r = cols / 2.0, rows / 2.0
+    tr = source.transform
+    pts = [tr * (c, r), tr * (c + 1, r), tr * (c, r + 1)]
+    move = Transformer.from_crs(horizontal(source.crs), horizontal(crs), always_xy=True)
+    (x0, y0), (x1, y1), (x2, y2) = [move.transform(x, y) for x, y in pts]
+    area = abs((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0))
+    if not math.isfinite(area) or area <= 0:
+        fx0, fy0, fx1, fy1 = footprint(source, crs)
+        area = max((fx1 - fx0) * (fy1 - fy0), 1e-12) / (rows * cols)
+    return float(math.sqrt(area))
 
 
 def _area_bounds(area):
@@ -436,6 +448,20 @@ def dilate(on: np.ndarray, radius_m: float, cell: float) -> np.ndarray:
 # ------------------------------------------------------------------ 3-6. concordance and polygons
 def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(text).lower()).strip("_") or "x"
+
+
+def z_columns(groups) -> dict:
+    """The attribute of the mean evidence of each group, ``z_<slug>``, made unique (``geo:mag`` and ``geo_mag``:
+    ``z_geo_mag`` and ``z_geo_mag_2``)."""
+    out, used = {}, set()
+    for g in groups:
+        base = f"z_{slug(g['key'])}"
+        name, k = base, 2
+        while name in used:
+            name, k = f"{base}_{k}", k + 1
+        used.add(name)
+        out[g["key"]] = name
+    return out
 
 
 def compute(sources, crs, area=None, params: Params | None = None, masks=(), progress=None) -> Result:
@@ -577,6 +603,7 @@ def polygons(result: Result) -> list[dict]:
 
     grid, params = result.grid, result.params
     cell = grid.cell
+    zcols = z_columns(result.groups)
     out = []
     for T in params.targets:
         cells = anomalous(result, T)
@@ -599,16 +626,23 @@ def polygons(result: Result) -> list[dict]:
             own = labels[sl] == label
             c = result.concordance[T][sl][own]
             b = result.bits[T][sl][own]
+            # the groups over at least half of the polygon; when they are fewer than n_min (parts agreeing by
+            # different groups), also those of the cell of the highest concordance (then of most groups): a polygon
+            # never names fewer sources than n_min
+            nn = result.count[T][sl][own].astype(np.float64)
+            best = int(np.argmax(np.nan_to_num(c, nan=0.0) * 1000.0 + nn))
+            shares = {g["key"]: (b >> np.uint16(g["bit"])) & 1 for g in result.groups if g["bit"] < MAX_GROUPS}
+            half = [k for k, on in shares.items() if float(on.mean()) >= 0.5]
+            if len(half) < int(params.n_min):
+                half = [k for k, on in shares.items() if k in half or on[best]]
             agree, zs, tol = [], {}, 0.0
             for g in result.groups:
-                if g["bit"] < MAX_GROUPS:
-                    share = float(((b >> np.uint16(g["bit"])) & 1).mean())
-                    if share >= 0.5:
-                        agree.append(g["key"])
-                        tol = max(tol, float(g["tolerance_m"]))
+                if g["key"] in half:
+                    agree.append(g["key"])
+                    tol = max(tol, float(g["tolerance_m"]))
                 e = result.evidence[(T, g["key"])][sl][own].astype(np.float32)
                 e = e[np.isfinite(e)]
-                zs[f"z_{slug(g['key'])}"] = round(float(e.mean()), 3) if e.size else None
+                zs[zcols[g["key"]]] = round(float(e.mean()), 3) if e.size else None
             n += 1
             out.append({"geometry": geom, "id": f"{T}-{n}", "target": T, "area_m2": round(float(geom.area), 2),
                         "c_max": round(float(np.nanmax(c)), 3), "c_mean": round(float(np.nanmean(c)), 3),
@@ -639,6 +673,29 @@ def read_points(points) -> list[dict]:
         out.append({"id": str(props.get("id", k + 1)), "x": x, "y": y, "depth": props.get("depth"),
                     "outcome": str(props.get("outcome") or "unknown").lower(), "first_depth": props.get("first_depth")})
     return out
+
+
+def points_in(points: list[dict], src_crs, crs) -> tuple[list[dict], list[str]]:
+    """``points`` (:func:`read_points`) moved from ``src_crs`` into ``crs``, with the notes: none for a local or
+    unknown system (the check cannot place them), those that do not convert left out."""
+    if is_local(src_crs) or horizontal(src_crs) is None:
+        return [], [t("Carotaggi in un sistema locale o sconosciuto: verifica non fatta",
+                      "Boreholes in a local or unknown system: no check")]
+    if same_crs(src_crs, crs):
+        return [dict(p) for p in points], []
+    from pyproj import Transformer
+
+    move = Transformer.from_crs(horizontal(src_crs), horizontal(crs), always_xy=True)
+    out, lost = [], []
+    for p in points:
+        x, y = move.transform(p["x"], p["y"])
+        if math.isfinite(x) and math.isfinite(y):
+            out.append(dict(p, x=float(x), y=float(y)))
+        else:
+            lost.append(p["id"])
+    notes = [t(f"Carotaggi non convertibili nel sistema del chunk: {', '.join(lost)}",
+               f"Boreholes that cannot be moved into the system of the chunk: {', '.join(lost)}")] if lost else []
+    return out, notes
 
 
 def observed(point: dict, max_depth: float = BOREHOLE_DEPTH_M) -> str:
@@ -746,4 +803,5 @@ def check_boreholes(result: Result, points, max_depth: float = BOREHOLE_DEPTH_M,
 
 
 __all__ = ["Source", "Mask", "Params", "Grid", "Result", "compute", "score", "robust_z", "background",
-           "common_grid", "warp", "dilate", "polygons", "check_boreholes", "read_points", "observed", "TARGETS"]
+           "common_grid", "warp", "dilate", "polygons", "check_boreholes", "read_points", "points_in", "observed",
+           "z_columns", "TARGETS"]
