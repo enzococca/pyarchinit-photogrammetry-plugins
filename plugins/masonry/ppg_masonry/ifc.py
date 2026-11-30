@@ -21,8 +21,8 @@ stable GlobalId, whichever stretches hold the units.
 
 ``PyArchInit_Masonry`` carries the measures (lean, bulge p90, courses, mortar share, the type the measures
 suggest, the counts, the thickness and how it was found); the USM drawn on the face are ``IfcBuildingElementPart`` of
-the wall (``IfcRelAggregates``; USERDEFINED, object type "USM"; the GlobalId of the PyArchInit form's ``node_uuid``
-when the program has it, else the suite's), the outline of each extruded across the same thickness, with
+the wall (``IfcRelAggregates``; USERDEFINED, object type "USM"; always the suite's GlobalId, the PyArchInit form's
+``node_uuid`` as ``NodeUUID`` in ``PyArchInit_US`` when the program has the forms), the outline of each extruded across the same thickness, with
 ``PyArchInit_US``,
 and the relationships accepted by the user as ``IfcRelConnectsElements``. Only plane faces and the stretches of a wall
 traced on the plan: the developed face of a round tower is not a slab.
@@ -480,6 +480,20 @@ def _units_of(chunk, solid) -> list:
     return out
 
 
+def _node_uuid(ifc, rec: dict):
+    """The ``node_uuid`` of the unit's PyArchInit form (the drawing's attributes, else the forms the program loaded),
+    or None: a property of the part, never its GlobalId."""
+    attrs = rec.get("attributes") or {}
+    if attrs.get("node_uuid"):
+        return str(attrs["node_uuid"])
+    records = getattr(ifc, "_records", None)
+    try:
+        form = records.get(rec.get("us"), rec.get("area"), rec.get("tipo") or "USM") if records else {}
+    except Exception:  # noqa: BLE001 - a program without the forms' lookup
+        form = {}
+    return str(form["node_uuid"]) if (form or {}).get("node_uuid") else None
+
+
 def _filled(outline):
     """The outline without its holes: an opening in the wall's area is still in the wall (for ``wall_for``)."""
     from shapely.geometry import Polygon
@@ -572,10 +586,9 @@ def write_wall(chunk, ifc, w: dict, solids: list, stats: dict | None = None) -> 
         for poly, rec in _units_of(chunk, solid):
             us = rec.get("us")
             seen[us] = seen.get(us, 0) + 1  # a USM drawn in two pieces: the second one numbered
+            # always the suite's id (chunk, wall, face, unit): the same in every file, whatever forms are loaded
             pid = stable_global_id(chunk.key, w["id"], eid, "usm", us, *((seen[us],) if seen[us] > 1 else ()))
             first = seen[us] == 1 and ifc.unit(rec.get("tipo") or "USM", us, rec.get("area")) is None
-            if first:  # the id of its PyArchInit form, when it has one
-                pid = ifc.unit_global_id(rec.get("tipo") or "USM", us, rec.get("area")) or pid
             if ifc.element(pid) is not None:
                 continue
             part = ifc.create("IfcBuildingElementPart", pid, unit_label(rec), predefined_type="USERDEFINED",
@@ -586,7 +599,8 @@ def write_wall(chunk, ifc, w: dict, solids: list, stats: dict | None = None) -> 
             attrs = rec.get("attributes") or {}
             ifc.pset(part, PSET_US, {k: str(v) for k, v in {
                 "us": us, "unita_tipo": rec.get("tipo"), "area": rec.get("area"), "sito": rec.get("sito"),
-                "d_stratigrafica": attrs.get("d_stratigrafica")}.items() if v not in (None, "")})
+                "d_stratigrafica": attrs.get("d_stratigrafica"),
+                "NodeUUID": _node_uuid(ifc, rec)}.items() if v not in (None, "")})
             if first:
                 ifc.register_unit(part, rec.get("tipo") or "USM", us, rec.get("area"))
             by_label[unit_label(rec)] = part

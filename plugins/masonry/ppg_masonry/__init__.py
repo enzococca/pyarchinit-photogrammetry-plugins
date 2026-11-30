@@ -1097,7 +1097,7 @@ class MasonryPlugin(Plugin):
             return
         self._store()
         self._run(t("IFC del muro", "Wall IFC"), lambda _p: ifc.export_wall(chunk, rec["id"], path, thickness),
-                  lambda r: self._message("information", t(
+                  lambda r: (thickness and self.context.mark_modified()) or self._message("information", t(
                       f"IFC del muro in {r['path']}: spessore {metres(r['thickness'])} ({r['source']}), "
                       f"{r['parts']} USM, {r['relations']} rapporti.", f"Wall IFC in {r['path']}: thickness "
                       f"{metres(r['thickness'])} ({r['source']}), {r['parts']} USM, {r['relations']} relationships.")))
@@ -1500,6 +1500,7 @@ class MasonryPlugin(Plugin):
                 if not ns.out:
                     raise walls.NotReady("--out FILE.ifc")
                 r = ifc.export_wall(chunk, rec["id"], ns.out, ns.thickness)
+                changed = changed or bool(ns.thickness)  # the thickness given is kept with the wall
                 print(f"IFC {r['path']}: {r['thickness']:.3f} m ({r['source']}), {r['parts']} USM, "
                       f"{r['relations']} relationships")
             elif ns.what == "remove":

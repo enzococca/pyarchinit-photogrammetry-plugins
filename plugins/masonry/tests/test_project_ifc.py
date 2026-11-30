@@ -159,3 +159,60 @@ def test_the_provider_only_with_the_hook(hook):
     ctx = _Context(hook)
     MasonryPlugin().activate(ctx)
     assert [s for _p, s in ctx.ifc] == (["elements"] if hook else [])
+
+
+@needs_host
+@pytest.mark.parametrize("with_forms", [False, True])
+def test_usm_ids_are_the_suites_with_or_without_the_forms(tmp_path, with_forms):
+    """A USM part always takes the suite's id (chunk, wall, face, unit): the same in the wall's own file and in the
+    project's, with the PyArchInit forms loaded or not; the form's node_uuid goes into PyArchInit_US."""
+    import uuid
+
+    import ifcopenshell.util.element
+
+    from pyarchinit_photogrammetry.bim import project
+
+    doc, ch, w, entry, _polys = _face(tmp_path)
+    node = str(uuid.uuid4())
+    records = [{"us": "10", "area": None, "unita_tipo": "USM", "node_uuid": node}] if with_forms else None
+    own = ifc.export_wall(ch, w["id"], tmp_path / "w.ifc", thickness=0.6)
+    r = project.write_project_ifc(doc, tmp_path / "p.ifc", options={"survey": False},
+                                  contributors=[("masonry", "elements", ifc.contribute)], us_records=records)
+    assert not r.errors
+    want = ifc.stable_global_id(ch.key, w["id"], entry["id"], "usm", "10")
+    for path in (own["path"], r.path):
+        model, ids = _ids(path)
+        parts = {p.Name: p for p in model.by_type("IfcBuildingElementPart")}
+        assert parts["USM 10"].GlobalId == want
+    props = ifcopenshell.util.element.get_psets(parts["USM 10"])["PyArchInit_US"]
+    assert props.get("NodeUUID") == (node if with_forms else None)
+
+
+@needs_host
+def test_the_same_usm_on_two_walls(tmp_path):
+    from pyarchinit_photogrammetry.bim import project
+
+    doc, ch, w, entry, _polys = _face(tmp_path)
+    other = walls.new_wall(ch, "Muro sud")
+    second = faces.plane_face(ch, other["id"], S.WORLD[:2], S.WORLD[:2] + [S.STONE_WALL, 0.0],
+                              side=S.WORLD[:2] + [3.0, -5.0], resolution=0.02, name="Ancora la faccia")
+    units, _notch = S.usm_layout(S.WORLD[2])
+    S.put_drawings(ch, second["id"], [], units)
+    r = project.write_project_ifc(doc, tmp_path / "p.ifc", options={"survey": False, "plugins": {"masonry": {
+        "thickness": 0.6}}}, contributors=[("masonry", "elements", ifc.contribute)])
+    assert not r.errors and not r.failed, r.notes
+    model, ids = _ids(r.path)
+    tens = [p.GlobalId for p in model.by_type("IfcBuildingElementPart") if p.Name == "USM 10"]
+    assert len(tens) == 2 and len(set(tens)) == 2
+
+
+def test_the_thickness_given_on_the_command_line_is_saved(tmp_path):
+    import pyarchinit_photogrammetry as ppg
+    from ppg_masonry import MasonryPlugin
+
+    doc, ch, w, entry, _polys = _face(tmp_path)
+    doc.save()
+    assert MasonryPlugin().command("ifc", str(doc.path), w["name"], "--out", str(tmp_path / "w.ifc"),
+                                   "--thickness", "0.55") == 0
+    again = ppg.Document.open(doc.path)
+    assert walls.find(again.chunk, w["id"])["ifc_thickness"] == pytest.approx(0.55)
