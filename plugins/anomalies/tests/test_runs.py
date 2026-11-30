@@ -314,6 +314,7 @@ def test_the_depth_of_the_validation_record_is_the_default(project):
     _move_validation(ch, fc, crs=synth.CRS, max_depth=3.0)
     rec = runs.run(ch)  # no depth given: the record's 3 m, the outcome trusted
     assert rec["borehole_depth"] == 3.0 and rec["check"]["table"]["tp"] == 2
-    rec = runs.run(ch, borehole_depth=2.0)  # the user's 2 m: the unit at 2.6 m is too deep
+    rec = runs.run(ch, borehole_depth=2.0)  # the user's 2 m: the unit at 2.6 m says nothing of the first 2 m
     t = rec["check"]["table"]
-    assert (t["tp"], t["fp"]) == (1, 1)
+    assert (t["tp"], t["fp"], t["n"]) == (1, 0, 3)
+    assert next(b for b in rec["check"]["boreholes"] if b["id"] == "S1")["observed"] == "unknown"

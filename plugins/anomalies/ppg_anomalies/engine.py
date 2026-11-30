@@ -715,9 +715,9 @@ def observed(point: dict, max_depth: float = BOREHOLE_DEPTH_M, record_depth=None
 
     The validation record of geoarchaeology states ``outcome`` for its own depth (``max_depth`` of the point, else
     ``record_depth``): at the same depth (within 0.005 m) it is trusted as it is. At another depth: positive when the
-    first archaeological unit begins within the run's depth; negative when the log reached a unit deeper than it (the
-    log covers the run's depth), or when the run looks no deeper than the record and the record said negative;
-    unknown otherwise. A point without a depth of its own or of the record: positive or negative by ``first_depth``,
+    first archaeological unit begins within the run's depth; negative only when the run looks no deeper than the
+    record and the record said negative (a unit met deeper does not prove the log has no gap above it); unknown
+    otherwise. A point without a depth of its own or of the record: positive or negative by ``first_depth``,
     else its ``outcome``."""
     depth = float(max_depth)
     fd = _depth(point.get("first_depth"))
@@ -729,10 +729,9 @@ def observed(point: dict, max_depth: float = BOREHOLE_DEPTH_M, record_depth=None
         return o
     if fd is not None and fd <= depth + DEPTH_TOL:
         return "positive"
-    if fd is not None:
-        return "negative"  # the log met the first unit below the run's depth: nothing above it
-    if rd is None:
-        return o
+    if rd is None:  # a point of no stated depth: its first unit, else its outcome
+        return "negative" if fd is not None else o
+    # a unit met deeper does not prove the log covers what lies above it (logs have gaps)
     return "negative" if depth <= rd + DEPTH_TOL and o == "negative" else "unknown"
 
 

@@ -348,4 +348,6 @@ def test_the_outcome_against_the_depth_of_the_record():
     trusted = {"outcome": "unknown", "first_depth": 1.0, "max_depth": 2.0}
     assert engine.observed(trusted, 2.0) == "unknown"  # equal depths: the record's word, as it is
     assert engine.observed(trusted, 3.0) == "positive"
+    deeper = {"outcome": "positive", "first_depth": 2.5, "max_depth": 3.0}
+    assert engine.observed(deeper, 2.0) == "unknown"  # a gap above 2.5 m cannot be ruled out
     assert engine.observed({"outcome": "negative", "first_depth": 2.0}, 1.996, record_depth=3.0) == "positive"
