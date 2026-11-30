@@ -44,7 +44,7 @@ def record(entry: dict) -> dict:
     name_en = name_of(pid, entry.get("params"), "en") or name_it
     kind = entry.get("kind", "other")
     rec = {"id": f"{OWNER}:{pid}", "owner": OWNER, "name": {"it": name_it, "en": name_en},
-           "path": entry["file"], "band": 1}
+           "path": entry["file"], "band": 1, "heights": False}  # relative values, never true heights
     stats = entry.get("stats") or {}
     if kind == "forms":
         rec["kind"] = "categorical"
@@ -87,10 +87,30 @@ def withdraw(chunk, pid: str) -> None:
         layers.withdraw(chunk, f"{OWNER}:{pid}")
 
 
+_FAILED: set = set()  # (file, id) of products that could not go in the register: said once, not tried again
+
+
 def publish_missing(chunk, entries) -> int:
-    """The products made before the register (or with an older program) put in it; how many."""
+    """The products made before the register (or with an older program) put in it; how many went (0: nothing
+    changed). A product whose file is missing, or that the register refused, is said once in the log and not
+    tried again at every refresh of the pane."""
     layers = _layers()
     if layers is None or chunk is None:
         return 0
     have = {r.get("id") for r in layers.stored(chunk)}
-    return sum(publish(chunk, e) for e in entries if f"{OWNER}:{e.get('id')}" not in have and e.get("file"))
+    done = 0
+    for e in entries:
+        if not e.get("file") or f"{OWNER}:{e.get('id')}" in have:
+            continue
+        key = (str(chunk.data_dir / e["file"]), str(e.get("id")))
+        if key in _FAILED:
+            continue
+        if not (chunk.data_dir / e["file"]).is_file():
+            _FAILED.add(key)
+            log.warning("terrain: %s has no file %s: not in the register of the layers", e.get("id"), e["file"])
+            continue
+        if publish(chunk, e):
+            done += 1
+        else:
+            _FAILED.add(key)
+    return done

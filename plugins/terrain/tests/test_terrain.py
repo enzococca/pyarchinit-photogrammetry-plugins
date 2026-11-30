@@ -588,7 +588,31 @@ def test_products_in_the_register_of_the_layers(tmp_path):
     got = {lay["id"]: lay for lay in json.loads(path.read_text(encoding="utf-8"))["chunks"][0]["layers"]}
     assert got["raster-terrain_geomorphons_30"]["legend"]["kind"] == "categorical"
     legend = got["raster-terrain_tpi_10"]["legend"]
-    assert legend["min"] == -legend["max"] and legend["colours"][0] == "#2166ac"
+    assert legend["min"] == -legend["max"] and legend["colours"][0] == "#2166ac"  # not heights: its ends published
+    assert all(r["heights"] is False for r in layers.list_layers(ch, owner="terrain"))
+
+
+def test_a_product_without_its_file_is_said_once(tmp_path, monkeypatch, caplog):
+    layers = pytest.importorskip("pyarchinit_photogrammetry.core.layers")
+    from ppg_terrain import register
+
+    doc, ch, _tr = _dem(tmp_path)
+    terrain.store(ch, np.ones((240, 200)), "ruggedness", "Rugosità", "grey", {"metric": "ruggedness"})
+    layers.withdraw(ch, "terrain:ruggedness")
+    (ch.data_dir / terrain.entry(ch, "ruggedness")["file"]).unlink()
+    with caplog.at_level("WARNING"):
+        assert register.publish_missing(ch, terrain.entries(ch)) == 0
+        assert register.publish_missing(ch, terrain.entries(ch)) == 0
+    assert len([r for r in caplog.records if "ruggedness" in r.getMessage()]) == 1
+    modified = []
+    from ppg_terrain import TerrainPlugin
+
+    plugin = TerrainPlugin()
+    plugin.pane = type("Pane", (), {"set_products": lambda self, e: None, "set_status": lambda self, t: None})()
+    plugin._chunk = lambda: ch
+    monkeypatch.setattr(plugin, "_modified", lambda: modified.append(1))
+    plugin.refresh_pane()
+    assert modified == []  # nothing changed: the project is not marked
 
 
 def test_no_register_in_an_older_program(tmp_path, monkeypatch):
