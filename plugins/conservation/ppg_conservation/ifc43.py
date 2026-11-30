@@ -127,8 +127,9 @@ def _masonry_host(chunk, entry, thickness, warnings) -> dict | None:
     w = mwalls.wall_of_face(chunk, entry["id"])
     if w is None or (entry.get("frame") or {}).get("kind") != "plane":
         return None
+    given = w.get("ifc_thickness")  # the thickness given to the masonry wall at its export
     try:
-        solids = mifc.wall_solids(chunk, w["id"], thickness)
+        solids = mifc.wall_solids(chunk, w["id"], given or thickness)
     except Exception as exc:  # noqa: BLE001 - the masonry plugin says why in its own words
         warnings.append(t(f"«{entry.get('name')}»: il muro «{w['name']}» del plugin murature non dà la sua lastra "
                           f"({exc}): parete di appoggio", f"«{entry.get('name')}»: the masonry plugin's wall "
@@ -143,8 +144,23 @@ def _masonry_host(chunk, entry, thickness, warnings) -> dict | None:
             host = _slab(mifc.solid_global_id(chunk, w["id"], solid, len(solids)), name, w["id"], outline,
                          solid["origin"], solid["u"], solid["into"], solid["thickness"])
             host["outline"] = solid["outline"]
+            _guessed(host, solid, given, w, entry, warnings)
             return host
     return None
+
+
+def _guessed(host: dict, solid: dict, given, w: dict, entry: dict, warnings: list) -> None:
+    """A masonry slab surveyed on one side, its thickness never given to the masonry wall: the plugin's own, said."""
+    if solid.get("other") is not None or given:
+        return
+    host["guessed"] = t(f"spessore del muro «{w['name']}» non dato nelle murature: {num(solid['thickness'])} m di "
+                        "conservazione", f"thickness of the wall «{w['name']}» not given in masonry: "
+                        f"{num(solid['thickness'])} m of conservation")
+    text = t(f"«{entry.get('name')}»: il muro «{w['name']}» delle murature non ha uno spessore dato: lastra di "
+             f"{num(solid['thickness'])} m, quello della parete di appoggio", f"«{entry.get('name')}»: the masonry "
+             f"wall «{w['name']}» has no thickness given: a slab of {num(solid['thickness'])} m, the host wall's")
+    if text not in warnings:
+        warnings.append(text)
 
 
 def _masonry_stretch_hosts(chunk, entry, thickness, warnings) -> dict | None:
@@ -160,8 +176,9 @@ def _masonry_stretch_hosts(chunk, entry, thickness, warnings) -> dict | None:
     w = mwalls.wall_of_face(chunk, entry["id"])
     if w is None or (entry.get("frame") or {}).get("kind") != "path":
         return None
+    given = w.get("ifc_thickness")  # the thickness given to the masonry wall at its export
     try:
-        solids = mifc.wall_solids(chunk, w["id"], thickness)
+        solids = mifc.wall_solids(chunk, w["id"], given or thickness)
     except Exception as exc:  # noqa: BLE001 - the masonry plugin says why in its own words
         warnings.append(t(f"«{entry.get('name')}»: il muro «{w['name']}» del plugin murature non dà le sue lastre "
                           f"({exc}): parete di appoggio", f"«{entry.get('name')}»: the masonry plugin's wall "
@@ -180,6 +197,7 @@ def _masonry_stretch_hosts(chunk, entry, thickness, warnings) -> dict | None:
             host = _slab(mifc.solid_global_id(chunk, w["id"], solid, len(solids)), name, w["id"], outline,
                          solid["origin"], solid["u"], solid["into"], solid["thickness"])
             host["outline"] = solid["outline"]
+            _guessed(host, solid, given, w, entry, warnings)
             out[seg["n"]] = host
     return out or None
 
@@ -541,7 +559,7 @@ def _write_host(chunk, ifc, h: dict):
     did not write it, else a stand-in (``PyArchInit_StandIn``); a slab registered with ``register_wall``."""
     model, body = ifc.file, ifc.contexts["Body"]
     container = _container_of(chunk, ifc, h)
-    stand_in = False if h.get("wall") else t(
+    stand_in = (h.get("guessed") or False) if h.get("wall") else t(
         f"nessun muro rilevato per «{h['entry'].get('name') or h['entry']['id']}»",
         f"no surveyed wall for «{h['entry'].get('name') or h['entry']['id']}»")
     ptype = "SOLIDWALL" if h.get("wall") else "NOTDEFINED"
@@ -590,7 +608,66 @@ def _write_host(chunk, ifc, h: dict):
     brep = model.createIfcFacetedBrep(model.createIfcClosedShell(faces))
     rep = model.createIfcShapeRepresentation(body, "Body", "Brep", [brep])
     wall.Representation = model.createIfcProductDefinitionShape(None, None, [rep])
+    _register_band(ifc, wall, h["grid"], stand_in=not h.get("wall"))
     return wall
+
+
+BAND_TURN_DEG = 5.0  # the facets of a band joined into one slab while they turn less than this
+
+
+def _register_band(ifc, wall, grid, stand_in: bool = True) -> None:
+    """A band (a cylinder's, a traced wall's) registered as a wall for the later stages: a slab per run of facets
+    turning less than :data:`BAND_TURN_DEG` (``grid`` (n+1, 2, 2, 3): u, v, depth). The program keeps one slab per
+    wall: the longest run is the wall's, the others are added beside it when the program's registry allows it."""
+    g = np.asarray(grid, np.float64)
+    runs, start = [], 0
+    for i in range(1, len(g)):
+        a = g[start + 1, 0, 0] - g[start, 0, 0]
+        b = g[i, 0, 0] - g[i - 1, 0, 0]
+        cos = float(a @ b) / max(np.linalg.norm(a) * np.linalg.norm(b), 1e-12)
+        if cos < np.cos(np.radians(BAND_TURN_DEG)):
+            runs.append((start, i - 1))
+            start = i - 1
+    runs.append((start, len(g) - 1))
+    slabs = []
+    for a, b in runs:
+        if b <= a:
+            continue
+        o = g[a, 0, 0]
+        along = g[b, 0, 0] - o
+        up = g[a, 1, 0] - o
+        into = g[a, 0, 1] - o
+        length, height, depth = (float(np.linalg.norm(x)) for x in (along, up, into))
+        if min(length, height, depth) <= 1e-9:
+            continue
+        slabs.append((length, {"origin": o, "u": along / length, "v": up / height, "into": into / depth,
+                               "thickness": depth, "outline": [(0, 0), (length, 0), (length, height), (0, height)]}))
+    if not slabs:
+        return
+    slabs.sort(key=lambda x: -x[0])
+    registry = getattr(ifc, "_walls", None)
+    if isinstance(registry, dict):
+        for k, (_l, slab) in enumerate(slabs[1:], 1):
+            w = ifc.register_wall(wall, slab, stand_in=stand_in)
+            registry.pop(wall.GlobalId, None)
+            registry[f"{wall.GlobalId}#{k}"] = w
+    ifc.register_wall(wall, slabs[0][1], stand_in=stand_in)
+
+
+def _newer(ifc, wall, c: dict) -> bool:
+    """Whether the campaign ``c`` is later than the one whose classes the wall carries; when it is, the wall's
+    ``Pset_Condition`` and ``PyArchInit_Conservation`` are taken away, to be written again."""
+    import ifcopenshell.api.pset
+    import ifcopenshell.util.element
+
+    psets = ifcopenshell.util.element.get_psets(wall)
+    had = psets.get(PSET)
+    if had is not None and str(had.get("Date") or "") >= str(c.get("date") or ""):
+        return False
+    for name in ("Pset_Condition", PSET):
+        if name in psets:
+            ifcopenshell.api.pset.remove_pset(ifc.file, product=wall, pset=ifc.file.by_id(psets[name]["id"]))
+    return True
 
 
 def campaign_group(c: dict) -> str:
@@ -619,9 +696,10 @@ def write_hosts(chunk, ifc, hosts: dict, stats: dict | None = None) -> dict:
     lg = lang()
     for wall, hs in on.values():
         latest = max((c for h in hs for c in h["campaigns"]), key=lambda c: (c.get("date") or "", c.get("made") or ""))
-        cond, mine = _host_classes(chunk, latest)
-        ifc.pset(wall, "Pset_Condition", cond)
-        ifc.pset(wall, PSET, mine)
+        if _newer(ifc, wall, latest):  # a wall reached again (another chunk): the latest campaign's classes, once
+            cond, mine = _host_classes(chunk, latest)
+            ifc.pset(wall, "Pset_Condition", cond)
+            ifc.pset(wall, PSET, mine)
         related = []
         for h in hs:
             for f in h["features"]:

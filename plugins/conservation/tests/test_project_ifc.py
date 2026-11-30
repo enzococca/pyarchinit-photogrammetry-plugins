@@ -137,3 +137,84 @@ def test_the_provider_only_with_the_hook(hook):
     ctx = _Context(hook)
     ConservationPlugin().activate(ctx)
     assert [s for _p, s in ctx.ifc] == (["surfaces"] if hook else [])
+
+
+@needs_host
+@pytest.mark.skipif(not HAS_MASONRY, reason="the masonry plugin")
+def test_the_masonry_slab_rebuilt_with_the_walls_thickness_or_said(tmp_path):
+    """The masonry slab rebuilt by the plugin takes the thickness given to the masonry wall; without one it takes the
+    plugin's and says so (a warning, PyArchInit_StandIn on the wall)."""
+    import ifcopenshell.util.element
+
+    from ppg_masonry import walls
+
+    doc, ch, entry, c, feats = campaign(tmp_path)
+    w = walls.new_wall(ch, "Muro sud")
+    walls.add_face(ch, w["id"], entry["id"])
+    r = ifc43.export(ch, [c["id"]], tmp_path / "guess.ifc", thickness=0.4)
+    model = _model(r["path"])
+    (wall,) = model.by_type("IfcWall")
+    assert "PyArchInit_StandIn" in ifcopenshell.util.element.get_psets(wall)
+    assert any("Muro sud" in x and "0,4" in x for x in r["warnings"]), r["warnings"]
+    walls.set_result(ch, w["id"], None, "ifc_thickness", 0.7)
+    r = ifc43.export(ch, [c["id"]], tmp_path / "given.ifc", thickness=0.4)
+    (host,) = ifc43.read_back(r["path"])["hosts"]
+    d = np.asarray(frame_of(ch, entry).coords(host["vertices"]))[:, 2]
+    assert abs(d.min() + 0.7) < 1e-3 and "PyArchInit_StandIn" not in host["psets"]
+
+
+@needs_host
+def test_the_condition_of_a_shared_wall_is_the_latest_campaigns(tmp_path):
+    """Two campaigns reaching one wall in two calls (two chunks): one Pset_Condition, the latest campaign's."""
+    import ifcopenshell.util.element
+
+    from pyarchinit_photogrammetry.bim import project
+    from ppg_conservation import records
+
+    doc, ch, entry, c, feats = campaign(tmp_path)
+    old = records.new_campaign(ch, entry["id"], date="2020-01-01", surveyor="X")
+    records.add_feature(ch, old["id"], "decay", "ISCS.ALGA", "POLYGON ((5.4 312.6, 5.8 312.6, 5.8 312.8, 5.4 312.8, "
+                        "5.4 312.6))")
+    first, _w = ifc43.collect(ch, [c["id"]], 0.5)
+    second, _w = ifc43.collect(ch, [old["id"]], 0.5)
+
+    def twice(chunk, f):
+        ifc43.write_hosts(chunk, f, first)
+        ifc43.write_hosts(chunk, f, second)
+
+    r = project.write_contributions_ifc(ch, tmp_path / "p.ifc", [("conservation", "surfaces", twice)])
+    assert not r.errors and not r.failed
+    model = _model(r.path)
+    (wall,) = model.by_type("IfcWall")
+    psets = ifcopenshell.util.element.get_psets(wall)
+    assert psets["PyArchInit_Conservation"]["Date"] == c["date"]
+    names = [d.RelatingPropertyDefinition.Name for d in wall.IsDefinedBy if d.is_a("IfcRelDefinesByProperties")]
+    assert names.count("Pset_Condition") == 1 and names.count("PyArchInit_Conservation") == 1
+
+
+@needs_host
+def test_a_band_stand_in_is_a_wall_for_later_stages(tmp_path):
+    """The stand-in band of a cylinder is registered as a wall: a later stage finds it on the tower's surface."""
+    from pyarchinit_photogrammetry.bim import project
+
+    import conservation_samples as S
+    from ppg_conservation import records
+
+    doc, ch, entry = S.tower(tmp_path)
+    c = records.new_campaign(ch, entry["id"])
+    records.add_feature(ch, c["id"], "decay", "ISCS.CRUST.BLACK_CRUST", S.box((0.8, S.Z0 + 1.5, 1.6, S.Z0 + 2.3)))
+    frame = frame_of(ch, entry)
+    found = {}
+
+    def later(chunk, f):
+        u = 1.2
+        p = frame.point(np.array([u]), np.array([S.Z0 + 1.9]), np.array([-0.05]))[0]
+        q = frame.point(np.array([u]), np.array([S.Z0 + 1.9]), np.array([-0.5]))[0]
+        found["wall"] = f.wall_for(p, q - p, tol=0.1)
+
+    r = project.write_contributions_ifc(ch, tmp_path / "t.ifc", [("conservation", "surfaces", ifc43.contribute),
+                                                                 ("zz", "openings", later)],
+                                        options={"plugins": {"conservation": {"campaigns": [c["id"]],
+                                                                              "thickness": 0.6}}})
+    assert not r.errors and len(r.stand_ins) == 1
+    assert found["wall"] is not None and found["wall"].GlobalId == r.stand_ins[0]["global_id"]
