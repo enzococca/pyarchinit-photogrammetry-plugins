@@ -18,9 +18,15 @@ decay mapping on the program's elevations.
 * **Features**: areas of decay, cracks as lines with their opening, treatments, notes - drawn on the elevation in its
   (u, v) metres, with their extent, intensity, the photos that see them and the stratigraphic units they lie on; in the
   world they are lifted on the surface through the elevation's relief.
+* **Walls traced on the plan** (0.3.0, program 2.0.0 or later): an elevation along a wall traced on the plan (the
+  program's elevation that follows a polyline round its corners) is a face like any other - campaigns, features,
+  plates and tables in its (u, v), a feature across a corner measured on the face; in the 3D GeoPackage the features
+  follow the trace round the corner (densified before being placed); in the IFC the host stand-in is a band along the
+  trace, faceted round each corner, its thickness shortened (and said) where it would fold behind a corner; a later
+  survey is built on the same grid (the same frame and map of `u`).
 
 * **Comparison**: two campaigns of the same face - in the same chunk, or a later survey in another chunk whose
-  elevation is built on the same frame (`compare.ensure_elevation`) - per term the area gained and lost, the cracks
+  elevation is built on the same frame (`compare.ensure_elevation`, also along a wall traced on the plan) - per term the area gained and lost, the cracks
   new, longer or wider, the treated areas that show decay again, the colour change of the orthophoto in CIELAB
   (`change.tif`) and, with two surveys, the change of the relief (`relief_change.tif`, cm); tables and a PDF page in
   `<elevation>/compare_<A>_<B>/`. The two chunks must already be aligned by the program (*Allinea chunk*): the plugin

@@ -6,7 +6,8 @@ the minimum when the chunk has a CRS, the walls in an ``IfcSite``).
 The host of an elevation is the masonry plugin's wall when the face belongs to one and that plugin is installed (its
 slab rebuilt by the same rules, with the same GlobalId); else a stand-in ``IfcWall``: behind a plane a slab of the
 thickness given (``IfcExtrudedAreaSolid``), on a cylinder a faceted band of the surface over the face's bounds, as
-thick (``IfcFacetedBrep``). A section is a cut, not a face: refused. A feature's shape is the documented shell
+thick (``IfcFacetedBrep``), along a wall traced on the plan a band along the line of its frame, faceted round its
+corners. A section is a cut, not a face: refused. A feature's shape is the documented shell
 concept: ``Body`` / ``SurfaceModel``, an ``IfcShellBasedSurfaceModel`` of one ``IfcOpenShell`` of the triangles of
 its polygon lifted on the surface through the relief (a crack the band of its opening, a note a disc), placed
 relative to the host. No orthophoto, no texture.
@@ -152,6 +153,37 @@ def _cylinder_band(chunk, entry, frame, gid, thickness, warnings) -> dict:
             "thickness": float(thickness), "points": pts.reshape(-1, 3)}
 
 
+PATH_STEP = 0.05  # m: the facets of a band along a wall traced on the plan, round the arc of a corner
+
+
+def _path_band(chunk, entry, frame, gid, thickness, warnings) -> dict:
+    """The stand-in of a wall traced on the plan: a band along the line of its frame over the face's bounds - flat
+    along a straight stretch, faceted round the arc of a corner every :data:`PATH_STEP` -, as thick behind it as given,
+    less where the frame ends behind a corner (``min_depth_at``: there it would fold on itself), which is said;
+    ``points`` (n+1, 2, 2, 3) indexed by u, v, depth."""
+    u0, v0, u1, v1 = _bounds(chunk, entry)
+    corners = frame.corners()
+    us = [u0, u1]
+    for c in corners:  # every arc sampled from its start to its end, past the bounds left out
+        half = np.radians(abs(c["angle_deg"])) / 2 * c["radius"]
+        s = np.linspace(c["s"] - half, c["s"] + half, max(2, int(np.ceil(2 * half / PATH_STEP)) + 1))
+        us += list(np.asarray(frame.u_of(s), np.float64).ravel())
+    us = np.unique(np.clip(np.asarray(us, np.float64), u0, u1))
+    depth = np.maximum(-float(thickness), np.asarray(frame.min_depth_at(us), np.float64))
+    if (depth > -float(thickness) + 1e-9).any():
+        least = num(-float(depth.max()))
+        warnings.append(t(f"«{entry.get('name')}»: spessore ridotto a {least} m dietro un angolo del muro "
+                          "tracciato, dove il prospetto finisce", f"«{entry.get('name')}»: thickness reduced to "
+                          f"{least} m behind a corner of the traced wall, where the elevation ends"))
+    n = len(us) - 1
+    uu = np.repeat(us, 4)
+    vv = np.tile(np.repeat([v0, v1], 2), n + 1)
+    dd = np.column_stack([np.zeros(n + 1), depth, np.zeros(n + 1), depth]).ravel()
+    pts = frame.point(uu, vv, dd).reshape(n + 1, 2, 2, 3)
+    return {"gid": gid, "name": _stand_in_name(entry), "wall": None, "kind": "band", "grid": pts,
+            "thickness": float(thickness), "points": pts.reshape(-1, 3)}
+
+
 def _host_of(chunk, entry, thickness, warnings) -> dict:
     from .geometry import frame_of
 
@@ -171,6 +203,8 @@ def _host_of(chunk, entry, thickness, warnings) -> dict:
     frame = frame_of(chunk, entry)
     if frame.kind == "cylinder":
         return _cylinder_band(chunk, entry, frame, gid, thickness, warnings)
+    if frame.kind == "path":
+        return _path_band(chunk, entry, frame, gid, thickness, warnings)
     from shapely.geometry import box
 
     return _slab(gid, _stand_in_name(entry), None, box(*_bounds(chunk, entry)), frame.origin, frame.u_axis,

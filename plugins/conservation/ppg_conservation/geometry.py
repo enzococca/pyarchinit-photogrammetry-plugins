@@ -32,7 +32,7 @@ def as_geometry(geometry):
 
 
 def frame_of(chunk, entry):
-    """The frame (Plane or Cylinder) of the elevation ``entry``."""
+    """The frame (Plane, Cylinder or the WallPath of a wall traced on the plan) of the elevation ``entry``."""
     from pyarchinit_photogrammetry.engine.elevation import frame_from_dict
 
     return frame_from_dict(entry["frame"])
