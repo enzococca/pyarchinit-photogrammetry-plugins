@@ -303,3 +303,17 @@ def test_boreholes_without_a_system_in_metres_are_read_in_the_chunks(project):
     t = rec["check"]["table"]
     assert (t["tp"], t["tn"], t["fp"], t["fn"]) == (2, 2, 0, 0)
     assert any("sistema del chunk" in n for n in rec["notes"])
+
+
+def test_the_depth_of_the_validation_record_is_the_default(project):
+    _doc, ch = project
+    fc = boreholes()
+    for f in fc["features"]:
+        f["properties"]["max_depth"] = 3.0
+    fc["features"][0]["properties"].update(first_depth=2.6, outcome="positive")  # the wall's: archaeology at 2.6 m
+    _move_validation(ch, fc, crs=synth.CRS, max_depth=3.0)
+    rec = runs.run(ch)  # no depth given: the record's 3 m, the outcome trusted
+    assert rec["borehole_depth"] == 3.0 and rec["check"]["table"]["tp"] == 2
+    rec = runs.run(ch, borehole_depth=2.0)  # the user's 2 m: the unit at 2.6 m is too deep
+    t = rec["check"]["table"]
+    assert (t["tp"], t["fp"]) == (1, 1)

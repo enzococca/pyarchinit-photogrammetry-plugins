@@ -197,7 +197,7 @@ class AnomaliesPlugin(Plugin):
                       "warning")
             return
         params = self.pane.params()
-        depth = self.pane.depth.value()
+        depth = self.pane.borehole_depth()
         try:
             # what the run reads from the project, here in the window's thread; the worker reads files only
             prepared = runs.prepare(chunk, ids, self.pane.validation_id() or None, self.pane.selected_masks())
@@ -334,8 +334,9 @@ class AnomaliesPlugin(Plugin):
         r.add_argument("--min-area", type=float, default=engine.MIN_AREA_M2, help="least polygon area m2 (4)")
         r.add_argument("--targets", default="wall,ditch", help="wall, ditch or both (default)")
         r.add_argument("--validation", default="auto", help="validation layer id, auto (default) or none")
-        r.add_argument("--depth", type=float, default=engine.BOREHOLE_DEPTH_M,
-                       help="a borehole is positive when an archaeological unit begins within this depth (2 m)")
+        r.add_argument("--depth", type=float, default=None,
+                       help="a borehole is positive when an archaeological unit begins within this depth (default: "
+                            "the max_depth of the validation record, else 2 m)")
         r.add_argument("--area", default="union",
                        help="union of the layers (default), products (extent of the DEM or orthophoto), "
                             "drawing:<id> (a polygon of the plan drawings) or x0,y0,x1,y1")

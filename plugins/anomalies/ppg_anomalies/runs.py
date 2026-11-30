@@ -268,7 +268,7 @@ def _reserve(chunk, taken) -> tuple[str, Path]:
 
 
 def compute_run(chunk, prepared: dict, params: engine.Params | None = None, area=None,
-                overrides: dict | None = None, borehole_depth: float = engine.BOREHOLE_DEPTH_M,
+                overrides: dict | None = None, borehole_depth: float | None = None,
                 borehole_distance: float = engine.BOREHOLE_DISTANCE_M, progress=None) -> dict:
     """The map of the records :func:`prepare` took, its files written in a new folder; the run's record, not yet in
     the project (:func:`commit_run`). Reads files only and never touches ``chunk.meta``: it runs in the worker thread
@@ -298,6 +298,10 @@ def compute_run(chunk, prepared: dict, params: engine.Params | None = None, area
                                 progress=lambda f, m="": tick(0.1 + 0.75 * f, m))
         result.notes[:0] = notes
         check, vrec = None, prepared.get("validation")
+        # the depth of the check: the user's, else that of the validation record (its outcomes are stated for it)
+        record_depth = engine._depth((vrec or {}).get("max_depth"))
+        if borehole_depth is None:
+            borehole_depth = record_depth if record_depth is not None else engine.BOREHOLE_DEPTH_M
         if vrec is not None:
             try:
                 collection = validation_points(chunk, vrec)
@@ -306,7 +310,7 @@ def compute_run(chunk, prepared: dict, params: engine.Params | None = None, area
                 pts, pnotes = engine.points_in(read, pcrs, crs)
                 result.notes += cnotes + pnotes
                 if pts:
-                    check = engine.check_boreholes(result, pts, borehole_depth, borehole_distance)
+                    check = engine.check_boreholes(result, pts, borehole_depth, borehole_distance, record_depth)
             except Exception as exc:  # noqa: BLE001
                 result.notes.append(t(f"Verifica con i carotaggi non riuscita: {exc}", f"Borehole check failed: {exc}"))
         tick(0.88, t("Scrittura dei file", "Writing the files"))
@@ -340,7 +344,7 @@ def commit_run(chunk, record: dict, publish: bool = True) -> dict:
 
 
 def run(chunk, layer_ids=None, params: engine.Params | None = None, area=None, overrides: dict | None = None,
-        validation: str | None = "auto", masks=None, borehole_depth: float = engine.BOREHOLE_DEPTH_M,
+        validation: str | None = "auto", masks=None, borehole_depth: float | None = None,
         borehole_distance: float = engine.BOREHOLE_DISTANCE_M, progress=None, publish: bool = True) -> dict:
     """:func:`prepare`, :func:`compute_run` and :func:`commit_run` in one thread (the command line, the tests): the
     anomaly map of ``chunk`` from the evidence records ``layer_ids`` (None: all). ``validation``: the id of a

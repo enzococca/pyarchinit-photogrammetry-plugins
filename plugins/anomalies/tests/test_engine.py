@@ -334,3 +334,18 @@ def test_boreholes_off_the_map_are_left_out_and_said(full):
     some["features"][0]["geometry"]["coordinates"][0] += 10000.0  # S1 off the map
     check = engine.check_boreholes(full, some)
     assert check["table"]["n"] == 3 and any("S1" in n for n in check["notes"])
+
+
+def test_the_outcome_against_the_depth_of_the_record():
+    """Records of geoarchaeology: ``outcome`` stated for the record's ``max_depth`` (2 m)."""
+    unit_at_2_5 = {"outcome": "negative", "first_depth": 2.5, "max_depth": 2.0}
+    assert engine.observed(unit_at_2_5, 3.0) == "positive"  # the user looks deeper: the unit counts
+    assert engine.observed(unit_at_2_5, 2.0) == "negative"  # the same depth: the outcome trusted
+    nothing = {"outcome": "negative", "first_depth": None, "max_depth": 2.0}
+    assert engine.observed(nothing, 5.0) == "unknown"  # the log said nothing below 2 m
+    assert engine.observed(nothing, 1.5) == "negative"
+    assert engine.observed(nothing, 2.004) == "negative"  # within 0.005 m: the same depth
+    trusted = {"outcome": "unknown", "first_depth": 1.0, "max_depth": 2.0}
+    assert engine.observed(trusted, 2.0) == "unknown"  # equal depths: the record's word, as it is
+    assert engine.observed(trusted, 3.0) == "positive"
+    assert engine.observed({"outcome": "negative", "first_depth": 2.0}, 1.996, record_depth=3.0) == "positive"

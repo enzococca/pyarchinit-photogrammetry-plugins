@@ -69,7 +69,8 @@ class AnomaliesPane(QWidget):
         form.addRow(t("Area", "Area"), self.area)
         self.validation = QComboBox()
         form.addRow(t("Carotaggi", "Boreholes"), self.validation)
-        self.depth = self._spin(0.1, 50.0, 0.1, engine.BOREHOLE_DEPTH_M, 1)
+        self.depth = self._spin(0.0, 50.0, 0.1, 0.0, 2)
+        self.depth.setSpecialValueText(t("dal registro", "from the register"))  # 0: the record's max_depth
         self.depth.setToolTip(t("Un carotaggio è positivo se incontra un'unità archeologica entro questa profondità",
                                 "A borehole is positive when it meets an archaeological unit within this depth"))
         form.addRow(t("Profondità dei carotaggi (m)", "Borehole depth (m)"), self.depth)
@@ -201,6 +202,10 @@ class AnomaliesPane(QWidget):
         return engine.Params(z_min=self.z_min.value(), c_min=self.c_min.value(), n_min=self.n_min.value(),
                              min_area_m2=self.min_area.value(), cell=self.cell.value() or None,
                              targets=targets or engine.TARGETS)
+
+    def borehole_depth(self):
+        """The depth of the check chosen by the user, None: that of the validation record."""
+        return self.depth.value() or None
 
     def validation_id(self):
         return self.validation.currentData()

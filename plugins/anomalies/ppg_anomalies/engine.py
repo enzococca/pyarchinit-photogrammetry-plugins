@@ -671,7 +671,8 @@ def read_points(points) -> list[dict]:
         except (TypeError, ValueError):
             continue
         out.append({"id": str(props.get("id", k + 1)), "x": x, "y": y, "depth": props.get("depth"),
-                    "outcome": str(props.get("outcome") or "unknown").lower(), "first_depth": props.get("first_depth")})
+                    "outcome": str(props.get("outcome") or "unknown").lower(), "first_depth": props.get("first_depth"),
+                    "max_depth": props.get("max_depth")})
     return out
 
 
@@ -698,18 +699,41 @@ def points_in(points: list[dict], src_crs, crs) -> tuple[list[dict], list[str]]:
     return out, notes
 
 
-def observed(point: dict, max_depth: float = BOREHOLE_DEPTH_M) -> str:
-    """``positive`` when the first archaeological unit lies within ``max_depth`` m, ``negative`` when deeper or none
-    was met, ``unknown`` otherwise."""
-    fd = point.get("first_depth")
+DEPTH_TOL = 0.005  # metres: two depths closer than this are the same
+
+
+def _depth(value):
     try:
-        fd = float(fd) if fd is not None else None
+        v = float(value) if value is not None else None
     except (TypeError, ValueError):
-        fd = None
-    if fd is not None and math.isfinite(fd):
-        return "positive" if fd <= float(max_depth) else "negative"
+        return None
+    return v if v is not None and math.isfinite(v) else None
+
+
+def observed(point: dict, max_depth: float = BOREHOLE_DEPTH_M, record_depth=None) -> str:
+    """What a borehole says within ``max_depth`` m (the run's depth): ``positive``, ``negative`` or ``unknown``.
+
+    The validation record of geoarchaeology states ``outcome`` for its own depth (``max_depth`` of the point, else
+    ``record_depth``): at the same depth (within 0.005 m) it is trusted as it is. At another depth: positive when the
+    first archaeological unit begins within the run's depth; negative when the log reached a unit deeper than it (the
+    log covers the run's depth), or when the run looks no deeper than the record and the record said negative;
+    unknown otherwise. A point without a depth of its own or of the record: positive or negative by ``first_depth``,
+    else its ``outcome``."""
+    depth = float(max_depth)
+    fd = _depth(point.get("first_depth"))
+    rd = _depth(point.get("max_depth"))
+    rd = rd if rd is not None else _depth(record_depth)
     o = str(point.get("outcome") or "unknown").lower()
-    return o if o in ("positive", "negative") else "unknown"
+    o = o if o in ("positive", "negative") else "unknown"
+    if rd is not None and abs(depth - rd) <= DEPTH_TOL:
+        return o
+    if fd is not None and fd <= depth + DEPTH_TOL:
+        return "positive"
+    if fd is not None:
+        return "negative"  # the log met the first unit below the run's depth: nothing above it
+    if rd is None:
+        return o
+    return "negative" if depth <= rd + DEPTH_TOL and o == "negative" else "unknown"
 
 
 def _table(pairs) -> dict:
@@ -742,7 +766,7 @@ def _near_bits(result: Result, target: str, x: float, y: float, radius: float) -
 
 
 def check_boreholes(result: Result, points, max_depth: float = BOREHOLE_DEPTH_M,
-                    distance_m: float = BOREHOLE_DISTANCE_M) -> dict:
+                    distance_m: float = BOREHOLE_DISTANCE_M, record_depth=None) -> dict:
     """The polygons of ``result`` checked against the boreholes ``points`` (:func:`read_points`): a borehole is
     predicted positive when it lies within ``distance_m`` plus the polygon's tolerance of a polygon; observed
     positive when an archaeological unit begins within ``max_depth`` m (:func:`observed`), unknown ones left out.
@@ -757,7 +781,7 @@ def check_boreholes(result: Result, points, max_depth: float = BOREHOLE_DEPTH_M,
     per_group = {g["key"]: [] for g in result.groups}
     near_of = {p["id"]: [] for p in result.polygons}
     for p in pts:
-        obs = observed(p, max_depth)
+        obs = observed(p, max_depth, record_depth)
         here = Point(p["x"], p["y"])
         nearest, predicted = None, False
         for poly in result.polygons:
