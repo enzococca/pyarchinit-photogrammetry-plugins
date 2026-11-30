@@ -1114,6 +1114,7 @@ def _refresh_units(chunk, boreholes: list[Borehole]) -> None:
         m["order_manual"] = False
     m["order_conflicts"] = conflicts
     old_colours = {u["code"]: u.get("colour") for u in m.get("units", [])}
+    old_flags = {u["code"]: u.get("archaeological") for u in m.get("units", [])}
     out = []
     for k, code in enumerate(codes):
         ivs = [iv for b in boreholes for iv in b.intervals if iv.unit == code]
@@ -1125,7 +1126,66 @@ def _refresh_units(chunk, boreholes: list[Borehole]) -> None:
         out.append({"code": code, "colour": colour, "description": desc[0][0] if desc else "",
                     "lithology": lith[0][0] if lith else "",
                     "boreholes": len({b.id for b in boreholes if any(iv.unit == code for iv in b.intervals)})})
+        if old_flags.get(code) is not None:
+            out[-1]["archaeological"] = bool(old_flags[code])
     m["units"] = out
+
+
+# ------------------------------------------------------------------ archaeological units
+ARCHAEOLOGICAL_DEPTH = 2.0  # m: an archaeological unit deeper than this does not count for a surface prospection
+
+
+def archaeological(chunk) -> dict[str, bool]:
+    """The units whose flag is set: ``{code: True}`` archaeological, ``{code: False}`` not; a unit without a flag
+    is absent (not assessed)."""
+    return {u["code"]: bool(u["archaeological"]) for u in meta(chunk).get("units", [])
+            if u.get("archaeological") is not None}
+
+
+def set_archaeological(chunk, flags) -> dict[str, bool]:
+    """Set the flags of the units: a list (or other iterable) of codes, in any spelling, flags those units
+    archaeological and every other unit of the chunk not archaeological (the units assessed all at once, as the
+    dialog does); a dict ``{code: True | False | None}`` sets only the units named (None clears); None clears
+    every flag. Unknown codes are ignored. Returns :func:`archaeological`. The surfaces stay as they are."""
+    m = meta(chunk)
+    units_ = m.get("units", [])
+    codes = [u["code"] for u in units_]
+    if flags is None:
+        given = {c: None for c in codes}
+    elif isinstance(flags, dict):
+        given = {}
+        for c, v in flags.items():
+            u = resolve_unit(str(c).strip(), codes)
+            if u is not None:
+                given[u] = None if v is None else bool(v)
+    else:
+        picked = {resolve_unit(str(c).strip(), codes) for c in flags}
+        given = {c: c in picked for c in codes}
+    for u in units_:
+        if u["code"] in given:
+            if given[u["code"]] is None:
+                u.pop("archaeological", None)
+            else:
+                u["archaeological"] = given[u["code"]]
+    return archaeological(chunk)
+
+
+def archaeological_depth(chunk) -> float:
+    """The maximum depth (m below the collar) within which an archaeological unit makes a borehole positive."""
+    try:
+        value = float(meta(chunk).get("archaeological_depth", ARCHAEOLOGICAL_DEPTH))
+    except (TypeError, ValueError):
+        return ARCHAEOLOGICAL_DEPTH
+    return value if value > 0 else ARCHAEOLOGICAL_DEPTH
+
+
+def set_archaeological_depth(chunk, value) -> float:
+    value = float(value)
+    if not value > 0 or value != value:
+        raise ValueError(t("La profondità massima deve essere maggiore di zero",
+                           "The maximum depth must be greater than zero"))
+    meta(chunk)["archaeological_depth"] = value
+    return value
 
 
 def colours(chunk) -> dict[str, str]:

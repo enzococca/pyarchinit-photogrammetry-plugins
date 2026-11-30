@@ -15,7 +15,10 @@ photogrammetric survey (the DEM and the orthomosaic of the chunk).
 * *Plugin > Geoarcheologia* menu actions for the same; *File > Esporta > Sondaggi e superfici
   geoarcheologiche (GeoPackage)*;
 * ``ppg plugin geoarchaeology import|list|order|surfaces|section|model|model-chunk|logs|export|remove|
-  implicit|implicit-data|implicit-status|implicit-install PROJECT ...``.
+  implicit|implicit-data|implicit-status|implicit-install|archaeological PROJECT ...``;
+* the units flagged archaeological and a maximum depth (*Unità archeologiche...*): the outcome of every borehole;
+  with the program 2.2.0 the boreholes go in its register of the layers as validation points for the anomaly map
+  and the surfaces as context layers (:mod:`.register`).
 
 Everything lives in ``chunk.meta["geoarchaeology"]`` and in ``<chunk data>/geoarchaeology/``. The
 window's parts it uses come from the plugin API of the program (``request_line``,
@@ -59,6 +62,11 @@ class GeoarchaeologyPlugin(Plugin):
         context.add_action(t("Importa sondaggi...", "Import boreholes..."), self.import_dialog,
                            tip=t("CSV dei collari e degli intervalli, o una tabella sola",
                                  "CSV of the collars and of the intervals, or one table"))
+        context.add_action(t("Unità archeologiche...", "Archaeological units..."), self.archaeological_dialog,
+                           tip=t("Le unità archeologiche e la profondità massima: l'esito di ogni sondaggio per la "
+                                 "verifica della carta delle anomalie",
+                                 "The archaeological units and the maximum depth: the outcome of every borehole for "
+                                 "the check of the anomaly map"))
         context.add_action(t("Superfici di contatto (kriging)...", "Contact surfaces (kriging)..."), self.surfaces_dialog,
                            processing=True)
         context.add_action(t("Sezione geoarcheologica...", "Geoarchaeological section..."), self.draw_section)
@@ -75,8 +83,8 @@ class GeoarchaeologyPlugin(Plugin):
         context.add_action(t("Nascondi la sovrapposizione", "Hide the overlay"), self.hide_overlay)
         context.add_command("geoarchaeology", self.command,
                             help="boreholes and their logs, contact surfaces by kriging, sections, 3D model of the units: "
-                                 "import, list, order, surfaces, section, model, model-chunk, logs, export, remove, "
-                                 "implicit, implicit-data, implicit-status, implicit-install")
+                                 "import, list, order, archaeological, surfaces, section, model, model-chunk, logs, "
+                                 "export, remove, implicit, implicit-data, implicit-status, implicit-install")
         context.add_exporter(t("Sondaggi e superfici geoarcheologiche (GeoPackage)",
                                "Boreholes and geoarchaeological surfaces (GeoPackage)"), ".gpkg", self._export_gpkg)
         if context.window is not None:
@@ -162,9 +170,10 @@ class GeoarchaeologyPlugin(Plugin):
         from . import section as section_mod
         from . import surfaces as sf
 
+        chunk = self._chunk()
+        self._sync_register(chunk)
         if self.pane is None:
             return
-        chunk = self._chunk()
         problem = environment.unsupported()
         kind = environment.where()[0]
         status = t("Non disponibile: ", "Not available: ") + problem if problem else environment.status_text()
@@ -193,6 +202,7 @@ class GeoarchaeologyPlugin(Plugin):
                 if reg.get("stale"):
                     status += " " + t("I sondaggi o l'ordine sono cambiati: ricostruiscile.",
                                       "The boreholes or the order changed: build them again.")
+            status += " " + self.archaeological_text(chunk)
         self.pane.set_state(holes, sf.entries(chunk), section_mod.entries(chunk), status,
                             has_model=model_mod.has_model(chunk))
         self._sync_traces()
@@ -250,6 +260,18 @@ class GeoarchaeologyPlugin(Plugin):
             window.run_task(title, job, done, refresh=False, save=True)
         else:
             self.context.run(title, job, done)
+
+    def _sync_register(self, chunk) -> None:
+        """The validation points and the surfaces in the register of the layers (program 2.2.0; nothing with an
+        older one). A failure never stops the plugin."""
+        from . import register
+
+        try:
+            register.sync(chunk, self.context)
+        except Exception as exc:  # noqa: BLE001
+            import logging
+
+            logging.getLogger(__name__).warning("geoarchaeology: register of the layers not updated: %s", exc)
 
     def _after(self, text: str = "") -> None:
         self.refresh_pane()
@@ -360,6 +382,61 @@ class GeoarchaeologyPlugin(Plugin):
             return
         bh.set_order(chunk, [c.strip() for c in str(v["order"]).split(",") if c.strip()])
         self._after(t("Ordine delle unità aggiornato", "Order of the units updated"))
+
+    # ------------------------------------------------------------------ archaeological units
+    @staticmethod
+    def archaeological_text(chunk) -> str:
+        """The units flagged archaeological, the maximum depth and the outcomes of the boreholes, in one line."""
+        from . import boreholes as bh
+        from . import register
+
+        flags = bh.archaeological(chunk)
+        if not flags:
+            return t("Nessuna unità segnata come archeologica: esito dei sondaggi sconosciuto.",
+                     "No unit flagged archaeological: outcome of the boreholes unknown.")
+        depth = bh.archaeological_depth(chunk)
+        arch = [c for c, v in flags.items() if v]
+        counts = {k: 0 for k in register.OUTCOMES}
+        for b in bh.load(chunk):
+            counts[register.outcome(b, flags, depth)[0]] += 1
+        head = (t("Unità archeologiche: {0}", "Archaeological units: {0}").format(", ".join(arch)) if arch
+                else t("Nessuna unità archeologica", "No archaeological unit"))
+        return (head + " " + t("(entro {0} m): {1} positivi, {2} negativi, {3} sconosciuti.",
+                               "(within {0} m): {1} positive, {2} negative, {3} unknown.")
+                .format(num(depth), counts["positive"], counts["negative"], counts["unknown"]))
+
+    def archaeological_dialog(self) -> None:
+        from pyarchinit_photogrammetry.gui.dialogs import Field, ParamDialog
+
+        from . import boreholes as bh
+
+        chunk = self._need_boreholes()
+        window = self.context.window
+        if chunk is None or window is None:
+            return
+        units = bh.units(chunk)
+        flags = bh.archaeological(chunk)
+        choices = [(u["code"], u["code"] + (f" - {u['description']}" if u.get("description") else "")) for u in units]
+        v = ParamDialog.ask(window, t("Unità archeologiche", "Archaeological units"), [
+            Field("units", t("Unità archeologiche (le altre: naturali o sterili)",
+                             "Archaeological units (the others: natural or sterile)"),
+                  [c for c, f in flags.items() if f], choices=choices, kind="checklist"),
+            Field("depth", t("Profondità massima (m dalla bocca)", "Maximum depth (m below the collar)"),
+                  bh.archaeological_depth(chunk), minimum=0.01, maximum=1000.0, decimals=2),
+        ], intro=t("Un sondaggio è positivo quando incontra un'unità archeologica entro la profondità massima, "
+                   "negativo quando arriva a quella profondità (o al fondo) senza incontrarne, sconosciuto quando "
+                   "nessuna delle sue unità è stata valutata o il log si ferma prima. Gli esiti servono alla verifica "
+                   "della carta delle anomalie; i ritrovamenti più profondi non contano contro una prospezione di "
+                   "superficie.",
+                   "A borehole is positive when it meets an archaeological unit within the maximum depth, negative "
+                   "when it reaches that depth (or its bottom) without one, unknown when none of its units was "
+                   "assessed or its log stops above. The outcomes are for the check of the anomaly map; deeper finds "
+                   "do not count against a surface prospection."))
+        if not v:
+            return
+        bh.set_archaeological(chunk, list(v["units"] or []))
+        bh.set_archaeological_depth(chunk, float(v["depth"]))
+        self._after(self.archaeological_text(chunk))
 
     # ------------------------------------------------------------------ surfaces and model
     def surfaces_dialog(self) -> None:
@@ -1231,6 +1308,16 @@ class GeoarchaeologyPlugin(Plugin):
         p = sub.add_parser("order", help="the order of the units from the top down")
         p.add_argument("project")
         p.add_argument("units", help="comma-separated, e.g. 1,2,3,4")
+        p = sub.add_parser("archaeological", help="the units flagged archaeological (the others not) and the maximum "
+                                                  "depth: the outcome of every borehole for the anomaly map")
+        p.add_argument("project")
+        p.add_argument("units", nargs="?", default=None,
+                       help="the archaeological units, comma-separated (the other units are flagged not "
+                            "archaeological); none: the flags stay as they are")
+        p.add_argument("--max-depth", type=float, default=None,
+                       help=f"m below the collar (default {2.0:g}): an archaeological unit deeper does not make a "
+                            "borehole positive")
+        p.add_argument("--clear", action="store_true", help="no unit assessed: every outcome unknown")
         p = sub.add_parser("surfaces", help="tops of the units and thicknesses by kriging")
         p.add_argument("project")
         p.add_argument("--model", default="auto", choices=["auto", "spherical", "exponential", "gaussian"])
@@ -1350,6 +1437,16 @@ class GeoarchaeologyPlugin(Plugin):
                 return 0
             elif a.what == "order":
                 print(", ".join(bh.set_order(chunk, [u.strip() for u in a.units.split(",") if u.strip()])))
+            elif a.what == "archaeological":
+                if not bh.load(chunk):
+                    raise ValueError("no borehole: import them first")
+                if a.clear:
+                    bh.set_archaeological(chunk, None)
+                elif a.units is not None:
+                    bh.set_archaeological(chunk, [u.strip() for u in a.units.split(",") if u.strip()])
+                if a.max_depth is not None:
+                    bh.set_archaeological_depth(chunk, a.max_depth)
+                print(self.archaeological_text(chunk))
             elif a.what == "surfaces":
                 codes = [u.strip() for u in a.order.split(",") if u.strip()] if a.order else None
                 reg = sf.build(chunk, model=a.model, cell=a.cell, nugget=a.nugget, mode=a.mode, trend=a.trend,
@@ -1413,6 +1510,7 @@ class GeoarchaeologyPlugin(Plugin):
         except (RuntimeError, ValueError, KeyError) as exc:
             print(f"error: {exc}")
             return 1
+        self._sync_register(chunk)  # program 2.2.0: the validation points and the surfaces in the register
         doc.save()
         return 0
 
