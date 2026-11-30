@@ -663,7 +663,9 @@ def _relief_at(d: np.ndarray, transform, u: float, v: float) -> float | None:
 
 def _band(frame, entry: dict, h: float, reach: float):
     """The plan region of the face at the height ``h``: its ``u`` range, from ``reach`` behind its depth band to
-    ``reach`` in front of it."""
+    ``reach`` in front of it - along a wall traced on the plan, no deeper than the frame goes there (its
+    ``min_depth_at`` and ``max_depth_at``: round a corner the frame ends where another part of the trace is as
+    near)."""
     from shapely.geometry import Polygon
 
     u0, _v0, u1, _v1 = entry["bounds"]
@@ -677,8 +679,13 @@ def _band(frame, entry: dict, h: float, reach: float):
 
         us = np.unique(np.concatenate([us, [r["u1"] for r in runs(frame)[:-1] if u0 < r["u1"] < u1]]))
     vs = np.array([_v_at_height(frame, u, h) for u in us])
-    front = frame.point(us, vs, np.full(len(us), hi))[:, :2]
-    back = frame.point(us, vs, np.full(len(us), lo))[:, :2]
+    if frame.kind == "path":  # within the frame round a corner: past it a point has no (u, d) of this place
+        his = np.minimum(hi, np.asarray(frame.max_depth_at(us), np.float64))
+        los = np.maximum(lo, np.asarray(frame.min_depth_at(us), np.float64))
+    else:
+        his, los = np.full(len(us), hi), np.full(len(us), lo)
+    front = frame.point(us, vs, his)[:, :2]
+    back = frame.point(us, vs, los)[:, :2]
     if frame.kind == "path":  # in front of a re-entrant corner the outline would cross itself
         from shapely.ops import unary_union
 
@@ -841,6 +848,12 @@ def _sections_svg(path, heights, cuts, stations, frame, reach, title):
         for line in lines:
             uvd = frame.coords(np.column_stack([line, np.full(len(line), h)]))
             ud = uvd[:, [0, 2]]
+            bad = ~np.isfinite(ud).all(axis=1)
+            if bad.any():  # a point the frame does not hold (past the end of a traced wall's frame): split there
+                cuts_at = np.nonzero(bad)[0]
+                pieces = [p[np.isfinite(p).all(axis=1)] for p in np.split(ud, cuts_at)]
+                parts_h += [p for p in pieces if len(p) > 1]
+                continue
             if frame.kind == "cylinder":  # a line across the seam of the development is cut there
                 jumps = np.nonzero(np.abs(np.diff(ud[:, 0])) > np.pi * frame.radius)[0]
                 parts_h += [p for p in np.split(ud, jumps + 1) if len(p) > 1]

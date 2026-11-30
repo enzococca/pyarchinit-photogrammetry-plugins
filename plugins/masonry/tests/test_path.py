@@ -372,3 +372,26 @@ def test_two_surveys_of_a_path_face(tmp_path):
     values, u, _v, _tags = _raster(walls.face_folder(ch, w["id"], entry["id"]) / r["raster"].split("/")[-1])
     first = np.isfinite(values) & (u < path.runs(shape._frame(entry))[0]["su1"] - 0.3)
     assert abs(np.median(values[first]) - 2.0) < 0.1 and r["coverage"] > 0.9
+
+
+def _two_faced_l(tmp_path):
+    mesh, (outer, inner) = _l_mesh(inner=True)
+    doc, ch = S.project(tmp_path, mesh)
+    w = walls.new_wall(ch, "Muro a L")
+    a = S.path_elevation(ch, outer["trace"], name="Esterno")
+    b = S.path_elevation(ch, inner["trace"], name="Interno")
+    for e in (a, b):
+        walls.adopt_face(ch, w["id"], e["id"])
+    return doc, ch, w, a, b, outer, inner
+
+
+def test_sections_and_plate_of_a_path_face_with_the_other_face_behind(tmp_path):
+    """The band of the sections stays within the frame round the corner: past it the frame has no (u, d) and the
+    other face of the wall, 60 cm behind, would bring rows of NaN into the drawing."""
+    doc, ch, w, a, _b, _outer, _inner = _two_faced_l(tmp_path)
+    shape.face_shape(ch, w["id"], a["id"])
+    r = shape.sections(ch, w["id"], a["id"], heights=[Z0 + 0.5, Z0 + 2.5])
+    svg = (ch.data_dir / r["svg"]).read_text()
+    assert "nan" not in svg.lower() and all(n > 0 for n in r["lines"])
+    out = outputs.plate(ch, w["id"], a["id"])
+    assert out["svg"].exists() and "nan" not in out["svg"].read_text(encoding="utf-8").lower()
