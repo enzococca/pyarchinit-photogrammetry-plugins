@@ -56,20 +56,33 @@ def publish(chunk, run: dict) -> bool:
     if layers is None or not (run.get("files") or {}).get("mask"):
         return False
     try:
-        layers.publish(chunk, record(run), owner=OWNER)
+        rec = record(run)
+        if not rec["legend"]:  # nothing to paint: no record (the one of before taken out)
+            layers.withdraw(chunk, rec["id"])
+            return False
+        layers.publish(chunk, rec, owner=OWNER)
         return True
     except Exception as exc:  # noqa: BLE001
-        log.warning("geoai: %s not in the register of the layers: %s", run.get("id"), exc)
+        log.warning("%s: %s not in the register of the layers: %s", OWNER, run.get("id"), exc)
         return False
 
 
-_FAILED: set = set()  # (file, id) of runs that could not go in the register: said once, not tried again
+_FAILED: set = set()  # (file, id, state of the file) of runs that could not go: said once, tried again when it changes
+
+
+def _state(path):
+    """``(mtime, size)`` of a file, None when there is none: a failure is tried again when it changes."""
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
 
 
 def publish_missing(chunk, runs) -> int:
     """The runs made before the register (or with an older program) put in it; how many went (0: nothing
-    changed). A run whose class raster is missing, or that the register refused, is said once in the log and not
-    tried again at every refresh of the pane."""
+    changed). A run whose class raster is missing, or that the register refused, is said once in the log and
+    tried again only when its file changes."""
     layers = _layers()
     if layers is None or chunk is None:
         return 0
@@ -80,10 +93,10 @@ def publish_missing(chunk, runs) -> int:
         if not mask or not run.get("id") or layer_id(run) in have:
             continue
         path = Path(chunk.data_dir) / mask
-        key = (str(path), str(run["id"]))
+        key = (str(path), str(run["id"]), _state(path))
         if key in _FAILED:
             continue
-        if not path.is_file():
+        if key[2] is None:
             _FAILED.add(key)
             log.warning("geoai: %s has no file %s: not in the register of the layers", run["id"], mask)
             continue

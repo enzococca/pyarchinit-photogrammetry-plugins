@@ -204,11 +204,20 @@ def test_the_class_rasters_in_the_register_of_the_layers(sample, tmp_path, monke
     assert register.publish_missing(chunk, results.records(chunk)) == 1
     assert register.publish_missing(chunk, results.records(chunk)) == 0
     layers.withdraw(chunk, rec["id"])
-    (chunk.data_dir / run["files"]["mask"]).unlink()
+    mask = chunk.data_dir / run["files"]["mask"]
+    kept = mask.read_bytes()
+    mask.unlink()
     with caplog.at_level("WARNING"):
         assert register.publish_missing(chunk, results.records(chunk)) == 0
         assert register.publish_missing(chunk, results.records(chunk)) == 0
     assert len([r for r in caplog.records if run["files"]["mask"] in r.getMessage()]) == 1
+    mask.write_bytes(kept)  # the file is back: tried again
+    assert register.publish_missing(chunk, results.records(chunk)) == 1
+    # a model of the background alone: nothing to paint, no record
+    empty = {**run, "id": "vuoto", "classes": [{"id": 0, "name": "background", "tipo": ""}]}
+    assert not register.publish(chunk, empty) and "geoai:vuoto_classes" not in {r["id"] for r in layers.stored(chunk)}
+    layers.withdraw(chunk, rec["id"])
+    mask.unlink()
     marked = []
     plugin = GeoaiPlugin()
     plugin.context = SimpleNamespace(mark_modified=lambda: marked.append(1), window=None,
