@@ -79,6 +79,7 @@ def project(tmp_path):
     (d / "geoarchaeology/validation.geojson").write_text(json.dumps(boreholes()), encoding="utf-8")
     _publish(ch, "geoarchaeology", "validation", "geoarchaeology/validation.geojson", None, role="validation",
              kind="points")
+    doc.save()
     return doc, ch
 
 
