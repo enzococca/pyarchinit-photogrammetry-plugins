@@ -542,3 +542,62 @@ def test_progress_comes_while_the_tool_runs(tmp_path, monkeypatch):
         0.167, 0.333, 0.667, 1.0, 1.0]
     assert wbt.parse_progress("Progress (Az=60): 35%") == ("Progress (Az=60)", 35)
     assert wbt.parse_progress("Flats increment value: 0.000001") is None
+
+
+# ------------------------------------------------------------------ the register of the layers (program 2.2.0)
+def test_products_in_the_register_of_the_layers(tmp_path):
+    """With the program 2.2.0 every product goes in the register of the layers (the web site offers it with its
+    colours and legend, the calculator names it ``terrain_<id>``); removed, it leaves it; the products made before
+    are put in it once."""
+    import json
+
+    layers = pytest.importorskip("pyarchinit_photogrammetry.core.layers")
+    from ppg_terrain import register
+
+    doc, ch, _tr = _dem(tmp_path)
+    values = np.tile(np.linspace(-1.0, 1.0, 200), (240, 1))
+    params = {"metric": "tpi", "size_m": 10.0}
+    terrain.store(ch, values, "tpi_10", terrain.name_of("tpi_10", params), "diverging", params)
+    forms = np.random.default_rng(1).integers(1, 11, (240, 200)).astype(float)
+    terrain.store(ch, forms, "geomorphons_30", "Geomorphons", "forms", {"metric": "geomorphons", "size_m": 30.0},
+                  integer=True, classes=terrain.GEOMORPHON_FORMS)
+    terrain.store(ch, np.where(values > 0, values, np.nan), "depth", terrain.name_of("depth"), "grey", {})
+    recs = {r["id"]: r for r in layers.list_layers(ch, owner="terrain")}
+    assert set(recs) == {"terrain:tpi_10", "terrain:geomorphons_30", "terrain:depth"}
+    tpi = recs["terrain:tpi_10"]
+    assert tpi["kind"] == "continuous" and tpi["legend"] == {"ramp": "diverging", "symmetric": True}
+    assert tpi["name"] == {"it": "Posizione topografica relativa (TPI) 10 m",
+                           "en": "Relative topographic position (TPI) 10 m"}
+    assert tpi["path"] == "terrain/tpi_10.tif"
+    geo = recs["terrain:geomorphons_30"]
+    assert geo["kind"] == "categorical" and [i["value"] for i in geo["legend"]] == list(range(1, 11))
+    assert geo["legend"][1] == {"value": 2, "title": {"it": "Picco", "en": "Peak"}, "colour": "#a00000"}
+    assert recs["terrain:depth"]["units"] == "m" and recs["terrain:depth"]["legend"]["ramp"] == "greys"
+    from pyarchinit_photogrammetry.engine import rastercalc
+
+    assert "terrain_tpi_10" in {r.name for r in rastercalc.rasters(ch)}  # the name the formulas had before
+
+    terrain.remove(ch, "depth")
+    assert "terrain:depth" not in {r["id"] for r in layers.stored(ch)}
+    layers.withdraw(ch, "terrain:tpi_10")  # as a product made with an older program
+    assert register.publish_missing(ch, terrain.entries(ch)) == 1
+    assert register.publish_missing(ch, terrain.entries(ch)) == 0
+
+    doc.save()
+    path = doc.export_site(tmp_path / "sito", products=["dem"], rasters=["terrain:tpi_10", "terrain_geomorphons_30"])
+    got = {lay["id"]: lay for lay in json.loads(path.read_text(encoding="utf-8"))["chunks"][0]["layers"]}
+    assert got["raster-terrain_geomorphons_30"]["legend"]["kind"] == "categorical"
+    legend = got["raster-terrain_tpi_10"]["legend"]
+    assert legend["min"] == -legend["max"] and legend["colours"][0] == "#2166ac"
+
+
+def test_no_register_in_an_older_program(tmp_path, monkeypatch):
+    from ppg_terrain import register
+
+    monkeypatch.setattr(register, "_layers", lambda: None)
+    doc, ch, _tr = _dem(tmp_path)
+    terrain.store(ch, np.ones((240, 200)), "ruggedness", "Rugosità", "grey", {"metric": "ruggedness"})
+    assert "layers" not in ch.meta and terrain.entry(ch, "ruggedness") is not None
+    assert register.publish_missing(ch, terrain.entries(ch)) == 0
+    terrain.remove(ch, "ruggedness")
+    assert terrain.entry(ch, "ruggedness") is None

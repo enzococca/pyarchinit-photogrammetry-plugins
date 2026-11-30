@@ -35,6 +35,11 @@ folder at the first analysis, about 40 MB; `PPG_WBT` names a binary of your own.
   GeoTIFF and GeoPackage (*File > Esporta*), the rasters and tables in the QGIS project of the
   program. The progress bar follows every tool of WhiteboxTools while it runs; *Remove* asks
   first and keeps a GeoPackage another product still uses.
+* Since 0.2.0, with the program 2.2.0 or later: every product in the register of the layers of the
+  project, with its name in both languages, its colours and legend (diverging metrics around zero,
+  the ten landforms of the geomorphons, the viewshed): the web site of the survey (*Pubblica sul
+  web*, `ppg web build --raster terrain_<id>`) offers it as a layer of the plan with its legend.
+  With an older program nothing changes.
 * `ppg plugin terrain hydrology|geomorph|depressions|viewshed|list|export|remove|install ...`.
 
 ```bash

@@ -1,0 +1,96 @@
+"""The terrain products in the register of the layers of the program (pyarchinit-photogrammetry 2.2.0 or later,
+``pyarchinit_photogrammetry.core.layers``): one record per raster, ``terrain:<id>``, with its name in both
+languages, its kind and the legend the overlay of the pane uses - so that the web site of the survey offers it with
+its colours and legend, the raster calculator names it ``terrain_<id>`` as before, and the other analyses find it.
+
+With an older program there is no register: nothing is done, the products work as before (the site does not
+publish other rasters there; the calculator finds the GeoTIFFs by their folder and file).
+"""
+from __future__ import annotations
+
+import logging
+
+log = logging.getLogger(__name__)
+
+OWNER = "terrain"
+# the colours of the overlay (overlay.PALETTES) as ramps of the register
+RAMPS = {"diverging": "diverging", "grey": "greys", "log": "water", "other": "greys"}
+UNITS = {"depth": "m", "mound_height": "m"}
+FORM_NAMES = {1: ("Piano", "Flat"), 2: ("Picco", "Peak"), 3: ("Cresta", "Ridge"), 4: ("Spalla", "Shoulder"),
+              5: ("Sperone", "Spur"), 6: ("Versante", "Slope"), 7: ("Impluvio", "Hollow"),
+              8: ("Piede del versante", "Footslope"), 9: ("Valle", "Valley"), 10: ("Fossa", "Pit")}
+
+
+def _layers():
+    """The register of the program, None when the program has none (before 2.2.0)."""
+    try:
+        from pyarchinit_photogrammetry.core import layers
+    except ImportError:
+        return None
+    return layers if hasattr(layers, "publish") else None
+
+
+def _hex(rgb) -> str:
+    return "#{:02x}{:02x}{:02x}".format(*(int(c) for c in rgb))
+
+
+def record(entry: dict) -> dict:
+    """The record of a product of ``chunk.meta["terrain"]["products"]`` for the register."""
+    from .overlay import FORM_COLOURS
+    from .terrain import name_of
+
+    pid = str(entry["id"])
+    name_it = entry.get("name") or pid
+    name_en = name_of(pid, entry.get("params"), "en") or name_it
+    kind = entry.get("kind", "other")
+    rec = {"id": f"{OWNER}:{pid}", "owner": OWNER, "name": {"it": name_it, "en": name_en},
+           "path": entry["file"], "band": 1}
+    stats = entry.get("stats") or {}
+    if kind == "forms":
+        rec["kind"] = "categorical"
+        rec["legend"] = [{"value": k, "title": {"it": FORM_NAMES[k][0], "en": FORM_NAMES[k][1]},
+                          "colour": _hex(FORM_COLOURS[k])} for k in sorted(FORM_NAMES)]
+    elif kind == "binary":
+        rec["kind"] = "categorical"
+        rec["legend"] = [{"value": 1, "title": {"it": "Visibile", "en": "Visible"}, "colour": "#ffd23c"}]
+    elif kind == "classes" or entry.get("integer"):
+        rec["kind"] = "categorical"  # ids of links, basins, levels: a colour each (the site picks them)
+    else:
+        rec["kind"] = "continuous"
+        legend = {"ramp": RAMPS.get(kind, "greys")}
+        if kind == "diverging":
+            legend["symmetric"] = True
+        elif "p2" in stats and "p98" in stats and stats["p98"] > stats["p2"]:
+            legend.update(min=float(stats["p2"]), max=float(stats["p98"]))
+        rec["legend"] = legend
+    if pid in UNITS:
+        rec["units"] = UNITS[pid]
+    return rec
+
+
+def publish(chunk, entry: dict) -> bool:
+    """``entry`` in the register of ``chunk``; whether it went (False with an older program or a failure)."""
+    layers = _layers()
+    if layers is None:
+        return False
+    try:
+        layers.publish(chunk, record(entry), owner=OWNER)
+        return True
+    except Exception as exc:  # noqa: BLE001 - the product is kept all the same
+        log.warning("terrain: %s not in the register of the layers: %s", entry.get("id"), exc)
+        return False
+
+
+def withdraw(chunk, pid: str) -> None:
+    layers = _layers()
+    if layers is not None:
+        layers.withdraw(chunk, f"{OWNER}:{pid}")
+
+
+def publish_missing(chunk, entries) -> int:
+    """The products made before the register (or with an older program) put in it; how many."""
+    layers = _layers()
+    if layers is None or chunk is None:
+        return 0
+    have = {r.get("id") for r in layers.stored(chunk)}
+    return sum(publish(chunk, e) for e in entries if f"{OWNER}:{e.get('id')}" not in have and e.get("file"))
