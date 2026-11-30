@@ -23,12 +23,11 @@ elementi architettonici parametrici ricavati dal modello fotogrammetrico, per un
   faccia esterna è quella che le foto vedono.
 
 Ogni elemento si scrive come **STEP** (AP214 in metri, da CadQuery e OpenCascade), **STL** (il formato non ha unità:
-i suoi numeri sono metri), solido **IFC4** parametrico
+i suoi numeri sono metri), solido **IFC 4.3** parametrico
 (`IfcColumn` con `IfcRevolvedAreaSolid`, `IfcMember` con `IfcExtrudedAreaSolid` o `IfcFixedReferenceSweptAreaSolid`,
-`IfcBuildingElementProxy` "Arch"/"Vault" con gli archi come `IfcArcIndex`, `IfcOpeningElement` che svuota un
-`IfcWall` sostitutivo (la porzione di muro misurata) ed è riempito da un `IfcDoor` o un `IfcWindow` (`OverallWidth`,
-`OverallHeight`), `Pset_PyArchInit_Element`, la mesh del
-rilievo accanto a richiesta, `IfcMapConversion` sull'origine del chunk) e **DXF** del profilo o della sezione. Porta
+`IfcBuildingElementProxy` "Arch"/"Vault" con gli archi come `IfcArcIndex`, `IfcOpeningElement` che svuota il muro ed
+è riempito da un `IfcDoor` o un `IfcWindow` (`OverallWidth`, `OverallHeight`), `PyArchInit_Element` e
+`PyArchInit_Element_Quantities`, la mesh del rilievo accanto a richiesta, `IfcMapConversion` sull'origine del chunk) e **DXF** del profilo o della sezione. Porta
 sempre il suo **scarto**: la mediana, il 90° percentile e il massimo della distanza dei punti del modello dal solido.
 Il solido è un'interpretazione del modello misurato; lo scarto dice quanto se ne discosta.
 
@@ -36,6 +35,17 @@ Le coordinate dei file sono quelle del sistema del chunk meno un'origine tonda, 
 accanto un `<nome>.origin.json` con quell'origine. Se il chunk viene georeferenziato o portato in un altro sistema dopo
 aver fatto gli elementi, il plugin rifiuta di esportarli o modificarli finché *Ricostruisci* non li rifà nel sistema
 nuovo.
+
+**Nell'IFC del progetto** (0.3.0, programma 2.2.0): gli elementi di un chunk entrano in *File > Esporta > IFC del
+progetto (IFC 4.3)* del programma (`ppg ifc-project`), dopo i plugin *Murature* e *Conservazione*: una porta o una
+finestra fora il muro che il file ha già lì (il muro delle Murature, o la lastra di Conservazione) e solo se nessun muro
+la contiene si scrive un `IfcWall` sostitutivo "Muro (porzione misurata)" intorno alle aperture di un tratto
+(`PyArchInit_StandIn`). I GlobalId sono stabili (prima della 0.3.0 erano casuali), gli stessi nel file del plugin e in
+quello del progetto, così una nuova esportazione sostituisce i vecchi elementi in un modello BIM. Il file del plugin lo
+scrive il programma (IFC 4.3, verificato con `ifcopenshell.validate`; i volumi riletti entro l'1 %, anche lo sweep a
+riferimento fisso delle modanature); con un programma più vecchio della 2.2.0 resta IFC4, come prima. I set ora si
+chiamano `PyArchInit_Element` e `PyArchInit_Element_Quantities` (erano `Pset_PyArchInit_Element` e
+`Qto_PyArchInit_Element`: `Pset_` e `Qto_` sono riservati a buildingSMART).
 
 ## La prova
 
