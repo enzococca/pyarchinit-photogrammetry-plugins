@@ -114,6 +114,9 @@ def add(chunk, run: dict) -> None:
     """The run into the project (``chunk.meta``)."""
     meta = chunk.meta.setdefault("samgeo", {})
     meta["runs"] = [r for r in records(chunk) if r.get("id") != run["id"]] + [run]
+    from . import register
+
+    register.publish(chunk, run)  # program 2.2.0: the register of the layers (the web site, the calculator)
 
 
 def _multi(geom):
@@ -204,6 +207,10 @@ def remove_objects(chunk, run: dict, numbers) -> int:
     run["count"] = len(kept)
     if run.get("units_made"):
         run["units_made"] = [n for n in run["units_made"] if n not in numbers]
+    if record(chunk, run.get("id")) is run:
+        from . import register
+
+        register.publish(chunk, run)  # the legend without the objects gone
     return len(gone)
 
 
@@ -221,6 +228,9 @@ def remove(chunk, run_id: str) -> dict | None:
                 except OSError:
                     pass
     meta = chunk.meta.setdefault("samgeo", {})
+    from . import register
+
+    register.withdraw(chunk, run_id)
     meta["runs"] = [r for r in records(chunk) if r.get("id") != run_id]
     if not meta["runs"]:
         chunk.meta.pop("samgeo", None)

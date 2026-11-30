@@ -26,7 +26,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 from . import environment
 from .texts import model_text, number, plural, t
 
-__version__ = "0.4.2"
+__version__ = "0.5.0"
 TEXT_THRESHOLD = 0.25  # how sure Grounding DINO must be that a phrase names a box
 
 
@@ -147,6 +147,10 @@ class SamgeoPlugin(Plugin):
         feature = "sam3" if self.pane.engine() == "sam3" else "samgeo"
         self.pane.set_status(environment.status_text(feature), can_install=environment.where(feature) is None)
         chunk = self._chunk()
+        from . import register
+
+        if register.publish_missing(chunk, records(chunk)):
+            self.context.mark_modified()  # runs made before the register of the layers (program 2.2.0) put in it
         self.pane.set_rasters([(r["name"], r["label"]) for r in self._rasters(chunk)])
         self.pane.set_runs(records(chunk))
         for run in records(chunk):

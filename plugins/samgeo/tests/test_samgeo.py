@@ -926,3 +926,55 @@ def test_the_pane_values_are_metres(window):
     v = pane.values()
     assert v["size"] == pytest.approx(0.15) and v["relief"] == pytest.approx(0.2)
     assert pane.s_size.specialValueText() == "automatica" and pane.s_relief.specialValueText() == "no"
+
+
+# ------------------------------------------------------------------ the register of the layers (program 2.2.0)
+def test_the_masks_in_the_register_of_the_layers(tmp_path, fake, caplog):
+    """With the program 2.2.0 the mask of every run goes in the register of the layers, categorical with the class
+    of the run (its name and colour) for every object, not heights; the calculator keeps its name; objects removed
+    leave the legend, the run removed leaves the register; runs made before are put in it once."""
+    layers = pytest.importorskip("pyarchinit_photogrammetry.core.layers")
+    from pyarchinit_photogrammetry.engine import rastercalc
+
+    from ppg_samgeo import register
+
+    doc, ch = samples.project(tmp_path / "p")
+    run = _a_run(ch)
+    (rec,) = layers.stored(ch)
+    assert rec["id"] == "samgeo:pietre_mask" and rec["path"] == run["files"]["mask"] and rec["kind"] == "categorical"
+    assert rec["heights"] is False and rec["band"] == 1
+    assert [i["value"] for i in rec["legend"]] == [1, 2, 3, 4, 5, 6]
+    assert all(i["title"] == {"it": "pietre", "en": "pietre"} and i["colour"] == run["colour"] for i in rec["legend"])
+    assert rec["name"] == {"it": "samgeo: pietre", "en": "samgeo: pietre"}  # the layer and the tag of the mask
+    assert "samgeo_pietre_mask" in {r.name for r in rastercalc.rasters(ch)}  # the name the formulas had before
+    assert runs.remove_objects(ch, run, {2}) == 1
+    assert [i["value"] for i in layers.stored(ch)[0]["legend"]] == [1, 3, 4, 5, 6]
+
+    layers.withdraw(ch, "samgeo:pietre_mask")  # as a run made with an older program
+    assert register.publish_missing(ch, runs.records(ch)) == 1
+    assert register.publish_missing(ch, runs.records(ch)) == 0
+    doc.save()
+    import pyarchinit_photogrammetry as ppg
+
+    assert len(layers.stored(ppg.Document.open(doc.path).chunk)) == 1
+    runs.remove(ch, "pietre")
+    assert not layers.stored(ch)
+
+    second = _a_run(ch, "sassi")
+    layers.withdraw(ch, f"samgeo:{second['id']}_mask")
+    (ch.data_dir / second["files"]["mask"]).unlink()
+    with caplog.at_level("WARNING"):
+        assert register.publish_missing(ch, runs.records(ch)) == 0
+        assert register.publish_missing(ch, runs.records(ch)) == 0
+    assert len([r for r in caplog.records if second["files"]["mask"] in r.getMessage()]) == 1
+
+
+def test_no_register_in_an_older_program(tmp_path, fake, monkeypatch):
+    from ppg_samgeo import register
+
+    monkeypatch.setattr(register, "_layers", lambda: None)
+    doc, ch = samples.project(tmp_path / "p")
+    run = _a_run(ch)
+    assert "layers" not in ch.meta and runs.records(ch) == [run]
+    assert register.publish_missing(ch, runs.records(ch)) == 0
+    assert runs.remove(ch, run["id"]) is not None

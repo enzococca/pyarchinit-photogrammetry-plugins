@@ -21,6 +21,7 @@ diventi altro:
 | **Classi della nuvola densa** | I punti dentro le proposte (in pianta) prendono la classe `samgeo: <nome>` (codici da 150); i punti classificati a mano tengono la loro; rifatta, la classe segue le proposte rimaste |
 | **GeoPackage** | Le ricerche scelte, un layer ciascuna (`MULTIPOLYGON`: `n`, `prompt`, `label`, `score`, `quality`, `area_m2`) |
 | **La maschera** | Gli oggetti numerati in un GeoTIFF che il calcolatore raster trova da solo (`samgeo_<ricerca>_mask`) |
+| **Il registro dei layer** | Dalla 0.5.0, con il programma 2.2.0 o successivo: la maschera di ogni ricerca nel registro dei layer del progetto (`samgeo:<ricerca>_mask`), categorica, ogni oggetto nel colore della ricerca con il suo nome nella legenda, non quote: il sito web del rilievo (*Pubblica sul web*) la offre come layer della pianta, il calcolatore raster ne mantiene il nome; gli oggetti eliminati escono dalla legenda, una ricerca rimossa esce dal registro, quelle fatte prima entrano quando il pannello si aggiorna. Con un programma più vecchio non cambia nulla |
 
 Una ricerca chiede:
 
