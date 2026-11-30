@@ -309,3 +309,83 @@ def put_lines(ch, eid: str, lines, kind: str = "soft"):
     frames = ch.meta.setdefault("drawings", {}).setdefault("frames", {})
     data = frames.setdefault(eid, {})
     data["lines"] = [breaklines.new_record(kind, [(float(x), float(y)) for x, y in ln]) for ln in lines]
+
+
+# ------------------------------------------------------------------ a wall traced on the plan: two stretches
+def _meet(p, t, q, s):
+    """The plan point where the line ``p`` + a ``t`` meets the line ``q`` + b ``s``."""
+    m = np.column_stack([t, -s])
+    a, _b = np.linalg.solve(m, q - p)
+    return p + a * t
+
+
+def bent_wall(start, along, lengths, turn_deg: float, leans=(0.0, 0.0), height: float = 3.0, bulge=None):
+    """The face of a wall of two straight stretches traced on the plan from ``start`` (plan, world) towards ``along``:
+    ``lengths`` (m, of the trace at the foot) and a corner turning ``turn_deg`` (positive to the left: the viewer, on
+    the right of the travel, stands outside a convex corner; negative: inside a re-entrant one). Each stretch leans by
+    its ``leans`` (degrees, positive towards the viewer - an overhang -, negative away from it - a batter), its foot on
+    the trace; the two faces meet on the line where their planes cross. ``bulge``: ``(stretch, u, h, size, sigma)``,
+    a Gaussian bulge towards the viewer on that stretch at ``u`` metres from its start and ``h`` above the foot.
+
+    Returns ``(vertices, faces, truth)``: ``truth`` = ``{"trace": (3, 2) plan points, "normals": the two horizontal
+    normals towards the viewer, "leans", "corner_at": the corner's plan point at each height (a function of h)}``."""
+    p0 = np.asarray(start, np.float64)[:2]
+    t1 = np.asarray(along, np.float64)[:2] / np.linalg.norm(along[:2])
+    a = np.radians(turn_deg)
+    t2 = np.array([t1[0] * np.cos(a) - t1[1] * np.sin(a), t1[0] * np.sin(a) + t1[1] * np.cos(a)])
+    n1, n2 = np.array([t1[1], -t1[0]]), np.array([t2[1], -t2[0]])  # on the right of the travel
+    c0 = p0 + lengths[0] * t1
+    p2 = c0 + lengths[1] * t2
+    k1, k2 = (np.tan(np.radians(x)) for x in leans)
+    z0 = float(WORLD[2])
+
+    def corner(h):
+        return _meet(p0 + h * k1 * n1, t1, c0 + h * k2 * n2, t2)
+
+    def bump(stretch, u, h):
+        if bulge is None or bulge[0] != stretch:
+            return 0.0
+        _k, bu, bh, size, sigma = bulge
+        return size * np.exp(-((u - bu) ** 2 + (h - bh) ** 2) / (2 * sigma ** 2))
+
+    def f1(s, t):
+        h = t * height
+        out = []
+        for si, hi in zip(s, h):
+            end = corner(hi)
+            a0 = p0 + hi * k1 * n1
+            length = (end - a0) @ t1
+            u = si * length
+            xy = a0 + u * t1 + bump(0, u, hi) * n1
+            out.append([xy[0], xy[1], z0 + hi])
+        return np.asarray(out)
+
+    def f2(s, t):
+        h = t * height
+        out = []
+        for si, hi in zip(s, h):
+            b0 = corner(hi)
+            b1 = p2 + hi * k2 * n2
+            length = (b1 - b0) @ t2
+            u = si * length
+            xy = b0 + u * t2 + bump(1, u, hi) * n2
+            out.append([xy[0], xy[1], z0 + hi])
+        return np.asarray(out)
+
+    n_u = [max(int(round(x / 0.025)), 2) + 1 for x in lengths]
+    n_v = int(round(height / 0.025)) + 1
+    v1, fc1 = _grid(f1, n_u[0], n_v)
+    v2, fc2 = _grid(f2, n_u[1], n_v)
+    faces = np.concatenate([fc1, fc2 + len(v1)])
+    truth = {"trace": np.array([p0, c0, p2]), "normals": (n1, n2), "leans": tuple(leans), "corner_at": corner}
+    return np.concatenate([v1, v2]), faces, truth
+
+
+def path_elevation(ch, trace, side="right", resolution: float = 0.02, name: str = "Muro tracciato", **kw):
+    """The program's elevation along the wall traced on the plan through ``trace`` (the viewer on ``side`` of it),
+    as its *Muro tracciato in pianta* makes it: the trace not snapped (it is on the face already)."""
+    from pyarchinit_photogrammetry.engine.elevation import build_elevation
+    from pyarchinit_photogrammetry.engine.wall_trace import path_from_trace
+
+    frame, _report = path_from_trace(ch, np.asarray(trace, np.float64), side=side, snap=False)
+    return build_elevation(ch, frame, resolution, name, **kw)

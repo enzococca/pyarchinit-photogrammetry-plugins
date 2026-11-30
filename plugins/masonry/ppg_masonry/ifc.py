@@ -6,11 +6,16 @@ area drawn on it, else its bounds) extruded into the wall (``IfcExtrudedAreaSoli
   plane to the second's, the thickness measured between them at the outline's centre;
 * behind one face, by a thickness given.
 
+A face along a wall traced on the plan (an elevation of kind ``"path"``) is a wall per straight stretch
+(:func:`.path.segment_entries`): each stretch is a plane face of its own - its outline the face's cut at the corners
+(the middle of each corner's arc, where the trace has its corner), on the plane fitted to that stretch -, paired with a
+stretch of another face as two plane faces are; consecutive stretches are joined by ``IfcRelConnectsPathElements``.
+
 ``Pset_PyArchInit_Masonry`` carries the measures (lean, bulge p90, courses, mortar share, the type the measures
 suggest, the counts, the thickness and how it was found); the USM drawn on the face are ``IfcBuildingElementPart`` of
 the wall (``IfcRelAggregates``), the outline of each extruded across the same thickness, with ``Pset_PyArchInit_US``,
-and the relationships accepted by the user as ``IfcRelConnectsElements``. Only plane faces: the developed face of a
-round tower is not a slab.
+and the relationships accepted by the user as ``IfcRelConnectsElements``. Only plane faces and the stretches of a wall
+traced on the plan: the developed face of a round tower is not a slab.
 
 The GlobalIds are stable, by the rule of the plugin suite (:func:`stable_global_id`): the slab of a face is
 ``(chunk key, wall id, face id)``, a single slab made of all the wall's faces ``(chunk key, wall id)``, a USM of it
@@ -65,6 +70,9 @@ def solid_global_id(chunk, wid: str, solid: dict, count: int) -> str:
     two faces is the whole wall, else its face's."""
     if count == 1 and solid.get("other") is not None:
         return stable_global_id(chunk.key, wid)
+    seg = solid["entry"].get("_segment")
+    if seg is not None:  # a stretch of a wall traced on the plan
+        return stable_global_id(chunk.key, wid, solid["entry"]["id"], "tratto", seg["n"])
     return stable_global_id(chunk.key, wid, solid["entry"]["id"])
 
 
@@ -78,13 +86,24 @@ def slab_global_id(chunk, wid: str, eid: str, thickness: float | None = None) ->
     return None
 
 
+def _fitted(chunk, wid: str, entry: dict) -> dict | None:
+    """The plane fitted to the face (``{"centre", "normal"}``) when its shape was measured: of its stretch for a stretch
+    of a wall traced on the plan."""
+    res = walls.results(chunk, wid, entry["id"]).get("shape") or {}
+    seg = entry.get("_segment")
+    if seg is not None:
+        segs = res.get("segments") or []
+        return segs[seg["n"] - 1].get("plane") if len(segs) >= seg["n"] else None
+    return res.get("plane")
+
+
 def _plane_of(chunk, wid: str, entry: dict) -> tuple[np.ndarray, np.ndarray]:
     """``(point, normal towards the viewer)`` of the face: its fitted plane when measured, else its frame's plane."""
     from .shape import _frame
 
-    res = walls.results(chunk, wid, entry["id"]).get("shape") or {}
-    if res.get("plane"):
-        return np.asarray(res["plane"]["centre"], float), np.asarray(res["plane"]["normal"], float)
+    plane = _fitted(chunk, wid, entry)
+    if plane:
+        return np.asarray(plane["centre"], float), np.asarray(plane["normal"], float)
     frame = _frame(entry)
     return frame.origin, frame.normal
 
@@ -95,6 +114,12 @@ def _outline(chunk, wid: str, entry: dict):
     from .stones import drawn_region
 
     region = drawn_region(chunk, wid, entry["id"])
+    if region is not None and entry.get("_segment") is not None:  # the area drawn on the path, cut to the stretch
+        from .path import segment_geometry
+
+        region = segment_geometry(entry, region)
+        if region is None or region.is_empty:
+            return box(*entry["bounds"])
     return region if region is not None else box(*entry["bounds"])
 
 
@@ -128,7 +153,7 @@ def _face_point_at(chunk, wid: str, entry: dict, h: float) -> np.ndarray:
     u = 0.5 * (u0 + u1)
     v = _v_at_height(frame, u, h)
     p0 = frame.point(np.array([u]), np.array([v]), np.array([0.0]))[0]
-    plane = (walls.results(chunk, wid, entry["id"]).get("shape") or {}).get("plane")
+    plane = _fitted(chunk, wid, entry)
     d = None
     if plane:
         n, c = np.asarray(plane["normal"], float), np.asarray(plane["centre"], float)
@@ -136,8 +161,15 @@ def _face_point_at(chunk, wid: str, entry: dict, h: float) -> np.ndarray:
         d = float((c - p0) @ n / den) if abs(den) > 1e-6 else None
     if d is None:
         try:
-            relief, profile = read_relief(chunk, entry)
-            d = _relief_at(relief, profile["transform"], u, v)
+            whole, at = entry, u
+            if entry.get("_segment") is not None:  # the relief is the path face's: u along the path
+                from .path import runs, trace_u
+
+                pf = _frame({"frame": entry["_path_frame"]})
+                whole = walls.with_bounds(chunk, walls.elevation(chunk, entry["id"]))
+                at = trace_u(pf, u + runs(pf)[entry["_segment"]["n"] - 1]["t0"])
+            relief, profile = read_relief(chunk, whole)
+            d = _relief_at(relief, profile["transform"], at, v)
         except NotReady:
             d = None
     return frame.point(np.array([u]), np.array([v]), np.array([d or 0.0]))[0]
@@ -195,6 +227,8 @@ def _pair_thickness(chunk, w: dict, solid: dict, b: dict) -> tuple[float | None,
     (:func:`_solid_between`). ``(None, why)`` otherwise."""
     from .shape import _frame
 
+    if b["id"] == solid["entry"]["id"]:
+        return None, "same"  # two stretches of one wall traced on the plan
     slices = w.get("slices") or {}
     if w.get("kind") == "tower" or (slices.get(solid["entry"]["id"]) is not None
                                      and slices.get(solid["entry"]["id"]) == slices.get(b["id"])):
@@ -219,16 +253,26 @@ def _pair_thickness(chunk, w: dict, solid: dict, b: dict) -> tuple[float | None,
 
 def wall_solids(chunk, wid: str, thickness: float | None = None) -> list[dict]:
     """The slabs of the wall: ``[{"entry", "other", "outline" (u, v), "origin", "u", "v", "into", "thickness",
-    "source"}]``. Two plane faces of a wall or a building that are the two sides of one wall (they look within 15
-    degrees of opposite ways, lie less than 3 m apart and the model between them is solid) make one slab, its thickness
-    measured between their fitted planes; every other plane face (a wall surveyed on one side, each side of a tower)
-    makes a slab of the ``thickness`` given - without it the faces that need it are named."""
+    "source"}]``. A face along a wall traced on the plan counts as a plane face per straight stretch (an entry of
+    :func:`.path.segment_entries`). Two plane faces of a wall or a building that are the two sides of one wall (they
+    look within 15 degrees of opposite ways, lie less than 3 m apart and the model between them is solid) make one
+    slab, its thickness measured between their fitted planes; every other plane face (a wall surveyed on one side,
+    each side of a tower) makes a slab of the ``thickness`` given - without it the faces that need it are named."""
+    from .path import segment_entries
+
     w = walls.need(chunk, wid)
-    planes = [walls.with_bounds(chunk, e) for e in (walls.elevation(chunk, f) for f in w["faces"])
-              if e is not None and (e.get("frame") or {}).get("kind") == "plane"]
+
+    planes = []
+    for e in (walls.elevation(chunk, f) for f in w["faces"]):
+        kind = (e or {}).get("frame", {}).get("kind")
+        if kind == "plane":
+            planes.append(walls.with_bounds(chunk, e))
+        elif kind == "path" and walls.with_bounds(chunk, e).get("bounds"):
+            planes += segment_entries(walls.with_bounds(chunk, e))
     if not planes:
-        raise NotReady(t("Il muro non ha facce piane: l'IFC del muro si fa da una faccia su un piano.",
-                         "The wall has no plane face: the wall's IFC is made from a face on a plane."))
+        raise NotReady(t("Il muro non ha facce piane né lungo un muro tracciato in pianta: l'IFC del muro si fa da "
+                         "quelle.", "The wall has no plane face nor one along a wall traced on the plan: the wall's "
+                         "IFC is made from those."))
     out, used, need, refused = [], set(), [], []
     for i, a in enumerate(planes):
         if i in used:
@@ -280,6 +324,12 @@ def _pset(chunk, w: dict, solid: dict) -> dict:
     props = {"Muro": w["name"], "Tipo": w["kind"], "Faccia": solid["entry"].get("name"),
              "Spessore": round(solid["thickness"], 4), "OrigineSpessore": solid["source"],
              "Facce": len(w["faces"]), "USM": len(face_units(chunk, eid))}
+    seg = solid["entry"].get("_segment")
+    if seg is not None:  # a stretch of a wall traced on the plan: its own lean, the bulge of the whole face
+        props["Tratto"] = seg["n"]
+        segs = sh.get("segments") or []
+        own = segs[seg["n"] - 1] if len(segs) >= seg["n"] else {}
+        sh = {**sh, **own, "surface": "plane"} if "plane" in own else {}
     if sh.get("surface") == "plane":
         props.update(StrapiomboAffidabile=bool(sh.get("lean_reliable", True)),
                      StrapiomboNota=None if sh.get("lean_reliable", True) else "non affidabile: la superficie non è "
@@ -369,13 +419,18 @@ def _export_wall(chunk, wid: str, path, thickness: float | None = None, project:
         return model.createIfcProductDefinitionShape(None, None, [rep])
 
     parts_n = relations = 0
+    seen_by_face: dict = {}
+    by_stretch: dict = {}
     for solid in solids:
         name = w["name"] if len(solids) == 1 else f"{w['name']} - {solid['entry'].get('name', '')}"
         wall_e = ifcopenshell.api.root.create_entity(model, ifc_class="IfcWall", name=name,
                                                      predefined_type="SOLIDWALL")
         wall_e.GlobalId = solid_global_id(chunk, w["id"], solid, len(solids))
         eid = solid["entry"]["id"]
-        seen: dict = {}
+        seen = seen_by_face.setdefault(eid, {})  # a USM cut by the corners of a path: one part per stretch
+        seg = solid["entry"].get("_segment")
+        if seg is not None:
+            by_stretch[(eid, seg["n"])] = wall_e
         ifcopenshell.api.spatial.assign_container(model, products=[wall_e], relating_structure=site_e)
         wall_e.ObjectPlacement = placement(solid)
         wall_e.Representation = extrusion(solid["outline"], solid["thickness"])
@@ -383,6 +438,12 @@ def _export_wall(chunk, wid: str, path, thickness: float | None = None, project:
         ifcopenshell.api.pset.edit_pset(model, pset=pset, properties=_pset(chunk, w, solid))
         parts, by_label = [], {}
         for g, rec in face_units(chunk, solid["entry"]["id"]):
+            if seg is not None:
+                from .path import segment_geometry
+
+                g = segment_geometry(solid["entry"], g)
+                if g is None or g.is_empty or g.area <= 0:
+                    continue
             poly = g if g.geom_type == "Polygon" else max(g.geoms, key=lambda x: x.area)
             part = ifcopenshell.api.root.create_entity(model, ifc_class="IfcBuildingElementPart",
                                                        name=unit_label(rec))
@@ -410,6 +471,14 @@ def _export_wall(chunk, wid: str, path, thickness: float | None = None, project:
                                     Description="rapporto stratigrafico proposto dalla geometria e accettato",
                                     RelatingElement=a, RelatedElement=b)
                 relations += 1
+    for (eid, n), wall_a in sorted(by_stretch.items(), key=lambda kv: (kv[0][0], kv[0][1])):
+        wall_b = by_stretch.get((eid, n + 1))
+        if wall_b is not None:  # the two stretches of a wall traced on the plan meet at its corner
+            model.create_entity("IfcRelConnectsPathElements", GlobalId=stable_global_id(chunk.key, w["id"], eid,
+                                                                                        "angolo", n),
+                                Name=f"angolo {n}", RelatingElement=wall_a, RelatedElement=wall_b,
+                                RelatingPriorities=[], RelatedPriorities=[], RelatingConnectionType="ATEND",
+                                RelatedConnectionType="ATSTART")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     model.write(str(path))

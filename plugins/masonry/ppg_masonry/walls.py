@@ -16,6 +16,7 @@ from pathlib import Path
 from .texts import kind_title, t
 
 KINDS = ("wall", "building", "tower")
+SURFACE_KINDS = ("plane", "cylinder", "path")  # the frames of the faces: "path" a wall traced on the plan
 
 
 class NotReady(RuntimeError):
@@ -148,10 +149,12 @@ def wall_of_face(chunk, eid: str) -> dict | None:
 
 def _usable(chunk, entry: dict) -> str | None:
     """Why the program's elevation ``entry`` cannot be a face (None when it can): the plugin reads the orthophoto,
-    the relief and the frame of a plane or a cylinder, as it does for the faces it makes itself."""
-    if (entry.get("frame") or {}).get("kind") not in ("plane", "cylinder"):
-        return t("Il prospetto non è su un piano né su un cilindro: il plugin lavora su quelli.",
-                 "The elevation is neither on a plane nor on a cylinder: the plugin works on those.")
+    the relief and the frame of a plane, a cylinder or a wall traced on the plan, as it does for the faces it makes
+    itself."""
+    if (entry.get("frame") or {}).get("kind") not in SURFACE_KINDS:
+        return t("Il prospetto non è su un piano, su un cilindro né lungo un muro tracciato in pianta: il plugin "
+                 "lavora su quelli.", "The elevation is not on a plane, on a cylinder nor along a wall traced on the "
+                 "plan: the plugin works on those.")
     if not entry.get("orthophoto") or not (Path(chunk.data_dir) / entry["orthophoto"]).exists():
         return t("Il prospetto non ha la sua ortofoto sul disco.", "The elevation has no orthophoto on disk.")
     return None
@@ -167,8 +170,8 @@ def free_elevations(chunk) -> list[dict]:
 
 def adopt_face(chunk, wid: str, key: str) -> dict:
     """An elevation the program already has (``key``: its id or its name) made a face of the wall ``wid`` as it is:
-    nothing is rebuilt. Refused when it is a face of another wall, has no orthophoto, or is neither on a plane nor on
-    a cylinder (a section). Returns the elevation entry."""
+    nothing is rebuilt. Refused when it is a face of another wall, has no orthophoto, or is not on a plane, on a
+    cylinder nor along a wall traced on the plan. Returns the elevation entry."""
     rec = _live(chunk, wid)
     entries = [e for e in chunk.meta.get("elevations") or [] if isinstance(e, dict)]
     entry = next((e for e in entries if key in (e.get("id"), e.get("name"))), None)
@@ -293,7 +296,7 @@ def drawings_lost_text(chunk, eids, removed: bool = False) -> str:
 
 
 def face_info(chunk, eid: str) -> dict:
-    """What the pane lists of a face: its name, surface (plane or cylinder), width and height (metres, from its
+    """What the pane lists of a face: its name, surface (plane, cylinder or path), width and height (metres, from its
     bounds), resolution, size in pixels, whether ``v`` is the height, the drawings it holds."""
     e = elevation(chunk, eid)
     if e is None:

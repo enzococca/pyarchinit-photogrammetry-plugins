@@ -23,11 +23,17 @@ FACE_MAKE = (("plane", ("Faccia su un piano...", "Face on a plane..."), "Traccia
              ("cylinder", ("Faccia su un cilindro...", "Face on a cylinder..."), "Torre tonda, pozzo, abside: il "
               "cilindro da tre punti in pianta o dal cerchio della sezione a una quota", "Round tower, well, apse: the "
               "cylinder from three points in plan or from the circle of the slice at a height"),
+             ("path", ("Faccia lungo un muro tracciato...", "Face along a traced wall..."), "Traccia in pianta il "
+              "muro con due o più punti: il prospetto lo segue negli angoli, v = quota; le misure si fanno tratto per "
+              "tratto", "Trace the wall in plan with two or more points: the elevation follows it round its corners, "
+              "v = height; the measures are taken stretch by stretch"),
              ("polygon", ("Torre poligonale...", "Polygonal tower..."), "Una faccia per lato dalla sezione del modello "
               "a una quota", "One face per side from the slice of the model at a height"),
              ("adopt", ("Prospetto esistente...", "Existing elevation..."), "Un prospetto già fatto dal programma "
-              "(piano o cilindro, anche sull'asse della torre) diventa una faccia del muro così com'è, senza rifarlo",
-              "An elevation the program already made (plane or cylinder, also on the tower's axis) becomes a face of "
+              "(piano, cilindro anche sull'asse della torre, muro tracciato in pianta) "
+              "diventa una faccia del muro così com'è, senza rifarlo",
+              "An elevation the program already made (plane, cylinder also on the tower's axis, wall traced on the "
+              "plan) becomes a face of "
               "the wall as it is, without rebuilding it"))
 FACE_ACTIONS = (("show", ("Mostra", "Show")),
                 ("shape", ("Forma", "Shape")),

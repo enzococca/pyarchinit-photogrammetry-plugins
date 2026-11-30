@@ -6,9 +6,10 @@ walls, buildings and stone towers recorded by their faces.
 * **Faces**: a wall (a building, a tower) is recorded by its faces, each an elevation of the program - on the vertical
   plane through two points traced on the plan (`v` is the height), on a cylinder for a round tower, a well or an apse
   (three points on the plan, or the circle fitted to a horizontal slice of the model; seen from outside or inside), or
-  one plane per side of a polygonal tower (the slice's outline simplified into a polygon); or an elevation the
-  program already made (*Existing elevation...*, `--existing`), taken as it is with its patches and drawings, also one
-  developed on the tower's axis. The faces are listed with their size, resolution and the drawings they hold.
+  one plane per side of a polygonal tower (the slice's outline simplified into a polygon), along a wall traced on the
+  plan round its corners (*Face along a traced wall...*, `--trace`); or an elevation the program already made
+  (*Existing elevation...*, `--existing`), taken as it is with its patches and drawings, also one developed on the
+  tower's axis or along a wall traced on the plan. The faces are listed with their size, resolution and the drawings they hold.
 * **Shape**: on the model's surface within the face's window, the plane (or the cylinder) fitted by least squares with
   Huber's weight; the **lean** (degrees, cm/m, the azimuth its top goes towards, towards the viewer or away); the
   **bulge** map - the distance of the surface from the fit, signed towards the viewer, in cm, on the elevation's grid -
@@ -16,6 +17,15 @@ walls, buildings and stone towers recorded by their faces.
   one DXF and one SVG, with the offsets between them at chosen stations; the **axis of a round tower** from the circles
   fitted at several heights (inclination, direction, out-of-round per height); **two surveys** of the same wall (two
   chunks already aligned) compared on the face: the difference as a raster, its median and 90th percentile.
+* **Walls traced on the plan** (0.2.0, with the program 2.0.0 or later): a face along a wall traced on the plan (the
+  program's elevation that follows a polyline, its corners rounded; `u` the length along the wall, `v` the height) is
+  measured **stretch by stretch**: a plane fitted to the straight part of each stretch (the arcs of the corners left
+  out), its lean and the azimuth it faces; at each corner the angle measured between the planes of its two stretches
+  beside the angle traced; the bulge from the plane of each stretch (in a corner's arc, the nearer of the two).
+  Sections, stations, stones, courses, USM, plates and the comparison of two surveys work on it as on a plane, in its
+  `(u, v)`; the IFC wall is **one `IfcWall` per stretch**, cut at the corners of the trace and joined by
+  `IfcRelConnectsPathElements`, its thickness given or measured stretch by stretch against the other face of the
+  wall. The axis of a tower has no meaning there and is refused with the reason.
 
 * **Stones and courses**: on the stones drawn on a face (the program's Stones tool on the face's elevation), per stone
   its width, height, area and best-fit ellipse (elongation, orientation) and rectangularity; the mortar share (1 - the
@@ -45,7 +55,8 @@ walls, buildings and stone towers recorded by their faces.
   stones, courses, USM, sections and bulge contours, a scale bar and a title block with the measures), a DXF with the
   layers PIETRE, CORSI, USM, SEZIONI, BORDO, QUOTE, the GeoPackages, the tables and the rasters; for the wall an IFC4
   `IfcWall` - the slab between two surveyed faces (looking within 15° of opposite ways, less than 3 m apart), or
-  behind each other face by a thickness given (each side of a polygonal tower) - with
+  behind each other face by a thickness given (each side of a polygonal tower), one per stretch of a wall traced on
+  the plan - with
   `Pset_PyArchInit_Masonry` and the USM as `IfcBuildingElementPart`; the face opened in QGIS, unfolded.
   From 0.1.2 the wall and its USM keep their GlobalIds from one export to the next, by the rule the conservation
   plugin shares, so its surface features adhere to the same wall.

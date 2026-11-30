@@ -3,10 +3,10 @@ faces.
 
 * a wall (a building, a tower) is a record ``{id, name, kind, faces, made}`` in ``chunk.meta["masonry"]["walls"]``;
   its faces are the program's elevations: on a vertical plane through two points of the plan, on a cylinder (three
-  points, or the circle of a horizontal slice of the model) for a round tower, a well, an apse, or one plane per side
-  of a polygonal tower;
-* the shape of a face measured on the model: the fitted plane (or cylinder) with Huber's weight, the lean (degrees,
-  cm/m, azimuth), the bulge map on the elevation (cm, towards the viewer) shown over it with a diverging palette and a
+  points, or the circle of a horizontal slice of the model) for a round tower, a well, an apse, one plane per side
+  of a polygonal tower, or along a wall traced on the plan round its corners (:mod:`.path`);
+* the shape of a face measured on the model: the fitted plane (or cylinder, or a plane per stretch of a traced wall)
+  with Huber's weight, the lean (degrees, cm/m, azimuth), the bulge map on the elevation (cm, towards the viewer) shown over it with a diverging palette and a
   legend; horizontal sections stacked in a DXF and an SVG with the offsets between them; the axis of a round tower
   from its circles at several heights and the out-of-round; two surveys of the same wall compared on the face;
 * stone by stone: the measures of the stones drawn on a face (the program's stone tool), the courses, the mortar share
@@ -412,6 +412,55 @@ class MasonryPlugin(Plugin):
             chunk, rec["id"], p1, p2, side, res, front, back, v.get("name") or None, progress=p, force=force),
             lambda e: self._made(rec["id"], e))
 
+    def _do_path(self) -> None:
+        self._need_chunk()
+        self._need_plan()
+        self.context.request_line(lambda xy: self._guarded(self._path_dialog, xy),
+                                  hint=t("Traccia in pianta il muro: due o più punti, uno per angolo; doppio clic o "
+                                         "Invio per finire", "Trace the wall in plan: two or more points, one per "
+                                         "corner; double click or Enter ends"))
+
+    def _path_dialog(self, xy) -> None:
+        from pyarchinit_photogrammetry.gui.dialogs import Field
+
+        from . import faces
+
+        chunk = self._need_chunk()
+        xy = np.asarray(xy, np.float64)
+        if len(xy) < 2:
+            raise faces.NotReady(t("Servono almeno due punti.", "Two points at least are needed."))
+        rec = self._wall(create=True)
+        sides = [("auto", t("dalla parte delle foto", "the side of the photos")),
+                 ("left", t("a sinistra della traccia", "left of the trace")),
+                 ("right", t("a destra della traccia", "right of the trace"))]
+        fields = self._face_fields()
+        for f in fields:  # the band of a traced wall: half a metre on both sides, as the program's
+            if f.name in ("front", "back"):
+                f.default = faces.PATH_BAND
+        length = float(np.sum(np.hypot(*np.diff(xy, axis=0).T)))
+        v = self._ask(t("Faccia lungo un muro tracciato", "Face along a traced wall"), [
+            Field("name", t("Nome", "Name"), f"{rec['name']} - {t('faccia', 'face')} {len(rec['faces']) + 1}",
+                  kind="text"),
+            Field("side", t("Chi guarda sta", "The viewer stands"), "auto", choices=sides),
+            Field("snap", t("Aggancia la traccia alla faccia del modello", "Snap the trace onto the model's face"),
+                  True)] + fields,
+            intro=t(f"Traccia lunga {metres(length)}, {len(xy) - 2} angoli; il prospetto segue il muro negli angoli, "
+                    "v = quota. Forma, sezioni e IFC si fanno tratto per tratto.",
+                    f"Trace {metres(length)} long, {len(xy) - 2} corners; the elevation follows the wall round its "
+                    "corners, v = height. Shape, sections and IFC are made stretch by stretch."))
+        if not v:
+            return
+        side = v.get("side") or "auto"
+        front, back, snap = v.get("front") or faces.PATH_BAND, v.get("back") or faces.PATH_BAND, bool(v.get("snap"))
+        sized = self._sized(lambda r, f: faces.path_face(chunk, rec["id"], xy, side, r, front, back, snap=snap,
+                                                         force=f, dry_run=True), v.get("resolution") or None)
+        if sized is None:
+            return
+        res, force = sized
+        self._run(t("Faccia del muro tracciato", "Face of the traced wall"), lambda p: faces.path_face(
+            chunk, rec["id"], xy, side, res, front, back, v.get("name") or None, snap=snap, progress=p, force=force),
+            lambda e: self._made(rec["id"], e))
+
     def _model_mid_height(self, chunk) -> float:
         from .faces import world_vertices
 
@@ -489,9 +538,9 @@ class MasonryPlugin(Plugin):
         free = walls.free_elevations(chunk)
         if not free:
             raise walls.NotReady(t("Nessun prospetto libero nel chunk: fai un prospetto con il pulsante Prospetto del "
-                                   "programma (piano o cilindro), oppure una faccia da qui.",
+                                   "programma (piano, cilindro o muro tracciato in pianta), oppure una faccia da qui.",
                                    "No free elevation in the chunk: make one with the program's Elevation button "
-                                   "(plane or cylinder), or a face from here."))
+                                   "(plane, cylinder or wall traced on the plan), or a face from here."))
         rec = self._wall(create=True)
         choices = []
         for e in free:
@@ -1207,7 +1256,13 @@ class MasonryPlugin(Plugin):
         parser.add_argument("--kind", default="wall", choices=list(walls.KINDS), help="face: the kind of a new wall")
         parser.add_argument("--name", help="face: the name of the face (elevation)")
         parser.add_argument("--line", help="face on a plane: x1,y1,x2,y2 world, the trace of the face")
-        parser.add_argument("--side", help="face on a plane: x,y world, a point on the viewer's side")
+        parser.add_argument("--side", help="face on a plane: x,y world, a point on the viewer's side; --trace: also "
+                                           "left or right of the trace")
+        parser.add_argument("--trace", help="face along a wall traced on the plan: x1,y1,x2,y2[,...] world, a point "
+                                            "per corner (the viewer by --side: left, right or x,y; default the "
+                                            "photos')")
+        parser.add_argument("--no-snap", action="store_true", help="face --trace: the trace as given, not snapped "
+                                                                   "onto the model's face")
         parser.add_argument("--circle", help="face on a cylinder: x1,y1,x2,y2,x3,y3[,...] world, points of the rim")
         parser.add_argument("--slice", type=float, help="face on a cylinder: the circle of the slice at this height")
         parser.add_argument("--inside", action="store_true", help="face on a cylinder: seen from inside")
@@ -1296,6 +1351,13 @@ class MasonryPlugin(Plugin):
                     made.append(faces.plane_face(chunk, rec["id"], (x1, y1), (x2, y2), side, ns.resolution,
                                                  front_plane, back_plane, ns.name, progress=print_progress,
                                                  force=ns.force))
+                elif ns.trace:
+                    pts = np.asarray(parse_numbers(ns.trace)).reshape(-1, 2)
+                    side = ns.side if ns.side in (None, "left", "right", "auto") else parse_numbers(ns.side)
+                    made.append(faces.path_face(chunk, rec["id"], pts, side or "auto", ns.resolution,
+                                                faces.PATH_BAND if ns.front is None else ns.front,
+                                                faces.PATH_BAND if ns.back is None else ns.back, ns.name,
+                                                snap=not ns.no_snap, progress=print_progress, force=ns.force))
                 elif ns.circle or ns.slice is not None:
                     pts = np.asarray(parse_numbers(ns.circle)).reshape(-1, 2) if ns.circle else None
                     made.append(faces.cylinder_face(chunk, rec["id"], pts, ns.slice, ns.inside, ns.resolution,
@@ -1306,7 +1368,7 @@ class MasonryPlugin(Plugin):
                                                 ns.resolution, front_plane, back_plane, progress=print_progress,
                                                 force=ns.force)
                 else:
-                    raise walls.NotReady("--line, --circle, --slice, --polygon or --existing")
+                    raise walls.NotReady("--line, --trace, --circle, --slice, --polygon or --existing")
                 changed = True
                 for e in made:
                     info = walls.face_info(chunk, e["id"])

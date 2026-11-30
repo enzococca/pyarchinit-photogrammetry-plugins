@@ -6,15 +6,25 @@ muri, edifici e torri in pietra rilevati per facce.
 * **Facce**: un muro (un edificio, una torre) si rileva per facce, ognuna un prospetto del programma - sul piano
   verticale per due punti tracciati in pianta (`v` è la quota), su un cilindro per una torre tonda, un pozzo o
   un'abside (tre punti in pianta, o il cerchio adattato a una sezione orizzontale del modello; visto da fuori o da
-  dentro), un piano per lato di una torre poligonale, oppure un prospetto già fatto dal programma (*Prospetto
+  dentro), un piano per lato di una torre poligonale, lungo un muro tracciato in pianta seguendolo negli angoli
+  (*Faccia lungo un muro tracciato...*, `--trace`), oppure un prospetto già fatto dal programma (*Prospetto
   esistente...*, `--existing`), preso così com'è con le sue patch e i suoi disegni, anche sviluppato sull'asse della
-  torre. Le facce sono elencate con dimensioni, risoluzione e disegni.
+  torre o lungo un muro tracciato in pianta. Le facce sono elencate con dimensioni, risoluzione e disegni.
 * **Forma**: sulla superficie del modello nella finestra della faccia, il piano (o il cilindro) adattato ai minimi
   quadrati con il peso di Huber; lo **strapiombo** (gradi, cm/m, azimut verso cui va la sommità); la carta dello
   **spanciamento** (scarto dalla superficie adattata, verso chi guarda, in cm) sopra il prospetto con una scala
   divergente e la legenda; **sezioni orizzontali** a quote scelte in un DXF e un SVG con gli scarti fra loro a stazioni
   scelte; l'**asse di una torre tonda** dai cerchi a più quote (inclinazione, direzione, fuori tondo); **due rilievi**
   dello stesso muro confrontati sulla faccia: la differenza come raster, mediana e 90° percentile.
+* **Muri tracciati in pianta** (0.2.0, col programma 2.0.0 o successivo): una faccia lungo un muro tracciato in pianta
+  (il prospetto del programma che segue una spezzata, con gli angoli arrotondati; `u` la lunghezza lungo il muro, `v`
+  la quota) si misura **tratto per tratto**: un piano adattato alla parte dritta di ogni tratto (fuori gli archi degli
+  angoli), il suo strapiombo e l'azimut verso cui guarda; a ogni angolo l'angolo misurato fra i piani dei due tratti
+  accanto a quello tracciato; lo spanciamento dal piano di ogni tratto (nell'arco di un angolo, il più vicino dei
+  due). Sezioni, stazioni, pietre, filari, USM, tavole e confronto fra rilievi funzionano come su un piano, nelle sue
+  `(u, v)`; l'IFC del muro è **un `IfcWall` per tratto**, tagliato agli angoli della traccia e unito da
+  `IfcRelConnectsPathElements`, con lo spessore dato o misurato tratto per tratto contro l'altra faccia del muro.
+  L'asse di una torre lì non ha senso ed è rifiutato dicendo perché.
 
 * **Pietre e filari**: sulle pietre disegnate sulla faccia (lo strumento Pietre del programma sul prospetto), per
   ogni pietra larghezza, altezza, area, ellisse equivalente (allungamento, orientamento) e rettangolarità; la quota di
@@ -46,7 +56,8 @@ muri, edifici e torri in pietra rilevati per facce.
   un A3, pietre, filari, USM, sezioni e curve dello spanciamento, barra di scala e cartiglio con le misure), un DXF
   con i layer PIETRE, CORSI, USM, SEZIONI, BORDO, QUOTE, i GeoPackage, le tabelle e i raster; per il muro un IFC4
   `IfcWall` - la lastra fra due facce rilevate (in versi opposti entro 15°, a meno di 3 m), o dietro ogni altra
-  faccia per uno spessore dato (ogni lato di una torre poligonale) - con
+  faccia per uno spessore dato (ogni lato di una torre poligonale), uno per tratto di un muro tracciato in pianta -
+  con
   `Pset_PyArchInit_Masonry` e le USM come `IfcBuildingElementPart`; la faccia aperta in QGIS, spiegata.
   Dalla 0.1.2 il muro e le sue USM tengono i loro GlobalId da un'esportazione all'altra, con la regola che il
   plugin conservazione condivide, così i suoi degradi aderiscono allo stesso muro.

@@ -5,7 +5,9 @@
   fitted to it by least squares with Huber's weight; the **bulge** raster - the distance of the surface from the fit,
   signed towards the viewer, in centimetres, on the elevation's grid (``<chunk data>/masonry/<wall>/<face>/bulge.tif``,
   float32, NaN where there is no surface); the **lean** of a plane - its tilt from the vertical in degrees and cm/m and
-  the azimuth towards which its top goes; the axis of a cylinder - its inclination, direction, radius.
+  the azimuth towards which its top goes; the axis of a cylinder - its inclination, direction, radius. Along a wall
+  traced on the plan, the same stretch by stretch (:func:`_path_fit`): a plane per straight stretch, its lean, the
+  angle measured at each corner, the bulge from the plane of the stretch (in a corner's arc, the nearer of its two).
 * :func:`sections` - horizontal sections of the model at chosen heights (the program's ``plan_slice``) around the face,
   stacked in one DXF (each at its height) and one SVG, with the offsets between them measured at chosen stations along
   the face (towards the viewer, from the lowest section).
@@ -99,6 +101,88 @@ def _fit_sample(d: np.ndarray, max_points: int, seed: int = 0):
     return rows, cols
 
 
+def lean_of(n: np.ndarray) -> dict:
+    """The lean of a plane whose unit normal ``n`` looks towards the viewer: its tilt from the vertical (degrees and
+    cm/m), ``lean_toward`` "out" (the top towards the viewer, an overhang) or "in" (away from it), the azimuth towards
+    which the top goes and the azimuth the face looks at."""
+    nz = float(n[2])
+    lean = float(np.degrees(np.arcsin(min(1.0, abs(nz)))))
+    horizontal = n[:2] / max(np.linalg.norm(n[:2]), 1e-12)
+    toward = "out" if nz < 0 else "in"
+    direction = horizontal if toward == "out" else -horizontal
+    return {"lean_deg": lean, "lean_cm_per_m": float(100.0 * np.tan(np.radians(lean))), "lean_toward": toward,
+            "lean_azimuth": float(np.degrees(np.arctan2(direction[0], direction[1])) % 360.0) if lean > 1e-6 else None,
+            "facing_azimuth": float(np.degrees(np.arctan2(horizontal[0], horizontal[1])) % 360.0)}
+
+
+MIN_STRETCH_CELLS = 100  # a stretch with fewer cells of the surface on its straight part is not fitted
+
+
+def _path_fit(frame, entry: dict, u: np.ndarray, pts: np.ndarray, result: dict):
+    """The face along a wall traced on the plan, stretch by stretch (:func:`.path.runs`): a plane fitted to the cells of
+    the straight part of each stretch (the arcs of the corners left out), its lean against the vertical and the
+    azimuths; the angle measured at each corner between the planes of its two stretches, beside the angle traced.
+    Fills ``result`` (``segments``, ``corners``, ``lean_reliable``) and returns the distance of a world point from the
+    plane of its stretch, towards the viewer: in a corner's arc the nearer of the planes of its two stretches; a
+    stretch not fitted (too little surface) is measured against the nearest stretch that is."""
+    from . import path
+
+    rs = path.runs(frame)
+    k = path.run_index(rs, u)
+    u0b, v0b, u1b, v1b = entry["bounds"]
+    limit = max(NOT_PLANE_MIN, NOT_SURFACE_SHARE * (v1b - v0b))
+    segs, planes = [], []
+    for i, r in enumerate(rs):
+        on = (k == i) & (u >= r["su0"]) & (u <= r["su1"])
+        seg = {"n": r["n"], "u0": float(max(r["u0"], u0b)), "u1": float(min(r["u1"], u1b)), "length": r["length"],
+               "fitted": int(on.sum())}
+        plane = None
+        if on.sum() >= MIN_STRETCH_CELLS:
+            q = pts[on]
+            origin = q.mean(axis=0)
+            f = robust_plane(q - origin)
+            n = f["normal"] if f["normal"] @ r["normal"] > 0 else -f["normal"]
+            centre = f["centre"] + origin
+            plane = (centre, n)
+            seg.update(lean_of(n), plane={"centre": centre.tolist(), "normal": n.tolist()}, rms_cm=100.0 * f["rms"],
+                       lean_reliable=bool(f["rms"] <= limit), surface_limit_cm=100.0 * limit)
+        segs.append(seg)
+        planes.append(plane)
+    fitted = [i for i, p in enumerate(planes) if p is not None]
+    if not fitted:
+        raise NotReady(t("Nessun tratto del muro ha abbastanza superficie del modello per misurarne la forma.",
+                         "No stretch of the wall has enough of the model's surface to measure its shape."))
+    own = [p if p is not None else planes[min(fitted, key=lambda j: (abs(j - i), j))] for i, p in enumerate(planes)]
+    corners = []
+    for i, r in enumerate(rs[:-1]):
+        a, b = planes[i], planes[i + 1]
+        measured = None
+        if a is not None and b is not None:
+            na, nb = a[1][:2] / np.linalg.norm(a[1][:2]), b[1][:2] / np.linalg.norm(b[1][:2])
+            measured = float(np.degrees(np.arctan2(na[0] * nb[1] - na[1] * nb[0], na @ nb)))
+        corners.append({"after": r["n"], "u": r["u1"], "traced_deg": r["turn_deg"], "measured_deg": measured})
+    result.update(segments=segs, corners=corners,
+                  lean_reliable=all(sg.get("lean_reliable", True) for sg in segs if "plane" in sg),
+                  surface_limit_cm=100.0 * limit)
+    su0 = np.array([r["su0"] for r in rs])
+    su1 = np.array([r["su1"] for r in rs])
+    centres = np.array([p[0] for p in own])
+    normals = np.array([p[1] for p in own])
+
+    def distance(p, uu):
+        kk = path.run_index(rs, uu)
+        d = np.einsum("ij,ij->i", p - centres[kk], normals[kk])
+        before, after = uu < su0[kk], uu > su1[kk]  # in the arc of the corner before or after the stretch
+        other = np.clip(kk - before + after, 0, len(rs) - 1)
+        arc = (before | after) & (other != kk)
+        if arc.any():
+            d2 = np.einsum("ij,ij->i", p[arc] - centres[other[arc]], normals[other[arc]])
+            d[arc] = np.where(np.abs(d2) < np.abs(d[arc]), d2, d[arc])
+        return d
+
+    return distance
+
+
 def face_shape(chunk, wid: str, eid: str | None = None, max_points: int = MAX_FIT_POINTS, progress=None) -> dict:
     """The fit, the lean (or the axis) and the bulge raster of a face; kept with the wall and in ``wall.json``."""
     from pyarchinit_photogrammetry.core.progress import as_progress
@@ -128,22 +212,15 @@ def face_shape(chunk, wid: str, eid: str | None = None, max_points: int = MAX_FI
         f = robust_plane(pts - origin)
         n = f["normal"] if f["normal"] @ frame.normal > 0 else -f["normal"]
         centre = f["centre"] + origin
-        nz = float(n[2])
-        lean = float(np.degrees(np.arcsin(min(1.0, abs(nz)))))
-        horizontal = n[:2] / max(np.linalg.norm(n[:2]), 1e-12)
-        toward = "out" if nz < 0 else "in"
-        direction = horizontal if toward == "out" else -horizontal
-        result.update(lean_deg=lean, lean_cm_per_m=float(100.0 * np.tan(np.radians(lean))), lean_toward=toward,
-                      lean_azimuth=float(np.degrees(np.arctan2(direction[0], direction[1])) % 360.0)
-                      if lean > 1e-6 else None,
-                      facing_azimuth=float(np.degrees(np.arctan2(horizontal[0], horizontal[1])) % 360.0),
-                      plane={"centre": centre.tolist(), "normal": n.tolist()}, rms_cm=100.0 * f["rms"])
+        result.update(lean_of(n), plane={"centre": centre.tolist(), "normal": n.tolist()}, rms_cm=100.0 * f["rms"])
         _v0, _v1 = entry["bounds"][1], entry["bounds"][3]
         limit = max(NOT_PLANE_MIN, NOT_SURFACE_SHARE * (_v1 - _v0))
         result.update(lean_reliable=f["rms"] <= limit, surface_limit_cm=100.0 * limit)
 
-        def distance(p):
+        def distance(p, u=None):
             return (p - centre) @ n
+    elif frame.kind == "path":
+        distance = _path_fit(frame, entry, u, pts, result)
     else:
         f = robust_cylinder(pts, frame.axis, frame.centre, frame.radius)
         axis, centre, radius = f["axis"], f["centre"], f["radius"]
@@ -166,7 +243,7 @@ def face_shape(chunk, wid: str, eid: str | None = None, max_points: int = MAX_FI
                       rings_radius=ring_r, rings_reliable=not failed, rings_note=notes, failed_heights=failed)
         sign = -1.0 if frame.inside else 1.0
 
-        def distance(p):
+        def distance(p, u=None):
             q = p - centre
             radial = q - (q @ axis)[:, None] * axis
             return sign * (np.linalg.norm(radial, axis=1) - radius)
@@ -182,12 +259,14 @@ def face_shape(chunk, wid: str, eid: str | None = None, max_points: int = MAX_FI
         if not len(rr):
             continue
         uu, vv = cell_uv(tr, rr + r0, cc)
-        bulge[rr + r0, cc] = 100.0 * distance(frame.point(uu, vv, block[rr, cc]))
+        bulge[rr + r0, cc] = 100.0 * distance(frame.point(uu, vv, block[rr, cc]), uu)
     path = walls.face_folder(chunk, w["id"], entry["id"]) / "bulge.tif"
     _write_raster(path, bulge, profile, {"units": "cm", "ppg_masonry": "bulge", "surface": frame.kind,
                                          "sign": "positive towards the viewer"})
     finite = bulge[np.isfinite(bulge)]
     lo, hi = np.percentile(finite, [0.5, 99.5])
+    if frame.kind == "path":  # the rms of the whole face: of the distances from the plane of each stretch
+        result["rms_cm"] = float(np.sqrt(np.mean(np.square(finite, dtype=np.float64))))
     result.update(bulge=str(path.relative_to(chunk.data_dir)), bulge_min_cm=float(lo), bulge_max_cm=float(hi),
                   bulge_p90_cm=float(np.percentile(np.abs(finite), 90)))
     walls.set_result(chunk, w["id"], entry["id"], "shape", result)
@@ -416,6 +495,51 @@ def surface_text(r: dict) -> str:
              + (f" Radius by height: {by_h}." if by_h else ""))
 
 
+def lean_phrase(r: dict) -> str:
+    """The lean of a plane (a face or a stretch of a wall traced on the plan) in a few words, without a capital."""
+    deg = r.get("lean_deg") or 0.0
+    if deg < 0.05:
+        return t("a piombo (entro 0,05°)", "plumb (within 0.05°)")
+    if r.get("lean_toward") == "out":
+        return t(f"strapiombo {degrees(deg)} ({num(r['lean_cm_per_m'], 1)} cm/m) verso "
+                 f"{azimuth(r.get('lean_azimuth'))} (verso chi guarda)",
+                 f"overhang {degrees(deg)} ({num(r['lean_cm_per_m'], 1)} cm/m) towards "
+                 f"{azimuth(r.get('lean_azimuth'))} (towards the viewer)")
+    return t(f"fuori piombo all'indietro {degrees(deg)} ({num(r['lean_cm_per_m'], 1)} cm/m) verso "
+             f"{azimuth(r.get('lean_azimuth'))} (lontano da chi guarda)",
+             f"leaning back {degrees(deg)} ({num(r['lean_cm_per_m'], 1)} cm/m) towards "
+             f"{azimuth(r.get('lean_azimuth'))} (away from the viewer)")
+
+
+def segment_text(sg: dict) -> str:
+    """One stretch of a wall traced on the plan: its lean, or why it has none."""
+    head = t(f"Tratto {sg['n']}", f"Stretch {sg['n']}")
+    if "plane" not in sg:
+        return head + t(f": troppo poca superficie per misurarlo ({sg.get('fitted', 0)} celle); lo spanciamento vi è "
+                        "misurato dal piano del tratto vicino.", f": too little surface to measure it "
+                        f"({sg.get('fitted', 0)} cells); its bulge is measured from the plane of the stretch next to "
+                        "it.")
+    text = f"{head}: {lean_phrase(sg)}, " + t(f"guarda verso {azimuth(sg.get('facing_azimuth'))}",
+                                              f"facing {azimuth(sg.get('facing_azimuth'))}")
+    if not sg.get("lean_reliable", True):
+        text += t(f" - non affidabile: il tratto non è piano (rms {num(sg.get('rms_cm', 0), 1)} cm oltre "
+                  f"{num(sg.get('surface_limit_cm', 0), 1)} cm)", f" - not reliable: the stretch is not a plane "
+                  f"(rms {num(sg.get('rms_cm', 0), 1)} cm over {num(sg.get('surface_limit_cm', 0), 1)} cm)")
+    return text + "."
+
+
+def path_lines(r: dict) -> list[str]:
+    """The shape of a face along a wall traced on the plan: a line per stretch, a line per corner."""
+    lines = [segment_text(sg) for sg in r.get("segments") or []]
+    for c in r.get("corners") or []:
+        measured = c.get("measured_deg")
+        lines.append(t(f"Angolo dopo il tratto {c['after']}: tracciato {degrees(c['traced_deg'])}, angolo misurato "
+                       + (degrees(measured) if measured is not None else "-") + " (positivo a sinistra).",
+                       f"Corner after stretch {c['after']}: traced {degrees(c['traced_deg'])}, measured angle "
+                       + (degrees(measured) if measured is not None else "-") + " (positive to the left)."))
+    return lines
+
+
 def signed_cm(value) -> str:
     """``+7,0 cm`` / ``-0,3 cm``."""
     if value is None:
@@ -429,7 +553,9 @@ def summary_text(r: dict) -> str:
     if not r:
         return t("Forma non ancora misurata.", "Shape not measured yet.")
     lines = []
-    if r.get("surface") == "plane":
+    if r.get("surface") == "path":
+        lines += path_lines(r)
+    elif r.get("surface") == "plane":
         deg = r.get("lean_deg") or 0.0
         if deg < 0.05:
             lines.append(t("A piombo (entro 0,05°).", "Plumb (within 0.05°)."))
@@ -448,7 +574,7 @@ def summary_text(r: dict) -> str:
                        f"verso {azimuth(r.get('axis_azimuth'))}; raggio {metres(r.get('radius'))}.",
                        f"Axis of the cylinder inclined {degrees(r.get('axis_deg'))} ({num(r['lean_cm_per_m'], 1)} "
                        f"cm/m) towards {azimuth(r.get('axis_azimuth'))}; radius {metres(r.get('radius'))}."))
-    if not r.get("lean_reliable", True):
+    if not r.get("lean_reliable", True) and r.get("surface") != "path":
         lines[-1] = lines[-1].rstrip(".") + t(" (non affidabile).", " (not reliable).")
         lines.append(surface_text(r))
     if r.get("rings_note"):
@@ -546,9 +672,18 @@ def _band(frame, entry: dict, h: float, reach: float):
     if frame.kind == "cylinder" and frame.inside:
         hi = min(hi, frame.radius - 1e-3)
     us = np.linspace(u0, u1, 2 if frame.kind == "plane" else 90)
+    if frame.kind == "path":  # every corner of the trace among the samples, the band a strip of quads round them
+        from .path import runs
+
+        us = np.unique(np.concatenate([us, [r["u1"] for r in runs(frame)[:-1] if u0 < r["u1"] < u1]]))
     vs = np.array([_v_at_height(frame, u, h) for u in us])
     front = frame.point(us, vs, np.full(len(us), hi))[:, :2]
     back = frame.point(us, vs, np.full(len(us), lo))[:, :2]
+    if frame.kind == "path":  # in front of a re-entrant corner the outline would cross itself
+        from shapely.ops import unary_union
+
+        quads = [Polygon([front[i], front[i + 1], back[i + 1], back[i]]).buffer(0) for i in range(len(us) - 1)]
+        return unary_union([q for q in quads if not q.is_empty])
     return Polygon(np.vstack([front, back[::-1]])).buffer(0)
 
 
@@ -805,6 +940,12 @@ def tower_axis(chunk, wid: str, heights=None, levels: int = 5, progress=None) ->
         near = (frame.centre[:2], frame.radius)
         if not heights:
             heights = default_heights(frame, cyl, levels)
+    if cyl is None and any((e or {}).get("frame", {}).get("kind") == "path"
+                           for e in (walls.elevation(chunk, f) for f in w["faces"])):
+        raise NotReady(t("L'asse della torre si misura su una faccia cilindrica: un muro tracciato in pianta non ha "
+                         "un asse; la sua forma si misura tratto per tratto (Forma).",
+                         "The axis of a tower is measured on a cylindrical face: a wall traced on the plan has no "
+                         "axis; its shape is measured stretch by stretch (Shape)."))
     if not heights:
         raise NotReady(t("Dai le quote delle sezioni (il muro non ha una faccia cilindrica).",
                          "Give the heights of the sections (the wall has no cylindrical face)."))

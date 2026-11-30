@@ -5,7 +5,8 @@ from __future__ import annotations
 
 NAME = ("Murature", "Masonry")
 KINDS = {"wall": ("Muro", "Wall"), "building": ("Edificio", "Building"), "tower": ("Torre", "Tower")}
-SURFACES = {"plane": ("piano", "plane"), "cylinder": ("cilindro", "cylinder")}
+SURFACES = {"plane": ("piano", "plane"), "cylinder": ("cilindro", "cylinder"),
+            "path": ("muro tracciato in pianta", "wall traced on the plan")}
 
 
 def lang() -> str:
