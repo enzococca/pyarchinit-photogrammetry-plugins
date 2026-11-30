@@ -1,0 +1,197 @@
+"""The anomaly map of a project: the evidence read from the register of the layers (records as the sentinel2,
+geophysics and terrain plugins publish them), the files of a run, its record in the project, the concordance back in
+the register as a derived layer, a local grid left out, the boreholes of a validation record, the web site."""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+import synth
+
+layers = pytest.importorskip("pyarchinit_photogrammetry.core.layers")
+if not hasattr(layers, "publish"):
+    pytest.skip("the program has no register of the layers (2.2.0)", allow_module_level=True)
+
+from ppg_anomalies import runs  # noqa: E402
+
+
+def _tif(path, values, transform, crs=synth.CRS):
+    import rasterio
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    profile = {"driver": "GTiff", "width": values.shape[1], "height": values.shape[0], "count": 1,
+               "dtype": "float32", "transform": transform, "nodata": float("nan")}
+    if crs:
+        profile["crs"] = crs
+    with rasterio.open(path, "w", **profile) as dst:
+        dst.write(values.astype("float32"), 1)
+    return path
+
+
+def _publish(ch, owner, local_id, path, evidence, role="evidence", kind="continuous"):
+    rec = {"id": local_id, "name": {"it": local_id, "en": local_id}, "path": path, "kind": kind, "band": 1,
+           "role": role, "heights": False}
+    if evidence is not None:
+        rec["evidence"] = evidence
+    return layers.publish(ch, rec, owner=owner)
+
+
+def boreholes():
+    def pt(i, x, y, outcome, first=None):
+        return {"type": "Feature", "geometry": {"type": "Point", "coordinates": [x, y]},
+                "properties": {"id": i, "depth": 3.0, "outcome": outcome, "first_depth": first}}
+
+    return {"type": "FeatureCollection", "features": [
+        pt("S1", synth.X0 + 40.0, synth.WALL_Y, "positive", 0.6),
+        pt("S2", synth.DITCH_C[0], synth.DITCH_C[1] + synth.DITCH_R, "positive", 0.8),
+        pt("S3", synth.X0 + 30.0, synth.Y0 + 15.0, "negative"),
+        pt("S4", *synth.SPIKE, "negative"),
+        pt("S5", synth.X0 + 100.0, synth.Y0 + 60.0, "unknown")]}
+
+
+@pytest.fixture()
+def project(tmp_path):
+    import pyarchinit_photogrammetry as ppg
+
+    doc = ppg.Document()
+    ch = doc.add_chunk("Prospezione")
+    ch.crs = synth.CRS
+    doc.save(tmp_path / "prospezione.ppg")
+    d = ch.data_dir
+    _tif(d / "sentinel2/products/cm_chunk.tif", *synth.sentinel())
+    _publish(ch, "sentinel2", "cm_chunk", "sentinel2/products/cm_chunk.tif",
+             {"quantity": "ndvi_z", "scale": "z", "signs": {"wall": -1, "ditch": 1}, "group": "sentinel2:2023-summer",
+              "uncertainty_m": 5.0, "reliability": 1.0})
+    _tif(d / "geophysics/mag.tif", *synth.magnetometry(seed=200))
+    _publish(ch, "geophysics", "mag", "geophysics/mag.tif",
+             {"quantity": "magnetic", "scale": "raw", "signs": {"wall": 0, "ditch": 1}, "group": "geophysics:mag",
+              "uncertainty_m": 0.35})
+    _tif(d / "geophysics/gpr.tif", *synth.gpr())
+    _publish(ch, "geophysics", "gpr", "geophysics/gpr.tif",
+             {"quantity": "gpr_amplitude", "scale": "raw", "signs": {"wall": 1, "ditch": 0},
+              "group": "geophysics:gpr", "uncertainty_m": 0.35, "depth": [0.4, 0.6]})
+    _tif(d / "terrain/dev.tif", *synth.relief())
+    _publish(ch, "terrain", "dev", "terrain/dev.tif",
+             {"quantity": "relief", "scale": "raw", "background_m": 0.0, "signs": {"wall": 1, "ditch": -1},
+              "uncertainty_m": 0.25})
+    (d / "geoarchaeology").mkdir()
+    (d / "geoarchaeology/validation.geojson").write_text(json.dumps(boreholes()), encoding="utf-8")
+    _publish(ch, "geoarchaeology", "validation", "geoarchaeology/validation.geojson", None, role="validation",
+             kind="points")
+    return doc, ch
+
+
+def test_the_evidence_of_the_register(project):
+    _doc, ch = project
+    ids = [r["id"] for r in runs.evidence_records(ch)]
+    assert ids == ["sentinel2:cm_chunk", "geophysics:mag", "geophysics:gpr", "terrain:dev"]
+    assert runs.group_of(layers.get(ch, "terrain:dev")) == "terrain:relief"  # owner + family of the quantity
+    assert [r["id"] for r in runs.validation_records(ch)] == ["geoarchaeology:validation"]
+
+
+def test_a_run_of_the_project(project, tmp_path):
+    import rasterio
+
+    import pyarchinit_photogrammetry as ppg
+
+    doc, ch = project
+    rec = runs.run(ch)
+    folder = ch.data_dir / rec["folder"]
+    for name in runs.FILES:
+        assert (folder / name).exists(), name
+    with rasterio.open(folder / "concordance.tif") as src:
+        assert src.count == 2 and src.dtypes[0] == "float32" and src.descriptions == ("wall", "ditch")
+        assert src.res == pytest.approx((0.25, 0.25))
+    with rasterio.open(folder / "sources.tif") as src:
+        assert src.count == 2 and src.dtypes[0] == "uint16"
+    with rasterio.open(folder / "count.tif") as src:
+        assert src.dtypes[0] == "uint8"
+    targets = sorted(p["target"] for p in rec["polygons"])
+    assert targets == ["ditch", "wall"], rec["polygons"]
+    wall = next(p for p in rec["polygons"] if p["target"] == "wall")
+    assert set(wall["sources"]) == {"sentinel2:2023-summer", "geophysics:mag"}
+    assert wall["check"] == "confirmed" and wall["boreholes"] == ["S1"]
+    t = rec["check"]["table"]
+    assert (t["tp"], t["tn"], t["fp"], t["fn"], t["n"]) == (2, 2, 0, 0, 4) and t["warning"]
+    assert rec["validation"] == "geoarchaeology:validation"
+    # the polygons in the GeoPackage, with their attributes
+    polys = runs.polygons_of(ch, rec["id"])
+    assert sorted(p["target"] for p in polys) == ["ditch", "wall"]
+    w = next(p for p in polys if p["target"] == "wall")
+    assert w["sources"] == "sentinel2:2023-summer, geophysics:mag" and w["check"] == "confirmed"
+    assert w["z_geophysics_mag"] > 2.0 and w["geometry"].area == pytest.approx(w["area_m2"], rel=1e-3)
+    # the concordance in the register: derived, never evidence, never on the web site unless asked
+    derived = [r for r in layers.list_layers(ch, owner="anomalies", virtual=False)]
+    assert [r["id"] for r in derived] == [f"anomalies:{rec['id']}_wall", f"anomalies:{rec['id']}_ditch"]
+    assert all(r["role"] == "derived" and r["site"] == {"publish": False} for r in derived)
+    assert [r["band"] for r in derived] == [1, 2]
+    assert "anomalies:" not in " ".join(r["id"] for r in runs.evidence_records(ch))
+    # kept with the project
+    doc.save()
+    back = ppg.Document.open(doc.path).chunks[0]
+    assert [r["id"] for r in runs.runs(back)] == [rec["id"]]
+    assert runs.get_run(back, rec["id"])["params"]["z_min"] == 2.0
+    out = runs.export_gpkg(back, rec["id"], tmp_path / "export.gpkg")
+    from pyarchinit_photogrammetry.io import gpkg
+
+    assert len(gpkg.read_table(out, "anomalies")) == 2
+
+
+def test_a_second_run_with_other_thresholds_and_layers(project):
+    from ppg_anomalies import engine
+
+    _doc, ch = project
+    first = runs.run(ch)
+    second = runs.run(ch, layer_ids=["sentinel2:cm_chunk", "geophysics:mag"], params=engine.Params(n_min=3),
+                      validation=None)
+    assert second["id"] != first["id"] and not second["polygons"] and second["check"] is None
+    assert any("2 gruppi" in n for n in second["notes"])
+    with pytest.raises(ValueError):
+        runs.run(ch, layer_ids=["anomalies:run-1_wall"])  # a derived layer is never evidence
+    assert runs.remove_run(ch, first["id"]) and not (ch.data_dir / first["folder"]).exists()
+    assert layers.get(ch, f"anomalies:{first['id']}_wall") is None
+
+
+def test_a_local_grid_is_left_out_with_a_note(project):
+    _doc, ch = project
+    v, _tr = synth.magnetometry(seed=9)
+    _tif(ch.data_dir / "geophysics/local.tif", v, synth.from_origin(0.0, 50.0, 0.5, 0.5), crs=None)
+    _publish(ch, "geophysics", "local", "geophysics/local.tif",
+             {"quantity": "magnetic", "scale": "raw", "signs": {"wall": 0, "ditch": 1}, "group": "geophysics:local"})
+    rec = runs.run(ch)
+    assert [e["id"] for e in rec["excluded"]] == ["geophysics:local"]
+    assert any("geophysics:local" in n and "locale" in n for n in rec["notes"])
+    assert "geophysics:local" not in [i["id"] for i in rec["inputs"]]
+
+
+def test_a_chunk_in_a_local_frame_is_refused(project):
+    _doc, ch = project
+    ch.crs = "LOCAL"
+    with pytest.raises(ValueError, match="locale"):
+        runs.run(ch)
+
+
+def test_the_web_site_only_when_chosen(project):
+    _doc, ch = project
+    rec = runs.run(ch)
+    assert runs.site_contributions(ch) == []
+    runs.set_site_publish(ch, rec["id"], True)
+    contrib = runs.site_contributions(ch)
+    assert len(contrib) == 1 and contrib[0]["kind"] == "layer"
+    assert len(contrib[0]["features"]["features"]) == 2
+    assert layers.get(ch, f"anomalies:{rec['id']}_wall")["site"] == {"publish": True}
+    runs.set_site_publish(ch, rec["id"], False)
+    assert runs.site_contributions(ch) == []
+    assert layers.get(ch, f"anomalies:{rec['id']}_wall")["site"] == {"publish": False}
+
+
+def test_stale_inputs(project):
+    _doc, ch = project
+    rec = runs.run(ch, validation=None)
+    assert runs.stale_inputs(ch, rec) == []
+    v, tr = synth.relief(seed=11)
+    _tif(ch.data_dir / "terrain/dev.tif", v + np.float32(0.01), tr)
+    _publish(ch, "terrain", "dev", "terrain/dev.tif", {"quantity": "relief", "scale": "raw", "background_m": 0.0,
+                                                        "signs": {"wall": 1, "ditch": -1}})
+    assert runs.stale_inputs(ch, rec) == ["terrain:dev"]
