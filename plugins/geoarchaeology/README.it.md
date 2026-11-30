@@ -28,6 +28,22 @@ fotogrammetrico (il DEM e l'ortofoto del chunk).
   unità fuori ordine, righe e colori lasciati fuori vengono segnalati, con le righe dei file.
 * **Ordine delle unità** dai log (un'unità sopra un'altra in un sondaggio sta sopra di essa, i
   disaccordi vanno alla maggioranza), oppure dato a mano.
+* **Unità archeologiche ed esito dei sondaggi** (dalla 0.3.0, *Unità archeologiche...*,
+  `ppg plugin geoarchaeology archaeological scavo.ppg US3,US5 --max-depth 2`): le unità spuntate sono
+  archeologiche, le altre naturali o sterili; un'unità importata dopo resta non valutata. Un sondaggio è
+  *positivo* quando incontra un'unità archeologica con il tetto entro la profondità massima (2 m dalla
+  bocca per difetto: i ritrovamenti più profondi non contano contro una prospezione di superficie),
+  *negativo* quando il suo log arriva a quella profondità (o al fondo del foro) senza incontrarne,
+  *sconosciuto* quando nessuna delle sue unità è stata valutata, non ha un log o il log si ferma prima.
+  Il pannello riporta i conteggi.
+* **Il registro dei layer** (dalla 0.3.0, con il programma 2.2.0 o successivo): i sondaggi entrano nel
+  registro del progetto come `geoarchaeology:validation`, un insieme di punti (ruolo `validation`, il
+  file `geoarchaeology/validation.geojson` nella cartella del chunk, nel sistema del chunk) con id, x, y,
+  profondità, esito, profondità della prima unità archeologica e unità incontrate: la carta delle
+  anomalie verifica su di essi le sue anomalie. I punti non vengono mai proposti al sito web pubblico.
+  Ogni superficie di contatto e ogni spessore (e le superfici del modello implicito) entrano come layer
+  di contesto, che il sito web e la calcolatrice raster possono usare. Il file e i record seguono i
+  sondaggi, i flag e le superfici, e se ne vanno con loro; con un programma più vecchio non cambia nulla.
 * **Colonne stratigrafiche**: un sondaggio con le sue descrizioni, oppure un pannello di più
   sondaggi su un asse comune delle quote con i tetti della stessa unità collegati; le unità nel
   loro colore (il colore Munsell del log quando c'è) con il retino della litologia nominata
@@ -101,7 +117,7 @@ fotogrammetrico (il DEM e l'ortofoto del chunk).
   (sondaggi e tracce ridisegnati su ogni raster che la vista mostra),
   le esportazioni, il progetto QGIS (superfici, sondaggi e sezioni; anche per un chunk in un sistema
   locale). *File > Esporta > Sondaggi e superfici geoarcheologiche (GeoPackage)*.
-* `ppg plugin geoarchaeology import|list|order|surfaces|section|model|model-chunk|logs|implicit|implicit-data|implicit-status|implicit-install|export|remove PROGETTO ...`;
+* `ppg plugin geoarchaeology import|list|order|archaeological|surfaces|section|model|model-chunk|logs|implicit|implicit-data|implicit-status|implicit-install|export|remove PROGETTO ...`;
   `ppg plugin geoarchaeology help` stampa le opzioni di ogni comando.
 
 ```bash
