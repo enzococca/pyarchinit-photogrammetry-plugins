@@ -13,6 +13,10 @@ drone flight plans designed before going to the field, and checked after the fli
   its own height above the takeoff, per-leg takeoffs corrected by their ground.
 - **Predicted coverage** on the chunk's DEM: photos per cell and GSD per cell, low-coverage cells, an RGBA map on the
   2D view. No occlusion.
+  Since 0.2.0, with the program 2.2.0 or later, the coverage of every plan goes in the register of the layers of
+  the project (`flightplan:<plan>_count`, photos per cell, and `flightplan:<plan>_gsd`, GSD in cm, not heights):
+  the web site of the survey (*Pubblica sul web*) offers them as layers of the plan with their legend, the raster
+  calculator keeps their names; a plan changed or removed takes them out, the coverage made again puts them back.
 - **GNSS targets** from a CSV (degrees, UTM, any EPSG) or from the chunk's markers, as descents with a ladder of photos.
 - **Exports** for the drones and the GIS, a flight sheet in Excel and HTML, one map per leg over the chunk's
   orthophoto, the DJI Fly waypoint folder filled with the legs.

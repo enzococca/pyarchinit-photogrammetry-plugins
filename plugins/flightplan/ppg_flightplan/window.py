@@ -313,6 +313,10 @@ class WindowPart:
         chunk = self._chunk()
         if chunk is not None and project.folder(chunk).is_dir():
             project.restore_files(chunk)            # the files follow the meta (an undo, a redo)
+        from . import register
+
+        if register.sync(chunk):                    # program 2.2.0: the register of the layers as the plans say
+            self.context.mark_modified()
         if self.pane is None:
             return
         e = project.active_plan(chunk) if chunk is not None else None

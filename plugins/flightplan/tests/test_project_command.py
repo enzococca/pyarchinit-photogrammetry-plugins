@@ -408,3 +408,66 @@ def test_design_resolution_flags(tmp_path, capsys):
     with pytest.raises(SystemExit):
         plugin.command("design", "--coords", _coords(), "--plan", str(tmp_path / "x.json"), "--high-res",
                        "--low-res")
+
+
+# ------------------------------------------------------------------ the register of the layers (program 2.2.0)
+def test_the_coverage_in_the_register_of_the_layers(tmp_path, caplog):
+    """With the program 2.2.0 the coverage of a plan (photos per cell, GSD) goes in the register of the layers, not
+    heights; a plan changed or removed leaves it, the coverage made again comes back; an undo of the removal is
+    followed by :func:`register.sync`, which says a missing file once."""
+    import copy
+
+    layers = pytest.importorskip("pyarchinit_photogrammetry.core.layers")
+    from ppg_flightplan import register
+
+    doc, ch = synth.chunk(tmp_path, dem=100.0)
+    piano = design.design(synth.area_latlon(300, 200), "orto", 2.0)["piano"]
+    a = project.add_plan(ch, piano, "Primo")
+    rec = project.coverage_for(ch, a)
+    recs = {r["id"]: r for r in layers.stored(ch)}
+    assert set(recs) == {f"flightplan:{a}_count", f"flightplan:{a}_gsd"}
+    count, gsd = recs[f"flightplan:{a}_count"], recs[f"flightplan:{a}_gsd"]
+    assert count["path"] == rec["files"]["count"] and count["units"] == "foto" and count["heights"] is False
+    assert count["kind"] == "continuous" and count["legend"]["ramp"] == "viridis" and count["legend"]["min"] == 0
+    assert count["name"] == {"it": "Primo: foto per cella", "en": "Primo: photos per cell"}
+    assert gsd["path"] == rec["files"]["gsd"] and gsd["units"] == "cm" and gsd["heights"] is False
+    assert gsd["legend"]["max"] == pytest.approx(rec["stats"]["gsd_max_cm"])
+    from pyarchinit_photogrammetry.engine import rastercalc
+
+    assert f"flightplan_{a}_count" in {r.name for r in rastercalc.rasters(ch)}
+    assert register.sync(ch) == 0                                   # nothing to do: the project not marked
+
+    changed = copy.deepcopy(project.entry(ch, a)["piano"])
+    changed["blocchi"][0]["lato"] = 60
+    project.update_plan(ch, a, changed)
+    assert not layers.stored(ch)                                     # its coverage is no longer the plan's
+    project.coverage_for(ch, a)
+    assert len(layers.stored(ch)) == 2
+    snapshot = copy.deepcopy(ch.meta["flightplan"])
+    project.remove_plan(ch, a)
+    assert not layers.stored(ch)
+    ch.meta["flightplan"] = snapshot                                 # an undo of the removal
+    project.restore_files(ch)
+    assert register.sync(ch) == 1 and len(layers.stored(ch)) == 2
+    doc.save()
+    import pyarchinit_photogrammetry as ppg
+
+    assert len(layers.stored(ppg.Document.open(doc.path).chunks[0])) == 2
+
+    (ch.data_dir / snapshot["coverage"][a]["files"]["gsd"]).unlink()
+    with caplog.at_level("WARNING"):
+        assert register.sync(ch) == 2                                # out of date now: taken out
+        assert register.sync(ch) == 0
+    assert len([r for r in caplog.records if a in r.getMessage()]) == 1
+
+
+def test_no_register_in_an_older_program(tmp_path, monkeypatch):
+    from ppg_flightplan import register
+
+    monkeypatch.setattr(register, "_layers", lambda: None)
+    _, ch = synth.chunk(tmp_path, dem=100.0)
+    a = project.add_plan(ch, design.design(synth.area_latlon(300, 200), "orto", 2.0)["piano"], "Primo")
+    project.coverage_for(ch, a)
+    assert "layers" not in ch.meta and register.sync(ch) == 0
+    project.remove_plan(ch, a)
+    assert project.entry(ch, a) is None
