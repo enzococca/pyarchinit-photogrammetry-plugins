@@ -478,3 +478,81 @@ def test_a_refresh_after_an_undo_writes_the_outcomes_back(tmp_path):
     n = len(ctx.published)
     plugin.refresh_pane()  # in line: nothing more
     assert len(ctx.published) == n
+
+
+@needs_register
+def test_a_failed_write_is_not_tried_again_on_every_refresh(tmp_path):
+    import os
+    import stat
+
+    _doc, ch = project(tmp_path)
+    bh.save(ch, three_holes())
+    ctx = Recorder(tmp_path / "plugin")
+    register.sync(ch, ctx)
+    folder = ch.data_dir / "geoarchaeology"
+    os.chmod(folder, stat.S_IRUSR | stat.S_IXUSR)
+    try:
+        bh.set_archaeological(ch, ["US3"])
+        assert register.behind(ch, ctx) is True
+        register.sync(ch, ctx)  # the write fails
+        assert register.behind(ch, ctx) is False  # the same state: not tried again on the next refresh
+        bh.set_archaeological_depth(ch, 1.0)
+        assert register.behind(ch, ctx) is True  # something changed: tried again
+    finally:
+        os.chmod(folder, stat.S_IRWXU)
+    register.sync(ch, ctx)
+    assert register.behind(ch, ctx) is False
+
+
+@needs_register
+def test_the_window_refresh_after_an_undo_rewrites_the_file(tmp_path, monkeypatch):
+    """The real path: the plugin in a window, the window's refresh (as after an undo) calls the pane's refresh."""
+    pytest.importorskip("PySide6")
+    import copy
+    import os
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    os.environ.setdefault("PPG_RENDERER", "software")
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+
+    from ppg_geoarchaeology import GeoarchaeologyPlugin
+    from pyarchinit_photogrammetry.app import app
+    from pyarchinit_photogrammetry.gui import main_window as mwmod
+    from pyarchinit_photogrammetry.plugins import Context
+
+    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path / "settings"))
+    monkeypatch.setenv("PPG_NO_PLUGINS", "1")
+    QApplication.instance() or QApplication([])
+    doc, ch = project(tmp_path)
+    bh.save(ch, three_holes())
+    doc.save()
+    app.document = doc
+    w = mwmod.MainWindow(doc, autoconnect=False)
+    w.runner.show_dialog = False
+    plugin = GeoarchaeologyPlugin()
+    path = ch.data_dir / "geoarchaeology" / "validation.geojson"
+    outcome = lambda: next(f["properties"]["outcome"]  # noqa: E731
+                           for f in json.loads(path.read_text(encoding="utf-8"))["features"]
+                           if f["properties"]["id"] == "S1")
+    try:
+        plugin.activate(Context("geoarchaeology", tmp_path / "plugin", window=w))
+        assert not path.exists()  # activating and refreshing publish nothing
+        bh.set_archaeological(ch, ["US3"])
+        plugin._after()
+        before = copy.deepcopy(ch.meta)
+        assert outcome() == "positive"
+        bh.set_archaeological(ch, {"US3": False})
+        plugin._after()
+        assert outcome() == "negative"
+        ch.meta.clear()
+        ch.meta.update(copy.deepcopy(before))  # the undo
+        w.refresh_all()
+        assert outcome() == "positive"
+        assert json.loads(path.read_text(encoding="utf-8")) == register.validation_collection(ch)
+        plugin.deactivate()
+        plugin.context.release()
+    finally:
+        w.setWindowModified(False)
+        w.close()

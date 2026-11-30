@@ -153,6 +153,7 @@ def _same(old: dict | None, new: dict, path: Path) -> bool:
     return strip(old) == strip(new)
 
 
+_UNWRITTEN: dict = {}  # file -> the text that could not be written there: not tried again until the text changes
 _SAID: set = set()  # what was already said in the log: a read-only folder or a refusal is said once
 
 
@@ -174,7 +175,9 @@ def _write_if_changed(path: Path, text: str) -> bool:
         tmp = path.with_suffix(".tmp")
         tmp.write_text(text, encoding="utf-8")
         tmp.replace(path)
+        _UNWRITTEN.pop(str(path), None)
     except OSError as exc:
+        _UNWRITTEN[str(path)] = text
         _say_once(("write", str(path)), "geoarchaeology: the validation points cannot be written (%s): not in the "
                                        "register of the layers", exc)
         return False
@@ -197,8 +200,11 @@ def behind(chunk, context, holes=None) -> bool:
     if not holes:
         return True
     collection = validation_collection(chunk, holes)
+    text = json.dumps(collection, indent=1, ensure_ascii=False) + "\n"
+    if _UNWRITTEN.get(str(path)) == text:
+        return False  # this state could not be written: not again on every refresh
     try:
-        if path.read_text(encoding="utf-8") != json.dumps(collection, indent=1, ensure_ascii=False) + "\n":
+        if path.read_text(encoding="utf-8") != text:
             return True
     except OSError:
         return True
