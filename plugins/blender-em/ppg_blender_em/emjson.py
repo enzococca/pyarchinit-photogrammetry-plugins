@@ -6,13 +6,14 @@ saggio when PyArchInit splits the site), or the single graph of the files before
 and of the snapshots of the live sync, ``{"header", "graph"}``. A graph is a flat list of nodes
 ``{id, node_type, name, description, data}`` and of edges ``{id, edge_type, source, target}``.
 
-The plugin only reads it: the matrix belongs to who writes it. It needs
+This module only reads it (:mod:`.build` writes one from the US forms of a PyArchInit database). It needs
 
 * the stratigraphic units: their id (for PyArchInit the ``node_uuid`` of the US form), their name
   (``1.US12``, the composite label of PyArchInit; the name EMtools pairs a proxy object with) and
   the ``us``, ``area`` and ``unita_tipo`` PyArchInit writes into ``data``;
 * the epoch of each unit (its ``has_first_epoch`` edge) with its colour, for the colours in Blender;
-* the shift of the coordinates of the project (the ``geo_position`` node), when it has one.
+* the shift of the coordinates of the project (the ``geo_position`` node), when it has one;
+* the relations between the units (``overlies``, ``cuts``, ``is_after``...), as :class:`Edge`.
 
 :func:`match` pairs the proxies of the chunk (``chunk.meta["proxies"]``: name, us, area, tipo) with
 the units: by the ``node_uuid`` of their US form when the program knows it, else by the fields of
@@ -46,6 +47,17 @@ class Epoch:
     start: float | None = None
     end: float | None = None
     color: str | None = None
+
+
+@dataclass
+class Edge:
+    """A relation between two units of the matrix (``overlies``, ``cuts``, ``is_after``...)."""
+
+    id: str
+    edge_type: str
+    source: str
+    target: str
+    graph_id: str = ""
 
 
 @dataclass
@@ -100,6 +112,7 @@ class Matrix:
     shift: tuple[float, float, float] | None = None  # the shift of geo_position, when not zero
     epsg: str | None = None
     graphs: list[str] = field(default_factory=list)
+    edges: list[Edge] = field(default_factory=list)  # the relations between units
 
     def unit(self, node_id: str) -> Unit | None:
         return next((u for u in self.units if u.id == node_id or u.node_uuid == node_id), None)
@@ -161,7 +174,7 @@ def graph_sections(doc: dict) -> tuple[dict[str, dict], str]:
 def read(doc: dict, path: Path | None = None) -> Matrix:
     """The units, epochs and shift of an em.json document (already parsed)."""
     graphs, active = graph_sections(doc)
-    units, epochs, shift, epsg = [], {}, None, None
+    units, epochs, shift, epsg, edges = [], {}, None, None, []
     for graph_id, g in graphs.items():
         nodes = [n for n in g.get("nodes") or [] if isinstance(n, dict) and n.get("id") is not None]
         by_id = {str(n["id"]): n for n in nodes}
@@ -188,10 +201,15 @@ def read(doc: dict, path: Path | None = None) -> Matrix:
             if n.get("node_type") in UNIT_TYPES:
                 units.append(Unit(nid, _text(n.get("name")) or nid, str(n["node_type"]), _text(n.get("description")),
                                   dict(n.get("data") or {}), graph_id, first.get(nid)))
+        here = {nid for nid, n in by_id.items() if n.get("node_type") in UNIT_TYPES}
+        for k, e in enumerate(g.get("edges") or []):
+            if isinstance(e, dict) and str(e.get("source")) in here and str(e.get("target")) in here:
+                edges.append(Edge(str(e.get("id") or f"{graph_id}:{k}"), str(e.get("edge_type") or ""),
+                                  str(e["source"]), str(e["target"]), graph_id))
     g = graphs[active]
     code = g.get("code") or None
     return Matrix(path, active, _text(g.get("name")) or active, str(code) if code else None, units,
-                  list(epochs.values()), shift, epsg, list(graphs))
+                  list(epochs.values()), shift, epsg, list(graphs), edges)
 
 
 def load(path: str | Path) -> Matrix:
@@ -269,5 +287,5 @@ def match(entries: list[dict], matrix: Matrix | None, node_uuids: dict | None = 
     return out
 
 
-__all__ = ["Epoch", "Unit", "Matrix", "Match", "EmJsonError", "UNIT_TYPES", "read", "load", "match",
+__all__ = ["Edge", "Epoch", "Unit", "Matrix", "Match", "EmJsonError", "UNIT_TYPES", "read", "load", "match",
            "graph_sections"]

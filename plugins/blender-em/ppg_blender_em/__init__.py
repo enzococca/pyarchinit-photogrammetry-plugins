@@ -2,7 +2,8 @@
 in Blender and in the Extended Matrix of EMtools, kept up to date while the work goes on.
 
 * **The matrix is the em.json** that PyArchInit (*Extended Matrix > Esporta sito in em.json*),
-  EMStudio or EMtools 1.6 wrote (:mod:`.emjson`): the plugin reads it and never writes it. Its units are paired with the proxies
+  EMStudio or EMtools 1.6 wrote (:mod:`.emjson`), or the one the plugin builds from the PyArchInit database
+  (:mod:`.build`); an em.json linked is read, never changed. Its units are paired with the proxies
   of the chunk (*Strumenti > Proxy 3D delle US*) by the ``node_uuid`` of the US form, or by area,
   type and number, or by name.
 * **The EM project** (:mod:`.scene`): each proxy into ``EM/proxies/<unit>.glb`` named as its node -
@@ -21,7 +22,11 @@ in Blender and in the Extended Matrix of EMtools, kept up to date while the work
 * **Cameras** (:mod:`.cameras`): the aligned cameras in Blender, each with its photo undistorted
   behind it, to model a reconstruction where the photos show it.
 
-``ppg plugin blender-em export|open|take|status|blender`` from the command line.
+* **The em.json from PyArchInit** (:mod:`.build`): *Crea l'em.json da PyArchInit...* builds the matrix of the
+  site from the US forms of the PyArchInit database connected (units, relations, epochs) and links it to the
+  chunk, so the units go to Blender and EMtools without leaving the program.
+
+``ppg plugin blender-em export|open|take|status|emjson|blender`` from the command line.
 """
 from __future__ import annotations
 
@@ -143,6 +148,11 @@ class BlenderEmPlugin(Plugin):
         self.context = context
         context.add_action(t("Pannello Blender ed EMtools", "Blender and EMtools pane"), self.show_pane)
         context.add_action(t("Collega l'em.json del sito...", "Link the em.json of the site..."), self.link_emjson)
+        context.add_action(t("Crea l'em.json da PyArchInit...", "Build em.json from PyArchInit..."), self.build_emjson,
+                           tip=t("Le unità, i rapporti e le epoche delle schede US del database PyArchInit collegato "
+                                 "in un em.json, collegato al chunk",
+                                 "The units, relations and epochs of the US forms of the PyArchInit database connected "
+                                 "into an em.json, linked to the chunk"))
         context.add_action(t("Esporta nel progetto EM", "Export into the EM project"), self.export, processing=True,
                            tip=t("I proxy in EM/proxies e il rilievo in RB, con i nomi dei nodi dell'em.json",
                                  "The proxies into EM/proxies and the survey into RB, named after the nodes of the em.json"))
@@ -155,7 +165,7 @@ class BlenderEmPlugin(Plugin):
         context.add_action(t("Scegli il programma Blender...", "Choose the Blender program..."), self.choose_blender)
         context.add_command("blender-em", self.command,
                             help="the proxies and the survey into an Extended Matrix project for Blender and EMtools: "
-                                 "export, open, take, status, blender")
+                                 "export, open, take, status, emjson, blender")
         hook = getattr(context, "site_hook", 1) if hasattr(context, "add_site_contributions") else 0
         if hook >= 3:  # program 2.1.0: the epochs colour the unit volumes on the web site
             context.add_site_contributions(self.site_contributions, with_site=True)
@@ -194,6 +204,7 @@ class BlenderEmPlugin(Plugin):
         self.pane = BlenderEmPane()
         self.context.add_pane(self.pane, t("Blender ed EMtools", "Blender and EMtools"), "model", area="right")
         self.pane.link_requested.connect(self.link_emjson)
+        self.pane.build_requested.connect(self.build_emjson)
         self.pane.export_requested.connect(self.export)
         self.pane.open_requested.connect(self.open_blender)
         self.pane.live_toggled.connect(self.set_live)
@@ -264,7 +275,8 @@ class BlenderEmPlugin(Plugin):
                 except ValueError:  # another drive
                     stored.pop(key + "_rel", None)
         chunk.meta[META] = stored
-        self.context.mark_modified()
+        if self.context is not None:
+            self.context.mark_modified()
 
     def matrix(self, chunk):
         """The matrix of the chunk: its em.json (read again when it changes), else the snapshot EMtools
@@ -375,9 +387,11 @@ class BlenderEmPlugin(Plugin):
                            "EMtools' matrix (sync): graph '{0}', {1} units").format(matrix.name, len(matrix.units)))
         else:
             lines.append(t("Nessun em.json collegato: i proxy prendono il nome del programma (US12, USM3). "
-                           "PyArchInit lo scrive con Extended Matrix > Esporta sito in em.json.",
-                           "No em.json linked: the proxies take the program's name (US12, USM3). PyArchInit writes "
-                           "it with Extended Matrix > Esporta sito in em.json."))
+                           "Crea em.json da PyArchInit... lo costruisce dal database collegato; PyArchInit lo scrive "
+                           "con Extended Matrix > Esporta sito in em.json.",
+                           "No em.json linked: the proxies take the program's name (US12, USM3). Build em.json from "
+                           "PyArchInit... builds it from the database connected; PyArchInit writes it with Extended "
+                           "Matrix > Esporta sito in em.json."))
         folders = self.folders(chunk) if chunk is not None else None
         if folders is not None:
             lines.append(t("Progetto EM: {0}", "EM project: {0}").format(folders.base))
@@ -419,7 +433,9 @@ class BlenderEmPlugin(Plugin):
                  "activate": self.show_pane,
                  "actions": [(t("Esporta nel progetto EM", "Export into the EM project"), self.export),
                              (t("Apri in Blender", "Open in Blender"), self.open_blender),
-                             (t("Collega l'em.json del sito...", "Link the em.json of the site..."), self.link_emjson)]}]
+                             (t("Collega l'em.json del sito...", "Link the em.json of the site..."), self.link_emjson),
+                             (t("Crea l'em.json da PyArchInit...", "Build em.json from PyArchInit..."),
+                              self.build_emjson)]}]
 
     # ------------------------------------------------------------------ actions
     def _message(self, kind: str, text: str, details: str = "") -> None:
@@ -460,6 +476,114 @@ class BlenderEmPlugin(Plugin):
             self._message("info", t("{0} proxy del chunk non hanno un'unità nella matrice: {1}",
                                     "{0} proxies of the chunk have no unit in the matrix: {1}").format(
                 len(missing), ", ".join(missing)))
+
+    @staticmethod
+    def sites_of(chunk) -> list[str]:
+        """The PyArchInit sites the chunk belongs to: the site of the project, else those of its proxies."""
+        doc = getattr(chunk, "document", None) if chunk is not None else None
+        site = str(((getattr(doc, "meta", None) or {}).get("sito")) or "").strip()
+        if site:
+            return [site]
+        found = []
+        for e in (chunk.meta or {}).get("proxies") or [] if chunk is not None else []:
+            name = str(e.get("sito") or "").strip()
+            if name and name not in found:
+                found.append(name)
+        return found
+
+    def _site_to_build(self, chunk, pa) -> str:
+        """The site whose em.json is built: the chunk's, else the one shown in the PyArchInit pane, else the only
+        site of the database, else the one the user picks."""
+        sites = self.sites_of(chunk)
+        if len(sites) == 1:
+            return sites[0]
+        window = self.context.window
+        current = getattr(getattr(window, "pa_pane", None), "current_site", None)
+        site = current() if callable(current) else None
+        if site and (not sites or site in sites):
+            return str(site)
+        if not sites:
+            try:
+                sites = [str(r.get("sito")) for r in pa.sites() if r.get("sito")]
+            except Exception as exc:  # noqa: BLE001
+                self.context.log.warning("sites not read: %s", exc)
+        if len(sites) == 1:
+            return sites[0]
+        if not sites or window is None:
+            return ""
+        from PySide6.QtWidgets import QInputDialog
+
+        site, ok = QInputDialog.getItem(window, self.title, t("Il sito di cui creare l'em.json:",
+                                                              "The site to build the em.json of:"), sorted(sites), 0, False)
+        return str(site) if ok else ""
+
+    def _emjson_target(self, chunk, site: str) -> Path:
+        """Where the em.json of ``site`` goes by default: the EM folder of the EM project chosen for the chunk, else
+        beside the em.json linked, else beside the project."""
+        from .build import default_name
+
+        stored = self.linked(chunk)
+        root = self._resolve(chunk, stored, "root")
+        if root is not None:
+            return root / "EM" / default_name(site)
+        linked = self._resolve(chunk, stored, "emjson")
+        if linked is not None:
+            return linked.parent / default_name(site)
+        doc = getattr(chunk, "document", None)
+        base = Path(doc.path).parent if doc is not None and getattr(doc, "path", None) else Path.home()
+        return base / default_name(site)
+
+    def build_emjson(self) -> None:
+        """The em.json of the site built from the PyArchInit database connected in the window, written where the
+        user says and linked to the chunk: the pane, the export and the web site then use it."""
+        chunk = self._chunk()
+        window = self.context.window if self.context is not None else None
+        if chunk is None or window is None:
+            return
+        pa = getattr(window, "pa", None)
+        if pa is None:
+            self._message("warning", t("Collega prima un database PyArchInit (pannello PyArchInit): l'em.json si crea "
+                                       "dalle sue schede US.",
+                                       "Connect a PyArchInit database first (PyArchInit pane): the em.json is built "
+                                       "from its US forms."))
+            return
+        site = self._site_to_build(chunk, pa)
+        if not site:
+            return
+        from PySide6.QtWidgets import QFileDialog
+
+        title = t("Dove scrivere l'em.json del sito", "Where to write the em.json of the site")
+        path, _f = QFileDialog.getSaveFileName(window, title, str(self._emjson_target(chunk, site)),
+                                               "Extended Matrix (*.em.json *.json)")
+        if not path:
+            return
+        self.write_emjson(chunk, pa, site, path)
+
+    def write_emjson(self, chunk, pa, site: str, path, areas=None):
+        """Build the em.json of ``site`` from ``pa``, write it at ``path`` and link it to ``chunk``; the report,
+        or None when nothing was written (said to the user)."""
+        from . import build
+
+        path = Path(path)
+        if not path.name.lower().endswith((".json", ".emj")):
+            path = path.with_name(path.name + ".em.json")
+        try:
+            doc, report = build.from_pyarchinit(pa, site, areas)
+            build.write(doc, path)
+        except build.BuildError as exc:
+            self._message("warning", str(exc))
+            return None
+        except Exception as exc:  # noqa: BLE001 - the database or the disk, said to the user
+            self.context.log.exception("blender-em: em.json of %s not built", site)
+            self._message("warning", t("em.json non creato: {0}", "em.json not built: {0}").format(exc))
+            return None
+        self._store(chunk, emjson=path, root=None)
+        self._matrices.pop(str(path), None)
+        self.refresh_pane()
+        self.show_pane()
+        text = t("em.json scritto e collegato al chunk: {0}", "em.json written and linked to the chunk: {0}").format(path)
+        self._message("warning" if report.problems() else "info", text + "\n\n" + build.report_text(report))
+        return report
 
     def export(self, then=None) -> None:
         from . import scene
@@ -804,6 +928,15 @@ class BlenderEmPlugin(Plugin):
                 p.add_argument("--photo-side", type=int, default=2048, help="long side of the photos (pixels)")
             if name == "open":
                 p.add_argument("--blender", help="the Blender program (else the one found)")
+        p = sub.add_parser("emjson", help="build the em.json of the site from the US forms of a PyArchInit database "
+                                          "and link it to the chunk")
+        p.add_argument("project", help="the .ppg project")
+        p.add_argument("--chunk", help="label of the chunk (the active one by default)")
+        p.add_argument("--db", help="the PyArchInit database: a SQLite file or an SQLAlchemy URL")
+        p.add_argument("--config", help="PyArchInit's config.cfg (PyArchInit's own by default)")
+        p.add_argument("--site", help="the site (else the site of the project or of its proxies)")
+        p.add_argument("--area", action="append", help="keep only this area (repeatable)")
+        p.add_argument("--out", help="the em.json to write (else <site>.em.json beside the project)")
         sub.add_parser("blender", help="the Blender programs found")
         a = parser.parse_args(list(args))
         if a.what == "blender":
@@ -815,6 +948,8 @@ class BlenderEmPlugin(Plugin):
         if chunk is None:
             print(f"no chunk {a.chunk!r} in {a.project}")
             return 2
+        if a.what == "emjson":
+            return self._command_emjson(doc, chunk, a)
         emjson = Path(a.emjson) if a.emjson else self._resolve(chunk, self.linked(chunk), "emjson")
         try:
             matrix = load(emjson) if emjson is not None and emjson.exists() else None
@@ -852,4 +987,31 @@ class BlenderEmPlugin(Plugin):
             except RuntimeError as exc:
                 print(exc)
                 return 1
+        return 0
+
+    def _command_emjson(self, doc, chunk, a) -> int:
+        from pyarchinit_photogrammetry.pyarchinit.bridge import PyArchInit
+
+        from . import build
+
+        sites = [a.site] if a.site else self.sites_of(chunk)
+        if len(sites) != 1:
+            print("say which site: --site NAME" + (f" ({', '.join(sites)})" if sites else ""))
+            return 2
+        site = sites[0]
+        try:
+            pa = PyArchInit.connect(a.db, a.config)
+            matrix, report = build.from_pyarchinit(pa, site, a.area)
+        except build.BuildError as exc:
+            print(exc)
+            return 1
+        except Exception as exc:  # noqa: BLE001 - the database, said
+            print(f"PyArchInit database not read: {exc}")
+            return 2
+        path = Path(a.out) if a.out else Path(doc.path).parent / build.default_name(site)
+        build.write(matrix, path)
+        self._store(chunk, emjson=path, root=None)
+        doc.save()
+        print(build.report_text(report))
+        print(f"written and linked to the chunk: {path}")
         return 0

@@ -21,7 +21,8 @@ def test_the_plugin_in_the_program(tmp_path):
         info = manager.get("blender-em")
         assert info is not None and info.active, info and info.error
         titles = [a.title for a in manager.actions if a.plugin == "blender-em"]
-        assert titles == ["Pannello Blender ed EMtools", "Collega l'em.json del sito...", "Esporta nel progetto EM",
+        assert titles == ["Pannello Blender ed EMtools", "Collega l'em.json del sito...",
+                          "Crea l'em.json da PyArchInit...", "Esporta nel progetto EM",
                           "Apri in Blender (aggiornato dal vivo)", "Importa i proxy da Blender",
                           "Scegli il programma Blender..."]
         assert "blender-em" in manager.commands
@@ -244,6 +245,73 @@ def test_back_from_blender_and_proxies_made_by_emtools(tmp_path, window, monkeyp
         finally:
             plugin.set_sync(False)
             host.close()
+        assert not problems
+    finally:
+        plugin.deactivate()
+        context.release()
+
+
+def _demo_db(tmp_path, site="Scavo"):
+    """The demo PyArchInit database of the program, its site named as the proxies' (US 1, USM 2, US 3)."""
+    from pyarchinit_photogrammetry.pyarchinit.demo_db import create_demo_database
+
+    create_demo_database(tmp_path / "pa", site=site, demo_content=False)
+    return tmp_path / "pa" / "pyarchinit_DB_folder" / "demo.sqlite"
+
+
+def test_the_em_json_built_from_pyarchinit_on_the_command_line(tmp_path, capsys):
+    doc = project(tmp_path)
+    db = _demo_db(tmp_path)
+    plugin = BlenderEmPlugin()
+    assert plugin.command("emjson", str(doc.path), "--db", str(db)) == 0  # the site of the proxies
+    out = capsys.readouterr().out
+    assert "Sito «Scavo»: 3 unità, 2 rapporti, 1 epoche" in out
+    path = tmp_path / "Scavo.em.json"
+    matrix = em.load(path)
+    assert [u.name for u in matrix.units] == ["1.US1", "1.USM2", "1.US3"]
+    # linked to the chunk and saved: the export uses it without --emjson
+    import pyarchinit_photogrammetry as ppg
+
+    again = ppg.Document.open(doc.path)
+    assert plugin.linked(again.chunk)["emjson"] == str(path.resolve())
+    assert plugin.command("status", str(doc.path)) == 0
+    assert "1.USM2\tUSM\tPeriodo I fase 1" in capsys.readouterr().out
+    assert plugin.command("emjson", str(doc.path), "--db", str(db), "--site", "Altro") == 1
+    assert "non ha schede US" in capsys.readouterr().out
+
+
+def test_the_em_json_built_from_pyarchinit_in_the_window(tmp_path, window, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    from pyarchinit_photogrammetry.plugins import Context
+    from pyarchinit_photogrammetry.pyarchinit.bridge import PyArchInit
+
+    w, qapp, doc, problems = window
+    plugin = BlenderEmPlugin()
+    context = Context("blender-em", tmp_path / "plugin", window=w)
+    messages = []
+    monkeypatch.setattr(plugin, "_message", lambda kind, text, details="": messages.append((kind, text)))
+    target = tmp_path / "EM" / "Scavo.em.json"
+    asked = []
+
+    def save(parent, title, start, filters):
+        asked.append(start)
+        return str(target), filters
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(save))
+    try:
+        plugin.activate(context)
+        w.pa = None
+        plugin.build_emjson()  # no database: said
+        assert messages[-1][0] == "warning" and "PyArchInit" in messages[-1][1] and not asked
+        w.pa = PyArchInit.connect(str(_demo_db(tmp_path)))
+        plugin.build_emjson()
+        assert asked == [str(tmp_path / "Scavo.em.json")]  # beside the project by default
+        assert messages[-1][0] == "info" and str(target) in messages[-1][1]
+        assert plugin._resolve(doc.chunk, plugin.linked(doc.chunk), "emjson") == target.resolve()
+        pane = plugin.pane
+        assert [pane.table.item(r, 0).text() for r in range(pane.table.rowCount())] == ["1.US1", "1.USM2", "1.US3"]
+        assert all(m.how == "form" for m in em.match(doc.chunk.meta["proxies"], plugin.matrix(doc.chunk)))
         assert not problems
     finally:
         plugin.deactivate()
