@@ -615,10 +615,22 @@ def _write_host(chunk, ifc, h: dict):
 BAND_TURN_DEG = 5.0  # the facets of a band joined into one slab while they turn less than this
 
 
-def _register_band(ifc, wall, grid, stand_in: bool = True) -> None:
+def _register_band(ifc, wall, grid, stand_in: bool = True) -> list[dict]:
     """A band (a cylinder's, a traced wall's) registered as a wall for the later stages: a slab per run of facets
-    turning less than :data:`BAND_TURN_DEG` (``grid`` (n+1, 2, 2, 3): u, v, depth). The program keeps one slab per
-    wall: the longest run is the wall's, the others are added beside it when the program's registry allows it."""
+    turning less than :data:`BAND_TURN_DEG` (``grid`` (n+1, 2, 2, 3): u, v, depth), the longest first. A program
+    that keeps several slabs per wall (``ifc.slabs``) gets them all; an older one only the longest. Returns the slabs
+    registered."""
+    slabs = band_slabs(grid)
+    if not slabs:
+        return []
+    chosen = slabs if hasattr(ifc, "slabs") else slabs[:1]
+    for slab in chosen:
+        ifc.register_wall(wall, slab, stand_in=stand_in)
+    return chosen
+
+
+def band_slabs(grid) -> list[dict]:
+    """The slabs of a band, one per run of facets turning less than :data:`BAND_TURN_DEG`, the longest first."""
     g = np.asarray(grid, np.float64)
     runs, start = [], 0
     for i in range(1, len(g)):
@@ -642,16 +654,8 @@ def _register_band(ifc, wall, grid, stand_in: bool = True) -> None:
             continue
         slabs.append((length, {"origin": o, "u": along / length, "v": up / height, "into": into / depth,
                                "thickness": depth, "outline": [(0, 0), (length, 0), (length, height), (0, height)]}))
-    if not slabs:
-        return
     slabs.sort(key=lambda x: -x[0])
-    registry = getattr(ifc, "_walls", None)
-    if isinstance(registry, dict):
-        for k, (_l, slab) in enumerate(slabs[1:], 1):
-            w = ifc.register_wall(wall, slab, stand_in=stand_in)
-            registry.pop(wall.GlobalId, None)
-            registry[f"{wall.GlobalId}#{k}"] = w
-    ifc.register_wall(wall, slabs[0][1], stand_in=stand_in)
+    return [slab for _l, slab in slabs]
 
 
 def _newer(ifc, wall, c: dict) -> bool:

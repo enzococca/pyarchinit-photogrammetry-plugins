@@ -192,22 +192,63 @@ def test_the_condition_of_a_shared_wall_is_the_latest_campaigns(tmp_path):
     assert names.count("Pset_Condition") == 1 and names.count("PyArchInit_Conservation") == 1
 
 
-@needs_host
-def test_a_band_stand_in_is_a_wall_for_later_stages(tmp_path):
-    """The stand-in band of a cylinder is registered as a wall: a later stage finds it on the tower's surface."""
-    from pyarchinit_photogrammetry.bim import project
-
+def _tower_band(tmp_path):
     import conservation_samples as S
     from ppg_conservation import records
 
     doc, ch, entry = S.tower(tmp_path)
     c = records.new_campaign(ch, entry["id"])
     records.add_feature(ch, c["id"], "decay", "ISCS.CRUST.BLACK_CRUST", S.box((0.8, S.Z0 + 1.5, 1.6, S.Z0 + 2.3)))
+    return doc, ch, entry, c, S
+
+
+def test_a_band_is_registered_as_every_run_or_the_longest():
+    """A host that keeps several slabs per wall gets one per run of facets, the longest first; an older one only the
+    longest."""
+    r, n = 3.0, 61
+    a = np.linspace(0.0, np.pi, n)  # half a cylinder of radius 3 m, 2 m high, 0.5 m thick
+    grid = np.zeros((n, 2, 2, 3))
+    for j, h in enumerate((0.0, 2.0)):
+        for k, rad in enumerate((r, r - 0.5)):
+            grid[:, j, k] = np.column_stack([rad * np.cos(a), rad * np.sin(a), np.full(n, h)])
+    slabs = ifc43.band_slabs(grid)
+    assert len(slabs) > 10 and abs(slabs[0]["thickness"] - 0.5) < 1e-9
+    assert [s_["outline"][1][0] for s_ in slabs] == sorted((s_["outline"][1][0] for s_ in slabs), reverse=True)
+
+    class Old:
+        def __init__(self):
+            self.calls = []
+
+        def register_wall(self, entity, slab, stand_in=False):
+            self.calls.append(slab)
+
+    class New(Old):
+        def slabs(self, entity):
+            return list(self.calls)
+
+    old, new = Old(), New()
+    ifc43._register_band(old, object(), grid)
+    ifc43._register_band(new, object(), grid)
+    assert len(old.calls) == 1 and len(new.calls) == len(slabs)
+    assert np.allclose(old.calls[0]["origin"], slabs[0]["origin"])
+
+
+@needs_host
+@pytest.mark.parametrize("u", [0.3, 2.7])
+def test_a_band_stand_in_is_a_wall_for_later_stages(tmp_path, u):
+    """The stand-in band of a cylinder is registered as a wall: a later stage finds it on the tower's surface, also
+    at either end of the band, every run being a slab (a program that keeps one slab per wall: skipped)."""
+    from pyarchinit_photogrammetry.bim import project
+
+    doc, ch, entry, c, S = _tower_band(tmp_path)
+    multi = hasattr(project.ProjectIfc, "slabs")
+    u0, _v0, u1, _v1 = entry["bounds"]
+    if not multi:
+        pytest.skip("a program that keeps one slab per wall")
     frame = frame_of(ch, entry)
     found = {}
 
     def later(chunk, f):
-        u = 1.2
         p = frame.point(np.array([u]), np.array([S.Z0 + 1.9]), np.array([-0.05]))[0]
         q = frame.point(np.array([u]), np.array([S.Z0 + 1.9]), np.array([-0.5]))[0]
         found["wall"] = f.wall_for(p, q - p, tol=0.1)
@@ -217,4 +258,5 @@ def test_a_band_stand_in_is_a_wall_for_later_stages(tmp_path):
                                         options={"plugins": {"conservation": {"campaigns": [c["id"]],
                                                                               "thickness": 0.6}}})
     assert not r.errors and len(r.stand_ins) == 1
+    assert u0 <= u <= u1
     assert found["wall"] is not None and found["wall"].GlobalId == r.stand_ins[0]["global_id"]
