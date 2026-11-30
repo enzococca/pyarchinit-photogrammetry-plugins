@@ -611,7 +611,7 @@ def test_the_plugin_in_the_program(tmp_path):
     info = manager.get("geoarchaeology")
     assert info is not None and info.active, info and info.error
     assert [a.title for a in manager.actions if a.plugin == "geoarchaeology"] == [
-        "Importa sondaggi...", "Superfici di contatto (kriging)...", "Sezione geoarcheologica...",
+        "Importa sondaggi...", "Unità archeologiche...", "Superfici di contatto (kriging)...", "Sezione geoarcheologica...",
         "Colonne stratigrafiche...", "Modello 3D delle unità...", "Apri come modello di un nuovo chunk",
         "Geoarcheologia...", "Nascondi la sovrapposizione"]
     assert "geoarchaeology" in manager.commands

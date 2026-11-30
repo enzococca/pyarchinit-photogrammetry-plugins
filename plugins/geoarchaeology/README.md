@@ -27,6 +27,23 @@ DEM and the orthomosaic of the chunk).
   rows and colours left out are reported, with the lines of the files.
 * **Order of the units** from the logs (a unit above another in a borehole lies above it, the
   disagreements to the majority), or set by hand.
+* **Archaeological units and the outcome of the boreholes** (since 0.3.0, *Unità archeologiche...*,
+  `ppg plugin geoarchaeology archaeological scavo.ppg US3,US5 --max-depth 2`): the units ticked are
+  archaeological, the others natural or sterile; a unit imported later stays unassessed. A borehole is
+  *positive* when it meets an archaeological unit whose top lies within the maximum depth (2 m by
+  default, below the collar: deeper finds do not count against a surface prospection), *negative* when
+  every unit down to that depth is assessed not archaeological and the log covers it without gaps,
+  *unknown* when a unit within that depth is not assessed, the log has a gap or the log or the hole stops above
+  (a 0.5 m auger hole says nothing about 2 m). The pane says the counts and the units not assessed; a
+  unit name typed wrong in the command is refused and changes nothing.
+* **The register of the layers** (since 0.3.0, with the program 2.2.0 or later): the boreholes go in the
+  register of the project as `geoarchaeology:validation`, a set of points (role `validation`, the file
+  `geoarchaeology/validation.geojson` in the folder of the chunk, in the system of the chunk) with id, x,
+  y, depth, outcome, depth of the first archaeological unit and the units met: the anomaly map checks
+  its anomalies against them. The points are never offered to the public web site. Every contact
+  surface and thickness (and the surfaces of the implicit model) goes in as a context layer, which the
+  web site and the raster calculator can use. The file and the records follow the boreholes, the flags
+  and the surfaces, and go when they go; with an older program nothing changes.
 * **Stratigraphic columns**: one borehole with its descriptions, or a panel of several on a
   common elevation axis with the tops of the same unit joined; units in their colour (the Munsell
   colour of the log when given) with the hatch of the lithology named (clay, silt, sand, gravel,
@@ -97,7 +114,7 @@ DEM and the orthomosaic of the chunk).
   and traces drawn again on every raster the view shows), the
   exports, the QGIS project (surfaces, boreholes and sections; also for a chunk in a local
   system). *File > Esporta > Sondaggi e superfici geoarcheologiche (GeoPackage)*.
-* `ppg plugin geoarchaeology import|list|order|surfaces|section|model|model-chunk|logs|implicit|implicit-data|implicit-status|implicit-install|export|remove PROJECT ...`;
+* `ppg plugin geoarchaeology import|list|order|archaeological|surfaces|section|model|model-chunk|logs|implicit|implicit-data|implicit-status|implicit-install|export|remove PROJECT ...`;
   `ppg plugin geoarchaeology help` prints the options of every command.
 
 ```bash
