@@ -31,9 +31,8 @@ env:
   PPG_APP_FLIGHTPLAN: "pyarchinit-photogrammetry[gui,postgis]>=1.7.4"
   # blender-em 0.2.0 needs 2.1.0 (site hook 3, unit_groups); with an older program its site tests skip
   PPG_APP_BLENDER_EM: "pyarchinit-photogrammetry[gui,postgis]>=2.1.0"
-  # anomalies needs 2.2.0 (the register of the layers, context.supports("layer-register")): from GitHub main until
-  # 2.2.0 is on PyPI, then switch to "pyarchinit-photogrammetry[gui,postgis]>=2.2.0"
-  PPG_APP_ANOMALIES: "pyarchinit-photogrammetry[gui,postgis] @ git+https://github.com/enzococca/pyarchinit-photogrammetry@main"
+  # anomalies needs 2.2.0 (the register of the layers, context.supports("layer-register"))
+  PPG_APP_ANOMALIES: "pyarchinit-photogrammetry[gui,postgis]>=2.2.0"
   PPG_NO_UPDATE_CHECK: "1"
   QT_QPA_PLATFORM: offscreen
 
