@@ -284,7 +284,7 @@
     },
     {
       "name": "samgeo",
-      "version": "0.4.2",
+      "version": "0.5.0",
       "title": "Samgeo",
       "description": "What you write found in the orthomosaic with Grounding DINO + SAM 2.1 or optional SAM 3 (requires Meta-approved Hugging Face access): proposals to check on the view, then stratigraphic units, classes of the dense cloud, a GeoPackage or a mask",
       "i18n": {
@@ -299,8 +299,8 @@
       "api": 1,
       "min_app": "1.5.1",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/samgeo-v0.4.2/ppg_samgeo-0.4.2-py3-none-any.whl",
-      "sha256": "c5c770954c0ced6035e306c64259ca9d49cde398e2d7c601b633a5c7c4a551d3"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/samgeo-v0.5.0/ppg_samgeo-0.5.0-py3-none-any.whl",
+      "sha256": "8c2a6dbc1259aee0293e19deea5310e84e2b83247198d965a69a86ff8012f4ef"
     },
     {
       "name": "sentinel2",
