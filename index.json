@@ -204,13 +204,13 @@
     },
     {
       "name": "masonry",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "title": "Masonry",
-      "description": "Walls, buildings and stone towers recorded by their faces: elevations on planes, cylinders, tower sides and along walls traced on the plan (stretch by stretch); lean, bulge, sections and tower axis measured on the model; stones, courses and mortar with the type the measures suggest; USM relationships proposed for you to check; plates at scale, DXF, IFC wall, PyArchInit",
+      "description": "Walls, buildings and stone towers recorded by their faces: elevations on planes, cylinders, tower sides and along walls traced on the plan (stretch by stretch); lean, bulge, sections and tower axis measured on the model; stones, courses and mortar with the type the measures suggest; USM relationships proposed for you to check; plates at scale, DXF, IFC 4.3 walls in the project's IFC, PyArchInit",
       "i18n": {
         "it": {
           "title": "Murature",
-          "description": "Muri, edifici e torri in pietra rilevati per facce: prospetti su piani, cilindri, lati di torri e lungo muri tracciati in pianta (tratto per tratto); strapiombo, spanciamento, sezioni e asse delle torri misurati sul modello; pietre, filari e malta con il tipo che le misure suggeriscono; rapporti fra USM proposti da verificare; tavole in scala, DXF, IFC del muro, PyArchInit"
+          "description": "Muri, edifici e torri in pietra rilevati per facce: prospetti su piani, cilindri, lati di torri e lungo muri tracciati in pianta (tratto per tratto); strapiombo, spanciamento, sezioni e asse delle torri misurati sul modello; pietre, filari e malta con il tipo che le misure suggeriscono; rapporti fra USM proposti da verificare; tavole, DXF, muri IFC 4.3 nell'IFC del progetto, PyArchInit"
         }
       },
       "author": "Enzo Cocca",
@@ -219,8 +219,8 @@
       "api": 1,
       "min_app": "1.7.0",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/masonry-v0.2.0/ppg_masonry-0.2.0-py3-none-any.whl",
-      "sha256": "f3b914acf17233fa5d9b33c937a1e35ffa958eecf0dd2aecbe70d1d36d9aae37"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/masonry-v0.3.0/ppg_masonry-0.3.0-py3-none-any.whl",
+      "sha256": "e96c0618b4fb4381f9af3d4bb4d9948df9a9e257c549621ce500998ff5892e42"
     },
     {
       "name": "mesh-tools",
