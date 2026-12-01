@@ -144,7 +144,7 @@
     },
     {
       "name": "geophysics",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "title": "Geophysics",
       "description": "Geophysical grids (magnetometry, resistivity, GPR slices, EM) imported, georeferenced, filtered, overlaid on the orthomosaic and DEM, exported; electrical resistivity tomography: readings of a resistivity meter inverted with pyGIMLi, sections in 2D and in the 3D view with the units and cores, exported as GeoTIFF, CSV, figures, GeoPackage",
       "i18n": {
@@ -159,8 +159,8 @@
       "api": 1,
       "min_app": "1.3.4",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/geophysics-v0.2.0/ppg_geophysics-0.2.0-py3-none-any.whl",
-      "sha256": "b5b76698ed64ac8dacfcb4ec51096616b3f70df75a729b3253459f571f000416"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/geophysics-v0.3.0/ppg_geophysics-0.3.0-py3-none-any.whl",
+      "sha256": "43c7d2fddd512ca13da3222d5d52516f64808fa8959997dec2c61c6fae467257"
     },
     {
       "name": "gis-archive",
