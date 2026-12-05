@@ -1,0 +1,12 @@
+{
+  "title": "Roboflow",
+  "description": "The objects a Roboflow model or Workflow knows, found in the orthomosaic tile by tile - on Roboflow's serverless API or on a local Inference server, where the tiles stay on the computer: proposals to check on the view, then stratigraphic units, classes of the dense cloud or a GeoPackage; the tiles where the model is unsure back to a Roboflow project to label",
+  "i18n": {
+    "it": {
+      "title": "Roboflow",
+      "description": "Gli oggetti che un modello o un Workflow Roboflow riconosce, trovati nell'ortofoto tassello per tassello - sul serverless di Roboflow o su un server Inference locale, dove i tasselli restano sul computer: proposte da controllare nella vista, poi US, classi della nuvola densa o un GeoPackage; i tasselli dove il modello è incerto di nuovo in un progetto Roboflow, da etichettare"
+    }
+  },
+  "min_app": "1.5.1",
+  "requires": []
+}

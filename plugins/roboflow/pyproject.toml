@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ppg-roboflow"
+version = "0.1.0"
+description = "pyarchinit-photogrammetry plugin: the objects a Roboflow model or Workflow knows, found in the orthomosaic tile by tile (serverless, dedicated or local Inference server), as proposals to check, then stratigraphic units, classes of the dense cloud or a GeoPackage; the unsure tiles back to Roboflow to label"
+readme = "README.md"
+license = "GPL-2.0-or-later"
+authors = [{ name = "Enzo Cocca", email = "enzo.ccc@gmail.com" }]
+requires-python = ">=3.10"
+# the requests go with Python's own urllib: nothing beyond the program
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/tree/main/plugins/roboflow"
+
+[project.entry-points."pyarchinit_photogrammetry.plugins"]
+roboflow = "ppg_roboflow:RoboflowPlugin"
+
+[tool.setuptools]
+packages = ["ppg_roboflow"]
