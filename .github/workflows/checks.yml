@@ -60,7 +60,7 @@ jobs:
       fail-fast: false
       matrix:
         plugin: [plugins/anomalies, plugins/architecture, plugins/blender-em, plugins/conservation, plugins/flightplan, plugins/geoarchaeology, plugins/geophysics, plugins/gis-archive, plugins/masonry, plugins/mesh-tools, plugins/photocad,
-                 plugins/powerlines, plugins/samgeo, plugins/geoai, plugins/landscape, plugins/sentinel2, plugins/shipwreck, plugins/spirula,
+                 plugins/powerlines, plugins/roboflow, plugins/samgeo, plugins/geoai, plugins/landscape, plugins/sentinel2, plugins/shipwreck, plugins/spirula,
                  plugins/terrain, plugins/terrio, plugins/underwater, template]
     services:
       postgis:
