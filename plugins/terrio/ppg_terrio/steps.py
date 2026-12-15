@@ -150,6 +150,20 @@ class StepsMixin:
                          "points in the 3D view).").format(e["name"], products.describe(e)))
             return
         self._draw(chunk, e, path)
+        window = self.context.window
+        if hasattr(window, "show_view"):  # the 2D tab when asked for, never on a reload of its raster
+            window.show_view(window.ortho_view)
+
+    def _forget(self, names) -> None:
+        """The layers ``names`` taken off the 2D view and out of the window's line layers."""
+        window = self.context.window
+        view = getattr(window, "ortho_view", None)
+        for name in names:
+            if view is not None and name in getattr(view, "layers", {}):
+                view.remove_layer(name)
+            lines = getattr(window, "line_layers", None)
+            if lines is not None:
+                lines.pop(name, None)
 
     def _draw(self, chunk, e: dict, path: Path) -> None:
         """The layers of a GeoPackage of the plugin on the 2D view: lines kept across reloads of the raster (the
@@ -216,8 +230,6 @@ class StepsMixin:
                     batch.__exit__(None, None, None)
             names.append(name)
         self._shown[e["id"]] = names
-        if hasattr(window, "show_view"):
-            window.show_view(view)
 
     def _redraw(self) -> None:
         from . import products
@@ -228,15 +240,17 @@ class StepsMixin:
         for pid in list(self._shown):
             try:
                 e = products.get(chunk, pid)
-            except KeyError:
-                self._shown.pop(pid, None)
+            except KeyError:  # a product of another chunk (or removed): its drawings go with it
+                self._forget(self._shown.pop(pid, []))
                 continue
             path = products.path(chunk, e)
-            if path is not None and path.exists():
-                try:
-                    self._draw(chunk, e, path)
-                except Exception:  # noqa: BLE001 - a layer that cannot be drawn again is left out of the view
-                    self._shown.pop(pid, None)
+            if path is None or not path.exists():
+                self._forget(self._shown.pop(pid, []))
+                continue
+            try:
+                self._draw(chunk, e, path)
+            except Exception:  # noqa: BLE001 - a layer that cannot be drawn again is left out of the view
+                self._forget(self._shown.pop(pid, []))
 
     def remove_product(self, pid: str) -> None:
         from pyarchinit_photogrammetry.gui import dialogs
@@ -257,13 +271,7 @@ class StepsMixin:
                           t("Rimuovere \"{0}\" {1}?", "Remove \"{0}\" {1}?").format(e["name"], what),
                           [t("Rimuovi", "Remove")], cancel=t("Annulla", "Cancel")) != 0:
             return
-        window = self.context.window
-        view = getattr(window, "ortho_view", None)
-        for name in (self._shown or {}).pop(pid, []):
-            if view is not None and name in getattr(view, "layers", {}):
-                view.remove_layer(name)
-            if name in getattr(window, "line_layers", {}):
-                window.line_layers.pop(name, None)
+        self._forget((self._shown or {}).pop(pid, []))
         products.remove(chunk, pid)
         self._changed()
 
@@ -449,7 +457,7 @@ class StepsMixin:
         self.context.save_settings()
         classes = [int(c) for c in v["classes"].replace(";", ",").split(",") if c.strip()] or None
         label = v["label"].strip() or Path(sources[0]).stem or "vpc"
-        work = Path(self.context.data_dir) / "vpc"
+        work = Path(self.context.data_dir) / "vpc"  # the index of the tiles made on the way, in a folder of its own
 
         def job(progress):
             return import_tiles(doc, sources, work, label=label, survey=active if v["area"] == "survey" else None,
@@ -487,12 +495,18 @@ class StepsMixin:
             Field("margin", t("Margine intorno al rilievo (m)", "Margin around the survey (m)"),
                   float(s.get("vector_margin", 20.0)), minimum=0.0, maximum=100000.0, decimals=1),
             Field("name", t("Nome (vuoto = dal file)", "Name (empty: from the file)"), "", kind="text"),
-        ], intro=t("Il layer viene letto solo sul rilievo (con richieste a intervalli: un layer nazionale non viene "
-                   "scaricato intero), portato nel sistema del chunk e tenuto in un GeoPackage del chunk: nella vista "
-                   "2D, in QGIS, nel pannello terrio. La rete di PROJ resta spenta.",
-                   "The layer is read over the survey only (by range requests: a national layer is not downloaded "
-                   "whole), brought into the chunk's system and kept in a GeoPackage of the chunk: on the 2D view, in "
-                   "QGIS, in the terrio pane. PROJ's network stays off."))
+        ], intro=t("Un GeoPackage, un GeoParquet, un FlatGeobuf con il suo indice o uno shapefile con il suo .qix "
+                   "vengono letti solo sul rilievo (con richieste a intervalli: un layer nazionale non viene scaricato "
+                   "intero); gli altri file del web (GeoJSON, file senza indice) si scaricano interi, una volta, e "
+                   "sopra i {0} MB la finestra chiede prima. Il layer viene portato nel sistema del chunk e tenuto in "
+                   "un GeoPackage del chunk: nella vista 2D, in QGIS, nel pannello terrio. La rete di PROJ resta come "
+                   "l'ha impostata il programma.",
+                   "A GeoPackage, a GeoParquet, a FlatGeobuf with its index or a shapefile with its .qix is read over "
+                   "the survey only (by range requests: a national layer is not downloaded whole); other files on the "
+                   "web (GeoJSON, files without an index) are downloaded whole, once, and above {0} MB the window "
+                   "asks first. The layer is brought into the chunk's system and kept in a GeoPackage of the chunk: on "
+                   "the 2D view, in QGIS, in the terrio pane. PROJ's network stays as the program set it.")
+                 .format(vectors.WHOLE_LIMIT // 2 ** 20))
         if v is None:
             return
         source = (v["url"] or "").strip() or v["file"]
@@ -501,10 +515,23 @@ class StepsMixin:
             return
         s.update({"vector_url": v["url"].strip(), "vector_margin": v["margin"]})
         self.context.save_settings()
+        allow = False
+        try:
+            whole = vectors.whole_download(source)
+        except Exception:  # noqa: BLE001 - the server does not answer: the step says why
+            whole = None
+        if whole is not None and (whole < 0 or whole > vectors.WHOLE_LIMIT):
+            from pyarchinit_photogrammetry.gui import dialogs
+
+            if dialogs.choice(self.context.window, "question", self.title, str(vectors.TooLarge(source, whole)) + " " +
+                              t("Scaricarlo?", "Download it?"), [t("Scarica", "Download")],
+                              cancel=t("Annulla", "Cancel")) != 0:
+                return
+            allow = True
 
         def job(progress):
             return vectors.web_layer(chunk, source, margin=v["margin"], layers=_split(v["layers"]) or None,
-                                     name=v["name"].strip() or None, progress=progress)
+                                     name=v["name"].strip() or None, progress=progress, allow_whole=allow)
 
         def done(entry):
             self._changed()
@@ -520,31 +547,48 @@ def products_line(entry: dict) -> str:
     return f"\"{entry['name']}\": {describe(entry)}."
 
 
-def import_tiles(doc, sources, work: Path, label: str | None = None, survey=None, margin: float = 20.0,
+def safe_name(text: str, default: str = "tiles") -> str:
+    """``text`` as the name of a file: letters, digits, ``-`` and ``_`` only, never a path."""
+    import re
+
+    name = re.sub(r"[^\w-]+", "_", Path(str(text or "")).name, flags=re.UNICODE).strip("._")
+    return name[:60] or default
+
+
+def import_tiles(doc, sources, work: Path | None = None, label: str | None = None, survey=None, margin: float = 20.0,
                  max_points: int | None = None, classes=None, progress=None):
-    """Tiles (files, folders, or a ``.vpc`` already made) as the dense cloud of a new chunk: their index built in
-    ``work`` (a folder of the plugin; the chunk keeps its own copy), read over the survey of the chunk ``survey`` plus
-    ``margin`` metres when given. Returns the new chunk."""
+    """Tiles (files, folders, or a ``.vpc`` already made) as the dense cloud of a new chunk: their index built in a
+    private temporary folder (inside ``work`` when given, a folder of the plugin) and deleted after the import (the
+    chunk keeps its own copy), read over the survey of the chunk ``survey`` plus ``margin`` metres when given.
+    Returns the new chunk."""
+    import shutil
+    import tempfile
+
     from pyarchinit_photogrammetry.core.progress import as_progress
 
     from . import clouds, environment, vpc
     from .vectors import bbox_in
 
     progress = as_progress(progress)
-    sources = [str(s) for s in sources]
-    made = None
-    if len(sources) == 1 and sources[0].lower().endswith(vpc.SUFFIX):
-        index = Path(sources[0])
-    else:
-        Path(work).mkdir(parents=True, exist_ok=True)
-        made = index = vpc.build(sources, Path(work) / f"{label or 'tiles'}{vpc.SUFFIX}", progress=progress.sub(0.0, 0.1))
+    sources = [str(s) for s in sources if str(s).strip()]
+    if not sources:
+        raise ValueError(t("Scegli dei tasselli (file o cartelle) o un .vpc.", "Choose some tiles (files or folders) "
+                                                                             "or a .vpc."))
+    temp = None
     try:
+        if len(sources) == 1 and sources[0].lower().endswith(vpc.SUFFIX):
+            index = Path(sources[0])
+        else:
+            if work is not None:
+                Path(work).mkdir(parents=True, exist_ok=True)
+            temp = Path(tempfile.mkdtemp(prefix="vpc_", dir=str(work) if work is not None else None))
+            index = vpc.build(sources, temp / f"{safe_name(label)}{vpc.SUFFIX}", progress=progress.sub(0.0, 0.1))
         bounds = None
         if survey is not None:
             info = vpc.read_index(index)
-            bounds = bbox_in(environment.load(), survey, info["crs"], margin)
+            bounds = bbox_in(environment.load(), survey, vpc.one_system(info), margin)
         return clouds.import_cloud(doc, index, label=label, max_points=max_points, classes=classes, bounds=bounds,
                                    progress=progress.sub(0.1, 0.9))
     finally:
-        if made is not None:
-            Path(made).unlink(missing_ok=True)
+        if temp is not None:
+            shutil.rmtree(temp, ignore_errors=True)

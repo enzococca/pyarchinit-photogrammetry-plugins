@@ -152,6 +152,17 @@ def _refused(error, warping: bool = False) -> bool:
     return any(k in text for k in keys)
 
 
+def _cancelled(error) -> bool:
+    """``error`` is the program's cancel or terrio's."""
+    try:
+        from pyarchinit_photogrammetry.core.progress import Cancelled
+    except ImportError:  # pragma: no cover - every program has it
+        Cancelled = ()  # noqa: N806
+    if Cancelled and isinstance(error, Cancelled):
+        return True
+    return type(error).__name__ in ("CancelledError", "Cancelled")
+
+
 def _settle(out, error, heard, src: str, dst: str, what: str, warping: bool = False, said=None):
     """What :func:`listen` heard of a call of terrio asked for the best operation: its result, or its
     refusal as a :class:`TransformUnavailable` with terrio's own words about the grid. A refusal is an error
@@ -163,6 +174,9 @@ def _settle(out, error, heard, src: str, dst: str, what: str, warping: bool = Fa
     if error is None:
         _pass_on(heard, said)
         return out
+    if _cancelled(error):  # Annulla during the call: a cancel, whatever terrio said of a grid before
+        again(heard)
+        raise error
     reason, rest = words(heard, but=str(error))
     if not isinstance(error, MemoryError) and (_refused(error, warping) or "grid" in reason):
         again(rest)

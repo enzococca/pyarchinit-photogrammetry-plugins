@@ -139,3 +139,19 @@ def warp_progress(progress, start: float, span: float):
         return True
 
     return tell
+
+
+TEXT_VECTORS = (".geojson", ".json", ".geojsonl", ".geojsons", ".ndjson")
+
+
+@contextmanager
+def vector_read(terrio, source):
+    """Around a read of the vector file ``source``: terrio 0.14 panics reading a GeoJSON file by several threads
+    under ``thread_limit`` (an index out of range in its parallel parser), so such a file is read by one thread."""
+    path = str(source).split("?")[0].lower()
+    limit = getattr(terrio, "thread_limit", None)
+    if limit is not None and path.endswith(TEXT_VECTORS):
+        with limit(1):
+            yield
+    else:
+        yield

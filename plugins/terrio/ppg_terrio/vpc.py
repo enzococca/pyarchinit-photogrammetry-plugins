@@ -72,13 +72,13 @@ def build(sources, out, progress=None) -> Path:
                              "LAZ o COPC nello stesso sistema di riferimento.",
                              "terrio did not build the virtual point cloud (code {0}): the tiles must be LAS, LAZ or "
                              "COPC in one reference system.").format(code))
+    progress.check()  # terrio's build runs to its end: Annulla is heard here
     info = read_index(out)
-    systems = {tile["crs"] for tile in info["tiles"]}
-    if len(systems) > 1:
+    try:
+        one_system(info)
+    except ValueError as exc:
         out.unlink(missing_ok=True)
-        raise RuntimeError(t("I tasselli sono in {0} sistemi di riferimento diversi: una nuvola virtuale ne vuole uno.",
-                             "The tiles are in {0} different reference systems: a virtual cloud needs one.")
-                           .format(len(systems)))
+        raise RuntimeError(str(exc)) from None
     progress(1.0, t("{0} tasselli, {1} punti", "{0} tiles, {1} points").format(len(info["tiles"]), num(info["points"])))
     return out
 
@@ -116,6 +116,26 @@ def read_index(path) -> dict:
             "crs": systems.pop() if len(systems) == 1 else ""}
 
 
+def one_system(info: dict) -> str:
+    """The one reference system of the tiles of ``info`` (:func:`read_index`; "" when none of them has one), else a
+    ``ValueError``: tiles of several systems, or some with a system and some without, cannot be one cloud - a
+    ``.vpc`` made elsewhere (QGIS, PDAL) may hold them."""
+    systems = {tile["crs"] for tile in info["tiles"]}
+    known = systems - {""}
+    if len(known) > 1:
+        raise ValueError(t("I tasselli sono in {0} sistemi di riferimento diversi: una nuvola virtuale ne vuole uno "
+                           "(riproietta prima i tasselli).",
+                           "The tiles are in {0} different reference systems: a virtual cloud needs one (reproject "
+                           "the tiles first).").format(len(known)))
+    if known and "" in systems:
+        n = sum(1 for tile in info["tiles"] if not tile["crs"])
+        raise ValueError(t("{0} tasselli hanno un sistema di riferimento sconosciuto e gli altri {1}: non si possono "
+                           "mettere insieme.",
+                           "{0} tiles have an unknown reference system and the others {1}: they cannot go together.")
+                         .format(n, next(iter(known))))
+    return next(iter(known)) if known else ""
+
+
 def _meets(a, b) -> bool:
     return a is None or b is None or not (a[2] < b[0] or b[2] < a[0] or a[3] < b[1] or b[3] < a[1])
 
@@ -126,11 +146,15 @@ def read(path, bounds=None, max_points: int | None = None, classes=None, progres
     system, the tiles outside it never opened; ``max_points``: about that many, shared by the tiles as their points;
     ``classes``: only these). Returns ``(xyz, rgb, classification, crs, tile, names)``: ``tile`` the number of the
     tile of each point in ``names`` (the files of the tiles, in the order of the index)."""
-    from .clouds import _arrays
+    from .clouds import _raw, _scale
 
     terrio = environment.load()
     progress = as_progress(progress)
     info = read_index(path)
+    if not one_system(info) and info["tiles"]:
+        progress(0.01, t("I tasselli non dicono il loro sistema di riferimento: la nuvola sara' locale, o nel sistema "
+                         "dato.", "The tiles do not say their reference system: the cloud will be local, or in the "
+                                  "system given."))
     tiles = info["tiles"]
     names = [tile["path"] for tile in tiles]
     wanted = [i for i, tile in enumerate(tiles) if _meets(tile["bounds"], tuple(bounds) if bounds else None)]
@@ -147,19 +171,27 @@ def read(path, bounds=None, max_points: int | None = None, classes=None, progres
             kw["classes"] = [int(c) for c in classes]
         if max_points:
             kw["max_points"] = max(1, int(round(int(max_points) * tile["points"] / total)))
-        xyz, rgb, cls = _arrays(terrio.open_points(tile["path"]).read(**kw))
+        xyz, colours, intensity, cls = _raw(terrio.open_points(tile["path"]).read(**kw))
         if len(xyz):
-            parts.append((i, xyz, rgb, cls))
+            parts.append((i, xyz, colours, intensity, cls))
     if not parts:
         empty = np.zeros((0, 3))
         return empty, None, None, info["crs"] or None, np.zeros(0, np.int32), names
     xyz = np.vstack([p[1] for p in parts])
     tile = np.concatenate([np.full(len(p[1]), p[0], np.int32) for p in parts])
     rgb = None
-    if any(p[2] is not None for p in parts):
-        rgb = np.vstack([p[2] if p[2] is not None else np.full((len(p[1]), 3), 150, np.uint8) for p in parts])
+    coloured = [p[2] for p in parts if p[2] is not None and p[2].size]
+    bright = [p[3] for p in parts if p[3] is not None and p[3].size]
+    if coloured:  # one scale for all the tiles: 16-bit colours when any tile has them
+        sixteen = any(float(c.max()) > 255 for c in coloured)
+        rgb = np.vstack([_scale(p[2], None, sixteen) if p[2] is not None else np.full((len(p[1]), 3), 150, np.uint8)
+                         for p in parts])
+    elif bright:  # one range of intensity for all the tiles
+        span = (min(float(v.min()) for v in bright), max(float(v.max()) for v in bright))
+        rgb = np.vstack([_scale(None, p[3], span=span) if p[3] is not None else np.full((len(p[1]), 3), 150, np.uint8)
+                         for p in parts])
     cls = None
-    if any(p[3] is not None for p in parts):
-        cls = np.concatenate([p[3] if p[3] is not None else np.zeros(len(p[1]), np.uint8) for p in parts])
+    if any(p[4] is not None for p in parts):
+        cls = np.concatenate([p[4] if p[4] is not None else np.zeros(len(p[1]), np.uint8) for p in parts])
     progress(1.0, t("{0} punti da {1} tasselli", "{0} points from {1} tiles").format(num(len(xyz)), len(parts)))
     return xyz, rgb, cls, info["crs"] or None, tile, names

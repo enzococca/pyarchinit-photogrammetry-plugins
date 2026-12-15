@@ -707,3 +707,215 @@ def test_the_command_line_of_the_steps(tmp_path, capsys):
     assert kinds == ["contours", "dem_version", "vector"] and saved.chunk.label == "rilievo"
     assert any(c.label == "lidar" for c in saved.chunks)
     assert plugin.command("burn", project, str(tmp_path / "scavo.gpkg")) == 1, "neither attribute nor value"
+
+
+# ------------------------------------------------------------------ fixes after the review of 0.4.0
+class _View:
+    """The 2D view as the plugin uses it: layers by name, drawn in batches."""
+
+    def __init__(self):
+        self.tr, self.layers = object(), {}
+
+    def batch(self):
+        from contextlib import nullcontext
+
+        return nullcontext()
+
+    def add_polygon(self, coords, label="", color="", fill_alpha=0, layer="", attrs=None):
+        self.layers.setdefault(layer, []).append(coords)
+
+    def add_dots(self, xy, color, layer="", attrs=None):
+        self.layers.setdefault(layer, []).append(xy)
+
+    def remove_layer(self, name):
+        self.layers.pop(name, None)
+
+
+def test_a_raster_reload_keeps_the_tab_and_forgets_the_drawings_of_another_chunk(tmp_path, monkeypatch):
+    from ppg_terrio import surfaces
+    from pyarchinit_photogrammetry.app import app
+
+    doc = _project(tmp_path)
+    plugin, window, shown = _plugin(tmp_path, monkeypatch, {})
+    window.ortho_view, window.line_layers, window.views = _View(), {}, []
+    window._add_line_feature = lambda name, xy, colour, label, attrs, width=1.0: \
+        window.line_layers.setdefault(name, []).append(xy)
+    window.show_view = lambda view: window.views.append(view)
+    previous, app.document = app.document, doc
+    try:
+        entry = surfaces.contours(doc.chunk, interval=0.5)
+        plugin.show_product(entry["id"])
+        assert len(window.views) == 1 and window.line_layers and window.ortho_view.layers
+        plugin._redraw()  # a raster loaded again: drawn again, the tab left as it is
+        assert len(window.views) == 1 and window.line_layers and window.ortho_view.layers
+        other = doc.add_chunk("altro")
+        doc.chunk = other
+        plugin._redraw()  # another chunk: the drawings of the first one go
+        assert not window.line_layers and not window.ortho_view.layers and not plugin._shown
+    finally:
+        app.document = previous
+
+
+def _restamp(index, crs_of):
+    """The ``.vpc`` ``index`` with the reference system of its tiles changed: ``crs_of(i)`` an EPSG code, or None to
+    leave the tile without one."""
+    data = json.loads(index.read_text())
+    for i, f in enumerate(data["features"]):
+        props = f["properties"]
+        for key in [k for k in props if k.startswith("proj:") and k != "proj:bbox"]:
+            props.pop(key)
+        code = crs_of(i)
+        if code is not None:
+            props["proj:epsg"] = code
+    index.write_text(json.dumps(data))
+    return index
+
+
+def test_an_index_given_by_the_user_with_tiles_of_two_systems_is_refused(tmp_path):
+    from ppg_terrio import clouds, vpc
+
+    doc = _project(tmp_path)
+    tiles = _tiles(doc, tmp_path / "tiles", years=(2024,))
+    code = int(CRS.split(":")[1])
+    mixed = _restamp(vpc.build(tiles, tmp_path / "misto.vpc"), lambda i: code if i else 4326)
+    with pytest.raises(ValueError, match="2"):
+        vpc.read(mixed)
+    with pytest.raises(ValueError):
+        clouds.import_cloud(doc, mixed, label="misto")
+    partly = _restamp(vpc.build(tiles, tmp_path / "in_parte.vpc"), lambda i: code if i else None)
+    with pytest.raises(ValueError, match="(?i)unknown|sconosciut"):
+        vpc.read(partly)
+    assert [c.label for c in doc.chunks] == ["rilievo"]
+
+
+def test_colours_and_intensity_are_scaled_once_over_all_the_tiles(tmp_path):
+    """A tile of 16-bit colours and one whose colours stay below 256 are one cloud: scaled the same way, no seam; the
+    intensity of all the tiles in one range."""
+    from ppg_terrio import vpc
+
+    folder = tmp_path / "tiles"
+    folder.mkdir()
+    for i, (colour, intensity) in enumerate(((65535, 1000), (200, 100))):
+        n = 50
+        terrio.PointCloud.from_dict({
+            "x": ORIGIN[0] + 10 * i + np.arange(n) * 0.1, "y": np.full(n, ORIGIN[1] + 5.0), "z": np.full(n, 100.0),
+            "red": np.full(n, colour, np.uint16), "green": np.full(n, colour, np.uint16),
+            "blue": np.full(n, colour, np.uint16)}, crs=CRS).write(str(folder / f"c{i}.laz"))
+        terrio.PointCloud.from_dict({
+            "x": ORIGIN[0] + 10 * i + np.arange(n) * 0.1, "y": np.full(n, ORIGIN[1] + 5.0), "z": np.full(n, 100.0),
+            "intensity": np.linspace(0, intensity, n).astype(np.uint16)}, crs=CRS).write(str(folder / f"i{i}.laz"))
+    xyz, rgb, cls, crs, tile, names = vpc.read(vpc.build([folder / "c0.laz", folder / "c1.laz"], tmp_path / "c.vpc"))
+    second = np.asarray([names[k].endswith("c1.laz") for k in tile])
+    assert rgb[~second].max() == 255 and rgb[second].max() == round(200 / 257), "one scale for all the tiles"
+    xyz, rgb, cls, crs, tile, names = vpc.read(vpc.build([folder / "i0.laz", folder / "i1.laz"], tmp_path / "i.vpc"))
+    second = np.asarray([names[k].endswith("i1.laz") for k in tile])
+    assert rgb[~second].max() == 255 and rgb[second].max() == pytest.approx(25, abs=1), "one range of intensity"
+
+
+def _geojson(path, n_far=2000):
+    """A GeoJSON layer (no spatial index): three sites on the survey, many far away."""
+    rng = np.random.default_rng(1)
+    near = [(ORIGIN[0] + x, ORIGIN[1] + y) for x, y in ((5, 5), (20, 30), (35, 12))]
+    away = [(ORIGIN[0] + rng.uniform(10000, 30000), ORIGIN[1] + rng.uniform(10000, 30000)) for _ in range(n_far)]
+    features = [{"type": "Feature", "properties": {"nome": f"sito {i}"},
+                 "geometry": {"type": "Point", "coordinates": list(xy)}} for i, xy in enumerate(near + away)]
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": features,
+                                "crs": {"type": "name", "properties": {"name": f"urn:ogc:def:crs:{CRS.replace(':', '::')}"}}}))
+    return path
+
+
+def test_a_web_layer_without_an_index_is_downloaded_once_and_only_when_allowed(tmp_path):
+    from ppg_terrio import products, vectors
+
+    doc = _project(tmp_path)
+    web = tmp_path / "web"
+    web.mkdir()
+    size = _geojson(web / "siti.geojson").stat().st_size
+    server = _Ranges(web)
+    try:
+        url = f"{server.url}/siti.geojson"
+        assert vectors.whole_download(url) == size, "the size, asked before any download"
+        with pytest.raises(vectors.TooLarge):
+            vectors.web_layer(doc.chunk, url, whole_limit=size // 2)
+        assert sum(server.sent) == 0, "nothing downloaded before the answer"
+        entry = vectors.web_layer(doc.chunk, url, whole_limit=size // 2, allow_whole=True)
+    finally:
+        server.close()
+    found = _features(products.path(doc.chunk, entry), entry["layers"][0]["table"])
+    assert sorted(p["nome"] for p, _ in found) == ["sito 0", "sito 1", "sito 2"]
+    assert sum(server.sent) == size, "downloaded once"
+    assert vectors.whole_download(str(web / "siti.geojson")) is None, "a file on disk is no download"
+
+
+def test_a_cancel_after_a_warning_on_a_grid_stays_a_cancel():
+    import warnings
+
+    from ppg_terrio import transforms
+    from pyarchinit_photogrammetry.core.progress import Cancelled
+
+    def call():
+        warnings.warn("missing grid egm08_25.tif", UserWarning)
+        raise Cancelled("Annullato")
+
+    with pytest.warns(UserWarning, match="grid"), pytest.raises(Cancelled):  # the warning passed on, not swallowed
+        transforms._strict(call, "EPSG:4979", "EPSG:3855", "test", warping=True)
+
+
+def test_the_command_line_of_virtual_clouds_says_what_is_missing_and_writes_only_its_own_files(tmp_path, capsys):
+    from ppg_terrio import TerrioPlugin
+    from pyarchinit_photogrammetry.plugins import Context
+
+    doc = _project(tmp_path)
+    tiles = _tiles(doc, tmp_path / "tiles", years=(2024,))
+    plugin = TerrioPlugin()
+    plugin.activate(Context("terrio", tmp_path / "_data"))
+    assert plugin.command("vpc", "--output", str(tmp_path / "x.vpc")) == 2
+    assert "tiles" in capsys.readouterr().out
+    assert plugin.command("vpc", str(tmp_path / "manca.ppg"), str(tiles[0])) == 2
+    assert "manca.ppg" in capsys.readouterr().out
+    keep = tmp_path / "_data" / "vpc"
+    keep.mkdir(parents=True)
+    (keep / "anni.vpc").write_text("not ours")
+    (tmp_path / "evil.vpc").write_text("not ours")
+    assert plugin.command("vpc", str(doc.path), *map(str, tiles), "--label", "anni") == 0
+    assert plugin.command("vpc", str(doc.path), *map(str, tiles), "--label", "../evil") == 0
+    assert (keep / "anni.vpc").read_text() == "not ours" and (tmp_path / "evil.vpc").read_text() == "not ours"
+    assert sorted(p.name for p in keep.iterdir()) == ["anni.vpc"], "the index made on the way is gone"
+
+
+def test_a_step_that_fails_while_writing_leaves_no_file_behind(tmp_path, monkeypatch):
+    from ppg_terrio import environment, products, rasters, surfaces, vectors
+
+    doc = _project(tmp_path)
+    chunk = doc.chunk
+    lib = environment.load()
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as m:
+        m.setattr(lib, "write_vector", boom)
+        with pytest.raises(OSError):
+            surfaces.contours(chunk, interval=0.5)
+        with pytest.raises(OSError):
+            vectors.web_layer(chunk, str(_sites(tmp_path / "siti.gpkg")))
+    for sub in ("contours", "vectors"):
+        assert not list(products.folder(chunk, sub).iterdir()), sub
+    before = set((chunk.data_dir / "versions").rglob("*")) if (chunk.data_dir / "versions").exists() else set()
+    monkeypatch.setattr(rasters, "write_legend", boom)
+    with pytest.raises(OSError):
+        rasters.reference_raster(chunk, str(_land_cover(tmp_path / "uso.tif")), product="orthomosaic")
+    after = set((chunk.data_dir / "versions").rglob("*")) if (chunk.data_dir / "versions").exists() else set()
+    left = [p for p in after - before if p.is_file() or p.parent.name == "orthomosaic"]
+    assert not left and not products.products(chunk), left
+
+
+def test_a_geojson_layer_is_read_within_the_thread_limit(tmp_path, monkeypatch):
+    """terrio 0.14 panics reading GeoJSON by several threads under a thread limit: the plugin reads it by one."""
+    from ppg_terrio import surfaces
+
+    doc = _project(tmp_path)
+    monkeypatch.setattr(runtime, "threads", lambda: 4)
+    out = surfaces.burn(doc.chunk, _excavation(tmp_path / "scavo.geojson"), attribute="prof", add=True,
+                        where="tipo = 'scavo'")
+    assert out["cells"] == 400

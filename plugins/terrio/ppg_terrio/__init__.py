@@ -973,6 +973,8 @@ class TerrioPlugin(StepsMixin, Plugin):
         p.add_argument("--layer", action="append", default=[])
         p.add_argument("--margin", type=float, default=20.0)
         p.add_argument("--name")
+        p.add_argument("--allow-download", action="store_true",
+                       help="download a web layer without a spatial index whole even above 50 MB or of unknown size")
         p = sub.add_parser("vpc", help="LAS, LAZ, COPC tiles or folders (several years too) as one cloud of a new "
                                        "chunk, through a virtual point cloud (.vpc); or --output to write the index only")
         p.add_argument("project", nargs="?")
@@ -1006,10 +1008,17 @@ class TerrioPlugin(StepsMixin, Plugin):
                       f"{'.'.join(map(str, environment.FEATURES_SINCE))}: ppg plugin terrio install")
             print(f"grids: {environment.grids_dir()}")
             return 0 if found else 1
+        if a.what == "vpc":
+            sources = ([a.project] if a.project and a.output else []) + list(a.sources)
+            if not sources:
+                print("vpc: give the tiles (LAS, LAZ or COPC files, folders of them, or a .vpc)")
+                return 2
+            if not a.output and not (a.project and Path(a.project).is_file()):
+                print(f"vpc: no project {a.project or ''} (give a .ppg, or --output to write only the index)".strip())
+                return 2
         if a.what == "vpc" and a.output:
             from . import vpc
 
-            sources = ([a.project] if a.project else []) + list(a.sources)
             out = vpc.build(sources, a.output, progress=print_progress)
             info = vpc.read_index(out)
             print(f"{out}: {len(info['tiles'])} tiles, {info['points']} points, {info['crs']}")
@@ -1142,8 +1151,12 @@ class TerrioPlugin(StepsMixin, Plugin):
         elif a.what == "vector":
             from . import products, vectors
 
-            entry = vectors.web_layer(chunk, a.source, margin=a.margin, layers=a.layer or None, name=a.name,
-                                      progress=print_progress)
+            try:
+                entry = vectors.web_layer(chunk, a.source, margin=a.margin, layers=a.layer or None, name=a.name,
+                                          progress=print_progress, allow_whole=a.allow_download)
+            except vectors.TooLarge as exc:
+                print(f"{exc} --allow-download to go on")
+                return 2
             doc.save()
             print(f"{entry['name']}: {entry['params']['features']} features, {products.path(chunk, entry)}")
         elif a.what == "vpc":
@@ -1157,8 +1170,8 @@ class TerrioPlugin(StepsMixin, Plugin):
                     return 2
             classes = [int(c) for c in a.classes.split(",") if c.strip()] if a.classes else None
             active = doc.chunk
-            new = import_tiles(doc, a.sources, Path(self.context.data_dir) / "vpc" if self.context else
-                               Path(a.project).parent, label=a.label or Path(a.sources[0]).stem, survey=survey,
+            new = import_tiles(doc, a.sources, Path(self.context.data_dir) / "vpc" if self.context else None,
+                               label=a.label or Path(a.sources[0]).stem, survey=survey,
                                max_points=a.max_points or None, classes=classes, progress=print_progress)
             if active is not None:
                 doc.chunk = active

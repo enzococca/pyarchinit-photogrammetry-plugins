@@ -94,7 +94,12 @@ def contours(chunk, interval: float, base: float = 0.0, dem: str | None = None, 
     progress(0.9, t("Scrittura del GeoPackage", "Writing the GeoPackage"))
     pid = products.new_id("contours")
     out = products.folder(chunk, "contours") / f"{pid}.gpkg"
-    terrio.write_vector(written if len(written) > 1 else written[0], str(out))
+    progress.check()  # terrio's contours run to their end: Annulla is heard between them
+    try:
+        terrio.write_vector(written if len(written) > 1 else written[0], str(out))
+    except BaseException:  # a GeoPackage written in part is no product
+        out.unlink(missing_ok=True)
+        raise
     counts = {}
     for layer in written:
         counts[layer.name] = int(len(layer.to_wkb()))
@@ -110,7 +115,8 @@ def contours(chunk, interval: float, base: float = 0.0, dem: str | None = None, 
 
 def _layers(terrio, vector, layers=None) -> list:
     """The layers of a vector file or URL (``layers``: only these, by name)."""
-    data = terrio.open_vector(str(vector), layers=list(layers) if layers else None)
+    with runtime.vector_read(terrio, vector):
+        data = terrio.open_vector(str(vector), layers=list(layers) if layers else None)
     return list(data.layers)
 
 

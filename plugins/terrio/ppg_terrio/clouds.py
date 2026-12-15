@@ -30,25 +30,43 @@ DEFAULTS = {"smrf": {"slope": 0.15, "threshold": 0.5}, "csf": {"threshold": 0.5}
 CLOUD_SUFFIXES = (".las", ".laz", ".ply", ".e57", ".ept", ".json")
 
 
-def _arrays(points) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
-    """``(xyz, rgb, classification)`` of a terrio point cloud: colours from the 16-bit LAS
-    colours, else grey from the intensity; ``None`` where the file has none."""
+def _raw(points) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+    """``(xyz, colours, intensity, classification)`` of a terrio point cloud as the file has them (colours as
+    numbers of 8 or 16 bits, ``None`` where the file has none): :func:`_scale` makes colours of them."""
     d = points.to_dict()
     xyz = np.column_stack([np.asarray(d["x"], np.float64), np.asarray(d["y"], np.float64),
                            np.asarray(d["z"], np.float64)])
-    rgb = None
+    colours = intensity = None
     if all(k in d for k in ("red", "green", "blue")):
-        c = np.column_stack([d["red"], d["green"], d["blue"]]).astype(np.float64)
-        if c.size and c.max() > 255:
-            c = c / 257.0
-        rgb = np.clip(np.round(c), 0, 255).astype(np.uint8)
+        colours = np.column_stack([d["red"], d["green"], d["blue"]]).astype(np.float32)
     elif "intensity" in d:
-        v = np.asarray(d["intensity"], np.float64)
-        lo, hi = (float(v.min()), float(v.max())) if len(v) else (0.0, 1.0)
-        grey = ((v - lo) / max(hi - lo, 1e-12) * 255).astype(np.uint8)
-        rgb = np.repeat(grey[:, None], 3, axis=1)
+        intensity = np.asarray(d["intensity"], np.float32)
     cls = np.asarray(d["classification"], np.uint8) if "classification" in d else None
-    return xyz, rgb, cls
+    return xyz, colours, intensity, cls
+
+
+def _scale(colours, intensity, sixteen: bool | None = None, span=None) -> np.ndarray | None:
+    """8-bit colours of :func:`_raw`'s: 16-bit colours divided by 257 (``sixteen``: whether they are, else when any
+    is above 255), else greys of the intensity stretched over ``span`` (``(low, high)``, else its own range). The
+    tiles of a virtual cloud are scaled with the ``sixteen`` and ``span`` of all of them: no seams between tiles."""
+    if colours is not None:
+        c = colours.astype(np.float64)
+        if sixteen if sixteen is not None else bool(c.size and c.max() > 255):
+            c = c / 257.0
+        return np.clip(np.round(c), 0, 255).astype(np.uint8)
+    if intensity is not None:
+        v = intensity.astype(np.float64)
+        lo, hi = span if span is not None else ((float(v.min()), float(v.max())) if len(v) else (0.0, 1.0))
+        grey = np.clip((v - lo) / max(hi - lo, 1e-12) * 255, 0, 255).astype(np.uint8)
+        return np.repeat(grey[:, None], 3, axis=1)
+    return None
+
+
+def _arrays(points) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
+    """``(xyz, rgb, classification)`` of a terrio point cloud: colours from the 16-bit LAS
+    colours, else grey from the intensity; ``None`` where the file has none."""
+    xyz, colours, intensity, cls = _raw(points)
+    return xyz, _scale(colours, intensity), cls
 
 
 def read(source, max_points: int | None = None, classes=None, progress=None, bounds=None):

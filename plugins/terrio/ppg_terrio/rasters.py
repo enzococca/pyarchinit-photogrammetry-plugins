@@ -313,7 +313,13 @@ def reference_raster(chunk, url: str | None = None, product: str | None = None, 
     vid, out = version_path(chunk, product)
     write_version(raster, out, "nearest" if legend is not None else "average")
     if legend is not None:
-        write_legend(out, legend)
+        try:
+            write_legend(out, legend)
+        except BaseException:  # a version without its classes is not kept, nor recorded
+            import shutil
+
+            shutil.rmtree(out.parent, ignore_errors=True)
+            raise
     if name:
         label = name
     elif collection:
