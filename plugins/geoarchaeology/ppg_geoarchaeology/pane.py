@@ -2,7 +2,9 @@
 boreholes, the surfaces and the sections of the chunk in three tables, the overlay of a surface
 on the raster view with its band, palette and opacity, the model of the units in the 3D view of
 the program, its folder, the units as the model of a new chunk, the exports; a tab for the implicit
-model: where LoopStructural runs, the cuts and their fills, the data added, the last result. The
+model: where LoopStructural runs and with which solver, the state of each step, the marks (cuts and their
+fills, unconformities, faults), the data added, the misfit of every row of the data beside the
+leave-one-out, the last result. The
 boreholes selected are kept in the order they were picked: a section through them follows that order.
 
 Every row of buttons is a :class:`FlowLayout` and the combos keep a short minimum: in a narrow
@@ -15,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QHeaderView, QLabel
 
 from pyarchinit_photogrammetry.gui.flow_layout import FlowLayout
 
-from .implicit import INTERPRETATION, PROFILE_NAMES, PROFILES
+from .implicit import INTERPRETATION, PROFILE_NAMES, PROFILES, UNCONFORMITIES
 from .overlay import PALETTES
 from .texts import num, t
 
@@ -89,6 +91,11 @@ class GeoarchaeologyPane(QWidget):
     implicit_mark_requested = Signal()
     implicit_unmark_requested = Signal(str)  # a cut or a fill
     implicit_profile_changed = Signal(str, str)  # a cut, the shape of its floor
+    implicit_unconformity_requested = Signal()
+    implicit_fault_requested = Signal()
+    implicit_native_requested = Signal()
+    implicit_benchmark_requested = Signal()
+    implicit_verification_export_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -229,6 +236,9 @@ class GeoarchaeologyPane(QWidget):
         self.l_loop = QLabel("")
         self.l_loop.setWordWrap(True)
         lay.addWidget(self.l_loop)
+        self.l_steps = QLabel("")
+        self.l_steps.setWordWrap(True)
+        lay.addWidget(self.l_steps)
         holder = QWidget()
         bar = FlowLayout(holder)
         self.b_loop_install = QPushButton(t("Installa LoopStructural...", "Install LoopStructural..."))
@@ -239,13 +249,40 @@ class GeoarchaeologyPane(QWidget):
                                      "replaced at the end"))
         self.b_implicit_data = QPushButton(t("Contatti e giaciture da file...", "Contacts and orientations from a file..."))
         self.b_mark = QPushButton(t("Segna un riempimento...", "Mark a fill..."))
+        self.b_unconformity = QPushButton(t("Segna una discordanza...", "Mark an unconformity..."))
+        self.b_unconformity.setToolTip(t("La base di uno strato erosiva (riempie ciò che ha eroso) o in onlap (poggia "
+                                         "sull'unità sotto)",
+                                         "The base of a layer erosional (it fills what it eroded) or onlap (it laps "
+                                         "onto the unit under it)"))
+        self.b_fault = QPushButton(t("Disegna una faglia...", "Draw a fault..."))
+        self.b_fault.setToolTip(t("La traccia sulla pianta, poi inclinazione, lato e rigetto",
+                                  "The trace on the plan, then dip, side and throw"))
         self.b_unmark = QPushButton(t("Togli il segno", "Remove the mark"))
-        for b in (self.b_loop_install, self.b_implicit, self.b_implicit_data, self.b_mark, self.b_unmark):
+        self.b_native = QPushButton(t("Installa il solutore nativo...", "Install the native solver..."))
+        self.b_native.setToolTip(t("loop-interpolation-core: meno memoria, più veloce; senza, il solutore Python",
+                                   "loop-interpolation-core: less memory, faster; without it, the Python solver"))
+        self.b_bench = QPushButton(t("Prova i solutori", "Benchmark the solvers"))
+        for b in (self.b_loop_install, self.b_native, self.b_bench, self.b_implicit, self.b_implicit_data, self.b_mark,
+                  self.b_unconformity, self.b_fault, self.b_unmark):
             bar.addWidget(b)
         lay.addWidget(holder)
         self.t_cuts = _table([t("Unità", "Unit"), t("Tipo", "Kind"), t("Forma del fondo", "Shape of the floor"),
                               t("Riempimenti o taglio", "Fills or cut")])
         lay.addWidget(self.t_cuts, 1)
+        self.l_verify = QLabel(t("Verifica dei dati: lo scarto del modello a ogni riga, accanto al leave-one-out dell'unità",
+                                 "Verification of the data: the misfit of the model at each row, beside the "
+                                 "leave-one-out of the unit"))
+        self.l_verify.setWordWrap(True)
+        lay.addWidget(self.l_verify)
+        verify = QWidget()
+        vbar = FlowLayout(verify)
+        self.b_verify_csv = QPushButton(t("Esporta CSV...", "Export CSV..."))
+        vbar.addWidget(self.b_verify_csv)
+        lay.addWidget(verify)
+        self.t_verify = _table([t("Unità", "Unit"), t("Tipo", "Kind"), t("Sondaggio", "Borehole"),
+                                t("Scarto (m)", "Misfit (m)"), t("Angolo (°)", "Angle (°)"), t("Stato", "Status"),
+                                t("Leave-one-out dell'unità (m)", "Leave-one-out of the unit (m)")])
+        lay.addWidget(self.t_verify, 1)
         self.l_implicit = QPlainTextEdit()
         self.l_implicit.setReadOnly(True)
         self.l_implicit.setMinimumHeight(60)
@@ -254,6 +291,11 @@ class GeoarchaeologyPane(QWidget):
         self.b_implicit.clicked.connect(self.implicit_requested)
         self.b_implicit_data.clicked.connect(self.implicit_data_requested)
         self.b_mark.clicked.connect(self.implicit_mark_requested)
+        self.b_unconformity.clicked.connect(self.implicit_unconformity_requested)
+        self.b_fault.clicked.connect(self.implicit_fault_requested)
+        self.b_native.clicked.connect(self.implicit_native_requested)
+        self.b_bench.clicked.connect(self.implicit_benchmark_requested)
+        self.b_verify_csv.clicked.connect(self.implicit_verification_export_requested)
         self.b_unmark.clicked.connect(lambda: self.current_mark() and self.implicit_unmark_requested.emit(self.current_mark()))
         self.t_cuts.itemSelectionChanged.connect(self._update_buttons)
         self.marks: list[str] = []
@@ -264,16 +306,60 @@ class GeoarchaeologyPane(QWidget):
         rows = sorted({i.row() for i in self.t_cuts.selectedIndexes()})
         return self.marks[rows[0]] if rows and rows[0] < len(self.marks) else None
 
-    def set_implicit(self, status: str, can_install: bool, available: bool, cuts: dict, summary: str) -> None:
+    def set_implicit(self, status: str, can_install: bool, available: bool, cuts: dict, summary: str,
+                     others: list | None = None, verification: list | None = None, loo: dict | None = None,
+                     steps: list | None = None, native: bool | None = None) -> None:
         """The block of the implicit model: where LoopStructural runs, whether it can be installed and can
-        run here, the marks (:func:`.implicit.cuts_of`), the text of the last result."""
+        run here, the marks (:func:`.implicit.cuts_of`; ``others``: the unconformities and faults of
+        :func:`.implicit.marks_table`), the text of the last result; ``verification``: the rows of
+        :func:`.implicit.verification_rows`, ``loo``: unit -> its leave-one-out rmse; ``steps``: ``(name, state)``
+        of each step; ``native``: whether the native solver is installed (None: LoopStructural is not)."""
         self.l_loop.setText(status)
         self.b_loop_install.setVisible(bool(can_install))
+        self.b_native.setVisible(native is False)
+        self.b_bench.setVisible(native is not None)
         self.loop_available = bool(available)
+        self.l_steps.setText(t("Passi: ", "Steps: ") + " - ".join(f"{i}. {name}: {state}" for i, (name, state)
+                                                                  in enumerate(steps or [], 1)) if steps else "")
         keep = self.current_mark()
-        self.marks = list(cuts)
+        others = list(others or [])
+        self.marks = list(cuts) + [m["name"] for m in others]
         self.t_cuts.setRowCount(len(self.marks))
-        for r, name in enumerate(self.marks):
+        for r, mark in enumerate(others, len(cuts)):
+            self.t_cuts.removeCellWidget(r, 2)
+            d = mark["detail"]
+            if mark["kind"] == "fault":
+                kind = t("faglia", "fault")
+                detail = t("inclinazione {0}° verso {1}°", "dip {0}° toward {1}°").format(num(d["dip"], 0),
+                                                                                       num(d["dip_direction"], 0))
+                detail += (t(", rigetto {0} m", ", throw {0} m").format(num(d["throw"], 2)) if d.get("throw") is not None
+                           else t(", rigetto stimato", ", throw estimated"))
+                if d.get("sealed_by"):
+                    detail += t(", sigillata da {0}", ", sealed by {0}").format(d["sealed_by"])
+            else:
+                kind = t("discordanza", "unconformity") + " " + t(*UNCONFORMITIES[mark["kind"]])
+                detail = ""
+            for c, v in ((0, mark["name"]), (1, kind), (2, ""), (3, detail)):
+                self.t_cuts.setItem(r, c, QTableWidgetItem(v))
+            if mark["name"] == keep:
+                self.t_cuts.selectRow(r)
+        rows = list(verification or [])
+        self.t_verify.setRowCount(len(rows))
+        statuses = {"used": t("usata", "used"), "dropped": t("scartata", "dropped")}
+        kinds = {"contact": t("contatto", "contact"), "orientation": t("giacitura", "orientation")}
+        for r, row in enumerate(rows):
+            misfit, angle = row.get("misfit_m"), row.get("angle_deg")
+            unit_loo = (loo or {}).get(row["unit"])
+            status = statuses.get(row.get("status"), str(row.get("status")))
+            if row.get("reason"):
+                status += f" ({row['reason']})"
+            values = (row["unit"], kinds.get(row["kind"], row["kind"]), row.get("hole") or "",
+                      "" if misfit is None else num(misfit, 3), "" if angle is None else num(angle, 1), status,
+                      "" if unit_loo is None else num(unit_loo, 3))
+            for c, v in enumerate(values):
+                self.t_verify.setItem(r, c, QTableWidgetItem(v))
+        self.b_verify_csv.setEnabled(bool(rows))
+        for r, name in enumerate(list(cuts)):
             mark = cuts[name]
             is_cut = mark["kind"] == "cut"
             fills = ", ".join(mark["fills"]) if is_cut else mark["fills"]
@@ -356,6 +442,8 @@ class GeoarchaeologyPane(QWidget):
         self.b_implicit.setEnabled(has_holes and self.loop_available)
         self.b_implicit_data.setEnabled(has_holes)
         self.b_mark.setEnabled(has_holes)
+        self.b_unconformity.setEnabled(has_holes)
+        self.b_fault.setEnabled(has_holes)
         self.b_unmark.setEnabled(self.current_mark() is not None)
         self.b_export.setEnabled(has_holes)
         self.b_qgis.setEnabled(has_holes)

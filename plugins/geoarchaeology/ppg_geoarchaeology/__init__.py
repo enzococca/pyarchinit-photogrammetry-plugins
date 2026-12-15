@@ -15,7 +15,8 @@ photogrammetric survey (the DEM and the orthomosaic of the chunk).
 * *Plugin > Geoarcheologia* menu actions for the same; *File > Esporta > Sondaggi e superfici
   geoarcheologiche (GeoPackage)*;
 * ``ppg plugin geoarchaeology import|list|order|surfaces|section|model|model-chunk|logs|export|remove|
-  implicit|implicit-data|implicit-status|implicit-install|archaeological PROJECT ...``;
+  implicit|implicit-data|implicit-mark|implicit-fault|implicit-verification|implicit-status|implicit-install|
+  implicit-benchmark|archaeological PROJECT ...``;
 * the units flagged archaeological and a maximum depth (*Unità archeologiche...*): the outcome of every borehole;
   with the program 2.2.0 the boreholes go in its register of the layers as validation points for the anomaly map
   and the surfaces as context layers (:mod:`.register`).
@@ -37,6 +38,12 @@ from .texts import num, plural, signed, t
 
 __version__ = "0.3.0"
 SECTION_COLOUR = "#ff7f0e"
+KIND_WORDS = {"erosiva": "erode", "erosional": "erode", "erosione": "erode", "erosion": "erode"}
+
+
+def _number(text) -> float:
+    """A number as the user writes it, ``1,5`` or ``1.5``."""
+    return float(str(text).strip().replace(",", "."))
 
 
 class GeoarchaeologyPlugin(Plugin):
@@ -84,7 +91,8 @@ class GeoarchaeologyPlugin(Plugin):
         context.add_command("geoarchaeology", self.command,
                             help="boreholes and their logs, contact surfaces by kriging, sections, 3D model of the units: "
                                  "import, list, order, archaeological, surfaces, section, model, model-chunk, logs, "
-                                 "export, remove, implicit, implicit-data, implicit-status, implicit-install")
+                                 "export, remove, implicit, implicit-data, implicit-mark, implicit-fault, "
+                                 "implicit-verification, implicit-status, implicit-install, implicit-benchmark")
         context.add_exporter(t("Sondaggi e superfici geoarcheologiche (GeoPackage)",
                                "Boreholes and geoarchaeological surfaces (GeoPackage)"), ".gpkg", self._export_gpkg)
         if context.window is not None:
@@ -159,6 +167,11 @@ class GeoarchaeologyPlugin(Plugin):
         p.implicit_mark_requested.connect(self.implicit_mark_dialog)
         p.implicit_unmark_requested.connect(self.implicit_unmark)
         p.implicit_profile_changed.connect(self.implicit_profile)
+        p.implicit_unconformity_requested.connect(self.implicit_unconformity_dialog)
+        p.implicit_fault_requested.connect(self.draw_fault)
+        p.implicit_native_requested.connect(self.implicit_native_dialog)
+        p.implicit_benchmark_requested.connect(self.implicit_benchmark)
+        p.implicit_verification_export_requested.connect(self.implicit_verification_export)
         window.qgis_providers = list(getattr(window, "qgis_providers", [])) + [self._qgis_entries]
         self.refresh_pane()
 
@@ -178,7 +191,8 @@ class GeoarchaeologyPlugin(Plugin):
         status = t("Non disponibile: ", "Not available: ") + problem if problem else environment.status_text()
         self.pane.set_implicit(status, problem is None and kind is None, problem is None,
                                implicit.cuts_of(chunk) if chunk is not None else {},
-                               implicit.summary_text(chunk) if chunk is not None else "")
+                               implicit.summary_text(chunk) if chunk is not None else "",
+                               **self._implicit_extras(chunk, problem, kind))
         if chunk is None:
             self.pane.set_state([], [], [], "")
             return
@@ -777,6 +791,36 @@ class GeoarchaeologyPlugin(Plugin):
         return "\n".join(head + rows)
 
     # ------------------------------------------------------------------ the implicit model
+    @staticmethod
+    def _implicit_extras(chunk, problem, kind) -> dict:
+        """What the implicit tab shows beside the marks of the cuts: unconformities and faults, the misfits
+        beside the leave-one-out, the state of each step, the native solver."""
+        from . import environment
+        from . import implicit
+
+        native = None if problem or kind is None else environment.native_version() is not None
+        loop_state = (t("non disponibile", "not available") if problem else
+                      t("da installare", "to install") if kind is None else
+                      t("pronto, solutore nativo", "ready, native solver") if native else
+                      t("pronto, solutore Python", "ready, Python solver"))
+        if chunk is None:
+            return {"steps": [(t("LoopStructural", "LoopStructural"), loop_state)], "native": native}
+        reg = implicit.registry(chunk)
+        marks = implicit.marks_table(chunk)
+        others = [m for m in marks if m["kind"] not in ("cut", "fill")]
+        rows = implicit.verification_rows(chunk)
+        dropped = sum(1 for r in rows if r.get("status") == "dropped")
+        model_state = (t("da costruire", "to build") if not reg.get("made") else
+                       t("da ricostruire, i dati sono cambiati", "to build again, the data changed")
+                       if implicit.is_stale(chunk) else t("costruito il {0}", "built on {0}").format(reg["made"]))
+        steps = [(t("LoopStructural", "LoopStructural"), loop_state),
+                 (t("Segni", "Marks"), str(len(marks)) if marks else t("nessuno", "none")),
+                 (t("Modello", "Model"), model_state),
+                 (t("Verifica", "Verification"),
+                  t("{0} righe, {1} scartate", "{0} rows, {1} dropped").format(len(rows), dropped) if rows else "-")]
+        loo = {r["unit"]: r.get("rmse") for r in reg.get("loo") or [] if r.get("rmse") is not None}
+        return {"others": others, "verification": rows, "loo": loo, "steps": steps, "native": native}
+
     def _loop_ready(self, then) -> bool:
         """LoopStructural can run now. When it is not installed, offer to install it and ``then()`` after;
         the first time in a session, check in the background that it works and ``then()`` after."""
@@ -860,7 +904,8 @@ class GeoarchaeologyPlugin(Plugin):
             return
         if not self._loop_ready(self.implicit_dialog):
             return
-        v = {"cell": None, "folds": 12, "series": "", "explode": None}
+        v = {"cell": None, "folds": 12, "series": "", "explode": None, "solver": "auto", "precision": None,
+             "elements": None}
         if window is not None:
             v = ParamDialog.ask(window, t("Modello implicito", "Implicit model"), [
                 Field("cell", t("Cella (m, vuota = quella delle superfici, resa più grande se servono troppe celle; "
@@ -873,6 +918,17 @@ class GeoarchaeologyPlugin(Plugin):
                                   "By unit (e.g. US 2=depth, US 5=elevation; empty = as the surfaces)"), "", kind="text"),
                 Field("explode", t("Nella vista 3D, unità separate in verticale di (m, vuoto = come stanno)",
                                    "In the 3D view, units set apart vertically by (m, empty = as they lie)"), None,
+                      kind="optional_float"),
+                Field("solver", t("Solutore", "Solver"), "auto", choices=[
+                    ("auto", t("automatico (nativo se installato)", "automatic (native when installed)")),
+                    ("python", t("Python", "Python")), ("native", t("nativo", "native"))]),
+                Field("elements", t("Elementi di ogni campo (vuoto = 20000; di più, superfici più fini e calcolo più "
+                                    "lungo)", "Elements of each field (empty = 20000; more, finer surfaces and a longer "
+                                    "solve)"), None, kind="optional_float"),
+                Field("precision", t("Precisione (m, vuoto = il solutore si ferma sul suo residuo; per es. 0,01: si "
+                                     "ferma quando le superfici sono note entro 1 cm; solo col solutore Python)",
+                                     "Precision (m, empty = the solver stops on its residual; e.g. 0.01: it stops when "
+                                     "the surfaces are known within 1 cm; Python solver only)"), None,
                       kind="optional_float"),
             ], intro=t("Un'alternativa al kriging, costruita su richiesta: disegna i tagli e i loro riempimenti, e i "
                        "contatti visti in pochi sondaggi prendono la forma degli strati intorno. Il modello attuale viene "
@@ -901,7 +957,9 @@ class GeoarchaeologyPlugin(Plugin):
 
         self._run(t("Modello implicito", "Implicit model"),
                   lambda p: implicit.build(chunk, cell=v["cell"], folds=int(v["folds"] or 0) or None, explode=v.get("explode"),
-                                           overrides=overrides, progress=p), done)
+                                           overrides=overrides, progress=p, solver=v.get("solver") or "auto",
+                                           precision=v.get("precision"),
+                                           nelements=int(v["elements"]) if v.get("elements") else None), done)
 
     @staticmethod
     def _series_text(chunk, text) -> dict:
@@ -985,6 +1043,132 @@ class GeoarchaeologyPlugin(Plugin):
             self._message("warning", str(exc))
             return
         self._after()
+
+    def implicit_unconformity_dialog(self) -> None:
+        from pyarchinit_photogrammetry.gui.dialogs import Field, ParamDialog
+
+        from . import boreholes as bh
+        from . import implicit
+
+        chunk = self._need_boreholes()
+        window = self.context.window
+        if chunk is None or window is None:
+            return
+        marks = implicit.cuts_of(chunk)
+        units = [(c, c) for c in bh.order(chunk) if c not in marks]
+        if not units:
+            return
+        v = ParamDialog.ask(window, t("Discordanza", "Unconformity"), [
+            Field("unit", t("Unità (la sua base)", "Unit (its base)"), units[0][0], choices=units),
+            Field("kind", t("Tipo", "Kind"), "erode", choices=[
+                ("erode", t("erosiva: l'unità riempie ciò che ha eroso, le unità più antiche finiscono alla sua base",
+                            "erosional: the unit fills what it eroded, the older units end at its base")),
+                ("onlap", t("in onlap: l'unità poggia sull'unità sotto, che resta intera",
+                            "onlap: the unit laps onto the unit under it, which stays whole"))]),
+        ], intro=t("Senza segni il modello resta com'era. La base di un'unità erosiva viene dal tetto della prima unità "
+                   "più antica che ogni sondaggio incontra sotto di essa; le serie si dividono a quella base.",
+                   "With nothing marked the model stays as it was. The base of an erosional unit comes from the top of "
+                   "the first older unit each borehole meets under it; the series are split at that base."))
+        if not v:
+            return
+        try:
+            implicit.mark_unconformity(chunk, v["unit"], v["kind"])
+        except ValueError as exc:
+            self._message("warning", str(exc))
+            return
+        self._after()
+
+    def draw_fault(self) -> None:
+        """A fault: its trace drawn on the orthomosaic or the DEM (as a section), then its dialog."""
+        chunk = self._need_boreholes()
+        window = self.context.window
+        if chunk is None or window is None or not hasattr(window, "request_geometry"):
+            return
+        self.context.request_line(self._fault_drawn, hint=t(
+            "Faglia: clic per i vertici della traccia sul terreno, doppio clic o Invio per finire; Backspace toglie "
+            "l'ultimo vertice, Esc annulla",
+            "Fault: click the vertices of its trace at the ground, double click or Enter to end; Backspace takes the "
+            "last vertex back, Esc cancels"))
+
+    def _fault_drawn(self, xy) -> None:
+        if self.pane is None:  # the plugin went away while the line was drawn
+            return
+        self.fault_dialog([(float(x), float(y)) for x, y in xy])
+
+    def fault_dialog(self, trace: list) -> None:
+        from pyarchinit_photogrammetry.gui.dialogs import Field, ParamDialog
+
+        from . import boreholes as bh
+        from . import implicit
+
+        chunk = self._chunk()
+        window = self.context.window
+        if chunk is None or window is None:
+            return
+        n = len(implicit.faults_of(chunk)) + 1
+        seals = [("", t("nessuna: sposta tutte le unità", "none: it displaces every unit"))] + \
+            [(c, c) for c in bh.order(chunk) if c not in implicit.cuts_of(chunk)]
+        v = ParamDialog.ask(window, t("Faglia", "Fault"), [
+            Field("name", t("Nome", "Name"), f"F{n}", kind="text"),
+            Field("dip", t("Inclinazione (gradi dall'orizzontale)", "Dip (degrees from the horizontal)"), 60.0,
+                  minimum=1.0, maximum=90.0, decimals=1),
+            Field("side", t("Immerge verso il lato della linea (percorsa dal primo vertice all'ultimo)",
+                            "It dips toward the side of the line (from its first vertex to its last)"), "right",
+                  choices=[("right", t("destra", "right")), ("left", t("sinistra", "left"))]),
+            Field("throw", t("Rigetto (m, positivo per una faglia diretta; vuoto = stimato dai sondaggi)",
+                             "Throw (m, positive for a normal fault; empty = estimated from the boreholes)"), None,
+                  kind="optional_float"),
+            Field("sealed_by", t("Sigillata da (la più antica unità che non sposta)",
+                                 "Sealed by (the oldest unit it does not displace)"), "", choices=seals),
+        ], intro=t("La faglia sposta in blocco il tetto (il lato verso cui immerge) del rigetto; i tagli e i riempimenti "
+                   "non vengono spostati. Dopo il calcolo il plugin confronta ciò che la faglia taglia con la colonna.",
+                   "The fault moves its hanging wall (the side it dips toward) as a block by the throw; cuts and fills "
+                   "are not moved. After the solve the plugin compares what the fault cuts with the column."))
+        if not v:
+            return
+        try:
+            implicit.add_fault(chunk, v["name"], trace, v["dip"], side=v["side"], throw=v.get("throw"),
+                               sealed_by=v.get("sealed_by") or None)
+        except ValueError as exc:
+            self._message("warning", str(exc))
+            return
+        self._after()
+
+    def implicit_native_dialog(self) -> None:
+        from . import environment
+
+        def done(version):
+            self.refresh_pane()
+            self._message("info", t("Solutore nativo pronto ({0}).", "Native solver ready ({0}).").format(version))
+
+        self.context.run(t("Installazione del solutore nativo", "Installing the native solver"),
+                         lambda p: environment.install_native(p), done)
+
+    def implicit_benchmark(self) -> None:
+        from . import implicit
+
+        if not self._loop_ready(self.implicit_benchmark):
+            return
+
+        def done(_found):
+            self.refresh_pane()
+            self._message("info", implicit.benchmark_text())
+
+        self._run(t("Prova dei solutori", "Benchmark of the solvers"), lambda p: implicit.benchmark(p), done)
+
+    def implicit_verification_export(self) -> None:
+        from PySide6.QtWidgets import QFileDialog
+
+        from . import implicit
+
+        chunk = self._chunk()
+        window = self.context.window
+        if chunk is None or window is None or not implicit.verification_rows(chunk):
+            return
+        path, _f = QFileDialog.getSaveFileName(window, t("Esporta la verifica dei dati", "Export the verification"),
+                                               str(Path.home() / "verifica_modello.csv"), "CSV (*.csv)")
+        if path:
+            self._message("info", str(implicit.export_verification(chunk, path)))
 
     def implicit_unmark(self, name: str) -> None:
         from . import implicit
@@ -1395,6 +1579,41 @@ class GeoarchaeologyPlugin(Plugin):
         p.add_argument("--series", default="", help="'US2=depth,US5=elevation' (default: as the surfaces)")
         p.add_argument("--floor", type=float, default=None, help="elevation of the base of the model")
         p.add_argument("--explode", type=float, default=None, help="metres between the units in the file of the 3D view")
+        p.add_argument("--solver", default="auto",
+                       help="auto (the native solver of loop-interpolation when installed), python or native")
+        p.add_argument("--precision", type=_number, default=None,
+                       help="m: the solver stops when the surfaces are known within it (Python solver only; default: "
+                            "it stops on its residual)")
+        p.add_argument("--elements", type=int, default=None,
+                       help="elements of the support of each field (default: those of LoopStructural, 20000)")
+        p = sub.add_parser("implicit-mark", help="the base of a layer as an unconformity (erosional or onlap); remove a "
+                                                 "mark (a cut, a fill, an unconformity, a fault) by its name")
+        p.add_argument("project")
+        p.add_argument("--unconformity", action="append", default=[], metavar="UNIT=KIND",
+                       help="KIND: erode (the unit fills what it eroded) or onlap (it laps onto the unit under it)")
+        p.add_argument("--remove", action="append", default=[], metavar="NAME", help="forget a mark")
+        p = sub.add_parser("implicit-fault", help="a fault of the implicit model: its trace on the plan, its dip and "
+                                                  "the side it dips toward; the throw (estimated when not given)")
+        p.add_argument("project")
+        p.add_argument("name")
+        p.add_argument("--trace", required=True, help="'x1,y1;x2,y2[;...]' in the coordinates of the chunk")
+        p.add_argument("--dip", type=_number, required=True, help="degrees from the horizontal (above 0, up to 90)")
+        p.add_argument("--side", default=None,
+                       help="right or left (destra, sinistra): the side of the line, from its first point to its last, "
+                            "the fault dips toward")
+        p.add_argument("--dip-direction", type=_number, default=None,
+                       help="degrees clockwise from north, instead of --side")
+        p.add_argument("--throw", type=_number, default=None,
+                       help="m, positive for a normal fault (the hanging wall down); estimated from the boreholes when "
+                            "not given")
+        p.add_argument("--sealed-by", default=None, help="the oldest unit the fault does not displace")
+        p = sub.add_parser("implicit-verification", help="the misfit of every contact and orientation of the last "
+                                                         "implicit model, as CSV")
+        p.add_argument("project")
+        p.add_argument("out")
+        p = sub.add_parser("implicit-benchmark", help="time and memory of the Python and native solvers on a synthetic "
+                                                      "field (kept for the report)")
+        p.add_argument("--elements", type=int, default=100_000)
         p = sub.add_parser("implicit-data", help="contacts (unit, x, y, z, kind) and orientations (unit, x, y, z, dip, "
                                                  "dip direction) of the implicit model, from CSV files")
         p.add_argument("project")
@@ -1404,6 +1623,8 @@ class GeoarchaeologyPlugin(Plugin):
         p.add_argument("project", nargs="?", default=None)
         p = sub.add_parser("implicit-install", help="install LoopStructural in an environment of the plugin (uv)")
         p.add_argument("--force", action="store_true", help="also when this Python has it, or again")
+        p.add_argument("--native", action="store_true",
+                       help="only the native solver (loop-interpolation-core), into the environment there is")
         p = sub.add_parser("logs", help="stratigraphic columns: one borehole or a panel")
         p.add_argument("project")
         p.add_argument("ids", nargs="*", help="the boreholes (all by default)")
@@ -1444,7 +1665,22 @@ class GeoarchaeologyPlugin(Plugin):
         from . import surfaces as sf
 
         if a.what == "implicit-install":
+            if a.native:
+                try:
+                    print(t("Solutore nativo {0}", "Native solver {0}").format(environment.install_native(print_progress)))
+                except (RuntimeError, OSError) as exc:
+                    print(f"error: {exc}")
+                    return 1
+                return 0
             return self._implicit_install_cli(a.force, print_progress)
+        if a.what == "implicit-benchmark":
+            try:
+                implicit.benchmark(print_progress, nelements=a.elements)
+            except (RuntimeError, OSError) as exc:
+                print(f"error: {exc}")
+                return 1
+            print(implicit.benchmark_text())
+            return 0
         if a.what == "implicit-status" and not a.project:
             return self._implicit_status_cli()
         doc = ppg.Document.open(a.project)
@@ -1517,9 +1753,30 @@ class GeoarchaeologyPlugin(Plugin):
                     fill, _, cut = text.partition("=")
                     implicit.mark_fill(chunk, fill, cut)
                 implicit.build(chunk, cell=a.cell, folds=a.folds or None, floor=a.floor, explode=a.explode,
-                               overrides=self._series_text(chunk, a.series), progress=print_progress)
+                               overrides=self._series_text(chunk, a.series), progress=print_progress,
+                               solver=a.solver, precision=a.precision, nelements=a.elements)
                 print(implicit.summary_text(chunk))
                 print(model_mod.folder(chunk))
+            elif a.what == "implicit-mark":
+                for name in a.remove:
+                    implicit.unmark(chunk, name)
+                for text in a.unconformity:
+                    unit, _, kind = text.partition("=")
+                    implicit.mark_unconformity(chunk, unit, KIND_WORDS.get(kind.strip().lower(), kind.strip().lower()))
+                print("\n".join(f"{m['name']}: {m['kind']}" for m in implicit.marks_table(chunk)) or "-")
+            elif a.what == "implicit-fault":
+                trace = [[_number(v) for v in point.split(",")] for point in a.trace.replace(" ", "").split(";") if point]
+                if any(len(point) != 2 for point in trace):
+                    raise ValueError(t("Traccia: 'x1,y1;x2,y2'", "Trace: 'x1,y1;x2,y2'"))
+                implicit.add_fault(chunk, a.name, trace, a.dip, side=a.side, dip_direction=a.dip_direction,
+                                   throw=a.throw, sealed_by=a.sealed_by)
+                print(json.dumps(next(f for f in implicit.faults_of(chunk) if f["name"] == a.name), ensure_ascii=False))
+            elif a.what == "implicit-verification":
+                if not implicit.verification_rows(chunk):
+                    raise RuntimeError(t("Nessun modello implicito con la verifica: costruiscilo prima",
+                                         "No implicit model with its verification: build it first"))
+                print(implicit.export_verification(chunk, a.out))
+                return 0
             elif a.what == "logs":
                 drawn = logs.draw(chunk, a.ids or None, path=a.out, vertical=a.vertical, scale=a.scale)
                 for path in drawn:
