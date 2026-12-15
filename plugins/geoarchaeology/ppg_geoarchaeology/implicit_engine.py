@@ -134,6 +134,28 @@ def versions() -> dict:
     return out
 
 
+LOOP_NEEDED = (1, 12)  # the minor version of LoopStructural the checks, the marks and the solvers are made for
+
+
+def loop_version() -> str:
+    """The version of LoopStructural of this Python ("" when there is none)."""
+    import importlib.metadata as md
+
+    try:
+        return md.version("LoopStructural")
+    except md.PackageNotFoundError:
+        return ""
+
+
+def loop_recent(version: str) -> bool:
+    """``version`` is a LoopStructural 1.12.x: the verification, the relations, the unconformities, the faults,
+    the native solver and the precision need its API."""
+    try:
+        return tuple(int(p) for p in str(version).split(".")[:2]) == LOOP_NEEDED
+    except ValueError:
+        return False
+
+
 def native_available() -> bool:
     """The native core of loop-interpolation (``loop-interpolation[native]``) is installed: looked up, not
     imported (LoopStructural imports it at the first native solve)."""
@@ -1111,6 +1133,35 @@ def _match(ours: np.ndarray, theirs: np.ndarray, size: float) -> np.ndarray:
     return out
 
 
+def _restored(feature, points: np.ndarray) -> np.ndarray:
+    """``points`` moved back through the faults of ``feature``, as LoopStructural stores its constraints."""
+    faults = list(getattr(getattr(feature, "builder", None), "faults", None) or getattr(feature, "faults", None) or [])
+    if not faults or not len(points):
+        return points
+    try:
+        from LoopStructural.utils._fault_block import restore_through
+
+        return np.asarray(restore_through(np.array(points, dtype=np.float64), faults), dtype=np.float64)
+    except ImportError:  # another 1.12.x: each fault in turn, as the builder does
+        out = np.array(points, dtype=np.float64)
+        for f in faults:
+            out = np.asarray(f.apply_to_points(out), dtype=np.float64)
+        return out
+
+
+def _attributed(feature, rows: list, which: list, stored: np.ndarray, size: float) -> dict:
+    """Row index of the data frame -> index among the ``stored`` constraints of its family: by order when
+    LoopStructural kept every row (it keeps their order), else by position, the rows moved back through the
+    faults first (the stored positions of a hanging wall are restored)."""
+    if len(which) == len(stored):
+        return {i: j for j, i in enumerate(which)}
+    if not which:
+        return {}
+    ours = np.array([[rows[i]["X"], rows[i]["Y"], rows[i]["Z"]] for i in which], dtype=np.float64)
+    found = _match(_restored(feature, ours), stored, size)
+    return {i: int(j) for i, j in zip(which, found) if j >= 0}
+
+
 def world_gradient(fitted: Fitted, x: float, y: float, scaled: float) -> np.ndarray:
     """The gradient of a field at a point, in the world: the fitted coordinates are ``(x, y, (z - D) k)``."""
     g = np.asarray(_raw(fitted.feature, "evaluate_gradient", np.array([[x, y, scaled]])), dtype=np.float64)[0]
@@ -1124,7 +1175,7 @@ def verification(fitted: Fitted, series: str, orientations: list) -> dict:
     """What LoopStructural says of the data of a solved field (``verification_report``,
     ``evaluate_value_residuals``, ``evaluate_gradient_cosines`` of 1.12), row by row of the job:
 
-    * ``rows``: per contact (``kind`` ``contact``) the vertical misfit in metres, the model minus the data
+    * ``rows``: per contact (``kind`` ``contact``; ``base`` for a point of the base of an erosion, ``unit`` the unit marked) the vertical misfit in metres, the model minus the data
       (positive when the modelled surface passes above the contact: the residual of the field over its gain);
       per orientation the angle (degrees) between the measured normal and the gradient of the field, in the
       world (``angle_deg``) and in the stretched coordinates of the fit (``angle_fitted_deg``, what
@@ -1149,25 +1200,32 @@ def verification(fitted: Fitted, series: str, orientations: list) -> dict:
         reasons.setdefault(e["family"], []).append(e["reason"])
     rows = []
     scale = max(fitted.gain, 1e-12) * fitted.k
-    for row, tag in zip(fitted.data, fitted.tags):
+    data = list(fitted.data)
+    values = _attributed(feature, data, [i for i, r in enumerate(data) if "val" in r], vpos, size)
+    gradients = _attributed(feature, data, [i for i, r in enumerate(data) if "gx" in r], gpos, size)
+    normals = _attributed(feature, data, [i for i, r in enumerate(data) if "nx" in r], npos, size)
+    for n, (row, tag) in enumerate(zip(data, fitted.tags)):
         if tag is None:
             continue
         pos = np.array([[row["X"], row["Y"], row["Z"]]], dtype=np.float64)
         if tag[0] == "contact":
             unit, x, y, z, _w, hole = tag[1]
-            out = {"series": series, "kind": "contact", "unit": str(unit), "hole": str(hole), "x": float(x),
+            kind = "contact"
+            if str(unit).startswith(BASE):  # a point of the base of an erosion: the unit marked, a kind of its own
+                kind, unit = "base", str(unit)[len(BASE):]
+            out = {"series": series, "kind": kind, "unit": str(unit), "hole": str(hole), "x": float(x),
                    "y": float(y), "z": float(z), "misfit_m": None, "angle_deg": None, "angle_fitted_deg": None,
                    "status": "used", "reason": ""}
             field_here = float(fitted.evaluate(pos[:, 0], pos[:, 1], pos[:, 2])[0])
             if "val" in row:
-                j = int(_match(pos, vpos, size)[0])
+                j = values.get(n, -1)
                 if j < 0 or j >= len(residuals):
                     out.update(status="dropped", reason=", ".join(reasons.get("value", ["unattributed"])))
                 else:
                     sign = 1.0 if row["val"] - field_here >= 0 else -1.0
                     out["misfit_m"] = float(sign * residuals[j] / scale)
             else:  # one contact: its value is the mean of the field at its points
-                target = fitted.values.get(str(unit))
+                target = fitted.values.get(str(tag[1][0]))
                 if target is not None and np.isfinite(field_here):
                     out["misfit_m"] = float((target - field_here) / scale)
             rows.append(out)
@@ -1178,8 +1236,7 @@ def verification(fitted: Fitted, series: str, orientations: list) -> dict:
                    "y": float(o[2]), "z": float(o[3]), "misfit_m": None, "angle_deg": None, "angle_fitted_deg": None,
                    "status": "used", "reason": ""}
             family = "gradient" if "gx" in row else "normal"
-            stored = gpos if family == "gradient" else npos
-            i = int(_match(pos, stored, size)[0])
+            i = (gradients if family == "gradient" else normals).get(n, -1)
             index = i if family == "gradient" else len(gpos) + i
             if i < 0 or index >= len(cosines):
                 out.update(status="dropped", reason=", ".join(reasons.get(family, ["unattributed"])))
@@ -2233,6 +2290,14 @@ def run(job: dict, dem: np.ndarray, progress=None) -> Result:
             raise ValueError(f"series {spec.get('name')}: {wrong} are not layers of the column")
     marks, faults = check_marks(job, column)
     warnings: list = []
+    version = loop_version()
+    recent = loop_recent(version)
+    if not recent:  # an environment of an older plugin: the model as before 0.4.0, said in a note
+        if marks or faults:
+            raise ValueError(f"unconformities and faults need LoopStructural 1.12 (this is {version or '?'}): "
+                             "install LoopStructural again")
+        SOLVER = Solver("python")
+        warnings.append({"code": "loopstructural_old", "version": version})
     boundaries = set(marks) | {f["sealed_by"] for f in faults if f["sealed_by"] is not None}
     series_specs = split_series(series_specs, order, boundaries)
     contradicted = column_contradictions(contacts, column)
@@ -2339,20 +2404,22 @@ def run(job: dict, dem: np.ndarray, progress=None) -> Result:
         own = [u for u, _kind in column if fills.get(u) == cut]
         if own and not built.info.get("field"):  # the fill the model has: it lies inside its own range
             built.info["volume_range"][built.info["profile"]] = sum(volumes.get(u, 0.0) for u in own)
-    check = {"rows": [], "exclusions": []}
+    check = {"rows": [], "exclusions": []} if recent else None
     for spec in series_specs:
         name = str(spec.get("name"))
         fitted = by_series.get(name)
-        if fitted is None:
+        if fitted is None or check is None:
             continue
         found = verification(fitted, name, orientations)
         check["rows"] += found["rows"]
         check["exclusions"] += found["exclusions"]
         check["rows"] += left_out(name, spec, orientations, fitted)
     units_of = {name: [str(u) for u in spec["units"]] for spec in series_specs for name in [str(spec.get("name"))]}
-    rel = relations(by_series, units_of, marks, faults, column)
-    offsets, notes = check_relations(rel, faults, column, fills, contacts, frame.dz, frame)
-    warnings.extend(notes)
+    rel, offsets = {}, {}
+    if recent:
+        rel = relations(by_series, units_of, marks, faults, column)
+        offsets, notes = check_relations(rel, faults, column, fills, contacts, frame.dz, frame)
+        warnings.extend(notes)
     fault_info = {}
     for fault in faults:
         model = {}

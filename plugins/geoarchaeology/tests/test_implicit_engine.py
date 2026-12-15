@@ -1786,6 +1786,12 @@ def test_an_erosion_gives_the_channel_to_the_younger_unit(channel):
     assert abs(plain.volumes["B"] - truth_b) > 0.08 * truth_b
     rel = marked.info["relations"]["unconformities"]["B"]
     assert rel["kind"] == "erode" and rel["surface"] == "base of B" and set(rel["truncates"]) >= {"P", "Q", "R"}
+    # the points of the base in the verification: rows of their own kind, under the unit marked
+    rows = marked.info["verification"]["rows"]
+    base = [r for r in rows if r["kind"] == "base"]
+    assert base and all(r["unit"] == "B" and r["status"] == "used" for r in base)
+    assert not any(str(r["unit"]).startswith("base of") for r in rows)
+    assert len([r for r in rows if r["kind"] == "contact"]) == len(job["contacts"])
 
 
 @loop
@@ -1913,3 +1919,39 @@ def test_the_benchmark_solves_one_field_with_each_solver():
         assert native == {"solver": "native", "available": False}
     with pytest.raises(ValueError):
         engine.benchmark("auto")
+
+
+@loop
+@pytest.mark.parametrize("solver", ["python", "native"])
+def test_the_verification_of_a_faulted_series_attributes_every_row(faulted, solver):
+    """LoopStructural stores the constraints of the hanging wall restored through the fault: they are still
+    the rows of the job, with their misfits."""
+    if solver == "native" and not engine.native_available():
+        pytest.skip("the native core of loop-interpolation is not installed")
+    _ground, dem, job, fault, _tops, _at = faulted
+    result = engine.run(dict(job, faults=[dict(fault, throw=2.0)], options=dict(job["options"], solver=solver)), dem)
+    rows = [r for r in result.info["verification"]["rows"] if r["kind"] == "contact"]
+    assert len(rows) == len(job["contacts"])
+    assert all(r["status"] == "used" and r["misfit_m"] is not None for r in rows)
+    assert float(np.sqrt(np.mean([r["misfit_m"] ** 2 for r in rows]))) < 0.2
+
+
+def test_the_version_of_loopstructural_the_engine_needs():
+    assert engine.loop_recent("1.12.0") and engine.loop_recent("1.12.7")
+    assert not engine.loop_recent("1.10.0") and not engine.loop_recent("1.13.0") and not engine.loop_recent("")
+
+
+@loop
+def test_an_older_loopstructural_still_builds_without_the_checks(monkeypatch, layered):
+    """An environment of 0.3.x (LoopStructural 1.10): the model as before, no verification, a note; the marks
+    and the solver of 1.12 refused or set aside."""
+    job, dem, _rare, reference = layered
+    monkeypatch.setattr(engine, "loop_version", lambda: "1.10.0")
+    result = engine.run(dict(job, options=dict(job["options"], solver="native", precision=0.01)), dem)
+    assert result.info["verification"] is None and result.info["relations"] == {}
+    assert {"code": "loopstructural_old", "version": "1.10.0"} in result.info["warnings"]
+    assert result.info["solver"]["used"] == ["python"] and result.info["solver"]["precision"] is None
+    for unit in ("A", "B", "C"):
+        assert np.nanmax(np.abs(result.tops[unit] - reference.tops[unit])) < 1e-6
+    with pytest.raises(ValueError, match="1.12"):
+        engine.run(dict(job, unconformities={"B": "erode"}), dem)
