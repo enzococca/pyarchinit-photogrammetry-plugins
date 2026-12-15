@@ -46,7 +46,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: System libraries
-        run: sudo apt-get update && sudo apt-get install -y libsqlite3-mod-spatialite libegl1 libgl1 libgomp1
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y libsqlite3-mod-spatialite libegl1 libgl1 libgomp1
       - name: The program
         run: python -m pip install "$PPG_APP" jsonschema
       - name: Index, wheels, plugins started by the program
@@ -80,7 +80,7 @@ jobs:
       - name: System libraries
         # libopengl0: the GLU that pymeshlab's wheel carries links libOpenGL.so.0, which neither the wheel nor
         # libgl1 brings; without it MeshLab's PLY reader and meshing filters do not load (mesh-tools)
-        run: sudo apt-get update && sudo apt-get install -y libsqlite3-mod-spatialite libegl1 libgl1 libgomp1 libopengl0
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y libsqlite3-mod-spatialite libegl1 libgl1 libgomp1 libopengl0
       - name: The program and the plugin
         run: |
           app="$PPG_APP"
