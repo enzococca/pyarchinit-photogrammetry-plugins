@@ -19,7 +19,7 @@ terrio = pytest.importorskip("terrio")
 if tuple(int(v) for v in terrio.__version__.split(".")[:2]) < (0, 14):
     pytest.skip("the steps of 0.4.0 are tested with terrio 0.14", allow_module_level=True)
 
-from ppg_terrio import environment, rasters, runtime, transforms  # noqa: E402
+from ppg_terrio import rasters, runtime  # noqa: E402
 
 from test_terrio import CRS, ORIGIN, SIZE, _project  # noqa: E402
 

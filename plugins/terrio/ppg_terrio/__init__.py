@@ -15,6 +15,15 @@
 * *Plugin > terrio > Raster di riferimento dal web...* - a Cloud Optimized GeoTIFF on the web, a
   STAC search or a collection of Microsoft Planetary Computer (Copernicus DEM...) warped onto the
   survey, kept as a version of the DEM or of the orthomosaic, its heights moved when asked;
+* *Plugin > terrio > Curve e fasce altimetriche...* - elevation bands and contour lines of the DEM in a
+  GeoPackage of the chunk, read in strips;
+* *Plugin > terrio > Vettori nel DEM...* - breaklines, spot heights, excavated areas burned into a copy of the
+  DEM, a new version;
+* *Plugin > terrio > Nuvola virtuale...* - many LAS/LAZ/COPC tiles or years as one cloud (a ``.vpc``), each
+  point with the number of its tile;
+* *Plugin > terrio > Layer vettoriale dal web...* - a vector layer read over the survey only (range requests);
+* the *terrio* pane - those steps with their states and products (2D view, QGIS, workspace);
+* *Plugin > terrio > Impostazioni di terrio...* - the threads of terrio (all the cores but one by default);
 * *File > Esporta* - the dense cloud as E57 or EPT, the orthomosaic as PMTiles or MBTiles;
 * ``ppg plugin terrio import|ground|clean|colour|values|heights|reference|catalogue|contours|burn|vector|vpc|export|install|version``
   - the same from the command line.

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ppg-terrio"
 version = "0.3.0"
-description = "pyarchinit-photogrammetry plugin: point clouds (LAS, LAZ, COPC, EPT, PLY, E57), ground classification, cleaning, colours and values from rasters, geoid heights and web rasters (Planetary Computer) through terrio, without GDAL or PDAL"
+description = "pyarchinit-photogrammetry plugin: point clouds (LAS, LAZ, COPC, EPT, PLY, E57), ground classification, cleaning, colours and values from rasters, geoid heights, web rasters (Planetary Computer), contours and elevation bands, vectors into the DEM, virtual point clouds and web vector layers through terrio, without GDAL or PDAL"
 readme = "README.md"
 license = "GPL-2.0-or-later"
 authors = [{ name = "Enzo Cocca", email = "enzo.ccc@gmail.com" }]

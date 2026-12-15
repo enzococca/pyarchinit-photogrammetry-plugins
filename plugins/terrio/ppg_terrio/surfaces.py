@@ -81,7 +81,7 @@ def contours(chunk, interval: float, base: float = 0.0, dem: str | None = None, 
     except ImportError:
         pass
     common = {"interval": interval, "offset": float(base)}
-    layers, written, meta = [], [], []
+    written, meta = [], []
     if bands:
         progress(0.15, t("Fasce altimetriche ogni {0:g} m", "Elevation bands every {0:g} m").format(interval))
         written.append(terrio.contour(str(path), polygons=True, min_field_name="quota_min",
