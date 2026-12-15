@@ -119,12 +119,13 @@ fotogrammetrico (il DEM e l'ortofoto del chunk).
     (o stimato dai contatti dei due lati) e la più antica unità che la sigilla. Il tetto si sposta in blocco; tagli e
     riempimenti non vengono spostati. *Che cosa taglia che cosa* (letto da LoopStructural) è confrontato con la
     colonna, solo con avvisi.
-  * *Verifica dei dati*: lo scarto del modello a ogni contatto (metri in verticale) e l'angolo a ogni giacitura, e le
+  * *Verifica dei dati*: lo scarto del modello a ogni contatto (metri in verticale) e l'angolo a ogni giacitura (i
+    punti della base di un'erosione come righe a sé, *base erosiva*; in una serie fagliata anche il tetto), e le
     righe che LoopStructural ha scartato, in una tabella accanto al leave-one-out dell'unità, in
     `implicit/verification.csv` (*Esporta CSV...*), nel resoconto e come layer `scarti_modello` per QGIS (le faglie come
     `faglie`).
-  * *Solutore*: automatico per impostazione (il solutore nativo di loop-interpolation se installato, altrimenti
-    quello Python; un calcolo nativo che fallisce viene rifatto in Python e il resoconto dice quale ha lavorato),
+  * *Solutore*: automatico per impostazione (il solutore nativo di loop-interpolation se lo hai installato,
+    altrimenti quello Python, come prima; un calcolo nativo che fallisce viene rifatto in Python e il resoconto dice quale ha lavorato),
     elementi di ogni campo (20000 per impostazione) e una precisione facoltativa in metri (`position_tolerance`: il
     solutore si ferma quando le superfici sono note entro quella; solo col solutore Python, e limita l'errore del
     solutore, non quello del modello). *Prova i solutori* misura i due solutori su un campo sintetico e il resoconto
@@ -185,10 +186,14 @@ esegue è
 
 VTK resta fuori (`--no-deps`): LoopStructural lo usa solo per disegnare, e il worker mette un segnaposto al posto di pyvista.
 LoopStructural 1.12 è fissato con loop-common 0.2 e loop-interpolation 0.3. Il solutore nativo
-(`loop-interpolation-core`, l'extra `loop-interpolation[native]`) si installa dopo di loro, solo da wheel (macOS, Linux
-x86-64 e aarch64, Windows x64; per Windows ARM64 non c'è); se non si può installare l'ambiente resta pronto con il
-solutore Python. *Installa il solutore nativo* (o `implicit-install --native`) lo aggiunge a un ambiente installato
-prima. Su un campo sintetico di 100000 elementi ha preso qui circa un quarto del tempo e della memoria del solutore
+(`loop-interpolation-core`, l'extra `loop-interpolation[native]`) non si installa mai da solo: *Installa il solutore
+nativo* (o `implicit-install --native`) lo aggiunge all'ambiente del plugin, solo da wheel (macOS, Linux x86-64 e
+aarch64, Windows x64). Il pulsante non compare su Windows ARM64, che non ha la wheel, né quando LoopStructural è nel
+Python del programma, che il plugin non modifica; se fallisce l'ambiente resta com'era. Un ambiente installato dalla
+0.3.x (LoopStructural 1.10) non si usa: il pannello chiede di installare di nuovo LoopStructural (un clic, aggiorna
+l'ambiente sul posto) e fino ad allora il modello si costruisce come prima, senza verifica dei dati, rapporti,
+discordanze, faglie e solutore nativo. Se dopo la costruzione i layer per QGIS non si possono scrivere, il modello resta
+e un avviso dice perché. Su un campo sintetico di 100000 elementi ha preso qui circa un quarto del tempo e della memoria del solutore
 Python; `implicit-benchmark` lo misura sul tuo computer.
 
 ```bash

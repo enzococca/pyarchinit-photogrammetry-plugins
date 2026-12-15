@@ -115,11 +115,12 @@ DEM and the orthomosaic of the chunk).
     fills are not displaced. *What cuts what* (read back from LoopStructural) is checked against the column, with
     warnings only.
   * *Verification of the data*: the misfit of the model at every contact (metres along the vertical) and the angle
-    at every orientation, and the rows LoopStructural dropped, in a table beside the leave-one-out of the unit, in
+    at every orientation (the points of the base of an erosion as rows of their own, *base erosiva*; in a faulted
+    series the hanging wall too), and the rows LoopStructural dropped, in a table beside the leave-one-out of the unit, in
     `implicit/verification.csv` (*Esporta CSV...*), in the report and as the layer `scarti_modello` for QGIS (the
     faults as `faglie`).
-  * *Solver*: automatic by default (the native solver of loop-interpolation when installed, else the Python one; a
-    native solve that fails is done again in Python, and the report says which ran), elements of each field
+  * *Solver*: automatic by default (the native solver of loop-interpolation when you installed it, else the
+    Python one, as before; a native solve that fails is done again in Python, and the report says which ran), elements of each field
     (20000 by default) and an optional precision in metres (`position_tolerance`: the solver stops when the
     surfaces are known within it; Python solver only, and it bounds the solver error, not that of the model).
     *Prova i solutori* times both solvers on a synthetic field and the report shows time and peak memory.
@@ -179,10 +180,14 @@ only at the end, so a failure or a cancel leaves the present model as it was. Th
 
 VTK is left out (`--no-deps`): LoopStructural uses it only for drawing, and the worker puts a stub in the place of pyvista.
 LoopStructural 1.12 is pinned with loop-common 0.2 and loop-interpolation 0.3. The native solver
-(`loop-interpolation-core`, the extra `loop-interpolation[native]`) is installed after them from wheels only (macOS,
-Linux x86-64 and aarch64, Windows x64; there is none for Windows ARM64); when it cannot be installed the environment
-stays ready with the Python solver. *Installa il solutore nativo* (or `implicit-install --native`) adds it to an
-environment installed before. On a synthetic field of 100000 elements it took about a quarter of the time and of the
+(`loop-interpolation-core`, the extra `loop-interpolation[native]`) is never installed on its own: *Installa il
+solutore nativo* (or `implicit-install --native`) adds it to the environment of the plugin, from wheels only (macOS,
+Linux x86-64 and aarch64, Windows x64). The button is not shown on Windows ARM64, which has no wheel, nor when
+LoopStructural is in the program's own Python, which the plugin does not change; a failure leaves the environment as it
+was. An environment installed by 0.3.x (LoopStructural 1.10) is not used: the pane says to install LoopStructural again
+(one click, it updates the environment in place), and until then a model is built as before, without the verification,
+the relations, the unconformities, the faults and the native solver. If the layers for QGIS cannot be written after a
+build, the model stays and a warning says why. On a synthetic field of 100000 elements it took about a quarter of the time and of the
 memory of the Python solver here; `implicit-benchmark` measures it on your computer.
 
 ```bash
