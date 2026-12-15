@@ -36,7 +36,7 @@ __version__ = "0.3.0"
 METHOD_LABELS = [("smrf", "SMRF (Simple Morphological Filter)"), ("csf", "CSF (Cloth Simulation Filter)"),
                  ("pmf", "PMF (Progressive Morphological Filter)")]
 CLOUD_FILTER = "Nuvole di punti (*.las *.laz *.ply *.e57 *.json *.zip);;Tutti i file (*)"
-RASTER_FILTER = "Raster (*.tif *.tiff *.vrt *.jp2 *.png *.jpg);;Tutti i file (*)"
+RASTER_FILTER = "Raster (*.tif *.tiff *.vrt *.jp2 *.img *.png *.jpg *.jpeg);;Tutti i file (*)"
 MIB = 30  # about the size of a terrio wheel, in MB
 
 

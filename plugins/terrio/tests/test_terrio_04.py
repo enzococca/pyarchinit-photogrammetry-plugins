@@ -509,3 +509,74 @@ def test_a_result_of_the_raster_calculator_goes_on_the_points(tmp_path):
     assert inside.sum() > 0.8 * len(values)
     assert np.allclose(values[inside], expected[inside], atol=0.02)
     assert version["version"]
+
+
+# ------------------------------------------------------------------ 8. classified reference rasters
+CLASSES = ["", "Bosco", "Prato", "Acqua", "Edificato"]
+PALETTE = [(0, 0, 0, 0), (0, 100, 0, 255), (120, 200, 80, 255), (0, 90, 200, 255), (200, 0, 0, 255)]
+
+
+def _land_cover(path):
+    """A land cover of 2 m cells over the survey (classes 1-4 in strips along x) with its colour table, category
+    names and attribute table (in the ``.aux.xml`` beside it, as GDAL keeps them)."""
+    n = 60
+    a = (1 + np.arange(n)[None, :] // 15).repeat(n, 0).astype(np.uint8)
+    terrio.Raster.from_array(a, (ORIGIN[0] - 20, 2.0, 0.0, ORIGIN[1] + SIZE + 20, 0.0, -2.0), crs=CRS,
+                             nodata=0).write(str(path), colormap=PALETTE)
+    rows = "".join(f"<Row index=\"{i - 1}\"><F>{i}</F><F>{CLASSES[i]}</F></Row>" for i in range(1, 5))
+    path.with_name(path.name + ".aux.xml").write_text(
+        "<PAMDataset><PAMRasterBand band=\"1\"><CategoryNames>" + "".join(f"<Category>{c}</Category>" for c in CLASSES)
+        + "</CategoryNames><GDALRasterAttributeTable><FieldDefn index=\"0\"><Name>Value</Name><Type>0</Type>"
+        "<Usage>5</Usage></FieldDefn><FieldDefn index=\"1\"><Name>Classe</Name><Type>2</Type><Usage>2</Usage>"
+        "</FieldDefn>" + rows + "</GDALRasterAttributeTable></PAMRasterBand></PAMDataset>")
+    return path
+
+
+def test_a_classified_reference_raster_keeps_its_classes_colours_and_names(tmp_path):
+    import rasterio
+
+    doc = _project(tmp_path)
+    report = rasters.reference_raster(doc.chunk, _land_cover(tmp_path / "copertura.tif"), product="orthomosaic",
+                                      margin=0.0, resolution=0.5)
+    out = report["path"]
+    kept = terrio.open_raster(str(out), lazy=True)
+    assert kept.dtype == "uint8" and kept.band_categories(1)[:5] == CLASSES
+    assert kept.band_color_table(1)[1:5] == PALETTE[1:5]
+    rat = kept.band_rat(1)
+    assert [row["f"] for row in rat["row"]] == [[i, CLASSES[i]] for i in range(1, 5)]
+    values = set(np.unique(kept.read(1)).tolist())
+    assert values <= {0, 1, 2, 3, 4} and len(values - {0}) >= 2, "classes, never a mean of two"
+    with rasterio.open(out) as s:
+        assert s.colormap(1)[2][:3] == PALETTE[2][:3]
+    assert report["classes"] == {str(i): CLASSES[i] for i in range(1, 5)}
+    entry = doc.chunk.meta["versions"]["orthomosaic"][-1]
+    assert entry["params"]["classes"] == report["classes"] and entry["params"]["resampling"] == "near"
+
+
+# ------------------------------------------------------------------ 9. more raster formats
+@pytest.mark.parametrize("suffix,driver", [(".img", "HFA"), (".png", "PNG"), (".jpg", "JPEG")])
+def test_reference_rasters_of_more_formats(tmp_path, suffix, driver):
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from ppg_terrio import RASTER_FILTER
+
+    assert f"*{suffix}" in RASTER_FILTER
+    doc = _project(tmp_path)
+    n = 60
+    bands = 3 if driver == "JPEG" else 1
+    a = np.full((bands, n, n), 80, np.uint8)
+    path = tmp_path / f"riferimento{suffix}"
+    profile = {"driver": driver, "width": n, "height": n, "count": bands, "dtype": "uint8", "crs": CRS,
+               "transform": from_origin(ORIGIN[0] - 20, ORIGIN[1] + SIZE + 20, 2.0, 2.0)}
+    if driver != "HFA":
+        profile["WORLDFILE"] = "YES"
+    with rasterio.open(path, "w", **profile) as d:
+        d.write(a)
+    if driver == "JPEG":
+        with rasterio.open(path, "r+") as d:  # a JPEG with its overviews (.ovr)
+            d.build_overviews([2, 4])
+    report = rasters.reference_raster(doc.chunk, path, product="dem" if bands == 1 else "orthomosaic", margin=0.0)
+    kept = terrio.open_raster(str(report["path"]), lazy=True)
+    assert kept.width == 20 and kept.height == 20, "the survey at the 2 m of the source"
+    assert np.allclose(kept.read(1), 80, atol=2)

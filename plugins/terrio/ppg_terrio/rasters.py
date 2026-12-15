@@ -77,6 +77,67 @@ def _same_crs(a, b) -> bool:
     return same(str(a), str(b))
 
 
+def classes_of(terrio, source) -> dict | None:
+    """The legend of a classified raster (one band of whole numbers with a colour table, category names or a raster
+    attribute table - terrio 0.12 reads them): ``{"categories", "rat", "classes"}`` (``classes``: ``{"value":
+    "name"}``), None for any other raster, or one terrio cannot open by itself (a catalogue mosaic)."""
+    try:
+        head = terrio.open_raster(str(source), lazy=True)
+    except MemoryError:
+        raise
+    except Exception:
+        return None
+    if head.count != 1 or not str(head.dtype).startswith(("uint", "int")) or not hasattr(head, "band_categories"):
+        return None
+    try:
+        categories = list(head.band_categories(1) or [])
+        rat = head.band_rat(1)
+        table = head.band_color_table(1)
+    except Exception:  # noqa: BLE001 - no legend to read: an ordinary raster
+        return None
+    if not (categories or rat or table):
+        return None
+    classes = {str(i): str(name) for i, name in enumerate(categories) if str(name).strip()}
+    if rat and not classes:
+        fields = rat.get("fieldDefn") or []
+        value = next((f["index"] for f in fields if f.get("usage") in (5, 0) and f.get("type") == 0), None)
+        name = next((f["index"] for f in fields if f.get("usage") == 2), None)
+        if value is not None and name is not None:
+            classes = {str(row["f"][value]): str(row["f"][name]) for row in rat.get("row") or []}
+    return {"categories": categories, "rat": rat, "classes": classes}
+
+
+def write_legend(path: Path, legend: dict) -> Path | None:
+    """The category names and the attribute table of a classified raster beside its GeoTIFF (``<file>.aux.xml``,
+    where GDAL, QGIS and terrio read them; terrio's warp carries the colour table in the file itself)."""
+    import xml.etree.ElementTree as ET
+
+    categories, rat = legend.get("categories") or [], legend.get("rat")
+    if not (categories or rat):
+        return None
+    root = ET.Element("PAMDataset")
+    band = ET.SubElement(root, "PAMRasterBand", band="1")
+    if categories:
+        names = ET.SubElement(band, "CategoryNames")
+        for c in categories:
+            ET.SubElement(names, "Category").text = str(c)
+    if rat:
+        table = ET.SubElement(band, "GDALRasterAttributeTable",
+                              **({"tableType": str(rat["tableType"])} if rat.get("tableType") else {}))
+        for f in rat.get("fieldDefn") or []:
+            d = ET.SubElement(table, "FieldDefn", index=str(f["index"]))
+            ET.SubElement(d, "Name").text = str(f.get("name", ""))
+            ET.SubElement(d, "Type").text = str(f.get("type", 2))
+            ET.SubElement(d, "Usage").text = str(f.get("usage", 0))
+        for row in rat.get("row") or []:
+            r = ET.SubElement(table, "Row", index=str(row["index"]))
+            for v in row.get("f") or []:
+                ET.SubElement(r, "F").text = "" if v is None else str(v)
+    out = Path(str(path) + ".aux.xml")
+    ET.ElementTree(root).write(out, encoding="utf-8")
+    return out
+
+
 def _source_crs(terrio, source) -> str | None:
     """The system of a raster terrio can open (its header only), None when it cannot say."""
     try:
@@ -229,7 +290,9 @@ def reference_raster(chunk, url: str | None = None, product: str | None = None, 
     m = float(margin)
     extent = (x0 - m, y0 - m, x1 + m, y1 + m)
     progress(0.1, f"Reading {collection or url}")
-    kw = {"t_srs": chunk.crs, "te": extent, "resampling": "bilinear" if product == "dem" else "cubic"}
+    legend = classes_of(terrio, url)  # a land cover, a geological map: classes, never means of two
+    resampling = "near" if legend is not None else "bilinear" if product == "dem" else "cubic"
+    kw = {"t_srs": chunk.crs, "te": extent, "resampling": resampling}
     if resolution:
         kw["tr"] = (float(resolution), float(resolution))
     raster = transforms.warp(terrio, str(url), src_crs=_source_crs(terrio, url),
@@ -248,7 +311,9 @@ def reference_raster(chunk, url: str | None = None, product: str | None = None, 
             raster, shift = heights.shift_raster(raster, chunk.crs, heights_from, heights_to, **(grids or {}))
     progress(0.8, f"Writing {FILES[product]}")
     vid, out = version_path(chunk, product)
-    write_version(raster, out)
+    write_version(raster, out, "nearest" if legend is not None else "average")
+    if legend is not None:
+        write_legend(out, legend)
     if name:
         label = name
     elif collection:
@@ -263,6 +328,9 @@ def reference_raster(chunk, url: str | None = None, product: str | None = None, 
     params = {"source": str(url), "margin": m, "resolution": float(resolution or 0), "terrio": str(terrio.__version__)}
     if collection:
         params.update({"catalogue": "planetary-computer", "collection": collection})
+    params["resampling"] = resampling
+    if legend is not None:
+        params["classes"] = legend["classes"]
     if shift is not None:
         from . import heights
 
@@ -272,4 +340,5 @@ def reference_raster(chunk, url: str | None = None, product: str | None = None, 
     progress(1.0, f"{raster.width} x {raster.height} pixels")
     return {"path": out, "version": vid, "name": label, "width": int(raster.width), "height": int(raster.height),
             "resolution": tuple(float(v) for v in raster.res), "bounds": tuple(float(v) for v in raster.bounds),
-            "source": str(url), "product": product, "shift": shift}
+            "source": str(url), "product": product, "shift": shift,
+            "classes": None if legend is None else legend["classes"]}
