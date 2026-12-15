@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 from pyarchinit_photogrammetry.core.progress import as_progress
 
-from . import cloudfile, environment, transforms
+from . import cloudfile, environment, runtime, transforms
 from .texts import num, t
 
 TILE = 4096  # pixels a side of the windows of the raster read at a time
@@ -208,6 +208,7 @@ def _to_bytes(values: np.ndarray, dtype: str) -> np.ndarray:
     return out
 
 
+@runtime.bounded
 def colorize(chunk, source="orthomosaic", mode: str | None = None, band: int = 1, name: str | None = None,
              keep_version: bool = True, progress=None) -> dict:
     """Colours (``mode="rgb"``) or a value (``"value"``, of ``band``, as the dimension ``name``)

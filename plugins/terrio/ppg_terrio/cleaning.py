@@ -28,7 +28,7 @@ from datetime import datetime
 import numpy as np
 from pyarchinit_photogrammetry.core.progress import as_progress
 
-from . import cloudfile, environment
+from . import cloudfile, environment, runtime
 from .texts import num, t
 
 NOISE_CLASSES = (7, 18)
@@ -52,6 +52,7 @@ def spacing(cloud) -> float:
     return float(np.median(d)) if len(d) else 0.0
 
 
+@runtime.bounded
 def analyse(chunk, lof: bool = True, lof_neighbours: int = LOF_NEIGHBOURS, lof_threshold: float = LOF_THRESHOLD,
             dbscan: bool = True, eps: float | None = None, min_points: int = MIN_POINTS,
             max_share: float = MAX_SHARE, gap: float | None = None, progress=None) -> dict:

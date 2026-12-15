@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 from pyarchinit_photogrammetry.core.progress import as_progress
 
-from . import environment, transforms
+from . import environment, runtime, transforms
 from .texts import t
 
 PLANETARY = "https://planetarycomputer.microsoft.com/api/stac/v1"
@@ -48,6 +48,7 @@ FILES = {"dem": "dem.tif", "orthomosaic": "orthomosaic.tif"}  # as core.versions
 TILE_SUFFIXES = (".pmtiles", ".mbtiles")
 
 
+@runtime.bounded
 def export_tiles(chunk, path, progress=None) -> Path:
     """The orthomosaic as web map tiles (PMTiles or MBTiles, Web Mercator): terrio reads the
     GeoTIFF window by window and reprojects it."""
@@ -160,6 +161,7 @@ def planetary_source(bbox, collection: str, asset: str | None = None, datetime_r
     return f'STACIT:"{PLANETARY}/search?{urllib.parse.urlencode(params)}":' + ",".join(options)
 
 
+@runtime.bounded
 def reference_raster(chunk, url: str | None = None, product: str | None = None, margin: float = 20.0,
                      resolution: float | None = None, name: str | None = None, heights_from: str | None = None,
                      heights_to: str | None = None, collection: str | None = None, asset: str | None = None,
@@ -201,7 +203,8 @@ def reference_raster(chunk, url: str | None = None, product: str | None = None, 
     if resolution:
         kw["tr"] = (float(resolution), float(resolution))
     raster = transforms.warp(terrio, str(url), src_crs=_source_crs(terrio, url),
-                             what=t("Il raster di riferimento", "The reference raster"), **kw)
+                             what=t("Il raster di riferimento", "The reference raster"),
+                             progress=runtime.warp_progress(progress, 0.1, 0.5), **kw)
     bands = preset.get("bands")
     if product == "orthomosaic" and bands and raster.count > len(bands):
         raster = terrio.translate(raster, bands=list(bands))
@@ -213,11 +216,11 @@ def reference_raster(chunk, url: str | None = None, product: str | None = None, 
             progress(0.6, t("Quote da {0} a {1}", "Heights from {0} to {1}").format(
                 heights.label(heights_from), heights.label(heights_to)))
             raster, shift = heights.shift_raster(raster, chunk.crs, heights_from, heights_to, **(grids or {}))
+    progress(0.8, f"Writing {FILES[product]}")
     vid = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     folder = chunk.data_dir / "versions" / product / vid
     folder.mkdir(parents=True)
     out = folder / FILES[product]
-    progress(0.8, f"Writing {out.name}")
     raster.write(str(out), compress="DEFLATE", tile_size=512, overviews=[2, 4, 8, 16],
                  overview_resampling="average")
     if name:

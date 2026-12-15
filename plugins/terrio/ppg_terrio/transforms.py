@@ -271,12 +271,18 @@ def check_best(terrio, bounds, src: str, dst: str, what: str = "") -> None:
     transform_points(terrio, xs, ys, src, dst, what=what)
 
 
-def warp(terrio, source, *, t_srs: str, te=None, src_crs: str | None = None, what: str = "", **kw):
+def warp(terrio, source, *, t_srs: str, te=None, src_crs: str | None = None, what: str = "", progress=None, **kw):
     """``terrio.warp(source, t_srs=..., te=..., ...)`` by the best operation: ``ONLY_BEST=YES``
     among the transformer options with terrio 0.6 and later; with an older terrio the corners of
-    ``te`` checked against pyproj when ``src_crs`` (the source's system) is known."""
+    ``te`` checked against pyproj when ``src_crs`` (the source's system) is known. ``progress``: a
+    callback of the fraction warped (``runtime.warp_progress``), given to a terrio that takes one (0.11):
+    it moves the program's bar, and *Annulla* stops the warp there."""
+    from . import runtime
+
     if te is not None:
         kw["te"] = te
+    if progress is not None and runtime.has_progress(terrio.warp):
+        kw["progress"] = progress
     if has_only_best(terrio):
         options = dict(kw.pop("to", None) or {})
         options["ONLY_BEST"] = "YES"

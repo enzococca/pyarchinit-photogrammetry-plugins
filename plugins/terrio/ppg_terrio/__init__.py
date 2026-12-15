@@ -54,6 +54,9 @@ class TerrioPlugin(Plugin):
     def activate(self, context) -> None:
         self.context = context
         environment.configure(context)
+        from . import runtime
+
+        runtime.set_threads(context.settings.get("threads", 0))
         context.add_action(t("Importa nuvola di punti...", "Import point cloud..."), self.import_dialog,
                            processing=True,
                            tip=t("LAS, LAZ, COPC, EPT, PLY o E57 (anche in uno zip), anche dal web, come nuvola densa",
@@ -90,6 +93,9 @@ class TerrioPlugin(Plugin):
                                  "rilievo, come versione del DEM o dell'ortofoto",
                                  "A COG, a STAC search or the Planetary Computer (Copernicus DEM...) clipped to the "
                                  "survey, as a version of the DEM or orthomosaic"))
+        context.add_action(t("Impostazioni di terrio...", "terrio settings..."), self.settings_dialog,
+                           tip=t("I thread che terrio usa nei passi del plugin (la finestra resta reattiva)",
+                                 "The threads terrio uses in the steps of the plugin (the window stays responsive)"))
         context.add_action(t("Installa terrio...", "Install terrio..."), self.install_dialog,
                            tip=t("Scarica terrio da PyPI nella cartella del plugin (per l'applicazione senza pip)",
                                  "Download terrio from PyPI into the plugin folder (for the application without pip)"))
@@ -198,6 +204,28 @@ class TerrioPlugin(Plugin):
                  "terrio {0} is already downloaded into the plugin folder: close and reopen the program to use it."
                  ).format(waits) + (" " + t("Fino ad allora resta in uso terrio {0}.",
                                             "Until then terrio {0} stays in use.").format(used) if used else "")
+
+    def settings_dialog(self) -> None:
+        """*Impostazioni di terrio...*: the threads of terrio in a step (:mod:`.runtime`)."""
+        from pyarchinit_photogrammetry.gui.dialogs import Field, ParamDialog
+
+        from . import runtime
+
+        s = self.context.settings
+        v = ParamDialog.ask(self.context.window, t("Impostazioni di terrio", "terrio settings"), [
+            Field("threads", t("Thread di terrio (0 = i core meno uno)", "terrio threads (0: the cores less one)"),
+                  int(s.get("threads", 0)), minimum=0, maximum=runtime.cores(),
+                  tip=t("Classificazione, pulizia, riproiezioni e curve usano al massimo questi thread; uno libero "
+                        "tiene reattiva la finestra.",
+                        "Classification, cleaning, warps and contours use at most these threads; one left free keeps "
+                        "the window responsive.")),
+        ], intro=t("Questo computer ha {0} core; ora terrio ne usa {1}.",
+                   "This computer has {0} cores; terrio now uses {1}.").format(runtime.cores(), runtime.threads()))
+        if v is None:
+            return
+        s["threads"] = int(v["threads"])
+        self.context.save_settings()
+        runtime.set_threads(s["threads"])
 
     def install_dialog(self, force: bool = False) -> None:
         """*Installa terrio...*: the first download, or the update of a terrio older than the one the plugin
@@ -794,6 +822,8 @@ class TerrioPlugin(Plugin):
         parser = argparse.ArgumentParser(prog="ppg plugin terrio",
                                          description="Point clouds, ground, cleaning, colours, heights and web rasters "
                                                      "through terrio.")
+        parser.add_argument("--threads", type=int, help="the threads terrio may use (by default the setting of the "
+                                                        "plugin, else the cores less one)")
         sub = parser.add_subparsers(dest="what", required=True)
         p = sub.add_parser("import", help="a point cloud file or URL as the dense cloud of a new chunk, or of a chunk")
         p.add_argument("project")
@@ -888,6 +918,11 @@ class TerrioPlugin(Plugin):
         sub.add_parser("version", help="the terrio the plugin uses, and its grid folder")
         a = parser.parse_args(list(args))
         from pyarchinit_photogrammetry.core.progress import print_progress
+
+        if a.threads is not None:
+            from . import runtime
+
+            runtime.set_threads(a.threads)
 
         if a.what == "version":
             found = environment.available()

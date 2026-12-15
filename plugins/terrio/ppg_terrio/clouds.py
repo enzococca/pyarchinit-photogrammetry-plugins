@@ -14,7 +14,7 @@ import numpy as np
 from pyarchinit_photogrammetry.core.pointcloud import PointCloud
 from pyarchinit_photogrammetry.core.progress import as_progress
 
-from . import cloudfile, environment
+from . import cloudfile, environment, runtime
 from .texts import num, t
 
 log = logging.getLogger("pyarchinit_photogrammetry.plugins.terrio")  # the plugin's own (its context's ``log``)
@@ -100,6 +100,7 @@ def _to_chunk_crs(xyz, source_crs: str, chunk, name: str):
     return crs_mod.transform_points(xyz, source_crs, chunk.crs, legacy=Legacy(f"the points of {name}", chunk))
 
 
+@runtime.bounded
 def import_cloud(doc, source, chunk=None, label: str | None = None, crs: str | None = None,
                  max_points: int | None = None, classes=None, progress=None):
     """The cloud of ``source`` as the dense cloud of a new chunk (its CRS the one of the file, or
@@ -163,6 +164,7 @@ def import_cloud(doc, source, chunk=None, label: str | None = None, crs: str | N
     return chunk
 
 
+@runtime.bounded
 def ground(chunk, method: str = "smrf", cell: float = 1.0, slope: float | None = None,
            threshold: float | None = None, window: float | None = None, resolution: float = 1.0, rigidness: int = 3,
            noise: bool = False, vegetation: bool = False, progress=None) -> dict:
@@ -247,6 +249,7 @@ def ground(chunk, method: str = "smrf", cell: float = 1.0, slope: float | None =
             "kept": kept, "labels": dict(chunk.meta.get("classes") or {})}
 
 
+@runtime.bounded
 def export_cloud(chunk, path, progress=None) -> Path:
     """The dense cloud in world coordinates written by terrio: E57 (``.e57``), an EPT dataset in
     the folder ``path`` (``ept.json`` inside) when ``path`` ends with ``.ept``, or LAS, LAZ, COPC
