@@ -21,6 +21,24 @@ The data
       :func:`read_orientations` (``unit, x, y, z, dip, dip direction``), kept in the registry and copied
       under ``implicit/data/``; the spot heights of the program with a US that is a unit are contacts of it.
 
+Unconformities and faults (0.4.0)
+    * :func:`mark_unconformity`: the base of a layer of the logs is ``erode`` (erosional: the unit fills
+      what it eroded, every older unit ends at its base) or ``onlap`` (the unit laps onto the older unit
+      under it). Kept in ``...["implicit"]["unconformities"]`` as ``{unit: kind}``; nothing marked, nothing
+      changes.
+    * :func:`add_fault`: a fault drawn on the plan (its trace at the ground), its dip, the side of the line
+      it dips toward, the throw (metres, positive for a normal fault; none: estimated from the contacts on the
+      two sides) and the oldest unit that seals it. Kept in ``...["implicit"]["faults"]``.
+    * :func:`unmark` forgets any mark by its name. The relations the engine reads back from LoopStructural
+      (what cuts what) are checked against the column: the warnings say where they disagree.
+
+The solver and the verification (0.4.0)
+    ``solver`` (``auto`` by default: the native solver of loop-interpolation when installed, else the Python
+    one), ``precision`` (metres: the solver stops when the surfaces are known within it; Python solver only)
+    and ``nelements`` go in the options of the job. The engine returns the misfit of every contact and
+    orientation of the job, and the rows LoopStructural dropped: :func:`verification_rows`, written to
+    ``implicit/verification.csv`` and to the ``scarti_modello`` layer of the GeoPackage.
+
 The frame
     The grid is that of the surfaces, coarser up to :data:`MAX_COLUMNS` columns; a cell asked for is built as
     asked, finer than the surfaces too, on a grid with their corner (:func:`model_frame`). Without surfaces
@@ -57,6 +75,7 @@ from . import surfaces as sf
 from .texts import num, plural, t
 
 FOLDER = "implicit"
+VERIFICATION = "verification.csv"  # the misfit of every row of the job, in the folder of the results
 DATA = "data"  # the copies of the files of contacts and orientations
 PREFIX = "implicit_"  # of the ids of its products
 PROFILES = ("flat", "bowl", "v")
@@ -186,6 +205,47 @@ WARNINGS = {
                             "{unit}: orientation of a fill, or of a cut without walls: of no use to the model, "
                             "left out."),
 }
+WARNINGS.update({
+    "unconformity_without_data": ("{unit}: segnata come discordanza, ma nessun sondaggio passa da {unit} a un'unità "
+                                  "più antica: la sua base non si può ricostruire, il segno è stato ignorato.",
+                                  "{unit}: marked as an unconformity, but no borehole goes from {unit} into an older "
+                                  "unit: its base cannot be rebuilt, the mark was ignored."),
+    "fault_throw_unknown": ("Faglia {fault}: i contatti dei due lati non dicono il rigetto (pochi sondaggi da una "
+                            "parte): la faglia non sposta nulla. Indica il rigetto a mano.",
+                            "Fault {fault}: the contacts on the two sides do not tell the throw (few boreholes on "
+                            "one side): the fault displaces nothing. Give the throw by hand."),
+    "fault_displaces_nothing": ("Faglia {fault}: non sposta nessuna unità del modello (è sigillata dalla più "
+                                "antica, o non ha rigetto).",
+                                "Fault {fault}: it displaces no unit of the model (sealed by the oldest one, or "
+                                "without throw)."),
+    "fault_cuts_younger": ("Faglia {fault}: sposta {unit}, più recente di {sealed} che la sigilla: la colonna e "
+                           "il segno non vanno d'accordo.",
+                           "Fault {fault}: it displaces {unit}, younger than {sealed} which seals it: the column "
+                           "and the mark disagree."),
+    "fault_offset_above_seal": ("Faglia {fault}: {unit} è sfalsata di {offset} m nei sondaggi, ma la faglia è "
+                                "sigillata da {sealed}: o la faglia arriva più in alto, o il sigillo è un'altra unità.",
+                                "Fault {fault}: {unit} is offset by {offset} m in the boreholes, but the fault is "
+                                "sealed by {sealed}: either the fault reaches higher, or another unit seals it."),
+    "fault_offset_disagrees": ("Faglia {fault}: {unit} è sfalsata di {offset} m nei sondaggi, il rigetto del "
+                               "modello è {throw} m: controlla il lato verso cui immerge e il rigetto.",
+                               "Fault {fault}: {unit} is offset by {offset} m in the boreholes, the throw of the "
+                               "model is {throw} m: check the side it dips toward and the throw."),
+    "fault_ends_under_younger": ("Faglia {fault}: finisce sotto la discordanza alla base di {unit}, che però è "
+                                 "spostata: una faglia troncata da un'erosione non sposta ciò che sta sopra.",
+                                 "Fault {fault}: it ends under the unconformity at the base of {unit}, which is "
+                                 "displaced all the same: a fault truncated by an erosion does not displace what "
+                                 "lies above it."),
+    "fault_cut_not_displaced": ("Faglia {fault}: {unit} è più antica del sigillo ma il modello non la sposta: "
+                                "il suo campo è in un'altra serie.",
+                                "Fault {fault}: {unit} is older than the seal but the model does not displace it: "
+                                "its field is in another series."),
+})
+UNCONFORMITIES = {"erode": ("base erosiva", "erosional base"), "onlap": ("in onlap", "onlap")}
+SIDES = {"right": 90.0, "left": -90.0, "destra": 90.0, "sinistra": -90.0, "dx": 90.0, "sx": -90.0}
+SOLVER_NAMES = {"python": ("Python", "Python"), "native": ("nativo", "native"), "auto": ("automatico", "automatic")}
+VERIFICATION_COLUMNS = ("kind", "series", "unit", "hole", "x", "y", "z", "misfit_m", "angle_deg", "angle_fitted_deg",
+                        "status", "reason")
+BENCH_ELEMENTS = 100_000  # elements of the field of the benchmark of the solvers
 PROFILE_NAMES = {"flat": ("fondo piatto", "flat floor"), "bowl": ("a conca", "bowl"), "v": ("a V", "V-shaped")}
 
 
@@ -329,7 +389,19 @@ def set_profile(chunk, cut: str, profile: str) -> None:
 
 
 def unmark(chunk, name: str) -> None:
-    """Forget a mark: a fill is a layer again, a cut goes with the marks of its fills."""
+    """Forget a mark: a fill is a layer again, a cut goes with the marks of its fills; an unconformity or a
+    fault by its name."""
+    faults = faults_of(chunk)
+    if any(f["name"] == name for f in faults):
+        _state(chunk)["faults"] = [f for f in faults if f["name"] != name]
+        _stale(chunk)
+        return
+    unconformities = unconformities_of(chunk)
+    if name in unconformities:
+        unconformities.pop(name)
+        _state(chunk)["unconformities"] = unconformities
+        _stale(chunk)
+        return
     marks = cuts_of(chunk)
     mark = marks.pop(name, None)
     if mark is None:
@@ -340,6 +412,101 @@ def unmark(chunk, name: str) -> None:
     elif mark["fills"] in marks:
         marks[mark["fills"]]["fills"].remove(name)
     _store(chunk, marks)
+
+
+# ------------------------------------------------------------------ unconformities and faults
+def unconformities_of(chunk) -> dict:
+    """``{unit: "erode" | "onlap"}``: the layers whose base is marked as an unconformity."""
+    return dict(registry(chunk).get("unconformities") or {})
+
+
+def faults_of(chunk) -> list[dict]:
+    """The faults drawn: ``{"name", "trace", "dip", "dip_direction", "throw", "sealed_by"}``."""
+    return [dict(f) for f in registry(chunk).get("faults") or []]
+
+
+def mark_unconformity(chunk, unit: str, kind: str) -> str:
+    """The base of ``unit`` (a layer of the logs) is an unconformity of ``kind`` (``erode`` or ``onlap``);
+    returns the name of the unit."""
+    if kind not in UNCONFORMITIES:
+        raise ValueError(t("Tipo di discordanza sconosciuto: {0} ({1})", "Unknown kind of unconformity: {0} ({1})")
+                         .format(kind, ", ".join(UNCONFORMITIES)))
+    name = bh.resolve_unit(unit, bh.order(chunk))
+    if name is None:
+        raise ValueError(t("Unità sconosciuta: {0} (le unità: {1})", "Unknown unit: {0} (the units: {1})")
+                         .format(unit, ", ".join(bh.order(chunk))))
+    if name in cuts_of(chunk):
+        raise ValueError(t("{0} è un taglio o un riempimento: è il taglio a dire come giace",
+                           "{0} is a cut or a fill: its cut says how it lies").format(name))
+    marks = unconformities_of(chunk)
+    marks[name] = kind
+    _state(chunk)["unconformities"] = marks
+    _stale(chunk)
+    return name
+
+
+def dip_direction_of(trace, side: str) -> float:
+    """The azimuth (degrees clockwise from north) a fault dips toward, from its trace and the side of the line,
+    as drawn from its first point to its last, it dips to (``right`` or ``left``)."""
+    turn = SIDES.get(str(side).strip().lower())
+    if turn is None:
+        raise ValueError(t("Lato sconosciuto: {0} (destra o sinistra)", "Unknown side: {0} (right or left)").format(side))
+    (x0, y0), (x1, y1) = trace[0][:2], trace[-1][:2]
+    if math.hypot(x1 - x0, y1 - y0) <= 0:
+        raise ValueError(t("La traccia della faglia ha lunghezza zero", "The trace of the fault has no length"))
+    return (math.degrees(math.atan2(x1 - x0, y1 - y0)) + turn) % 360.0
+
+
+def add_fault(chunk, name: str, trace, dip: float, side: str | None = None, dip_direction: float | None = None,
+              throw: float | None = None, sealed_by: str | None = None) -> str:
+    """A fault drawn on the plan: ``trace`` its line at the ground (two points at least), ``dip`` degrees
+    from the horizontal, and toward where: ``side`` of the line (see :func:`dip_direction_of`) or
+    ``dip_direction``; ``throw`` in metres (positive for a normal fault, the hanging wall down; None:
+    estimated from the boreholes); ``sealed_by`` the oldest unit it does not displace. A fault of the same
+    name is replaced. Returns the name."""
+    name = str(name or "").strip()
+    codes = bh.order(chunk)
+    if not name:
+        raise ValueError(t("Una faglia vuole un nome", "A fault needs a name"))
+    if bh.resolve_unit(name, codes) is not None or name in cuts_of(chunk):
+        raise ValueError(t("{0} è già un'unità", "{0} is a unit already").format(name))
+    points = [[float(p[0]), float(p[1])] for p in trace]
+    if len(points) < 2:
+        raise ValueError(t("La traccia della faglia vuole almeno due punti", "The trace of a fault needs two points"))
+    dip = float(dip)
+    if not 0.0 < dip <= 90.0:
+        raise ValueError(t("L'inclinazione va da più di 0 a 90 gradi: {0}", "The dip goes from above 0 to 90 "
+                           "degrees: {0}").format(dip))
+    if dip_direction is None:
+        if side is None:
+            raise ValueError(t("Di' verso quale lato della linea immerge la faglia",
+                               "Say which side of the line the fault dips toward"))
+        dip_direction = dip_direction_of(points, side)
+    seal = None
+    if sealed_by:
+        seal = bh.resolve_unit(sealed_by, codes)
+        if seal is None:
+            raise ValueError(t("Unità sconosciuta: {0} (le unità: {1})", "Unknown unit: {0} (the units: {1})")
+                             .format(sealed_by, ", ".join(codes)))
+    fault = {"name": name, "trace": points, "dip": dip, "dip_direction": round(float(dip_direction) % 360.0, 6),
+             "throw": None if throw is None else float(throw), "sealed_by": seal}
+    faults = [f for f in faults_of(chunk) if f["name"] != name] + [fault]
+    _state(chunk)["faults"] = faults
+    _stale(chunk)
+    return name
+
+
+def marks_table(chunk) -> list[dict]:
+    """Every mark for the table of the pane: cuts and fills, then unconformities, then faults;
+    ``{"name", "kind", "detail"}`` (``kind``: cut, fill, erode, onlap, fault)."""
+    out = []
+    for name, mark in cuts_of(chunk).items():
+        out.append({"name": name, "kind": mark["kind"], "detail": mark})
+    for unit, kind in unconformities_of(chunk).items():
+        out.append({"name": unit, "kind": kind, "detail": {}})
+    for fault in faults_of(chunk):
+        out.append({"name": fault["name"], "kind": "fault", "detail": fault})
+    return out
 
 
 # ------------------------------------------------------------------ what the logs say
@@ -840,9 +1007,25 @@ class Plan:
         return self.frame.on_surfaces
 
 
+def check_solver(solver: str | None, precision: float | None) -> tuple[str, float | None]:
+    """The solver (``auto`` by default) and the precision as the job wants them; raises on a wrong one."""
+    solver = str(solver or "auto").strip().lower()
+    if solver not in SOLVER_NAMES:
+        raise ValueError(t("Solutore sconosciuto: {0} ({1})", "Unknown solver: {0} ({1})")
+                         .format(solver, ", ".join(SOLVER_NAMES)))
+    if precision is not None:
+        precision = float(precision)
+        if not precision > 0:
+            raise ValueError(t("La precisione è una lunghezza positiva: {0}", "The precision is a positive length: {0}")
+                             .format(precision))
+    return solver, precision
+
+
 def prepare(chunk, tmp: Path, cell: float | None = None, folds: int | None = FOLDS, floor: float | None = None,
-            overrides: dict | None = None, nelements: int | None = None) -> tuple[dict, Plan]:
+            overrides: dict | None = None, nelements: int | None = None, solver: str | None = None,
+            precision: float | None = None) -> tuple[dict, Plan]:
     """The job of the chunk, with its arrays in the folder ``tmp``, and the :class:`Plan`."""
+    solver, precision = check_solver(solver, precision)
     holes = bh.load(chunk)
     if not holes:
         raise RuntimeError(t("Nessun sondaggio nel chunk: importali prima", "No borehole in the chunk: import them first"))
@@ -901,6 +1084,15 @@ def prepare(chunk, tmp: Path, cell: float | None = None, folds: int | None = FOL
            "cuts": cuts, "options": {"vertical": None, "folds": min(int(folds), FOLDS) if folds else None}}
     if nelements:
         job["options"]["nelements"] = int(nelements)
+    job["options"].update(solver=solver, precision=precision)
+    layers = {e["unit"] for e in column if e["kind"] == "layer"}
+    unconformities = {u: k for u, k in unconformities_of(chunk).items() if u in layers}
+    if unconformities:
+        job["unconformities"] = unconformities
+    faults = [dict(f, sealed_by=f.get("sealed_by") if f.get("sealed_by") in {e["unit"] for e in column} else None)
+              for f in faults_of(chunk)]
+    if faults:
+        job["faults"] = faults
     spaces = {u: s["space"] for s in series for u in s["units"]}
     return job, Plan(frame, has_dem, floor is not None, notes, spaces, data.spots_ignored)
 
@@ -1130,12 +1322,13 @@ def _loo_rows(chunk, result: dict) -> list[dict]:
 
 def build(chunk, cell: float | None = None, folds: int | None = FOLDS, floor: float | None = None,
           explode: float | None = None, overrides: dict | None = None, nelements: int | None = None, progress=None,
-          python: Path | None = None, script: Path | None = None) -> dict:
+          python: Path | None = None, script: Path | None = None, solver: str | None = None,
+          precision: float | None = None) -> dict:
     """The implicit model of the chunk: the job in a temporary folder inside its data, the worker, then
     surfaces, solids, volumes and registries, all at the end. ``cell``: of the grid; ``folds``: groups of
     the leave-one-out, none without; ``floor``: the base of the model; ``explode``: as in
     :func:`model.build`; ``overrides``: ``{unit: "depth"|"elevation"}``. Returns the registry
-    ``chunk.meta["geoarchaeology"]["implicit"]``."""
+    ``chunk.meta["geoarchaeology"]["implicit"]``. ``solver``, ``precision``: see :func:`check_solver`."""
     from pyarchinit_photogrammetry.core.progress import as_progress
 
     from . import implicit_runner
@@ -1147,7 +1340,7 @@ def build(chunk, cell: float | None = None, folds: int | None = FOLDS, floor: fl
     tmp.mkdir(parents=True)
     try:
         progress(0.01, t("Preparazione dei dati", "Preparing the data"))
-        job, plan = prepare(chunk, tmp, cell, folds, floor, overrides, nelements)
+        job, plan = prepare(chunk, tmp, cell, folds, floor, overrides, nelements, solver, precision)
         result = implicit_runner.run(job, tmp, progress.sub(0.02, 0.86), python=python, script=script)
         progress(0.9, t("Superfici e solidi", "Surfaces and solids"))
         run = Path(result["output"])
@@ -1156,6 +1349,8 @@ def build(chunk, cell: float | None = None, folds: int | None = FOLDS, floor: fl
         entries = _surfaces(chunk, result, run, plan, new_surfaces)
         model_reg = _model(chunk, job, result, run, plan, new_model, explode)
         logs, log_notes = against_logs(bh.load(chunk), cuts_of(chunk), job, result, run, plan.grid)
+        checked = (result.get("info") or {}).get("verification") or {"rows": [], "exclusions": []}
+        _write_verification(new_surfaces / VERIFICATION, checked["rows"])
         kept = folder(chunk) / DATA
         if kept.exists():
             shutil.copytree(kept, new_surfaces / DATA)
@@ -1171,8 +1366,17 @@ def build(chunk, cell: float | None = None, folds: int | None = FOLDS, floor: fl
                  loo=_loo_rows(chunk, result),
                  versions=result.get("versions") or {}, vertical=info.get("vertical"), dz=job["dz"], zmin=job["zmin"],
                  zmax=job["zmax"], folds=job["options"]["folds"], seconds=result.get("seconds"),
-                 drawn=drawn_hash(chunk), spots_ignored=plan.spots_ignored)
+                 drawn=drawn_hash(chunk), spots_ignored=plan.spots_ignored, verification=checked,
+                 solver=_solver_state(info.get("solver"), job["options"]), relations=info.get("relations") or {},
+                 faults_result=info.get("faults") or {}, fitted_series=info.get("series") or job["series"],
+                 files={"verification": (folder(chunk) / VERIFICATION).relative_to(chunk.data_dir).as_posix()})
     bh.meta(chunk)["model"] = model_reg
+    try:  # the layers for QGIS follow (misfits, faults)
+        from . import export
+
+        export.write_layers(chunk)
+    except Exception:  # noqa: BLE001 - the model is made; the layers are written again on the next export
+        pass
     progress(1.0, t("Modello implicito pronto", "Implicit model ready"))
     return state
 
@@ -1189,8 +1393,201 @@ def remove(chunk) -> None:
         model_mod.remove(chunk)
     state = _state(chunk)
     for key in list(state):
-        if key not in ("cuts", "data"):
+        if key not in ("cuts", "data", "unconformities", "faults"):
             state.pop(key)
+
+
+# ------------------------------------------------------------------ the verification, the solver
+def _solver_state(info: dict | None, options: dict) -> dict:
+    info = dict(info or {})
+    info.setdefault("choice", options.get("solver") or "python")
+    info.setdefault("precision", options.get("precision"))
+    info.setdefault("used", [])
+    info.setdefault("fallbacks", [])
+    info["elements"] = sorted({int(f.get("elements") or 0) for f in info.get("fields") or []} - {0})
+    return info
+
+
+def _write_verification(path: Path, rows: list) -> None:
+    import csv
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(VERIFICATION_COLUMNS), extrasaction="ignore")
+        writer.writeheader()
+        for r in rows:
+            writer.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in VERIFICATION_COLUMNS})
+
+
+def verification_rows(chunk) -> list[dict]:
+    """The misfit of every contact and orientation of the last build (see the engine's ``verification``):
+    ``kind``, ``unit``, ``hole``, ``x``, ``y``, ``z``, ``misfit_m`` (metres along the vertical, positive when
+    the model surface passes above the contact), ``angle_deg`` (orientations: between the measure and the
+    model), ``status`` (``used`` or ``dropped``) and ``reason``."""
+    return list((registry(chunk).get("verification") or {}).get("rows") or [])
+
+
+def misfit_by_unit(chunk) -> dict:
+    """Per unit: ``{"n", "rmse", "max", "dropped", "angle"}`` from :func:`verification_rows` (``angle``: the
+    largest angle of an orientation of the unit, degrees)."""
+    out: dict = {}
+    for r in verification_rows(chunk):
+        e = out.setdefault(r["unit"], {"values": [], "dropped": 0, "angles": []})
+        if r.get("status") == "dropped":
+            e["dropped"] += 1
+        elif r["kind"] == "contact" and r.get("misfit_m") is not None:
+            e["values"].append(float(r["misfit_m"]))
+        elif r["kind"] == "orientation" and r.get("angle_deg") is not None:
+            e["angles"].append(float(r["angle_deg"]))
+    done = {}
+    for unit, e in out.items():
+        v = np.asarray(e["values"], dtype=float)
+        done[unit] = {"n": int(v.size), "rmse": float(np.sqrt(np.mean(v ** 2))) if v.size else None,
+                      "max": float(np.max(np.abs(v))) if v.size else None, "dropped": e["dropped"],
+                      "angle": max(e["angles"]) if e["angles"] else None}
+    return done
+
+
+def export_verification(chunk, path) -> Path:
+    """The table of the misfits as CSV at ``path``."""
+    path = Path(path)
+    _write_verification(path, verification_rows(chunk))
+    return path
+
+
+def benchmark(progress=None, nelements: int = BENCH_ELEMENTS, python: Path | None = None,
+              script: Path | None = None) -> dict:
+    """The two solvers on the synthetic field of the engine (``implicit_engine.benchmark``), each in a
+    process of its own (the peak memory is then its own); kept beside the environment for the report."""
+    from pyarchinit_photogrammetry.core.progress import as_progress
+
+    from . import environment, implicit_runner
+
+    progress = as_progress(progress)
+    if python is None and script is None and WORKER is not None:
+        python, script = WORKER
+    runs = {}
+    tmp = Path(environment._DATA or Path.home()) / f"implicit_bench_{uuid.uuid4().hex[:8]}"
+    try:
+        for i, solver in enumerate(("python", "native")):
+            sub = progress.sub(0.5 * i, 0.5 * (i + 1))
+            job = {"protocol": 1, "benchmark": {"solver": solver, "nelements": int(nelements)}}
+            runs[solver] = implicit_runner.run(job, tmp / solver, sub, python=python, script=script)["benchmark"]
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    found = environment.save_benchmark(runs)
+    progress(1.0, benchmark_text())
+    return found
+
+
+def benchmark_text() -> str:
+    """The last benchmark of the solvers, in a few lines; empty without one."""
+    from . import environment
+
+    info = environment.benchmark_info()
+    runs = info.get("runs") or {}
+    if not runs:
+        return ""
+    elements = next((r.get("elements") for r in runs.values() if r.get("elements")), None)
+    lines = [t("Prova dei solutori ({0}, un campo sintetico di {1} elementi):",
+               "Benchmark of the solvers ({0}, a synthetic field of {1} elements):")
+             .format(str(info.get("when", "")).replace("T", " "), elements or "?")]
+    for solver in ("python", "native"):
+        r = runs.get(solver)
+        if not r:
+            continue
+        label = t(*SOLVER_NAMES[solver])
+        if not r.get("available", True):
+            lines.append(t("{0}: non installato", "{0}: not installed").format(label))
+            continue
+        memory = "-" if r.get("peak_mb") is None else f"{num(r['peak_mb'], 0)} MB"
+        line = f"{label}: {num(r.get('seconds') or 0.0, 1)} s, {memory}"
+        if r.get("solver") and r.get("solver") != solver:
+            line += t(" (ha usato il solutore {0})", " (it used the {0} solver)").format(t(*SOLVER_NAMES[r["solver"]]))
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _solver_text(reg: dict) -> list[str]:
+    solver = reg.get("solver") or {}
+    if not solver:
+        return []
+    used = [t(*SOLVER_NAMES.get(u, (u, u))) for u in solver.get("used") or []]
+    line = t("Solutore: {0}", "Solver: {0}").format(", ".join(used) or t(*SOLVER_NAMES.get(solver.get("choice"), ("?", "?"))))
+    if solver.get("choice") and solver.get("choice") not in (solver.get("used") or []):
+        line += t(" (chiesto: {0})", " (asked: {0})").format(t(*SOLVER_NAMES.get(solver["choice"], ("?", "?"))))
+    if solver.get("elements"):
+        line += t(", {0} elementi", ", {0} elements").format(", ".join(str(e) for e in solver["elements"]))
+    if solver.get("precision") is not None:
+        line += t(", precisione {0} m", ", precision {0} m").format(num(solver["precision"], 2))
+    if solver.get("seconds") is not None:
+        line += t(", {0} s", ", {0} s").format(num(solver["seconds"], 1))
+    lines = [line + "."]
+    for f in solver.get("fallbacks") or []:
+        why = {"not_installed": t("il solutore nativo non è installato", "the native solver is not installed"),
+               "precision": t("una precisione vuole il solutore Python", "a precision needs the Python solver")}
+        lines.append(t("- {0}: calcolato col solutore Python ({1})", "- {0}: solved with the Python solver ({1})")
+                     .format(", ".join(f.get("fields") or []), why.get(f.get("fallback"), f.get("fallback"))))
+    return lines
+
+
+def _relations_text(reg: dict) -> list[str]:
+    rel = reg.get("relations") or {}
+    faults, unconformities = rel.get("faults") or {}, rel.get("unconformities") or {}
+    if not faults and not unconformities:
+        return []
+    lines = [t("Che cosa taglia che cosa:", "What cuts what:")]
+    results = reg.get("faults_result") or {}
+    for name, f in faults.items():
+        line = t("{0} sposta {1}", "{0} displaces {1}").format(name, ", ".join(f.get("displaces") or []) or t("nulla", "nothing"))
+        if f.get("sealed_by"):
+            line += t("; sigillata da {0}", "; sealed by {0}").format(f["sealed_by"])
+        if f.get("truncated_by"):
+            line += t("; finisce sotto la discordanza di {0}", "; ends under the unconformity of {0}").format(
+                ", ".join(f["truncated_by"]))
+        r = results.get(name) or {}
+        if r.get("throw") is not None:
+            line += t("; rigetto {0} m", "; throw {0} m").format(num(r["throw"], 2))
+            if r.get("estimated"):
+                line += t(" (stimato dai contatti)", " (estimated from the contacts)")
+        if r.get("dip") is not None:
+            line += t(", inclinazione {0}° verso {1}°", ", dip {0}° toward {1}°").format(num(r["dip"], 0),
+                                                                                       num(r.get("dip_direction") or 0, 0))
+        lines.append("- " + line)
+    for unit, u in unconformities.items():
+        kind = t(*UNCONFORMITIES.get(u.get("kind"), ("?", "?")))
+        line = f"{unit}: {kind}"
+        if u.get("truncates"):
+            line += t(", tronca {0}", ", truncates {0}").format(", ".join(u["truncates"]))
+        if u.get("kind") == "onlap" and u.get("surface"):
+            line += t(", poggia su {0}", ", laps onto {0}").format(u["surface"])
+        lines.append("- " + line)
+    return lines
+
+
+def _verification_text(reg: dict, chunk) -> list[str]:
+    if not (reg.get("verification") or {}).get("rows"):
+        return []
+    lines = [t("Verifica dei dati (scarto del modello a ogni contatto, in verticale; le righe scartate):",
+               "Verification of the data (misfit of the model at each contact, along the vertical; the rows dropped):")]
+    for unit, e in misfit_by_unit(chunk).items():
+        parts = []
+        if e["rmse"] is not None:
+            parts.append(t("scarto rmse {0}, massimo {1} ({2} contatti)", "misfit rmse {0}, maximum {1} ({2} contacts)")
+                         .format(_metres(e["rmse"]), _metres(e["max"]), e["n"]))
+        if e["angle"] is not None:
+            parts.append(t("giacitura fino a {0}° dal modello", "orientation up to {0}° from the model")
+                         .format(num(e["angle"], 1)))
+        if e["dropped"]:
+            parts.append(plural(e["dropped"], t("{0} riga scartata", "{0} row dropped"),
+                                t("{0} righe scartate", "{0} rows dropped")))
+        if parts:
+            lines.append(f"{unit}: " + "; ".join(parts))
+    for ex in (reg.get("verification") or {}).get("exclusions") or []:
+        lines.append(t("- LoopStructural ha lasciato fuori {0} righe ({1}, {2})",
+                       "- LoopStructural left out {0} rows ({1}, {2})").format(ex.get("count"), ex.get("family"),
+                                                                               ex.get("reason")))
+    return lines
 
 
 # ------------------------------------------------------------------ contacts and orientations from files
@@ -1324,6 +1721,12 @@ def summary_text(chunk) -> str:
         for r in reg["logs"]:
             lines.append(t("{0}: rmse {1}, massimo {2} ({3} sondaggi)", "{0}: rmse {1}, maximum {2} ({3} boreholes)")
                          .format(r["unit"], _metres(r["rmse"]), _metres(r["max"]), r["n"]))
+    lines += _verification_text(reg, chunk)
+    lines += _solver_text(reg)
+    lines += _relations_text(reg)
+    bench = benchmark_text()
+    if bench:
+        lines.append(bench)
     model = model_mod.registry(chunk)
     if model.get("method") == "implicit":
         lines.append(t("Volumi:", "Volumes:"))

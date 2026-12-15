@@ -615,6 +615,23 @@ def test_the_command_line(tmp_path, fake, capsys):
     assert plugin.command("list", p) == 0 and "implicit model" in capsys.readouterr().out
     plugin.command("implicit-status", p)
     assert "interpretazione" in capsys.readouterr().out
+    capsys.readouterr()
+    assert plugin.command("implicit-mark", p, "--unconformity", "US2=erode") == 0
+    trace = f"{TRACE[0][0]},{TRACE[0][1]};{TRACE[1][0]},{TRACE[1][1]}"
+    assert plugin.command("implicit-fault", p, "F1", "--trace", trace, "--dip", "60", "--side", "destra",
+                          "--throw", "1,5") == 0
+    assert plugin.command("implicit-fault", p, "F2", "--trace", trace, "--dip", "60") == 1  # which side?
+    assert plugin.command("implicit", p, "--solver", "native", "--precision", "0.02", "--elements", "30000") == 0
+    out = capsys.readouterr().out
+    assert "Che cosa taglia che cosa" in out and "Verifica dei dati" in out
+    reg = ppg.Document.open(p).chunk.meta["geoarchaeology"]["implicit"]
+    assert reg["unconformities"] == {"US 2": "erode"} and reg["faults"][0]["dip_direction"] == 90.0
+    assert reg["solver"]["choice"] == "native" and reg["solver"]["precision"] == 0.02
+    assert plugin.command("implicit", p, "--solver", "fast") == 1
+    assert plugin.command("implicit-verification", p, str(tmp_path / "v.csv")) == 0 and (tmp_path / "v.csv").exists()
+    assert plugin.command("implicit-mark", p, "--remove", "F1") == 0
+    assert "faults" not in ppg.Document.open(p).chunk.meta["geoarchaeology"]["implicit"] or \
+        not ppg.Document.open(p).chunk.meta["geoarchaeology"]["implicit"]["faults"]
     assert plugin.command("remove", p, "implicit") == 0
     reg = ppg.Document.open(p).chunk.meta["geoarchaeology"]
     assert "surfaces" not in reg["implicit"] and "model" not in reg and reg["implicit"]["cuts"]["T1"]
@@ -629,6 +646,136 @@ def test_the_section_says_it_is_implicit(tmp_path, fake):
     assert e["method"] == "implicit" and (ch.data_dir / e["files"]["png"]).exists()
     prof = section.profile(ch, [(X0 + 5, Y0 + 40), (X0 + 95, Y0 + 40)])
     assert [u for u, _v in prof["tops"]] == ["US 1", "US 7", "US 2", "US 3"]
+
+
+# ------------------------------------------------------------------ 0.4.0: unconformities, faults, solver, verification
+TRACE = [(X0 + 30.0, Y0 + 5.0), (X0 + 30.0, Y0 + 75.0)]  # south to north
+
+
+def test_a_dip_direction_from_the_side_of_the_line():
+    assert implicit.dip_direction_of(TRACE, "right") == pytest.approx(90.0)
+    assert implicit.dip_direction_of(TRACE, "left") == pytest.approx(270.0)
+    assert implicit.dip_direction_of([(0, 0), (10, 10)], "right") == pytest.approx(135.0)
+    with pytest.raises(ValueError):
+        implicit.dip_direction_of(TRACE, "up")
+    with pytest.raises(ValueError):
+        implicit.dip_direction_of([(0, 0), (0, 0)], "right")
+
+
+def test_unconformities_and_faults_are_marks(tmp_path):
+    doc, ch = pit_site(tmp_path)
+    assert implicit.mark_unconformity(ch, "us2", "erode") == "US 2"
+    assert implicit.unconformities_of(ch) == {"US 2": "erode"}
+    assert implicit.mark_unconformity(ch, "US 2", "onlap") == "US 2" and implicit.unconformities_of(ch)["US 2"] == "onlap"
+    with pytest.raises(ValueError):
+        implicit.mark_unconformity(ch, "US 2", "slide")
+    with pytest.raises(ValueError):
+        implicit.mark_unconformity(ch, "US 7", "erode")  # a fill: its cut says how it lies already
+    with pytest.raises(ValueError):
+        implicit.mark_unconformity(ch, "US 99", "erode")
+    name = implicit.add_fault(ch, "F1", TRACE, 60.0, side="right", throw=1.5, sealed_by="us1")
+    assert name == "F1"
+    fault = implicit.faults_of(ch)[0]
+    assert fault == {"name": "F1", "trace": [list(p) for p in TRACE], "dip": 60.0, "dip_direction": 90.0,
+                     "throw": 1.5, "sealed_by": "US 1"}
+    with pytest.raises(ValueError):
+        implicit.add_fault(ch, "F2", TRACE, 0.0, side="right")
+    with pytest.raises(ValueError):
+        implicit.add_fault(ch, "F2", TRACE[:1], 60.0, side="right")
+    with pytest.raises(ValueError):
+        implicit.add_fault(ch, "F2", TRACE, 60.0, side="right", sealed_by="US 99")
+    with pytest.raises(ValueError):
+        implicit.add_fault(ch, "US 2", TRACE, 60.0, side="right")  # the name of a unit
+    implicit.add_fault(ch, "F1", TRACE, 70.0, side="left")  # the same name: drawn again
+    assert len(implicit.faults_of(ch)) == 1 and implicit.faults_of(ch)[0]["dip_direction"] == 270.0
+    assert [m["name"] for m in implicit.marks_table(ch)] == ["T1", "US 7", "US 2", "F1"]
+    assert [m["kind"] for m in implicit.marks_table(ch)] == ["cut", "fill", "onlap", "fault"]
+    job, _plan = job_of(ch, tmp_path, solver="native", precision=0.02, nelements=30000)
+    assert job["unconformities"] == {"US 2": "onlap"} and job["faults"][0]["name"] == "F1"
+    assert job["options"]["solver"] == "native" and job["options"]["precision"] == 0.02
+    assert job["options"]["nelements"] == 30000
+    implicit.unmark(ch, "F1")
+    implicit.unmark(ch, "US 2")
+    assert implicit.faults_of(ch) == [] and implicit.unconformities_of(ch) == {}
+    job, _plan = job_of(ch, tmp_path / "again")
+    assert "unconformities" not in job and "faults" not in job and job["options"]["solver"] == "auto"
+    with pytest.raises(ValueError):
+        job_of(ch, tmp_path / "bad", solver="fast")
+    with pytest.raises(ValueError):
+        job_of(ch, tmp_path / "bad2", precision=-1.0)
+
+
+def test_a_mark_makes_the_model_old_and_stays_after_remove(tmp_path, fake):
+    doc, ch = pit_site(tmp_path)
+    implicit.build(ch)
+    assert not implicit.is_stale(ch)
+    implicit.add_fault(ch, "F1", TRACE, 60.0, side="right")
+    assert implicit.is_stale(ch)
+    implicit.build(ch)
+    implicit.mark_unconformity(ch, "US 2", "erode")
+    assert implicit.is_stale(ch)
+    implicit.remove(ch)
+    assert implicit.faults_of(ch) and implicit.unconformities_of(ch)
+
+
+def test_the_verification_and_the_solver_in_the_results(tmp_path, fake):
+    doc, ch = pit_site(tmp_path)
+    implicit.add_fault(ch, "F1", TRACE, 60.0, side="right", sealed_by="US 1")
+    implicit.mark_unconformity(ch, "US 2", "erode")
+    reg = implicit.build(ch, solver="native", precision=None, nelements=25000)
+    rows = reg["verification"]["rows"]
+    assert len([r for r in rows if r["kind"] == "contact"]) > 10 and reg["solver"]["used"] == ["native"]
+    assert reg["relations"]["faults"]["F1"]["displaces"] == ["US 2", "US 3"] and reg["faults_result"]["F1"]["throw"] == 2.0
+    table = implicit.verification_rows(ch)
+    assert table[0]["unit"] and "misfit_m" in table[0] and "status" in table[0]
+    by_unit = implicit.misfit_by_unit(ch)
+    assert by_unit["US 2"]["n"] > 0 and by_unit["US 2"]["rmse"] == pytest.approx(0.1)
+    path = ch.data_dir / reg["files"]["verification"]
+    assert path.parent == implicit.folder(ch) and path.name == "verification.csv"
+    with open(path, encoding="utf-8") as fh:
+        read = list(csv.DictReader(fh))
+    assert list(read[0])[:5] == ["kind", "series", "unit", "hole", "x"] and len(read) == len(rows)
+    out = implicit.export_verification(ch, tmp_path / "out" / "v.csv")
+    assert out.read_text(encoding="utf-8") == path.read_text(encoding="utf-8")
+    text = implicit.summary_text(ch)
+    assert "Verifica dei dati" in text and "US 2: scarto" in text
+    assert "Solutore: nativo" in text and "25000 elementi" in text
+    assert "Che cosa taglia che cosa" in text and "F1 sposta US 2, US 3; sigillata da US 1" in text
+    assert "US 2: base erosiva" in text and "rigetto 2,00 m (stimato dai contatti)" in text
+    # the layers for QGIS: the misfits as points, the faults as lines
+    export.write_layers(ch)
+    rasters, vectors = export.qgis_entries(ch)
+    names = {v["name"]: v for v in vectors}
+    assert names["Geoarcheologia: scarti del modello"]["table"] == "scarti_modello"
+    assert names["Geoarcheologia: faglie"]["geometry"] == "LINESTRING"
+    got = export.read_attributes(export.layers_path(ch), "scarti_modello")
+    assert len(got) == len(rows) and {"unita", "scarto_m", "stato"} <= set(got[0])
+    implicit.unmark(ch, "F1")  # no fault, no layer of faults
+    export.write_layers(ch)
+    assert "Geoarcheologia: faglie" not in {v["name"] for v in export.qgis_entries(ch)[1]}
+    with pytest.raises(Exception):
+        export.read_attributes(export.layers_path(ch), "faglie")
+
+
+def test_a_precision_and_the_solver_are_said(tmp_path, fake):
+    doc, ch = pit_site(tmp_path)
+    implicit.build(ch, precision=0.01)
+    text = implicit.summary_text(ch)
+    assert "precisione 0,01 m" in text and "Solutore: Python" in text
+
+
+def test_the_benchmark_of_the_solvers(tmp_path, fake, monkeypatch):
+    from ppg_geoarchaeology import environment
+
+    monkeypatch.setattr(environment, "_DATA", tmp_path / "plugin")
+    found = implicit.benchmark(nelements=5000)
+    assert found["runs"]["python"]["seconds"] == 10.0 and found["runs"]["native"]["peak_mb"] == 190.0
+    assert environment.benchmark_info()["runs"] == found["runs"]
+    text = implicit.benchmark_text()
+    assert "Python: 10,0 s, 800 MB" in text and "nativo: 2,5 s, 190 MB" in text and "5000 elementi" in text
+    doc, ch = pit_site(tmp_path)
+    implicit.build(ch)
+    assert "Prova dei solutori" in implicit.summary_text(ch)
 
 
 # ------------------------------------------------------------------ the pane
@@ -712,6 +859,63 @@ def test_the_pane(tmp_path, monkeypatch, fake):
         qapp.processEvents()
 
 
+def test_the_pane_marks_faults_and_shows_the_verification(tmp_path, monkeypatch, fake):
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QFileDialog
+
+    from ppg_geoarchaeology import GeoarchaeologyPlugin
+    from pyarchinit_photogrammetry.gui import dialogs
+    from pyarchinit_photogrammetry.plugins import Context
+
+    doc, ch = pit_site(tmp_path)
+    doc.save()
+    qapp, w = _window(tmp_path, monkeypatch, doc)
+    plugin = GeoarchaeologyPlugin()
+    messages = []
+    try:
+        plugin.activate(Context("geoarchaeology", tmp_path / "plugin", window=w))
+        pane = plugin.pane
+        assert "1. LoopStructural" in pane.l_steps.text() and "da costruire" in pane.l_steps.text()
+        assert pane.t_verify.rowCount() == 0 and not pane.b_verify_csv.isEnabled()
+        answers = iter([{"unit": "US 2", "kind": "erode"},
+                        {"name": "F1", "dip": 60.0, "side": "right", "throw": None, "sealed_by": "US 1"},
+                        {"cell": None, "folds": 3, "series": "", "explode": None, "solver": "native",
+                         "precision": None, "elements": 25000.0}])
+        monkeypatch.setattr(dialogs.ParamDialog, "ask", staticmethod(lambda *a, **k: next(answers)))
+        monkeypatch.setattr(plugin, "_run", lambda title, job, done=None: done(job(None)) if done else job(None))
+        monkeypatch.setattr(plugin, "_message", lambda kind, text, *a: messages.append(text))
+        pane.b_unconformity.click()
+        assert implicit.unconformities_of(ch) == {"US 2": "erode"}
+        plugin.fault_dialog(TRACE)  # what the drawn line hands over
+        assert implicit.faults_of(ch)[0]["dip_direction"] == 90.0
+        assert pane.marks == ["T1", "US 7", "US 2", "F1"]
+        assert pane.t_cuts.item(2, 1).text() == "discordanza base erosiva"
+        assert pane.t_cuts.item(3, 1).text() == "faglia" and "sigillata da US 1" in pane.t_cuts.item(3, 3).text()
+        pane.b_implicit.click()
+        assert implicit.registry(ch)["solver"]["used"] == ["native"]
+        rows = implicit.verification_rows(ch)
+        assert pane.t_verify.rowCount() == len(rows) and pane.b_verify_csv.isEnabled()
+        first = rows[0]
+        assert pane.t_verify.item(0, 0).text() == first["unit"] and pane.t_verify.item(0, 5).text() == "usata"
+        loo = {r["unit"] for r in implicit.registry(ch)["loo"]}
+        k = next(i for i, r in enumerate(rows) if r["unit"] in loo)
+        assert pane.t_verify.item(k, 6).text() == "0,250"  # the leave-one-out of the unit beside the misfit
+        assert "costruito il" in pane.l_steps.text() and "righe" in pane.l_steps.text()
+        out = tmp_path / "v.csv"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(out), "")))
+        pane.b_verify_csv.click()
+        assert out.exists() and messages[-1] == str(out)
+        pane.t_cuts.selectRow(3)
+        pane.b_unmark.click()
+        assert implicit.faults_of(ch) == [] and pane.marks == ["T1", "US 7", "US 2"]
+        assert "da ricostruire" in pane.l_steps.text()
+    finally:
+        plugin.deactivate()
+        w.setWindowModified(False)
+        w.close()
+        qapp.processEvents()
+
+
 # ------------------------------------------------------------------ the real worker
 @pytest.fixture
 def real(monkeypatch):
@@ -754,6 +958,21 @@ def test_a_rare_unit_covers_about_what_the_kriging_gives(tmp_path, real):
     assert rows["US 3"]["area_m2"] == pytest.approx(kriging_area, rel=0.25)
     assert reg["absent"]["US 3"] == rows["US 3"]["absent_cells"] > 0
     assert "i sondaggi senza l'unità prevalgono" in implicit.summary_text(ch)
+
+
+def test_the_real_worker_verifies_its_data_and_draws_a_fault(tmp_path, real):
+    """The tilted site with a normal fault drawn across it, its throw given, the precision asked: the misfits come
+    back for every contact, the fault displaces the layers under the seal, the Python solver ran."""
+    doc, ch = _tilted(tmp_path)
+    implicit.add_fault(ch, "F1", [(X0 + 52.0, Y0 - 5.0), (X0 + 52.0, Y0 + 90.0)], 60.0, side="right", throw=0.3,
+                       sealed_by="US 2")
+    reg = implicit.build(ch, folds=None, precision=0.01)
+    rows = [r for r in implicit.verification_rows(ch) if r["kind"] == "contact"]
+    assert rows and all(r["status"] == "used" and r["misfit_m"] is not None for r in rows)
+    assert reg["solver"]["used"] == ["python"] and reg["solver"]["precision"] == 0.01
+    assert reg["relations"]["faults"]["F1"]["sealed_by"] == "US 2"
+    assert "Che cosa taglia che cosa" in implicit.summary_text(ch)
+    assert (ch.data_dir / reg["files"]["verification"]).exists()
 
 
 def test_a_dip_against_the_contact_does_not_turn_the_model_over(tmp_path, real):
