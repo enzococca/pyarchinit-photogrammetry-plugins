@@ -110,7 +110,25 @@ fotogrammetrico (il DEM e l'ortofoto del chunk).
   CSV, le quote del programma con il numero di una US. Dove i sondaggi senza un'unità prevalgono su quelli che l'hanno, l'unità non c'è, con la stessa regola del kriging. Superfici, solidi, volumi accanto a quelli del kriging sulle stesse celle,
   sezioni, esportazioni e QGIS passano per gli stessi prodotti. Il kriging resta il metodo predefinito: sugli strati
   semplici è buono come l'implicito o migliore, e il leave-one-out dei due metodi è mostrato affiancato. Scheda
-  *Implicito* del pannello.
+  *Implicito* del pannello, con lo stato di ogni passo (LoopStructural, segni, modello, verifica).
+  * *Discordanze*: la base di uno strato segnata come erosiva (l'unità riempie ciò che ha eroso: ogni unità più
+    antica finisce alla sua base, una superficie calcolata sul primo contatto più antico di ogni sondaggio sotto di
+    essa) o in onlap (poggia sull'unità più antica sotto); le serie si dividono lì. Senza segni il modello è quello di
+    prima.
+  * *Faglie*: una traccia disegnata sulla pianta, l'inclinazione, il lato della linea verso cui immerge, il rigetto
+    (o stimato dai contatti dei due lati) e la più antica unità che la sigilla. Il tetto si sposta in blocco; tagli e
+    riempimenti non vengono spostati. *Che cosa taglia che cosa* (letto da LoopStructural) è confrontato con la
+    colonna, solo con avvisi.
+  * *Verifica dei dati*: lo scarto del modello a ogni contatto (metri in verticale) e l'angolo a ogni giacitura, e le
+    righe che LoopStructural ha scartato, in una tabella accanto al leave-one-out dell'unità, in
+    `implicit/verification.csv` (*Esporta CSV...*), nel resoconto e come layer `scarti_modello` per QGIS (le faglie come
+    `faglie`).
+  * *Solutore*: automatico per impostazione (il solutore nativo di loop-interpolation se installato, altrimenti
+    quello Python; un calcolo nativo che fallisce viene rifatto in Python e il resoconto dice quale ha lavorato),
+    elementi di ogni campo (20000 per impostazione) e una precisione facoltativa in metri (`position_tolerance`: il
+    solutore si ferma quando le superfici sono note entro quella; solo col solutore Python, e limita l'errore del
+    solutore, non quello del modello). *Prova i solutori* misura i due solutori su un campo sintetico e il resoconto
+    mostra tempo e memoria di picco.
 * Il pannello *Geoarcheologia* (con il programma 1.3.4 un pannello a sé accanto all'area di lavoro, da *Vista > Pannelli*; prima una scheda del dock del progetto): sondaggi, superfici e sezioni in tre
   tabelle, i sondaggi come layer di punti della vista (id, quota, profondità, unità), una superficie
   (la quota, la varianza o la correzione - questa su una rampa divergente attorno a zero, celle
@@ -119,7 +137,7 @@ fotogrammetrico (il DEM e l'ortofoto del chunk).
   (sondaggi e tracce ridisegnati su ogni raster che la vista mostra),
   le esportazioni, il progetto QGIS (superfici, sondaggi e sezioni; anche per un chunk in un sistema
   locale). *File > Esporta > Sondaggi e superfici geoarcheologiche (GeoPackage)*.
-* `ppg plugin geoarchaeology import|list|order|archaeological|surfaces|section|model|model-chunk|logs|implicit|implicit-data|implicit-status|implicit-install|export|remove PROGETTO ...`;
+* `ppg plugin geoarchaeology import|list|order|archaeological|surfaces|section|model|model-chunk|logs|implicit|implicit-data|implicit-mark|implicit-fault|implicit-verification|implicit-status|implicit-install|implicit-benchmark|export|remove PROGETTO ...`;
   `ppg plugin geoarchaeology help` stampa le opzioni di ogni comando.
 
 ```bash
@@ -166,11 +184,22 @@ esegue è
   LoopStructural* o `ppg plugin geoarchaeology implicit-install`. L'applicazione impacchettata funziona così.
 
 VTK resta fuori (`--no-deps`): LoopStructural lo usa solo per disegnare, e il worker mette un segnaposto al posto di pyvista.
+LoopStructural 1.12 è fissato con loop-common 0.2 e loop-interpolation 0.3. Il solutore nativo
+(`loop-interpolation-core`, l'extra `loop-interpolation[native]`) si installa dopo di loro, solo da wheel (macOS, Linux
+x86-64 e aarch64, Windows x64; per Windows ARM64 non c'è); se non si può installare l'ambiente resta pronto con il
+solutore Python. *Installa il solutore nativo* (o `implicit-install --native`) lo aggiunge a un ambiente installato
+prima. Su un campo sintetico di 100000 elementi ha preso qui circa un quarto del tempo e della memoria del solutore
+Python; `implicit-benchmark` lo misura sul tuo computer.
 
 ```bash
 ppg plugin geoarchaeology implicit-install
+ppg plugin geoarchaeology implicit-install --native
 ppg plugin geoarchaeology implicit-data scavo.ppg --contacts contatti.csv --orientations giaciture.csv
-ppg plugin geoarchaeology implicit scavo.ppg
+ppg plugin geoarchaeology implicit-mark scavo.ppg --unconformity US4=erode --unconformity US6=onlap
+ppg plugin geoarchaeology implicit-fault scavo.ppg F1 --trace "x1,y1;x2,y2" --dip 60 --side destra --sealed-by US2
+ppg plugin geoarchaeology implicit scavo.ppg --solver auto --elements 40000 --precision 0.01
+ppg plugin geoarchaeology implicit-verification scavo.ppg scarti.csv
+ppg plugin geoarchaeology implicit-benchmark
 ppg plugin geoarchaeology implicit-status scavo.ppg
 ```
 

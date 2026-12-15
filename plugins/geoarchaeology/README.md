@@ -105,7 +105,24 @@ DEM and the orthomosaic of the chunk).
   few boreholes shaped by the layers around them, contacts and orientations from CSV files, the program's
   spot heights carrying a US. Where the boreholes without a unit outweigh those with it, the unit is not there, by the same rule as the kriging. Surfaces, solids, volumes beside the kriging's on the same cells, sections, exports and QGIS go through
   the same products. Kriging stays the default: on plain layers it is as good or better, and the leave-one-out
-  of the two methods is shown side by side. Tab *Implicito* of the pane.
+  of the two methods is shown side by side. Tab *Implicito* of the pane, with the state of each step (LoopStructural,
+  marks, model, verification).
+  * *Unconformities*: the base of a layer marked erosional (the unit fills what it eroded: every older unit ends at
+    its base, a surface fitted on the first older contact of each borehole under it) or onlap (it laps onto the
+    older unit under it); the series are split there. With nothing marked the model is the same as before.
+  * *Faults*: a trace drawn on the plan, its dip, the side of the line it dips toward, the throw (or estimated from
+    the contacts on the two sides) and the oldest unit that seals it. The hanging wall moves as a block; cuts and
+    fills are not displaced. *What cuts what* (read back from LoopStructural) is checked against the column, with
+    warnings only.
+  * *Verification of the data*: the misfit of the model at every contact (metres along the vertical) and the angle
+    at every orientation, and the rows LoopStructural dropped, in a table beside the leave-one-out of the unit, in
+    `implicit/verification.csv` (*Esporta CSV...*), in the report and as the layer `scarti_modello` for QGIS (the
+    faults as `faglie`).
+  * *Solver*: automatic by default (the native solver of loop-interpolation when installed, else the Python one; a
+    native solve that fails is done again in Python, and the report says which ran), elements of each field
+    (20000 by default) and an optional precision in metres (`position_tolerance`: the solver stops when the
+    surfaces are known within it; Python solver only, and it bounds the solver error, not that of the model).
+    *Prova i solutori* times both solvers on a synthetic field and the report shows time and peak memory.
 * The *Geoarcheologia* pane (with the program 1.3.4 a pane of its own beside the workspace, from *Vista > Pannelli*; before, a tab of the project dock): boreholes, surfaces and sections in three
   tables, the boreholes as a layer of points of the view (id, z, depth, units), a surface (its
   elevation, variance or correction - this one on a diverging ramp around zero, lowered and raised
@@ -114,7 +131,7 @@ DEM and the orthomosaic of the chunk).
   and traces drawn again on every raster the view shows), the
   exports, the QGIS project (surfaces, boreholes and sections; also for a chunk in a local
   system). *File > Esporta > Sondaggi e superfici geoarcheologiche (GeoPackage)*.
-* `ppg plugin geoarchaeology import|list|order|archaeological|surfaces|section|model|model-chunk|logs|implicit|implicit-data|implicit-status|implicit-install|export|remove PROJECT ...`;
+* `ppg plugin geoarchaeology import|list|order|archaeological|surfaces|section|model|model-chunk|logs|implicit|implicit-data|implicit-mark|implicit-fault|implicit-verification|implicit-status|implicit-install|implicit-benchmark|export|remove PROJECT ...`;
   `ppg plugin geoarchaeology help` prints the options of every command.
 
 ```bash
@@ -161,11 +178,22 @@ only at the end, so a failure or a cancel leaves the present model as it was. Th
   or `ppg plugin geoarchaeology implicit-install`. The packaged application works this way.
 
 VTK is left out (`--no-deps`): LoopStructural uses it only for drawing, and the worker puts a stub in the place of pyvista.
+LoopStructural 1.12 is pinned with loop-common 0.2 and loop-interpolation 0.3. The native solver
+(`loop-interpolation-core`, the extra `loop-interpolation[native]`) is installed after them from wheels only (macOS,
+Linux x86-64 and aarch64, Windows x64; there is none for Windows ARM64); when it cannot be installed the environment
+stays ready with the Python solver. *Installa il solutore nativo* (or `implicit-install --native`) adds it to an
+environment installed before. On a synthetic field of 100000 elements it took about a quarter of the time and of the
+memory of the Python solver here; `implicit-benchmark` measures it on your computer.
 
 ```bash
 ppg plugin geoarchaeology implicit-install
+ppg plugin geoarchaeology implicit-install --native
 ppg plugin geoarchaeology implicit-data scavo.ppg --contacts contatti.csv --orientations giaciture.csv
-ppg plugin geoarchaeology implicit scavo.ppg
+ppg plugin geoarchaeology implicit-mark scavo.ppg --unconformity US4=erode --unconformity US6=onlap
+ppg plugin geoarchaeology implicit-fault scavo.ppg F1 --trace "x1,y1;x2,y2" --dip 60 --side right --sealed-by US2
+ppg plugin geoarchaeology implicit scavo.ppg --solver auto --elements 40000 --precision 0.01
+ppg plugin geoarchaeology implicit-verification scavo.ppg scarti.csv
+ppg plugin geoarchaeology implicit-benchmark
 ppg plugin geoarchaeology implicit-status scavo.ppg
 ```
 
