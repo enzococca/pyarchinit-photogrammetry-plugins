@@ -25,7 +25,7 @@ STEPS = (
                                                                                "shapefile read over the survey only"),
      ("vector",)),
 )
-COLS = (("Nome", "Name"), ("Tipo", "Kind"), ("Dettagli", "Details"), ("Fatto", "Made"))
+COLS = (("Nome", "Name"), ("Tipo", "Kind"))  # the details and the date in the tooltip: the dock stays narrow
 
 
 class TerrioPane(QWidget):
@@ -48,6 +48,7 @@ class TerrioPane(QWidget):
                          "The steps of terrio that make products of the chunk: each step says what it has made. The "
                          "products are shown on the 2D view, go into QGIS and are listed in the workspace too."))
         intro.setWordWrap(True)
+        intro.setMinimumWidth(10)  # wraps in a narrow dock instead of widening it
         lay.addWidget(intro)
         holder = QWidget()
         bar = FlowLayout(holder)  # onto more lines in a narrow dock
@@ -71,8 +72,10 @@ class TerrioPane(QWidget):
         lay.addWidget(self.l_steps)
         self.table = QTableWidget(0, len(COLS))
         self.table.setHorizontalHeaderLabels([t(*c) for c in COLS])
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.table.setWordWrap(False)
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -81,7 +84,8 @@ class TerrioPane(QWidget):
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.table.itemDoubleClicked.connect(lambda _item: self._emit(self.show_requested))
         lay.addWidget(self.table, 1)
-        row = QHBoxLayout()
+        below = QWidget()
+        row = FlowLayout(below)  # onto two lines in a narrow dock too
         self.b_show = QPushButton(t("Mostra", "Show"))
         self.b_show.setToolTip(t("Nella vista 2D (una versione del DEM: come raster)",
                                  "On the 2D view (a version of the DEM: as the raster)"))
@@ -91,7 +95,7 @@ class TerrioPane(QWidget):
         self.b_remove = QPushButton(t("Rimuovi", "Remove"))
         for b in (self.b_show, self.b_qgis, self.b_remove):
             row.addWidget(b)
-        lay.addLayout(row)
+        lay.addWidget(below)
         self.b_show.clicked.connect(lambda: self._emit(self.show_requested))
         self.b_remove.clicked.connect(lambda: self._emit(self.remove_requested))
         self.b_qgis.clicked.connect(self.qgis_requested)
@@ -132,7 +136,8 @@ class TerrioPane(QWidget):
         lines = []
         for key, label, _tip, kinds in STEPS:
             n = sum(1 for e in entries if e.get("kind") in kinds)
-            state = t("{0} prodotti", "{0} products").format(n) if n else t("non ancora", "not yet")
+            state = (t("1 prodotto", "1 product") if n == 1 else t("{0} prodotti", "{0} products").format(n)) if n \
+                else t("non ancora", "not yet")
             lines.append(f"{t(*label).rstrip('.')}: {state}")
         self.l_steps.setText((chunk_label + "\n" if chunk_label else "") + "\n".join(lines))
         keep = self.current_id()
@@ -140,12 +145,12 @@ class TerrioPane(QWidget):
         for e in self.entries:
             r = self.table.rowCount()
             self.table.insertRow(r)
-            for c, text in enumerate((e.get("name", ""), kind_label(e.get("kind", "")), describe(e),
-                                      str(e.get("created", "")).replace("T", " "))):
+            tip = f"{e.get('name', '')}\n{describe(e)}\n{str(e.get('created', '')).replace('T', ' ')}"
+            for c, text in enumerate((e.get("name", ""), kind_label(e.get("kind", "")))):
                 item = QTableWidgetItem(str(text))
+                item.setToolTip(tip)
                 if c == 0:
                     item.setData(Qt.ItemDataRole.UserRole, e["id"])
-                    item.setToolTip(describe(e))
                 self.table.setItem(r, c, item)
             if e["id"] == keep:
                 self.table.selectRow(r)

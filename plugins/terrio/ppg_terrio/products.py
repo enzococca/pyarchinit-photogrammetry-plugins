@@ -127,11 +127,14 @@ def describe(entry: dict) -> str:
         return t("{0} ogni {1:g} m, {2}", "{0} every {1:g} m, {2}").format(" + ".join(what), p.get("interval", 0),
                                                                           p.get("dem_name") or "DEM")
     if kind == "vector":
-        return t("{0} oggetti da {1}", "{0} features from {1}").format(p.get("features", 0), p.get("source", ""))
+        source = str(p.get("source", ""))
+        name = source if "://" in source else Path(source).name
+        return t("{0} oggetti da {1}", "{0} features from {1}").format(p.get("features", 0), name)
     if kind == "vpc":
         return t("{0} tasselli, {1} punti", "{0} tiles, {1} points").format(p.get("tiles", 0), p.get("points", 0))
     if kind == "dem_version":
-        return t("{0} celle cambiate da {1}", "{0} cells changed by {1}").format(p.get("cells", 0), p.get("source", ""))
+        return t("{0} celle cambiate da {1}", "{0} cells changed by {1}").format(p.get("cells", 0),
+                                                                               Path(str(p.get("source", ""))).name)
     return ""
 
 

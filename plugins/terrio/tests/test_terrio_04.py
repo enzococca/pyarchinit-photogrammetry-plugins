@@ -641,8 +641,8 @@ def test_the_pane_runs_the_steps_and_lists_their_products(tmp_path, monkeypatch)
         pane.buttons["vector"].click()
         assert pane.table.rowCount() == 3
         text = pane.l_steps.text()
-        assert "Curve e fasce: 1 prodotti" in text and "Vettori nel DEM: 1 prodotti" in text
-        assert "Layer dal web: 1 prodotti" in text and "Nuvola virtuale: non ancora" in text
+        assert "Curve e fasce: 1 prodotto" in text and "Vettori nel DEM: 1 prodotto" in text
+        assert "Layer dal web: 1 prodotto" in text and "Nuvola virtuale: non ancora" in text
         rasters_, vectors = plugin._qgis_entries()
         assert len(rasters_) == 1 and {v["table"] for v in vectors} >= {"fasce_altimetriche", "curve_di_livello"}
         tree = plugin._tree_items(doc.chunk)
