@@ -757,6 +757,65 @@ def test_the_verification_and_the_solver_in_the_results(tmp_path, fake):
         export.read_attributes(export.layers_path(ch), "faglie")
 
 
+def test_the_base_of_an_erosion_is_told_apart(tmp_path, fake):
+    doc, ch = pit_site(tmp_path)
+    implicit.mark_unconformity(ch, "US 2", "erode")
+    implicit.build(ch)
+    by_unit = implicit.misfit_by_unit(ch)
+    assert by_unit["US 2 (base erosiva)"]["n"] == 2 and by_unit["US 2 (base erosiva)"]["rmse"] == pytest.approx(0.3)
+    assert by_unit["US 2"]["rmse"] == pytest.approx(0.1)  # its own contacts only
+    assert "US 2 (base erosiva): scarto" in implicit.summary_text(ch)
+
+
+def test_a_seal_that_left_the_column_is_said(tmp_path, fake):
+    doc, ch = pit_site(tmp_path)
+    implicit.add_fault(ch, "F1", TRACE, 60.0, side="right", sealed_by="US 1")
+    ch.meta["geoarchaeology"]["implicit"]["faults"][0]["sealed_by"] = "US 9"  # a unit the logs no longer have
+    reg = implicit.build(ch)
+    assert {"code": "fault_seal_gone", "fault": "F1", "unit": "US 9"} in reg["warnings"]
+    assert "US 9" in implicit.summary_text(ch)
+
+
+def test_layers_that_cannot_be_written_do_not_stop_the_build(tmp_path, fake, monkeypatch, caplog):
+    def broken(chunk, path=None):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(export, "write_layers", broken)
+    doc, ch = pit_site(tmp_path)
+    reg = implicit.build(ch)
+    assert reg["made"] and any(w["code"] == "layers_not_written" and "disk full" in w["error"] for w in reg["warnings"])
+    assert "disk full" in caplog.text
+    assert "GeoPackage" in implicit.summary_text(ch)
+
+
+def test_the_benchmark_works_in_a_temporary_folder(tmp_path, fake, monkeypatch):
+    from ppg_geoarchaeology import environment
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(environment, "_DATA", tmp_path / "plugin")
+    implicit.benchmark(nelements=5000)
+    assert list(home.iterdir()) == [] and [p.name for p in (tmp_path / "plugin").iterdir()] == [environment.BENCHMARK]
+
+
+def test_the_native_solver_is_offered_only_where_it_can_go(monkeypatch):
+    from ppg_geoarchaeology import GeoarchaeologyPlugin, environment
+
+    monkeypatch.setattr(environment, "native_version", lambda: None)
+    monkeypatch.setattr(environment, "outdated", lambda: False)
+    monkeypatch.setattr(environment, "native_problem", lambda: None)
+    assert GeoarchaeologyPlugin._implicit_extras(None, None, "environment")["native"] is False
+    monkeypatch.setattr(environment, "native_problem", lambda: "Windows ARM64")
+    assert GeoarchaeologyPlugin._implicit_extras(None, None, "environment")["native"] is None
+    assert GeoarchaeologyPlugin._implicit_extras(None, None, "local")["native"] is None
+    monkeypatch.setattr(environment, "native_version", lambda: "0.1.0")
+    assert GeoarchaeologyPlugin._implicit_extras(None, None, "local")["native"] is True
+    monkeypatch.setattr(environment, "outdated", lambda: True)
+    extras = GeoarchaeologyPlugin._implicit_extras(None, None, "environment")
+    assert extras["native"] is None and extras["steps"][0][1] == "da installare di nuovo"
+
+
 def test_a_precision_and_the_solver_are_said(tmp_path, fake):
     doc, ch = pit_site(tmp_path)
     implicit.build(ch, precision=0.01)

@@ -58,8 +58,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import shutil
+import tempfile
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -73,6 +75,8 @@ from . import kriging
 from . import model as model_mod
 from . import surfaces as sf
 from .texts import num, plural, t
+
+_log = logging.getLogger(__name__)
 
 FOLDER = "implicit"
 VERIFICATION = "verification.csv"  # the misfit of every row of the job, in the folder of the results
@@ -206,6 +210,20 @@ WARNINGS = {
                             "left out."),
 }
 WARNINGS.update({
+    "loopstructural_old": ("LoopStructural {version} è di una versione precedente del plugin: il modello è fatto "
+                           "come prima, senza la verifica dei dati, i rapporti, le discordanze, le faglie e il "
+                           "solutore nativo. Installa di nuovo LoopStructural.",
+                           "LoopStructural {version} is from an older version of the plugin: the model is made as "
+                           "before, without the verification of the data, the relations, the unconformities, the "
+                           "faults and the native solver. Install LoopStructural again."),
+    "fault_seal_gone": ("Faglia {fault}: l'unità che la sigilla ({unit}) non è più nella colonna: la faglia è "
+                        "presa come non sigillata.",
+                        "Fault {fault}: the unit that seals it ({unit}) is no longer in the column: the fault is "
+                        "taken as not sealed."),
+    "layers_not_written": ("Il modello è pronto, ma i layer per QGIS (GeoPackage) non sono stati scritti: {error}. "
+                           "Si scrivono di nuovo alla prossima esportazione.",
+                           "The model is ready, but the layers for QGIS (GeoPackage) were not written: {error}. "
+                           "They are written again on the next export."),
     "unconformity_without_data": ("{unit}: segnata come discordanza, ma nessun sondaggio passa da {unit} a un'unità "
                                   "più antica: la sua base non si può ricostruire, il segno è stato ignorato.",
                                   "{unit}: marked as an unconformity, but no borehole goes from {unit} into an older "
@@ -1089,8 +1107,12 @@ def prepare(chunk, tmp: Path, cell: float | None = None, folds: int | None = FOL
     unconformities = {u: k for u, k in unconformities_of(chunk).items() if u in layers}
     if unconformities:
         job["unconformities"] = unconformities
-    faults = [dict(f, sealed_by=f.get("sealed_by") if f.get("sealed_by") in {e["unit"] for e in column} else None)
-              for f in faults_of(chunk)]
+    in_column = {e["unit"] for e in column}
+    faults = []
+    for f in faults_of(chunk):
+        if f.get("sealed_by") and f["sealed_by"] not in in_column:  # said, and the fault taken as not sealed
+            notes.append({"code": "fault_seal_gone", "fault": f["name"], "unit": f["sealed_by"]})
+        faults.append(dict(f, sealed_by=f.get("sealed_by") if f.get("sealed_by") in in_column else None))
     if faults:
         job["faults"] = faults
     spaces = {u: s["space"] for s in series for u in s["units"]}
@@ -1375,8 +1397,9 @@ def build(chunk, cell: float | None = None, folds: int | None = FOLDS, floor: fl
         from . import export
 
         export.write_layers(chunk)
-    except Exception:  # noqa: BLE001 - the model is made; the layers are written again on the next export
-        pass
+    except Exception as e:  # noqa: BLE001 - the model is made; the layers are written again on the next export
+        _log.warning("the layers of the implicit model were not written", exc_info=True)
+        state.setdefault("warnings", []).append({"code": "layers_not_written", "error": str(e) or type(e).__name__})
     progress(1.0, t("Modello implicito pronto", "Implicit model ready"))
     return state
 
@@ -1427,15 +1450,23 @@ def verification_rows(chunk) -> list[dict]:
     return list((registry(chunk).get("verification") or {}).get("rows") or [])
 
 
+def row_unit(row: dict) -> str:
+    """The unit of a row of the verification as the user reads it: the points of the base of an erosion
+    (``kind`` ``base``) apart from the contacts of the unit."""
+    if row.get("kind") == "base":
+        return t("{0} (base erosiva)", "{0} (erosional base)").format(row["unit"])
+    return str(row["unit"])
+
+
 def misfit_by_unit(chunk) -> dict:
     """Per unit: ``{"n", "rmse", "max", "dropped", "angle"}`` from :func:`verification_rows` (``angle``: the
     largest angle of an orientation of the unit, degrees)."""
     out: dict = {}
     for r in verification_rows(chunk):
-        e = out.setdefault(r["unit"], {"values": [], "dropped": 0, "angles": []})
+        e = out.setdefault(row_unit(r), {"values": [], "dropped": 0, "angles": []})
         if r.get("status") == "dropped":
             e["dropped"] += 1
-        elif r["kind"] == "contact" and r.get("misfit_m") is not None:
+        elif r["kind"] in ("contact", "base") and r.get("misfit_m") is not None:
             e["values"].append(float(r["misfit_m"]))
         elif r["kind"] == "orientation" and r.get("angle_deg") is not None:
             e["angles"].append(float(r["angle_deg"]))
@@ -1467,7 +1498,7 @@ def benchmark(progress=None, nelements: int = BENCH_ELEMENTS, python: Path | Non
     if python is None and script is None and WORKER is not None:
         python, script = WORKER
     runs = {}
-    tmp = Path(environment._DATA or Path.home()) / f"implicit_bench_{uuid.uuid4().hex[:8]}"
+    tmp = Path(tempfile.mkdtemp(prefix="ppg_implicit_bench_"))
     try:
         for i, solver in enumerate(("python", "native")):
             sub = progress.sub(0.5 * i, 0.5 * (i + 1))

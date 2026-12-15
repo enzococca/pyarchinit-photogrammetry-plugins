@@ -346,7 +346,8 @@ class GeoarchaeologyPane(QWidget):
         rows = list(verification or [])
         self.t_verify.setRowCount(len(rows))
         statuses = {"used": t("usata", "used"), "dropped": t("scartata", "dropped")}
-        kinds = {"contact": t("contatto", "contact"), "orientation": t("giacitura", "orientation")}
+        kinds = {"contact": t("contatto", "contact"), "orientation": t("giacitura", "orientation"),
+                 "base": t("base erosiva", "erosional base")}
         for r, row in enumerate(rows):
             misfit, angle = row.get("misfit_m"), row.get("angle_deg")
             unit_loo = (loo or {}).get(row["unit"])

@@ -189,7 +189,7 @@ class GeoarchaeologyPlugin(Plugin):
         problem = environment.unsupported()
         kind = environment.where()[0]
         status = t("Non disponibile: ", "Not available: ") + problem if problem else environment.status_text()
-        self.pane.set_implicit(status, problem is None and kind is None, problem is None,
+        self.pane.set_implicit(status, problem is None and (kind is None or environment.outdated()), problem is None,
                                implicit.cuts_of(chunk) if chunk is not None else {},
                                implicit.summary_text(chunk) if chunk is not None else "",
                                **self._implicit_extras(chunk, problem, kind))
@@ -268,10 +268,11 @@ class GeoarchaeologyPlugin(Plugin):
             return None
         return chunk
 
-    def _run(self, title: str, job, done=None) -> None:
+    def _run(self, title: str, job, done=None, save: bool = True) -> None:
+        """``job`` in the background; ``save`` False for a job that does not change the project."""
         window = self.context.window
         if window is not None and hasattr(window, "run_task"):
-            window.run_task(title, job, done, refresh=False, save=True)
+            window.run_task(title, job, done, refresh=False, save=save)
         else:
             self.context.run(title, job, done)
 
@@ -798,9 +799,14 @@ class GeoarchaeologyPlugin(Plugin):
         from . import environment
         from . import implicit
 
-        native = None if problem or kind is None else environment.native_version() is not None
+        outdated = kind is not None and environment.outdated()
+        native = None  # nothing to offer: no LoopStructural, an old one, the program's Python, Windows ARM64
+        if not problem and kind is not None and not outdated:
+            native = True if environment.native_version() is not None else (
+                False if environment.native_problem() is None else None)
         loop_state = (t("non disponibile", "not available") if problem else
                       t("da installare", "to install") if kind is None else
+                      t("da installare di nuovo", "to install again") if outdated else
                       t("pronto, solutore nativo", "ready, native solver") if native else
                       t("pronto, solutore Python", "ready, Python solver"))
         if chunk is None:
@@ -834,6 +840,18 @@ class GeoarchaeologyPlugin(Plugin):
             self._message("warning", problem)
             return False
         window = self.context.window
+        if environment.outdated():  # an environment of 0.3.x: LoopStructural 1.10, installed again in one click
+            if window is None:
+                print(environment.status_text())
+                return False
+            from pyarchinit_photogrammetry.gui import dialogs
+
+            text = environment.status_text() + "\n\n" + t(
+                "L'installazione aggiorna l'ambiente del plugin (qualche minuto). Installare ora?",
+                "The installation updates the environment of the plugin (a few minutes). Install now?")
+            if dialogs.choice(window, "question", self.title, text, [t("Installa", "Install")]) == 0:
+                self._loop_install(then)
+            return False
         if environment.where()[0] is not None:
             if environment.known_usable() or window is None:
                 return True
@@ -1154,7 +1172,8 @@ class GeoarchaeologyPlugin(Plugin):
             self.refresh_pane()
             self._message("info", implicit.benchmark_text())
 
-        self._run(t("Prova dei solutori", "Benchmark of the solvers"), lambda p: implicit.benchmark(p), done)
+        self._run(t("Prova dei solutori", "Benchmark of the solvers"), lambda p: implicit.benchmark(p), done,
+                  save=False)  # it writes beside the environment, not in the project
 
     def implicit_verification_export(self) -> None:
         from PySide6.QtWidgets import QFileDialog

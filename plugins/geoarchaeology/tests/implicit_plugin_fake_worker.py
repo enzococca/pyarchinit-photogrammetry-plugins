@@ -76,6 +76,9 @@ def _checks(job):
     rows += [{"kind": "orientation", "series": "ground", "unit": o[0], "hole": None, "x": o[1], "y": o[2], "z": o[3],
               "angle_deg": 12.0, "angle_fitted_deg": None, "status": "dropped", "reason": "turned_the_field_over"}
              for o in job.get("orientations") or ()]
+    rows += [{"kind": "base", "series": "ground", "unit": u, "hole": "S1", "x": c[1], "y": c[2], "z": c[3],
+              "misfit_m": 0.3, "angle_deg": None, "angle_fitted_deg": None, "status": "used", "reason": ""}
+             for u, k in (job.get("unconformities") or {}).items() if k == "erode" for c in job["contacts"][:2]]
     solver = options.get("solver") or "python"
     used = "python" if solver != "native" else "native"
     faults = {f["name"]: {"throw": f.get("throw") or 2.0, "estimated": f.get("throw") is None, "dip": f["dip"],
