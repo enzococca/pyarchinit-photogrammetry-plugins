@@ -15,8 +15,17 @@
 * *Plugin > terrio > Raster di riferimento dal web...* - a Cloud Optimized GeoTIFF on the web, a
   STAC search or a collection of Microsoft Planetary Computer (Copernicus DEM...) warped onto the
   survey, kept as a version of the DEM or of the orthomosaic, its heights moved when asked;
+* *Plugin > terrio > Curve e fasce altimetriche...* - elevation bands and contour lines of the DEM in a
+  GeoPackage of the chunk, read in strips;
+* *Plugin > terrio > Vettori nel DEM...* - breaklines, spot heights, excavated areas burned into a copy of the
+  DEM, a new version;
+* *Plugin > terrio > Nuvola virtuale...* - many LAS/LAZ/COPC tiles or years as one cloud (a ``.vpc``), each
+  point with the number of its tile;
+* *Plugin > terrio > Layer vettoriale dal web...* - a vector layer read over the survey only (range requests);
+* the *terrio* pane - those steps with their states and products (2D view, QGIS, workspace);
+* *Plugin > terrio > Impostazioni di terrio...* - the threads of terrio (all the cores but one by default);
 * *File > Esporta* - the dense cloud as E57 or EPT, the orthomosaic as PMTiles or MBTiles;
-* ``ppg plugin terrio import|ground|clean|colour|values|heights|reference|catalogue|export|install|version``
+* ``ppg plugin terrio import|ground|clean|colour|values|heights|reference|catalogue|contours|burn|vector|vpc|export|install|version``
   - the same from the command line.
 
 terrio comes with pip (``pip install terrio``); the packaged application, which has no pip,
@@ -29,18 +38,19 @@ from pathlib import Path
 from pyarchinit_photogrammetry.plugins import Plugin
 
 from . import environment
+from .steps import StepsMixin
 from .texts import class_label, dec, num, signed, t  # noqa: F401 (the plugin's texts, for its modules too)
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 
 METHOD_LABELS = [("smrf", "SMRF (Simple Morphological Filter)"), ("csf", "CSF (Cloth Simulation Filter)"),
                  ("pmf", "PMF (Progressive Morphological Filter)")]
 CLOUD_FILTER = "Nuvole di punti (*.las *.laz *.ply *.e57 *.json *.zip);;Tutti i file (*)"
-RASTER_FILTER = "Raster (*.tif *.tiff *.vrt *.jp2 *.png *.jpg);;Tutti i file (*)"
+RASTER_FILTER = "Raster (*.tif *.tiff *.vrt *.jp2 *.img *.png *.jpg *.jpeg);;Tutti i file (*)"
 MIB = 30  # about the size of a terrio wheel, in MB
 
 
-class TerrioPlugin(Plugin):
+class TerrioPlugin(StepsMixin, Plugin):
     version = __version__
 
     def __init__(self):
@@ -54,6 +64,9 @@ class TerrioPlugin(Plugin):
     def activate(self, context) -> None:
         self.context = context
         environment.configure(context)
+        from . import runtime
+
+        runtime.set_threads(context.settings.get("threads", 0))
         context.add_action(t("Importa nuvola di punti...", "Import point cloud..."), self.import_dialog,
                            processing=True,
                            tip=t("LAS, LAZ, COPC, EPT, PLY o E57 (anche in uno zip), anche dal web, come nuvola densa",
@@ -90,6 +103,27 @@ class TerrioPlugin(Plugin):
                                  "rilievo, come versione del DEM o dell'ortofoto",
                                  "A COG, a STAC search or the Planetary Computer (Copernicus DEM...) clipped to the "
                                  "survey, as a version of the DEM or orthomosaic"))
+        context.add_action(t("Curve e fasce altimetriche...", "Contours and elevation bands..."), self.contours_dialog,
+                           processing=True,
+                           tip=t("Fasce fra due livelli e curve di livello del DEM in un GeoPackage, anche per DEM "
+                                 "piu' grandi della memoria",
+                                 "Bands between two levels and contour lines of the DEM in a GeoPackage, also for DEMs "
+                                 "larger than memory"))
+        context.add_action(t("Vettori nel DEM...", "Vectors into the DEM..."), self.burn_dialog, processing=True,
+                           tip=t("Linee di discontinuita', punti quotati, aree scavate in una nuova versione del DEM",
+                                 "Breaklines, spot heights, excavated areas into a new version of the DEM"))
+        context.add_action(t("Nuvola virtuale (piu' tasselli o anni)...", "Virtual point cloud (several tiles or "
+                                                                           "years)..."), self.vpc_dialog,
+                           processing=True,
+                           tip=t("Molti LAS, LAZ o COPC, o rilievi di piu' anni, aperti come una nuvola sola",
+                                 "Many LAS, LAZ or COPC files, or surveys of several years, opened as one cloud"))
+        context.add_action(t("Layer vettoriale dal web...", "Vector layer from the web..."), self.web_layer_dialog,
+                           processing=True,
+                           tip=t("GeoPackage, FlatGeobuf, GeoParquet o shapefile letti solo sull'area del rilievo",
+                                 "GeoPackage, FlatGeobuf, GeoParquet or shapefile read over the area of the survey only"))
+        context.add_action(t("Impostazioni di terrio...", "terrio settings..."), self.settings_dialog,
+                           tip=t("I thread che terrio usa nei passi del plugin (la finestra resta reattiva)",
+                                 "The threads terrio uses in the steps of the plugin (the window stays responsive)"))
         context.add_action(t("Installa terrio...", "Install terrio..."), self.install_dialog,
                            tip=t("Scarica terrio da PyPI nella cartella del plugin (per l'applicazione senza pip)",
                                  "Download terrio from PyPI into the plugin folder (for the application without pip)"))
@@ -101,6 +135,7 @@ class TerrioPlugin(Plugin):
                              self.export_tiles)
         context.add_exporter(t("Ortofoto MBTiles (terrio)", "Orthomosaic MBTiles (terrio)"), ".mbtiles",
                              self.export_tiles)
+        self._install_steps(context)
 
     # ------------------------------------------------------------------ exporters
     def export_cloud(self, chunk, path, progress):
@@ -198,6 +233,28 @@ class TerrioPlugin(Plugin):
                  "terrio {0} is already downloaded into the plugin folder: close and reopen the program to use it."
                  ).format(waits) + (" " + t("Fino ad allora resta in uso terrio {0}.",
                                             "Until then terrio {0} stays in use.").format(used) if used else "")
+
+    def settings_dialog(self) -> None:
+        """*Impostazioni di terrio...*: the threads of terrio in a step (:mod:`.runtime`)."""
+        from pyarchinit_photogrammetry.gui.dialogs import Field, ParamDialog
+
+        from . import runtime
+
+        s = self.context.settings
+        v = ParamDialog.ask(self.context.window, t("Impostazioni di terrio", "terrio settings"), [
+            Field("threads", t("Thread di terrio (0 = i core meno uno)", "terrio threads (0: the cores less one)"),
+                  int(s.get("threads", 0)), minimum=0, maximum=runtime.cores(),
+                  tip=t("Classificazione, pulizia, riproiezioni e curve usano al massimo questi thread; uno libero "
+                        "tiene reattiva la finestra.",
+                        "Classification, cleaning, warps and contours use at most these threads; one left free keeps "
+                        "the window responsive.")),
+        ], intro=t("Questo computer ha {0} core; ora terrio ne usa {1}.",
+                   "This computer has {0} cores; terrio now uses {1}.").format(runtime.cores(), runtime.threads()))
+        if v is None:
+            return
+        s["threads"] = int(v["threads"])
+        self.context.save_settings()
+        runtime.set_threads(s["threads"])
 
     def install_dialog(self, force: bool = False) -> None:
         """*Installa terrio...*: the first download, or the update of a terrio older than the one the plugin
@@ -712,6 +769,9 @@ class TerrioPlugin(Plugin):
         v = ParamDialog.ask(window, t("Raster di riferimento dal web (terrio)", "Reference raster from the web (terrio)"), [
             Field("url", t("URL del COG, ricerca STAC (STACIT:...) o file", "URL of the COG, STAC search (STACIT:...) or file"),
                   s.get("reference_url", ""), kind="text"),
+            Field("file", t("Oppure un file (GeoTIFF, JPEG 2000, ERDAS .img, PNG, JPEG)",
+                            "Or a file (GeoTIFF, JPEG 2000, ERDAS .img, PNG, JPEG)"), "", kind="file_open",
+                  filter=RASTER_FILTER),
             Field("collection", t("Oppure Microsoft Planetary Computer", "Or Microsoft Planetary Computer"),
                   s.get("reference_collection", "") if s.get("reference_collection", "") in keys else "",
                   choices=collections),
@@ -739,11 +799,13 @@ class TerrioPlugin(Plugin):
         ], intro=t("Il raster viene letto solo nella finestra del rilievo, riproiettato nel sistema del chunk e "
                    "messo fra le versioni del DEM o dell'ortofoto (menu Versioni): quello attivo non cambia. Il "
                    "Planetary Computer di Microsoft si usa senza account (con limiti di accesso); terrio firma da "
-                   "solo gli indirizzi dei suoi file.",
+                   "solo gli indirizzi dei suoi file. Un raster classificato (uso del suolo, carta geologica) tiene "
+                   "classi, colori, nomi delle categorie e tabella degli attributi.",
                    "The raster is read only over the survey, reprojected into the chunk's system and put among "
                    "the versions of the DEM or orthomosaic (Versions menu): the active one does not change. "
                    "Microsoft's Planetary Computer is used without an account (with access limits); terrio signs "
-                   "the addresses of its files by itself."))
+                   "the addresses of its files by itself. A classified raster (land cover, geological map) keeps its "
+                   "classes, colours, category names and attribute table."))
         if v is None:
             return
         collection, asset = v["collection"], None
@@ -753,10 +815,10 @@ class TerrioPlugin(Plugin):
                 self._info(t("Scrivi la collezione e l'asset.", "Write the collection and the asset."), "warning")
                 return
             collection, asset = parts[0], (parts[1] if len(parts) > 1 else None)
-        url = v["url"].strip()
+        url = v["url"].strip() or (v.get("file") or "").strip()
         if not collection and not url:
             return
-        s.update({"reference_url": url, "reference_collection": v["collection"], "reference_product": v["product"],
+        s.update({"reference_url": v["url"].strip(), "reference_collection": v["collection"], "reference_product": v["product"],
                   "reference_margin": v["margin"], "reference_datetime": v["datetime"],
                   "reference_heights_to": v["heights_to"]})
         self.context.save_settings()
@@ -794,6 +856,8 @@ class TerrioPlugin(Plugin):
         parser = argparse.ArgumentParser(prog="ppg plugin terrio",
                                          description="Point clouds, ground, cleaning, colours, heights and web rasters "
                                                      "through terrio.")
+        parser.add_argument("--threads", type=int, help="the threads terrio may use (by default the setting of the "
+                                                        "plugin, else the cores less one)")
         sub = parser.add_subparsers(dest="what", required=True)
         p = sub.add_parser("import", help="a point cloud file or URL as the dense cloud of a new chunk, or of a chunk")
         p.add_argument("project")
@@ -879,6 +943,47 @@ class TerrioPlugin(Plugin):
         p.add_argument("--heights-to", help="move them to: ellipsoid, EPSG:3855...")
         p.add_argument("--no-network", action="store_true", help="no grid from the PROJ CDN")
         sub.add_parser("catalogue", help="the collections of the Planetary Computer offered by name")
+        p = sub.add_parser("contours", help="elevation bands and contour lines of the DEM as a GeoPackage of the chunk")
+        p.add_argument("project")
+        p.add_argument("--chunk")
+        p.add_argument("--interval", type=float, required=True, help="metres between two levels")
+        p.add_argument("--base", type=float, default=0.0, help="the height the levels start from")
+        p.add_argument("--version", help="id of a kept version of the DEM (the active one by default)")
+        p.add_argument("--no-bands", action="store_true", help="the contour lines only")
+        p.add_argument("--no-lines", action="store_true", help="the elevation bands only")
+        p.add_argument("--name")
+        p = sub.add_parser("burn", help="the features of a vector layer burned into a copy of the DEM, a new version")
+        p.add_argument("project")
+        p.add_argument("vector", help="a vector file or URL")
+        p.add_argument("--chunk")
+        p.add_argument("--attribute", help="the heights (or offsets, with --add) of this attribute")
+        p.add_argument("--value", type=float, help="a constant instead of an attribute")
+        p.add_argument("--add", action="store_true", help="added to the heights of the DEM (an excavation: negative)")
+        p.add_argument("--where", help="only the features matching this OGR SQL expression")
+        p.add_argument("--layer", action="append", default=[], help="only this layer (more than once)")
+        p.add_argument("--all-touched", action="store_true")
+        p.add_argument("--version", help="id of a kept version of the DEM to copy (the active one by default)")
+        p.add_argument("--name")
+        p.add_argument("--activate", action="store_true", help="make the new version the active DEM")
+        p = sub.add_parser("vector", help="a vector layer of the web or a file, read over the survey only, as a "
+                                          "GeoPackage of the chunk")
+        p.add_argument("project")
+        p.add_argument("source", help="URL (https, s3, gs, az) or file: GeoPackage, FlatGeobuf, GeoParquet, shapefile")
+        p.add_argument("--chunk")
+        p.add_argument("--layer", action="append", default=[])
+        p.add_argument("--margin", type=float, default=20.0)
+        p.add_argument("--name")
+        p.add_argument("--allow-download", action="store_true",
+                       help="download a web layer without a spatial index whole even above 50 MB or of unknown size")
+        p = sub.add_parser("vpc", help="LAS, LAZ, COPC tiles or folders (several years too) as one cloud of a new "
+                                       "chunk, through a virtual point cloud (.vpc); or --output to write the index only")
+        p.add_argument("project", nargs="?")
+        p.add_argument("sources", nargs="*", help="files, folders of LAS and LAZ files, or a .vpc")
+        p.add_argument("--output", help="write the .vpc index here and stop")
+        p.add_argument("--label", help="name of the new chunk")
+        p.add_argument("--survey", help="label of a chunk: only the tiles over its survey (plus 20 m)")
+        p.add_argument("--max-points", type=int, default=0)
+        p.add_argument("--classes", help="only these classes, e.g. 2,6")
         p = sub.add_parser("export", help="the dense cloud (.e57, .ept, .las, .laz, .copc.laz, .ply) or the "
                                           "orthomosaic tiles (.pmtiles, .mbtiles)")
         p.add_argument("project")
@@ -889,6 +994,11 @@ class TerrioPlugin(Plugin):
         a = parser.parse_args(list(args))
         from pyarchinit_photogrammetry.core.progress import print_progress
 
+        if a.threads is not None:
+            from . import runtime
+
+            runtime.set_threads(a.threads)
+
         if a.what == "version":
             found = environment.available()
             print(f"terrio {found}" if found else f"terrio not found: pip install terrio=={environment.TERRIO_VERSION}, "
@@ -898,6 +1008,21 @@ class TerrioPlugin(Plugin):
                       f"{'.'.join(map(str, environment.FEATURES_SINCE))}: ppg plugin terrio install")
             print(f"grids: {environment.grids_dir()}")
             return 0 if found else 1
+        if a.what == "vpc":
+            sources = ([a.project] if a.project and a.output else []) + list(a.sources)
+            if not sources:
+                print("vpc: give the tiles (LAS, LAZ or COPC files, folders of them, or a .vpc)")
+                return 2
+            if not a.output and not (a.project and Path(a.project).is_file()):
+                print(f"vpc: no project {a.project or ''} (give a .ppg, or --output to write only the index)".strip())
+                return 2
+        if a.what == "vpc" and a.output:
+            from . import vpc
+
+            out = vpc.build(sources, a.output, progress=print_progress)
+            info = vpc.read_index(out)
+            print(f"{out}: {len(info['tiles'])} tiles, {info['points']} points, {info['crs']}")
+            return 0
         if a.what == "catalogue":
             from .rasters import CATALOGUE, catalogue_label
 
@@ -911,8 +1036,9 @@ class TerrioPlugin(Plugin):
             import pyarchinit_photogrammetry as ppg
 
             doc = ppg.Document.open(a.project)
-            chunk = doc.chunk if not a.chunk else next((c for c in doc.chunks if c.label == a.chunk), None)
-            if chunk is None and (a.chunk or a.what != "import"):
+            chunk = doc.chunk if not getattr(a, "chunk", None) else \
+                next((c for c in doc.chunks if c.label == a.chunk), None)
+            if chunk is None and (getattr(a, "chunk", None) or a.what not in ("import", "vpc")):
                 print(f"no chunk {a.chunk!r} in {a.project}" if a.chunk else f"no active chunk in {a.project}")
                 return 2
             return self._command(a, doc, chunk, print_progress)
@@ -1007,6 +1133,50 @@ class TerrioPlugin(Plugin):
             if report.get("shift"):
                 print(f"heights moved by {report['shift'][1]:+.3f} m on average "
                       f"({report['shift'][0]:+.3f} .. {report['shift'][2]:+.3f})")
+        elif a.what == "contours":
+            from . import products, surfaces
+
+            entry = surfaces.contours(chunk, a.interval, base=a.base, dem=a.version, bands=not a.no_bands,
+                                      lines=not a.no_lines, name=a.name, progress=print_progress)
+            doc.save()
+            print(f"{entry['name']}: {products.path(chunk, entry)}")
+        elif a.what == "burn":
+            from . import surfaces
+
+            out = surfaces.burn(chunk, a.vector, attribute=a.attribute, value=a.value, add=a.add, where=a.where,
+                                layers=a.layer or None, all_touched=a.all_touched, dem=a.version, name=a.name,
+                                activate=a.activate, progress=print_progress)
+            doc.save()
+            print(f"version {out['name']!r} ({out['version']}): {out['cells']} cells changed, {out['path']}")
+        elif a.what == "vector":
+            from . import products, vectors
+
+            try:
+                entry = vectors.web_layer(chunk, a.source, margin=a.margin, layers=a.layer or None, name=a.name,
+                                          progress=print_progress, allow_whole=a.allow_download)
+            except vectors.TooLarge as exc:
+                print(f"{exc} --allow-download to go on")
+                return 2
+            doc.save()
+            print(f"{entry['name']}: {entry['params']['features']} features, {products.path(chunk, entry)}")
+        elif a.what == "vpc":
+            from .steps import import_tiles
+
+            survey = None
+            if a.survey:
+                survey = next((c for c in doc.chunks if c.label == a.survey), None)
+                if survey is None:
+                    print(f"no chunk {a.survey!r} in {a.project}")
+                    return 2
+            classes = [int(c) for c in a.classes.split(",") if c.strip()] if a.classes else None
+            active = doc.chunk
+            new = import_tiles(doc, a.sources, Path(self.context.data_dir) / "vpc" if self.context else None,
+                               label=a.label or Path(a.sources[0]).stem, survey=survey,
+                               max_points=a.max_points or None, classes=classes, progress=print_progress)
+            if active is not None:
+                doc.chunk = active
+            doc.save()
+            print(summary_import(new) + f" ({len(new.meta['terrio_import'].get('tiles') or [])} tiles)")
         else:
             out = Path(a.output)
             if out.suffix.lower() in (".pmtiles", ".mbtiles"):

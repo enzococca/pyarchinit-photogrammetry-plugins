@@ -46,7 +46,7 @@ from pathlib import Path
 import numpy as np
 from pyarchinit_photogrammetry.core.progress import as_progress
 
-from . import cloudfile, environment, transforms
+from . import cloudfile, environment, runtime, transforms
 from .texts import t
 
 ELLIPSOID = "ellipsoid"
@@ -314,6 +314,7 @@ def _new_version_folder(chunk, product: str) -> tuple[str, Path]:
     return vid, folder
 
 
+@runtime.bounded
 def convert_dem(chunk, source: str, target: str, version: str | None = None, name: str | None = None,
                 activate: bool = False, network: bool = True, keep: bool = True, folders=(), cache=None,
                 environment_paths: bool = True, progress=None) -> dict:
@@ -383,6 +384,7 @@ def convert_dem(chunk, source: str, target: str, version: str | None = None, nam
             "source": source, "target": target, "active": bool(activate), "grids": _grids_folder(cache)}
 
 
+@runtime.bounded
 def convert_cloud(chunk, source: str, target: str, name: str | None = None, activate: bool = False,
                   network: bool = True, keep: bool = True, folders=(), cache=None, environment_paths: bool = True,
                   progress=None) -> dict:

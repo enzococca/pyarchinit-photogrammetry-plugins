@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 from pyarchinit_photogrammetry.core.progress import as_progress
 
-from . import cloudfile, environment, transforms
+from . import cloudfile, environment, runtime, transforms
 from .texts import num, t
 
 TILE = 4096  # pixels a side of the windows of the raster read at a time
@@ -44,7 +44,8 @@ def _feature() -> str:
 def chunk_rasters(chunk) -> list[dict]:
     """The rasters of the chunk a cloud can take colours or values from: ``{"key", "label",
     "path", "mode", "band", "name"}`` - the orthomosaic and its versions (colours), the DEM and its
-    versions, the temperature, the indices and the bands of the reflectance (values)."""
+    versions, the temperature, the indices and the bands of the reflectance, the results of the program's raster
+    calculator - NDVI or VARI of a formula, a DEM difference... - (values)."""
     from pyarchinit_photogrammetry.core import versions
 
     out = []
@@ -83,6 +84,10 @@ def chunk_rasters(chunk) -> list[dict]:
         for i, band in enumerate(names):
             add(f"reflectance:{i + 1}", t("Riflettanza {0}", "Reflectance {0}").format(band), path, "value", i + 1,
                 cloudfile.dimension_name(band))
+    for cname, info in sorted((chunk.meta.get("calculator") or {}).items()):  # the program's raster calculator
+        if info.get("file"):
+            add(f"calculator:{cname}", t("Calcolatore raster: {0}", "Raster calculator: {0}").format(cname),
+                chunk.data_dir / info["file"], "value", 1, cloudfile.dimension_name(cname))
     return out
 
 
@@ -208,6 +213,7 @@ def _to_bytes(values: np.ndarray, dtype: str) -> np.ndarray:
     return out
 
 
+@runtime.bounded
 def colorize(chunk, source="orthomosaic", mode: str | None = None, band: int = 1, name: str | None = None,
              keep_version: bool = True, progress=None) -> dict:
     """Colours (``mode="rgb"``) or a value (``"value"``, of ``band``, as the dimension ``name``)

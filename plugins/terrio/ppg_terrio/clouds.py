@@ -14,7 +14,7 @@ import numpy as np
 from pyarchinit_photogrammetry.core.pointcloud import PointCloud
 from pyarchinit_photogrammetry.core.progress import as_progress
 
-from . import cloudfile, environment
+from . import cloudfile, environment, runtime
 from .texts import num, t
 
 log = logging.getLogger("pyarchinit_photogrammetry.plugins.terrio")  # the plugin's own (its context's ``log``)
@@ -30,31 +30,49 @@ DEFAULTS = {"smrf": {"slope": 0.15, "threshold": 0.5}, "csf": {"threshold": 0.5}
 CLOUD_SUFFIXES = (".las", ".laz", ".ply", ".e57", ".ept", ".json")
 
 
-def _arrays(points) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
-    """``(xyz, rgb, classification)`` of a terrio point cloud: colours from the 16-bit LAS
-    colours, else grey from the intensity; ``None`` where the file has none."""
+def _raw(points) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+    """``(xyz, colours, intensity, classification)`` of a terrio point cloud as the file has them (colours as
+    numbers of 8 or 16 bits, ``None`` where the file has none): :func:`_scale` makes colours of them."""
     d = points.to_dict()
     xyz = np.column_stack([np.asarray(d["x"], np.float64), np.asarray(d["y"], np.float64),
                            np.asarray(d["z"], np.float64)])
-    rgb = None
+    colours = intensity = None
     if all(k in d for k in ("red", "green", "blue")):
-        c = np.column_stack([d["red"], d["green"], d["blue"]]).astype(np.float64)
-        if c.size and c.max() > 255:
-            c = c / 257.0
-        rgb = np.clip(np.round(c), 0, 255).astype(np.uint8)
+        colours = np.column_stack([d["red"], d["green"], d["blue"]]).astype(np.float32)
     elif "intensity" in d:
-        v = np.asarray(d["intensity"], np.float64)
-        lo, hi = (float(v.min()), float(v.max())) if len(v) else (0.0, 1.0)
-        grey = ((v - lo) / max(hi - lo, 1e-12) * 255).astype(np.uint8)
-        rgb = np.repeat(grey[:, None], 3, axis=1)
+        intensity = np.asarray(d["intensity"], np.float32)
     cls = np.asarray(d["classification"], np.uint8) if "classification" in d else None
-    return xyz, rgb, cls
+    return xyz, colours, intensity, cls
 
 
-def read(source, max_points: int | None = None, classes=None, progress=None):
+def _scale(colours, intensity, sixteen: bool | None = None, span=None) -> np.ndarray | None:
+    """8-bit colours of :func:`_raw`'s: 16-bit colours divided by 257 (``sixteen``: whether they are, else when any
+    is above 255), else greys of the intensity stretched over ``span`` (``(low, high)``, else its own range). The
+    tiles of a virtual cloud are scaled with the ``sixteen`` and ``span`` of all of them: no seams between tiles."""
+    if colours is not None:
+        c = colours.astype(np.float64)
+        if sixteen if sixteen is not None else bool(c.size and c.max() > 255):
+            c = c / 257.0
+        return np.clip(np.round(c), 0, 255).astype(np.uint8)
+    if intensity is not None:
+        v = intensity.astype(np.float64)
+        lo, hi = span if span is not None else ((float(v.min()), float(v.max())) if len(v) else (0.0, 1.0))
+        grey = np.clip((v - lo) / max(hi - lo, 1e-12) * 255, 0, 255).astype(np.uint8)
+        return np.repeat(grey[:, None], 3, axis=1)
+    return None
+
+
+def _arrays(points) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
+    """``(xyz, rgb, classification)`` of a terrio point cloud: colours from the 16-bit LAS
+    colours, else grey from the intensity; ``None`` where the file has none."""
+    xyz, colours, intensity, cls = _raw(points)
+    return xyz, _scale(colours, intensity), cls
+
+
+def read(source, max_points: int | None = None, classes=None, progress=None, bounds=None):
     """``(xyz, rgb, classification, crs)`` of a point cloud file or URL, in its own coordinates;
     ``max_points``: about that many (COPC and EPT read fewer octree levels, other files are
-    thinned); ``classes``: only those classifications."""
+    thinned); ``classes``: only those classifications; ``bounds``: only within ``(x0, y0, x1, y1)``."""
     terrio = environment.load()
     progress = as_progress(progress)
     progress(0.0, f"Reading {Path(str(source)).name}")
@@ -65,6 +83,8 @@ def read(source, max_points: int | None = None, classes=None, progress=None):
         kw["max_points"] = int(max_points)
     if classes:
         kw["classes"] = [int(c) for c in classes]
+    if bounds:
+        kw["bounds"] = tuple(float(v) for v in bounds)
     xyz, rgb, cls = _arrays(f.read(**kw))
     if max_points and len(xyz) > int(max_points):  # COPC and EPT give whole octree levels: thin the rest here
         keep = np.sort(np.random.default_rng(0).choice(len(xyz), int(max_points), replace=False))
@@ -100,8 +120,9 @@ def _to_chunk_crs(xyz, source_crs: str, chunk, name: str):
     return crs_mod.transform_points(xyz, source_crs, chunk.crs, legacy=Legacy(f"the points of {name}", chunk))
 
 
+@runtime.bounded
 def import_cloud(doc, source, chunk=None, label: str | None = None, crs: str | None = None,
-                 max_points: int | None = None, classes=None, progress=None):
+                 max_points: int | None = None, classes=None, progress=None, bounds=None):
     """The cloud of ``source`` as the dense cloud of a new chunk (its CRS the one of the file, or
     ``crs``, else local; internal frame from a round origin), or in place of the dense cloud of
     ``chunk``, which is kept as a version (the coordinates reprojected into the chunk CRS when the
@@ -110,12 +131,23 @@ def import_cloud(doc, source, chunk=None, label: str | None = None, crs: str | N
     The points that come back from the reprojection without numbers (outside what a projection
     takes) are never written: they are left out with their colours and classes, and how many is
     in the log and in ``chunk.meta["terrio_import"]`` (``not_transformed``, when above zero;
-    ``points`` is how many were written). No point with numbers: a ``ValueError``, the chunk as it was."""
+    ``points`` is how many were written). No point with numbers: a ``ValueError``, the chunk as it was.
+
+    A virtual point cloud (a ``.vpc``, :mod:`.vpc`) comes in as one cloud of its tiles - those over ``bounds``
+    only, when given (in the system of the tiles) -, each point with the number of its tile as the dimension
+    ``tile``; the index is kept among the products of the chunk."""
     from pyarchinit_photogrammetry.core import crs as crs_mod
 
     progress = as_progress(progress)
     left_out = 0
-    xyz, rgb, cls, file_crs = read(source, max_points, classes, progress.sub(0.0, 0.7))
+    tile = names = None
+    if str(source).lower().endswith(".vpc"):
+        from . import vpc
+
+        xyz, rgb, cls, file_crs, tile, names = vpc.read(source, bounds=bounds, max_points=max_points, classes=classes,
+                                                        progress=progress.sub(0.0, 0.7))
+    else:
+        xyz, rgb, cls, file_crs = read(source, max_points, classes, progress.sub(0.0, 0.7), bounds=bounds)
     if not len(xyz):
         raise ValueError(f"{Path(str(source)).name}: no point")
     name = Path(str(source)).name
@@ -150,6 +182,7 @@ def import_cloud(doc, source, chunk=None, label: str | None = None, crs: str | N
                 log.warning("import of %s: %d points of %d not transformed from %s to %s, left out of the cloud of %s",
                             name, left_out, len(xyz), source_crs, chunk.crs, chunk.label)
                 xyz, rgb, cls = xyz[moved], (None if rgb is None else rgb[moved]), (None if cls is None else cls[moved])
+                tile = None if tile is None else tile[moved]
         old = chunk.product_path("point_cloud")
         if old is not None and old.exists():
             versions.keep_active(chunk, "point_cloud", move=True)
@@ -159,10 +192,42 @@ def import_cloud(doc, source, chunk=None, label: str | None = None, crs: str | N
                                    "max_points": int(max_points or 0), "classes": [int(c) for c in classes or []]}
     if left_out:
         chunk.meta["terrio_import"]["not_transformed"] = left_out
+    if tile is not None:
+        _keep_tiles(chunk, source, tile, names)
     progress(1.0, f"{len(xyz):,} points in {chunk.label}")
     return chunk
 
 
+def _keep_tiles(chunk, source, tile, names) -> None:
+    """The tiles of a virtual cloud imported into ``chunk``: the dimension ``tile`` of its points, their files in
+    what the project keeps of the import, the index among the products (its tiles by their full path)."""
+    import json
+    from datetime import datetime
+
+    from . import products
+
+    path = chunk.product_path("point_cloud")
+    cloudfile.add_properties(path, {"tile": np.asarray(tile, np.float32)})
+    used = np.unique(tile)
+    chunk.meta.setdefault("terrio_values", {})["tile"] = {
+        "source": str(source), "label": t("Tassello della nuvola virtuale", "Tile of the virtual cloud"),
+        "band": 0, "points": int(len(tile)), "range": [float(used.min()), float(np.median(tile)), float(used.max())]
+        if len(used) else None, "created": datetime.now().isoformat(timespec="seconds")}
+    chunk.meta["terrio_import"]["tiles"] = [str(n) for n in names]
+    data = json.loads(Path(source).read_text(encoding="utf-8"))
+    for f in data.get("features", []):  # the tiles by their full path: the index works from the chunk folder
+        asset = (f.get("assets") or {}).get("data") or {}
+        href = str(asset.get("href", ""))
+        if href and "://" not in href and not Path(href).is_absolute():
+            asset["href"] = str((Path(source).parent / href).resolve())
+    pid = products.new_id("vpc")
+    out = products.folder(chunk, "vpc") / f"{pid}.vpc"
+    out.write_text(json.dumps(data), encoding="utf-8")
+    products.add(chunk, "vpc", Path(source).stem, file=out, pid=pid,
+                 params={"tiles": int(len(used)), "points": int(len(tile)), "source": str(source)})
+
+
+@runtime.bounded
 def ground(chunk, method: str = "smrf", cell: float = 1.0, slope: float | None = None,
            threshold: float | None = None, window: float | None = None, resolution: float = 1.0, rigidness: int = 3,
            noise: bool = False, vegetation: bool = False, progress=None) -> dict:
@@ -247,6 +312,7 @@ def ground(chunk, method: str = "smrf", cell: float = 1.0, slope: float | None =
             "kept": kept, "labels": dict(chunk.meta.get("classes") or {})}
 
 
+@runtime.bounded
 def export_cloud(chunk, path, progress=None) -> Path:
     """The dense cloud in world coordinates written by terrio: E57 (``.e57``), an EPT dataset in
     the folder ``path`` (``ept.json`` inside) when ``path`` ends with ``.ept``, or LAS, LAZ, COPC

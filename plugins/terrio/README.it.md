@@ -3,7 +3,7 @@
 *[English](README.md)* - **[Guida d'uso](https://enzococca.github.io/pyarchinit-photogrammetry/it/plugins/terrio/)**:
 i file e le sorgenti delle nuvole di punti, la classificazione del terreno, la pulizia, i colori e i valori dai
 raster, le quote ellissoidiche e sul geoide, i raster di riferimento (anche dal Planetary Computer di Microsoft),
-le esportazioni.
+le curve e le fasce altimetriche, i vettori nel DEM, le nuvole virtuali, i layer vettoriali dal web, le esportazioni.
 
 Plugin di [pyarchinit-photogrammetry](https://github.com/enzococca/pyarchinit-photogrammetry) (1.1 o
 successiva) costruito su [terrio](https://github.com/opengeos/terrio), lettura e scrittura di dati geografici
@@ -19,6 +19,12 @@ Linux x86_64 e aarch64).
 | *Plugin > terrio > Valori dei punti nella vista 3D...* | uno di questi valori a colori (turbo, viridis, inferno, grey...) nella vista 3D (programma 1.3.4 o successivo), senza toccare i colori della nuvola; oppure la dimensione tolta |
 | *Plugin > terrio > Quote ellissoidiche e sul geoide...* | Il DEM attivo (o una versione) o la nuvola densa spostati fra quote ellissoidiche (GNSS) e quote sul geoide - EGM2008 (`EPSG:3855`), EGM96 (`EPSG:5773`), un CRS verticale nazionale, o un file del geoide (`.gtx`, `.tif`) - come nuova versione. Le griglie che mancano vengono dal CDN di PROJ (scaricate in `<dati del plugin>/grids`, o lette sul posto); una quota che nessuna griglia ha spostato è un errore, mai una copia silenziosa. |
 | *Plugin > terrio > Raster di riferimento dal web...* | Un Cloud Optimized GeoTIFF da URL (o una ricerca STAC, `STACIT:...`, o un file), oppure una collezione del **Planetary Computer di Microsoft** (Copernicus DEM GLO-30 e GLO-90, ALOS World 3D, NASADEM, USGS 3DEP, Sentinel-2 L2A, NAIP, o qualsiasi altra collezione e asset: cercata sopra il rilievo, con gli indirizzi firmati da terrio), letto solo sopra il rilievo più un margine, riproiettato nel sistema del chunk e tenuto come versione del DEM o dell'ortofoto (*Versioni*), con il nome `Riferimento: <file>` se non ne dai uno: quello attivo non cambia. Le quote di un DEM possono essere portate nel sistema del rilievo (il catalogo sa che Copernicus dà quote EGM2008). |
+| *Plugin > terrio > Curve e fasce altimetriche...* | **Fasce altimetriche** (poligoni fra due livelli, con `quota_min` e `quota_max`) e **curve di livello** (`quota`) del DEM attivo o di una versione tenuta, a un'equidistanza da una quota di partenza, in un GeoPackage del chunk. terrio legge il DEM a strisce, così funziona anche un DEM più grande della memoria; le *Curve di livello* del programma disegnano solo le linee. |
+| *Plugin > terrio > Vettori nel DEM...* | Gli oggetti di un layer vettoriale (file o URL; GeoPackage, FlatGeobuf, GeoParquet, shapefile, GeoJSON) bruciati in una **copia** del DEM, una nuova versione: linee di discontinuità e punti quotati da un attributo (il valore prende il posto della quota), un'area scavata con una profondità sommata alle quote (`--add`, negativa), o un valore costante; un filtro SQL (`tipo = 'scavo'`), layer scelti, tutte le celle toccate o solo quelle con il centro dentro. Un layer in un altro sistema di riferimento viene portato in quello del chunk; le celle senza dato restano senza dato; il DEM attivo non cambia se non lo chiedi. |
+| *Plugin > terrio > Nuvola virtuale (piu' tasselli o anni)...* | Molti tasselli LAS, LAZ o COPC - una cartella, più cartelle (rilievi di anni diversi), o un `.vpc` già fatto da QGIS o PDAL - indicizzati da terrio come **nuvola virtuale** e aperti come una sola nuvola densa di un nuovo chunk, leggendo solo i tasselli sul rilievo del chunk attivo quando lo chiedi. Ogni punto tiene il numero del suo tassello come valore (`tile`, *Valori dei punti nella vista 3D*), così gli anni si vedono separati; il chunk tiene una copia dell'indice. I tasselli devono avere lo stesso sistema di riferimento. |
+| *Plugin > terrio > Layer vettoriale dal web...* | Un GeoPackage, un FlatGeobuf (con il suo indice), un GeoParquet o uno shapefile (con un `.qix`) sul web (https, s3, gs, az) o su disco, letto **solo sul rilievo** più un margine - con richieste a intervalli HTTP, così un layer nazionale non viene scaricato intero - portato nel sistema del chunk e tenuto come GeoPackage del chunk. |
+| *pannello terrio* (*Vista > Pannelli*) | I passi qui sopra come pulsanti, ognuno con quello che ha già fatto nel chunk attivo, e i loro **prodotti** in una tabella: *Mostra* disegna un GeoPackage nella vista 2D (fasce colorate per quota, linee, punti) o mostra una versione del DEM; *QGIS* apre il progetto QGIS del programma, dove i prodotti sono anche layer; *Rimuovi* cancella il prodotto (e la sua versione del DEM). I prodotti sono elencati anche sotto *terrio* nell'Area di lavoro. |
+| *Plugin > terrio > Impostazioni di terrio...* | Quanti thread usa terrio: di base tutti i core meno uno, così la finestra resta reattiva; `--threads` fa lo stesso dalla riga di comando. |
 | *File > Esporta* | la nuvola densa in **E57** o come dataset **EPT** (una cartella), l'ortofoto in **PMTiles** o **MBTiles** (tasselli Web Mercator per le mappe web) |
 | *Plugin > terrio > Installa terrio...* | l'applicazione pacchettizzata non ha pip: il plugin scarica la wheel di terrio per questo computer da PyPI (con la sua SHA-256 controllata) nella propria cartella; aggiorna anche un terrio più vecchio |
 
@@ -44,6 +50,14 @@ ppg plugin terrio catalogue                                 # le collezioni del 
 ppg plugin terrio export scavo.ppg nuvola.e57
 ppg plugin terrio export scavo.ppg nuvola.laz               # con le dimensioni dei valori
 ppg plugin terrio export scavo.ppg ortofoto.pmtiles
+ppg plugin terrio contours scavo.ppg --interval 0.25          # fasce e curve del DEM attivo
+ppg plugin terrio contours scavo.ppg --interval 1 --no-lines --version <id>
+ppg plugin terrio burn scavo.ppg scavo.gpkg --attribute prof --add --where "tipo = 'scavo'"
+ppg plugin terrio burn scavo.ppg linee.gpkg --attribute quota --all-touched --activate
+ppg plugin terrio vector scavo.ppg https://host/catasto.fgb --margin 50
+ppg plugin terrio vpc lidar_2023 lidar_2024 --output anni.vpc    # solo l'indice
+ppg plugin terrio vpc scavo.ppg lidar_2023 lidar_2024 --label anni --survey rilievo
+ppg plugin terrio --threads 4 ground scavo.ppg
 ```
 
 ## Novità della 0.3.0
@@ -55,6 +69,21 @@ che la griglia copre; i punti lasciati fuori lì, e quelli che un'importazione n
 sistema del chunk, sono contati nel log, nel messaggio e nei parametri del prodotto, mai scritti all'infinito. *Installa terrio* ora aggiorna un terrio più vecchio della cartella del plugin: quando
 quel terrio è in uso, il nuovo prende il suo posto al prossimo avvio del programma, e la finestra dice di
 chiuderlo e riaprirlo.
+
+## Novità della 0.4.0
+
+* Il pannello *terrio*, le curve e le fasce altimetriche, i vettori nel DEM, le nuvole virtuali e i layer
+  vettoriali dal web descritti sopra.
+* La riproiezione di un raster (raster di riferimento, quote di un DEM) mostra l'avanzamento, e *Annulla* ferma
+  anche il lavoro di terrio - l'importazione, i filtri del terreno, la pulizia, i colori, i tasselli: non resta
+  niente scritto a metà.
+* terrio usa di base tutti i core meno uno (*Impostazioni di terrio*, `--threads`).
+* Un raster classificato (uso del suolo, carta geologica) preso come riferimento tiene le sue classi: ricampionato
+  con la cella più vicina, con tabella dei colori, nomi delle categorie e tabella degli attributi (`.aux.xml`
+  accanto al GeoTIFF, che QGIS legge).
+* I risultati del calcolatore raster del programma sono fra i raster i cui valori vanno sui punti.
+* Raster di riferimento da file ERDAS Imagine (`.img`), PNG e JPEG con i loro world file o le panoramiche.
+* Non aggiunti: il bacino di visibilità (c'è nel plugin *terrain*) e un calcolatore raster (c'è nel programma).
 
 ## Installazione
 
@@ -91,6 +120,18 @@ terrio è giovane e le sue funzioni possono ancora cambiare prima della 1.0. L'e
   "gruppi staccati": guarda i punti nella vista 3D prima di applicare, e preferisci una classe alla rimozione.
 * Il programma non conosce i valori dei punti: quando riscrive la nuvola (la sua pulizia, le classi, il
   ritaglio) spariscono e vanno presi di nuovo dal raster.
+* Le fasce e le curve richiedono terrio 0.12, i vettori nel DEM la 0.10, i layer dal web la 0.11, le nuvole
+  virtuali la 0.14; con un terrio più vecchio la finestra lo dice.
+* Layer vettoriali dal web: solo i formati con un indice spaziale si leggono a intervalli (FlatGeobuf con il suo
+  indice, GeoPackage, GeoParquet, uno shapefile con il suo `.qix`). Gli altri su un server web (GeoJSON, file senza
+  indice) si scaricano interi, una volta, in una cartella temporanea; sopra i 50 MB, o quando il server non dice la
+  dimensione, la finestra chiede prima (`--allow-download` dalla riga di comando). Su s3, gs e az li legge terrio. Il
+  GeoJSON si legge con un thread (terrio 0.14 sbaglia a leggerlo con più thread sotto un limite). La rete di PROJ
+  resta come l'ha impostata il programma.
+* Le curve e l'indice di una nuvola virtuale (`terrio vpc build`) vanno fino in fondo una volta partiti: *Annulla*
+  si sente prima e dopo. Bruciare vettori tiene il DEM in memoria, come gli strumenti DEM del programma.
+* Nuvole virtuali: una nuvola di tutti i tasselli deve stare in memoria - per quelle grandi scegli l'area del
+  rilievo, un limite di punti o delle classi.
 * Planetary Computer: usato senza account, con i suoi limiti di accesso; una chiave in
   `PC_SDK_SUBSCRIPTION_KEY` viene mandata se c'è. I file a colori naturali di Sentinel-2 sono grandi: terrio
   scarica circa 200 MB per immagine per una finestra, così il catalogo ne legge una (la più recente sotto il

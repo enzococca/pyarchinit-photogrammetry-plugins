@@ -1,6 +1,6 @@
 # terrio
 
-**[User guide](https://enzococca.github.io/pyarchinit-photogrammetry/plugins/terrio/)**: the point cloud files and sources, the ground classification, the cleaning, colours and values from rasters, ellipsoidal and geoid heights, the reference rasters (also from Microsoft Planetary Computer), the exports. *[Italiano](README.it.md)*
+**[User guide](https://enzococca.github.io/pyarchinit-photogrammetry/plugins/terrio/)**: the point cloud files and sources, the ground classification, the cleaning, colours and values from rasters, ellipsoidal and geoid heights, the reference rasters (also from Microsoft Planetary Computer), the contours and elevation bands, vectors burned into the DEM, virtual point clouds, vector layers from the web, the exports. *[Italiano](README.it.md)*
 
 A plugin of [pyarchinit-photogrammetry](https://github.com/enzococca/pyarchinit-photogrammetry)
 (1.1 or later) built on [terrio](https://github.com/opengeos/terrio), geospatial I/O in pure
@@ -16,6 +16,12 @@ Linux x86_64 and aarch64).
 | *Plugin > terrio > Valori dei punti nella vista 3D...* | such a value in colours (turbo, viridis, inferno, grey...) in the 3D view (program 1.3.4 or later), the cloud's colours untouched; or the dimension taken away |
 | *Plugin > terrio > Quote ellissoidiche e sul geoide...* | The active DEM (or a kept version) or the dense cloud moved between ellipsoidal heights (GNSS) and heights above a geoid - EGM2008 (`EPSG:3855`), EGM96 (`EPSG:5773`), a national vertical CRS, or a geoid grid file (`.gtx`, `.tif`) - as a new version. The grids come from the PROJ CDN when missing (downloaded into `<plugin data>/grids`, or read in place); a height no grid moved is an error, never a silent copy. |
 | *Plugin > terrio > Raster di riferimento dal web...* | A Cloud Optimized GeoTIFF by URL (or a STAC search, `STACIT:...`, or a file), or a collection of **Microsoft Planetary Computer** (Copernicus DEM GLO-30 and GLO-90, ALOS World 3D, NASADEM, USGS 3DEP, Sentinel-2 L2A, NAIP, or any other collection and asset: searched over the survey, the addresses signed by terrio), read only over the survey plus a margin, reprojected into the chunk's system and kept as a version of the DEM or of the orthomosaic (*Versioni*), named `Riferimento: <file>` (`Reference: <file>` in English) unless a name is given: the active one does not change. A DEM's heights can be moved into the survey's system on the way (the catalogue knows that Copernicus gives EGM2008 heights). |
+| *Plugin > terrio > Curve e fasce altimetriche...* | **Elevation bands** (polygons between two levels, with `quota_min` and `quota_max`) and **contour lines** (`quota`) of the active DEM or a kept version, at an interval from a base height, in a GeoPackage of the chunk. terrio reads the DEM in strips, so a DEM larger than memory works too; the program's own *Curve di livello* draws lines only. |
+| *Plugin > terrio > Vettori nel DEM...* | The features of a vector layer (file or URL; GeoPackage, FlatGeobuf, GeoParquet, shapefile, GeoJSON) burned into a **copy** of the DEM, a new version: breaklines and spot heights by an attribute (the value takes the place of the height), an excavated area by a depth added to the heights (`--add`, negative), or a constant; an SQL filter (`tipo = 'scavo'`), chosen layers, every cell touched or only those whose centre is inside. A layer in another reference system is brought into the chunk's; cells without data stay without; the active DEM does not change unless asked. |
+| *Plugin > terrio > Nuvola virtuale (piu' tasselli o anni)...* | Many LAS, LAZ or COPC tiles - a folder, several folders (surveys of different years), or a `.vpc` already made by QGIS or PDAL - indexed by terrio as a **virtual point cloud** and opened as one dense cloud of a new chunk, reading only the tiles over the survey of the active chunk when asked. Every point keeps the number of its tile as a value (`tile`, *Valori dei punti nella vista 3D*), so the years can be seen apart; the chunk keeps a copy of the index. The tiles must share one reference system. |
+| *Plugin > terrio > Layer vettoriale dal web...* | A GeoPackage, FlatGeobuf (with its index), GeoParquet or shapefile (with a `.qix`) on the web (https, s3, gs, az) or on disk, read **only over the survey** plus a margin - by HTTP range requests, so a national layer is not downloaded whole - brought into the chunk's system and kept as a GeoPackage of the chunk. |
+| *pannello terrio* (*Vista > Pannelli*) | The steps above as buttons, each saying what it has made in the active chunk, and their **products** in a table: *Mostra* draws a GeoPackage on the 2D view (bands coloured by height, lines, points) or shows a version of the DEM; *QGIS* opens the program's QGIS project, where the products are layers too; *Rimuovi* deletes the product (and its version of the DEM). The products are also listed under *terrio* in the workspace. |
+| *Plugin > terrio > Impostazioni di terrio...* | How many threads terrio uses: by default all the cores but one, so the window stays responsive; `--threads` does the same on the command line. |
 | *File > Esporta* | the dense cloud as **E57** or as an **EPT** dataset (a folder), the orthomosaic as **PMTiles** or **MBTiles** (Web Mercator tiles for web maps) |
 | *Plugin > terrio > Installa terrio...* | the packaged application has no pip: the plugin downloads the terrio wheel of this computer from PyPI (its SHA-256 checked) into its own folder |
 
@@ -43,6 +49,14 @@ ppg plugin terrio heights scavo.ppg --product point_cloud --from ellipsoid --to 
 ppg plugin terrio export scavo.ppg nuvola.e57
 ppg plugin terrio export scavo.ppg nuvola.ept               # a folder with ept.json
 ppg plugin terrio export scavo.ppg ortofoto.pmtiles
+ppg plugin terrio contours scavo.ppg --interval 0.25          # bands and lines of the active DEM
+ppg plugin terrio contours scavo.ppg --interval 1 --no-lines --version <id>
+ppg plugin terrio burn scavo.ppg scavo.gpkg --attribute prof --add --where "tipo = 'scavo'"
+ppg plugin terrio burn scavo.ppg linee.gpkg --attribute quota --all-touched --activate
+ppg plugin terrio vector scavo.ppg https://host/catasto.fgb --margin 50
+ppg plugin terrio vpc lidar_2023 lidar_2024 --output anni.vpc    # the index only
+ppg plugin terrio vpc scavo.ppg lidar_2023 lidar_2024 --label anni --survey rilievo
+ppg plugin terrio --threads 4 ground scavo.ppg
 ```
 
 ## What is new in 0.3.0
@@ -54,6 +68,20 @@ points left out there, and those an import cannot reproject into the system of t
 log, in the message and in the parameters of the product, never written at infinity.
 *Installa terrio* now updates an older terrio of the plugin folder: when that terrio is in use, the new one is
 put in its place at the next start of the program, and the window says to close and reopen it.
+
+## What is new in 0.4.0
+
+* The *terrio* pane, the contours and elevation bands, the vectors into the DEM, the virtual point clouds and
+  the vector layers from the web described above.
+* Reprojecting a raster (reference rasters, heights of a DEM) shows its progress, and *Annulla* stops terrio's
+  work too - the import, the ground filters, the cleaning, the colours, the tiles: nothing half-written is kept.
+* terrio uses all the cores but one by default (*Impostazioni di terrio*, `--threads`).
+* A classified raster (land cover, a geological map) taken as a reference keeps its classes: resampled by the
+  nearest cell, with its colour table, category names and attribute table (`.aux.xml` beside the GeoTIFF, which
+  QGIS reads).
+* The results of the program's raster calculator are offered among the rasters whose values go onto the points.
+* Reference rasters from ERDAS Imagine (`.img`), PNG and JPEG files with their world files or overviews.
+* Not added: a viewshed (the *terrain* plugin has one) and a raster calculator (the program has one).
 
 ## Installing
 
@@ -95,6 +123,17 @@ may still change before 1.0. terrio's licence expression is `MIT AND MPL-2.0` up
   "detached groups" too: look at the points in the 3D view before applying, and prefer a class to removal.
 * The values of the points are not known to the program: when it writes the cloud again (its own
   cleaning, classes, cropping) they go, and are taken again from the raster.
+* The bands and lines need terrio 0.12, the vectors into the DEM 0.10, the web layers 0.11, the virtual point
+  clouds 0.14; the window says so with an older one.
+* Web vector layers: only formats with a spatial index are read by ranges (FlatGeobuf with its index, GeoPackage,
+  GeoParquet, a shapefile with its `.qix`). Others on a web server (GeoJSON, files without an index) are downloaded
+  whole, once, into a temporary folder; above 50 MB, or when the server does not give the size, the window asks
+  first (`--allow-download` on the command line). On s3, gs and az they are left to terrio. GeoJSON is read by one
+  thread (terrio 0.14 fails reading it by several under a thread limit). PROJ's network stays as the program set it.
+* The contours and the index of a virtual cloud (`terrio vpc build`) run to their end once started: *Annulla* is
+  heard before and after them. Burning vectors holds the DEM in memory, as the program's own DEM tools do.
+* Virtual point clouds: a cloud of all the tiles must fit in memory - choose the survey's area, a limit of points
+  or classes for large ones.
 * Planetary Computer: used without an account, with its rate limits; a subscription key in
   `PC_SDK_SUBSCRIPTION_KEY` is sent when set. Sentinel-2 true-colour files are large: terrio fetches about
   200 MB per item for a window, so the catalogue reads one item (the newest under 10 % of clouds).

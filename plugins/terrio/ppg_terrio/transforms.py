@@ -152,6 +152,17 @@ def _refused(error, warping: bool = False) -> bool:
     return any(k in text for k in keys)
 
 
+def _cancelled(error) -> bool:
+    """``error`` is the program's cancel or terrio's."""
+    try:
+        from pyarchinit_photogrammetry.core.progress import Cancelled
+    except ImportError:  # pragma: no cover - every program has it
+        Cancelled = ()  # noqa: N806
+    if Cancelled and isinstance(error, Cancelled):
+        return True
+    return type(error).__name__ in ("CancelledError", "Cancelled")
+
+
 def _settle(out, error, heard, src: str, dst: str, what: str, warping: bool = False, said=None):
     """What :func:`listen` heard of a call of terrio asked for the best operation: its result, or its
     refusal as a :class:`TransformUnavailable` with terrio's own words about the grid. A refusal is an error
@@ -163,6 +174,9 @@ def _settle(out, error, heard, src: str, dst: str, what: str, warping: bool = Fa
     if error is None:
         _pass_on(heard, said)
         return out
+    if _cancelled(error):  # Annulla during the call: a cancel, whatever terrio said of a grid before
+        again(heard)
+        raise error
     reason, rest = words(heard, but=str(error))
     if not isinstance(error, MemoryError) and (_refused(error, warping) or "grid" in reason):
         again(rest)
@@ -271,12 +285,18 @@ def check_best(terrio, bounds, src: str, dst: str, what: str = "") -> None:
     transform_points(terrio, xs, ys, src, dst, what=what)
 
 
-def warp(terrio, source, *, t_srs: str, te=None, src_crs: str | None = None, what: str = "", **kw):
+def warp(terrio, source, *, t_srs: str, te=None, src_crs: str | None = None, what: str = "", progress=None, **kw):
     """``terrio.warp(source, t_srs=..., te=..., ...)`` by the best operation: ``ONLY_BEST=YES``
     among the transformer options with terrio 0.6 and later; with an older terrio the corners of
-    ``te`` checked against pyproj when ``src_crs`` (the source's system) is known."""
+    ``te`` checked against pyproj when ``src_crs`` (the source's system) is known. ``progress``: a
+    callback of the fraction warped (``runtime.warp_progress``), given to a terrio that takes one (0.11):
+    it moves the program's bar, and *Annulla* stops the warp there."""
+    from . import runtime
+
     if te is not None:
         kw["te"] = te
+    if progress is not None and runtime.has_progress(terrio.warp):
+        kw["progress"] = progress
     if has_only_best(terrio):
         options = dict(kw.pop("to", None) or {})
         options["ONLY_BEST"] = "YES"
