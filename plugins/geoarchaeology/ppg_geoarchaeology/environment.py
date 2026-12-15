@@ -32,8 +32,9 @@ from .texts import t
 
 # the wheels, with their dependencies
 PACKAGES = ("numpy", "scipy", "pandas", "scikit-image", "scikit-learn", "pydantic", "pyyaml")
-# with --no-deps: the versions the engine was written on (the API of LoopStructural is moving)
-PINNED = ("LoopStructural>=1.10,<1.11", "loop-common<0.1", "loop-interpolation<0.1")
+# with --no-deps: the versions the engine was tried on (the API of LoopStructural is moving); the three
+# move together, each LoopStructural asks for its own loop-common and loop-interpolation
+PINNED = ("LoopStructural>=1.12,<1.13", "loop-common>=0.2,<0.3", "loop-interpolation>=0.3,<0.4")
 PYTHON = "3.12"
 MARKER = "ppg-geoarch-loop.json"
 ENV_VAR = "PPG_GEOARCH_LOOP_ENV"
