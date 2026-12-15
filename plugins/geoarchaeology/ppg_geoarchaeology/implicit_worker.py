@@ -23,7 +23,11 @@ has pyvista, so VTK is never loaded. The job::
      "cuts": {"T1": {"base": [[x, y, z], [x, y, z, "wall"], ...], "outline": "/abs/outline_t1.npy" | null,
                      "profile": "flat" | "bowl" | "v", "inside": [[x, y], ...], "outside": [[x, y], ...]}},
      "absent": {"US 3": "/abs/absent_0.npy"},
-     "options": {"nelements": 20000, "vertical": null, "folds": null, "seed": 20261030}}
+     "unconformities": {"US 4": "erode" | "onlap"},
+     "faults": [{"name": "F1", "trace": [[x, y], ...], "dip": 60, "dip_direction": 90, "throw": 2.0 | null,
+                 "sealed_by": "US 2" | null}],
+     "options": {"nelements": 20000, "vertical": null, "folds": null, "seed": 20261030,
+                 "solver": "auto" | "python" | "native", "precision": 0.01 | null}}
 
 * ``grid`` and ``dem``: the raster, north up, ``(x0, y0)`` its top-left corner; ``dem.npy`` a 2-D array
   on it, NaN without a value. The voxels go from ``zmin`` to ``zmax`` by ``dz``.
@@ -44,8 +48,22 @@ has pyvista, so VTK is never loaded. The job::
   ``.npy`` on the grid (the plugin rasterises the drawn polygon), null when nobody drew it (the plan is
   then estimated from ``inside`` and ``outside``, and a warning says so); ``profile`` the shape of the
   floor, ``bowl`` when missing; ``inside`` and ``outside`` the positions of the holes in and out of the cut.
+* ``unconformities`` (optional): the base of a layer marked ``erode`` (the unit fills what it eroded: every
+  older unit ends at its base, a surface fitted on the first older contact of each borehole under it) or
+  ``onlap`` (the unit laps onto the top of the older unit under it); the series are split there.
+* ``faults`` (optional): a fault drawn on the plan, ``trace`` its line at the ground, ``dip`` in degrees
+  from the horizontal, ``dip_direction`` the azimuth it dips toward (degrees clockwise from north);
+  ``throw`` (metres, positive for a normal fault, the hanging wall down) null to estimate it from the
+  contacts on the two sides; ``sealed_by`` the oldest unit the fault does not displace (that unit and
+  those above it are a series of their own).
 * ``options``: ``vertical`` null chooses the exaggeration from the thinnest unit; ``folds`` null leaves
-  out the leave-one-out.
+  out the leave-one-out; ``solver`` (``python`` when missing) and ``precision`` (metres, null: the
+  solver stops on its residual): see :class:`implicit_engine.Solver`.
+
+A job ``{"protocol": 1, "benchmark": {"solver": "python" | "native", "nelements": 100000}}`` instead
+solves one synthetic field with that solver (:func:`implicit_engine.benchmark`): its result is
+``{"benchmark": {"solver", "seconds", "peak_mb", "peak_mb_before", "misfit", ...}}`` and nothing is written;
+one solver per process, so that the peak memory is its own.
 
 ``output`` must not exist: the files are written in ``<output>.partial`` and the folder is renamed to
 ``output`` only when every file is there, so a run stopped half-way (the plugin kills the process
@@ -81,9 +99,18 @@ they are next to the edge), ``floor_past_measure`` (with ``floor``, ``measure``)
 ``parts``), ``base_outside_outline`` (with ``x``, ``y``, ``distance``), ``cut_reaches_zmin``,
 ``fill_without_contact`` (with ``cut``), ``cut_without_data``, ``series_without_data``,
 ``unit_without_contact``, ``contact_leaves_box``, ``contact_shares_no_hole``, ``few_holes``,
-``normal_turned_up``, ``orientation_dropped`` (with ``x``, ``y``), ``column_contradicted`` (with ``holes``): the
-plugin says them in the language of the
-interface.
+``normal_turned_up``, ``orientation_dropped`` (with ``x``, ``y``), ``column_contradicted`` (with ``holes``),
+``unconformity_without_data`` (with ``unit``), ``fault_throw_unknown``, ``fault_displaces_nothing``,
+``fault_cuts_younger``, ``fault_offset_above_seal``, ``fault_offset_disagrees``, ``fault_ends_under_younger``,
+``fault_cut_not_displaced`` (with ``fault`` and ``unit``, see :func:`implicit_engine.check_relations`):
+the plugin says them in the language of the interface.
+
+``info["solver"]``: the solver asked for, those used, the time and the fallbacks
+(:meth:`implicit_engine.Solver.summary`); ``info["verification"]``: ``rows`` (each contact and orientation
+of the job with its misfit, ``used`` or ``dropped`` with the reason) and ``exclusions`` (the rows
+LoopStructural left out, by family); ``info["relations"]``: what cuts what; ``info["faults"]``: per fault
+its throw (``estimated``), dip, the offsets of the contacts in the data and in the model;
+``info["series"]``: the series as fitted (split at the marks).
 Other lines on stdout and stderr are LoopStructural's own: the plugin keeps the last ones
 for the report of a failure. The exit code is 0 with a result, 1 after an error.
 """
@@ -108,7 +135,7 @@ PROTOCOL = 1
 PREFIX = "@ppg-geoarch "
 PHASE_TEXT = {"load": "reading the DEM", "fit": "fitting the fields", "paint": "painting the units",
               "tops": "the tops of the units", "solids": "the solids", "loo": "leave-one-out",
-              "save": "writing the results", "done": "done"}
+              "save": "writing the results", "bench": "benchmark of the solvers", "done": "done"}
 
 
 def emit(message_type: str, **data) -> None:
@@ -209,8 +236,26 @@ def run_job(job: dict, build=None, versions=None) -> dict:
     return out
 
 
-def main(argv=None, build=None, versions=None) -> int:
-    """Run the job of the file named first in ``argv``; ``build``/``versions``: another
+def run_benchmark(job: dict, bench=None, versions=None) -> dict:
+    """The benchmark of one solver (``job["benchmark"]``: ``solver``, ``nelements``) with
+    :func:`implicit_engine.benchmark` (``bench``: another function with its signature); the result
+    (also the last message) is ``{"benchmark": {...}, "seconds"}``. No output folder."""
+    t0 = time.monotonic()
+    emit("hello", protocol=PROTOCOL, backend="loopstructural", versions=plain((versions or load_engine().versions)()))
+    spec = dict(job["benchmark"])
+    try:
+        _progress(0.0, "bench")
+        found = (bench or load_engine().benchmark)(**spec)
+    except Exception as exc:
+        exc.ppg_where = {"phase": "bench"}
+        raise
+    out = {"benchmark": plain(found), "seconds": round(time.monotonic() - t0, 3)}
+    emit("result", result=out)
+    return out
+
+
+def main(argv=None, build=None, versions=None, bench=None) -> int:
+    """Run the job of the file named first in ``argv``; ``build``/``versions``/``bench``: another
     implementation (the tests use one without LoopStructural)."""
     argv = list(sys.argv[1:] if argv is None else argv)
     try:
@@ -219,7 +264,10 @@ def main(argv=None, build=None, versions=None) -> int:
         job = json.loads(Path(argv[0]).read_text(encoding="utf-8"))
         if int(job.get("protocol", PROTOCOL)) != PROTOCOL:
             raise ValueError(f"protocol {job.get('protocol')}: this worker speaks {PROTOCOL}")
-        run_job(job, build, versions)
+        if job.get("benchmark") is not None:
+            run_benchmark(job, bench, versions)
+        else:
+            run_job(job, build, versions)
         return 0
     except Exception as exc:  # noqa: BLE001 - every failure goes back to the plugin as a message
         where = getattr(exc, "ppg_where", None) or {"phase": "start"}

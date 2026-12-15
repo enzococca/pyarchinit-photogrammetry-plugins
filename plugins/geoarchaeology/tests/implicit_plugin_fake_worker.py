@@ -63,8 +63,51 @@ def build(job, dem, progress):
     return Result(units, labels, tops, {u: np.full(dem.shape, 0.01, np.float32) for u in series}, solids,
                   {u: float((labels == i).sum() * grid["cell"] ** 2 * dz) for i, u in enumerate(units)},
                   {u: {"rmse": 0.25, "mae": 0.2, "n": 4, "nan": 0} for u in series} if job["options"].get("folds") else {},
-                  {"vertical": 8.0, "cuts": cuts, "warnings": [{"code": "few_holes", "series": "ground"}]})
+                  {"vertical": 8.0, "cuts": cuts, "warnings": [{"code": "few_holes", "series": "ground"}],
+                   **_checks(job)})
+
+
+def _checks(job):
+    """What the engine says of the data, the solver and the faults: made up, in its shape."""
+    options = job["options"]
+    rows = [{"kind": "contact", "series": "ground", "unit": c[0], "hole": c[5] if len(c) > 5 else None, "x": c[1],
+             "y": c[2], "z": c[3], "misfit_m": 0.1 * (-1) ** k, "residual": 0.01, "status": "used", "reason": None}
+            for k, c in enumerate(job["contacts"])]
+    rows += [{"kind": "orientation", "series": "ground", "unit": o[0], "hole": None, "x": o[1], "y": o[2], "z": o[3],
+              "angle_deg": 12.0, "angle_fitted_deg": None, "status": "dropped", "reason": "turned_the_field_over"}
+             for o in job.get("orientations") or ()]
+    rows += [{"kind": "base", "series": "ground", "unit": u, "hole": "S1", "x": c[1], "y": c[2], "z": c[3],
+              "misfit_m": 0.3, "angle_deg": None, "angle_fitted_deg": None, "status": "used", "reason": ""}
+             for u, k in (job.get("unconformities") or {}).items() if k == "erode" for c in job["contacts"][:2]]
+    solver = options.get("solver") or "python"
+    used = "python" if solver != "native" else "native"
+    faults = {f["name"]: {"throw": f.get("throw") or 2.0, "estimated": f.get("throw") is None, "dip": f["dip"],
+                          "dip_direction": f["dip_direction"], "sealed_by": f.get("sealed_by"),
+                          "data_offsets": {"US 2": 2.0}, "model_offsets": {"US 2": 1.9}}
+              for f in job.get("faults") or ()}
+    relations = {"faults": {name: {"displaces": ["US 2", "US 3"], "truncated_by": [], "sealed_by": f["sealed_by"]}
+                            for name, f in faults.items()},
+                 "unconformities": {u: {"kind": k, "truncates": ["US 3"], "faults": [], "above": ["US 1", u],
+                                        "surface": "base of " + u if k == "erode" else "US 3"}
+                                    for u, k in (job.get("unconformities") or {}).items()}}
+    return {"solver": {"choice": solver, "precision": options.get("precision"), "used": [used],
+                       "native_available": used == "native", "seconds": 1.5,
+                       "fields": [{"fields": ["ground"], "solver": used, "fallback": None,
+                                   "elements": options.get("nelements") or 20000,
+                                   "position_tolerance": options.get("precision"), "seconds": 1.5}],
+                       "fallbacks": []},
+            "verification": {"rows": rows, "exclusions": [{"series": "ground", "family": "value", "reason": "nan",
+                                                           "count": 0, "explanation": "none"}][:0]},
+            "relations": relations, "faults": faults,
+            "series": job["series"]}
+
+
+def bench(solver="python", nelements=1000):
+    return {"solver": solver, "asked": solver, "available": True, "elements": nelements,
+            "seconds": 10.0 if solver == "python" else 2.5, "peak_mb_before": 30.0,
+            "peak_mb": 800.0 if solver == "python" else 190.0, "misfit": 0.001}
 
 
 if __name__ == "__main__":
-    sys.exit(worker.main(sys.argv[1:], build=build, versions=lambda: {"loopstructural": "0.0-fake", "python": "3"}))
+    sys.exit(worker.main(sys.argv[1:], build=build, versions=lambda: {"loopstructural": "0.0-fake", "python": "3"},
+                         bench=bench))

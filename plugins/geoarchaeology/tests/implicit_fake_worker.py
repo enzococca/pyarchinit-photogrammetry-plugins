@@ -75,6 +75,12 @@ def build(job, dem, progress):
                   {"vertical": 8.0, "warnings": [{"code": "edge_estimated", "unit": "C"}], "nan": float("nan")})
 
 
+def bench(solver="python", nelements=1000):
+    if solver not in ("python", "native"):
+        raise ValueError(f"the benchmark compares python and native, not {solver}")
+    return {"solver": solver, "elements": nelements, "seconds": 0.5, "peak_mb": 10.0}
+
+
 if MODE == "crash_save":
 
     def write_results(result, folder):
@@ -85,4 +91,5 @@ if MODE == "crash_save":
 
 
 if __name__ == "__main__":
-    sys.exit(worker.main(sys.argv[1:], build=build, versions=lambda: {"loopstructural": "0.0-fake", "python": "3"}))
+    sys.exit(worker.main(sys.argv[1:], build=build, versions=lambda: {"loopstructural": "0.0-fake", "python": "3"},
+                         bench=bench))

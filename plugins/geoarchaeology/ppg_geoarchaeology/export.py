@@ -33,6 +33,10 @@ INTERVAL_COLUMNS = {"sondaggio": "TEXT", "da_m": "REAL", "a_m": "REAL", "quota_t
                     "litologia": "TEXT"}
 SECTION_COLUMNS = {"nome": "TEXT", "lunghezza_m": "REAL", "distanza_m": "REAL", "scala": "INTEGER",
                    "sondaggi": "TEXT", "svg": "TEXT"}
+MISFIT_COLUMNS = {"tipo": "TEXT", "serie": "TEXT", "unita": "TEXT", "sondaggio": "TEXT", "z": "REAL", "scarto_m": "REAL",
+                  "angolo_gradi": "REAL", "stato": "TEXT", "motivo": "TEXT"}
+FAULT_COLUMNS = {"nome": "TEXT", "inclinazione": "REAL", "immersione": "REAL", "rigetto_m": "REAL", "stimato": "INTEGER",
+                 "sigillata_da": "TEXT", "sposta": "TEXT"}
 
 
 def layers_path(chunk) -> Path:
@@ -117,7 +121,50 @@ def write_layers(chunk, path: Path | None = None) -> Path:
                                        "svg": s.get("files", {}).get("svg", "")})
             for s in section_mod.entries(chunk) if len(s.get("coords", [])) >= 2]
     gpkg.write_table(path, "sezioni", "LINESTRING", SECTION_COLUMNS, secs, crs, identifier="sezioni geoarcheologiche")
+    misfits = [(Point(r["x"], r["y"]), {"tipo": r["kind"], "serie": r.get("series"), "unita": r["unit"],
+                                        "sondaggio": r.get("hole") or None, "z": r.get("z"), "scarto_m": r.get("misfit_m"),
+                                        "angolo_gradi": r.get("angle_deg"), "stato": r.get("status"),
+                                        "motivo": r.get("reason") or None})
+               for r in implicit.verification_rows(chunk)]
+    _write_or_drop(path, "scarti_modello", "POINT", MISFIT_COLUMNS, misfits, crs, "scarti del modello")
+    reg = implicit.registry(chunk)
+    results, rel = reg.get("faults_result") or {}, (reg.get("relations") or {}).get("faults") or {}
+    faults = [(LineString(f["trace"]), {"nome": f["name"], "inclinazione": f["dip"], "immersione": f["dip_direction"],
+                                        "rigetto_m": (results.get(f["name"]) or {}).get("throw", f.get("throw")),
+                                        "stimato": int(bool((results.get(f["name"]) or {}).get("estimated"))),
+                                        "sigillata_da": f.get("sealed_by"),
+                                        "sposta": ", ".join((rel.get(f["name"]) or {}).get("displaces") or [])})
+              for f in implicit.faults_of(chunk) if len(f.get("trace") or []) >= 2]
+    _write_or_drop(path, "faglie", "LINESTRING", FAULT_COLUMNS, faults, crs, "faglie")
     return path
+
+
+def _write_or_drop(path: Path, table: str, geometry: str, columns: dict, rows: list, crs, identifier: str) -> None:
+    """A layer with rows, or no layer at all (an old one goes: the model or the marks went)."""
+    from pyarchinit_photogrammetry.io import gpkg
+
+    if rows:
+        gpkg.write_table(path, table, geometry, columns, rows, crs, identifier=identifier)
+        return
+    if not path.exists():
+        return
+    con = gpkg.connect(path)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        if hasattr(gpkg, "drop_table"):
+            gpkg.drop_table(con, table)
+        else:  # an older program: the table and its rows in the two tables every GeoPackage has
+            con.execute(f"DROP TABLE IF EXISTS {gpkg.quote(f'rtree_{table}_geom')}")
+            for meta in ("gpkg_geometry_columns", "gpkg_contents"):
+                con.execute(f"DELETE FROM {meta} WHERE table_name = ?", (table,))
+            con.execute(f"DROP TABLE IF EXISTS {gpkg.quote(table)}")
+        con.execute("COMMIT")
+    except BaseException:
+        if con.in_transaction:
+            con.execute("ROLLBACK")
+        raise
+    finally:
+        con.close()
 
 
 def export_raster(chunk, pid: str, path: str | Path) -> Path:
@@ -183,6 +230,12 @@ def qgis_entries(chunk) -> tuple[list[dict], list[dict]]:
         if section_mod.entries(chunk):
             vectors.append({"name": "Geoarcheologia: sezioni", "path": str(layers), "table": "sezioni",
                             "geometry": "LINESTRING", "color": "#ff7f0e", "label": "nome"})
+        if implicit.verification_rows(chunk):
+            vectors.append({"name": "Geoarcheologia: scarti del modello", "path": str(layers), "table": "scarti_modello",
+                            "geometry": "POINT", "color": "#9467bd", "label": "scarto_m"})
+        if implicit.faults_of(chunk):
+            vectors.append({"name": "Geoarcheologia: faglie", "path": str(layers), "table": "faglie",
+                            "geometry": "LINESTRING", "color": "#8c564b", "label": "nome"})
     return rasters, vectors
 
 

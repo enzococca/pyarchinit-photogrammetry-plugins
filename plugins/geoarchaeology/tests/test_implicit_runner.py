@@ -105,6 +105,18 @@ def test_an_existing_output_is_refused_and_kept(tmp_path, fake):
     assert (tmp_path / "run" / "mine.txt").read_text() == "keep"
 
 
+def test_a_benchmark_goes_there_and_comes_back(tmp_path, fake):
+    seen = []
+    job = {"protocol": 1, "benchmark": {"solver": "native", "nelements": 5000}}
+    result = runner.run(job, tmp_path / "work", Progress(lambda f, m: seen.append(m)), python=Path(sys.executable),
+                        script=FAKE)
+    assert result["benchmark"] == {"solver": "native", "elements": 5000, "seconds": 0.5, "peak_mb": 10.0}
+    assert "LoopStructural: prova dei solutori" in seen
+    with pytest.raises(runner.WorkerError, match="python and native"):
+        runner.run({"protocol": 1, "benchmark": {"solver": "auto"}}, tmp_path / "work", python=Path(sys.executable),
+                   script=FAKE)
+
+
 def test_cancelling_stops_the_worker_at_once(tmp_path, fake):
     import time
 
@@ -190,6 +202,15 @@ def test_the_real_worker_through_the_runner(tmp_path):
     assert labels.shape == (40, 40, 24) and set(np.unique(labels)) == {-1, 0, 1, 2}
     assert np.load(out / result["files"]["tops"]["B"]).shape == (40, 40)
     assert "LoopStructural: validazione incrociata" in seen and "LoopStructural: solidi delle unità" in seen
+
+
+@real
+def test_the_real_benchmark_of_the_solvers(tmp_path):
+    result = runner.run({"protocol": 1, "benchmark": {"solver": "python", "nelements": 5000}}, tmp_path / "work",
+                        python=LOOP)
+    bench = result["benchmark"]
+    assert bench["solver"] == "python" and bench["elements"] == 5000 and bench["misfit"] < 0.05
+    assert result["versions"]["loopstructural"].startswith("1.12")
 
 
 @real
@@ -280,7 +301,7 @@ def test_the_install_commands_keep_vtk_out():
     assert not any("vtk" in c.lower() or "pyvista" in c.lower() for c in libraries + loop)
 
 
-ANSWER_OK = {"python": "3.12.12", "loopstructural": "1.10.9", "numpy": "2.0", "pandas": "3.0", "scipy": "1.0",
+ANSWER_OK = {"python": "3.12.12", "loopstructural": "1.12.0", "numpy": "2.0", "pandas": "3.0", "scipy": "1.0",
              "scikit-image": "0.26"}
 ANSWER_BAD = {"python": "3.12.12", "error": "ModuleNotFoundError: No module named 'loop_common'"}
 FAKE_UV = ("#!/bin/sh\n"
@@ -305,7 +326,7 @@ def test_the_environment_installed_with_uv(tmp_path, monkeypatch):
     log = tmp_path / "uv.log"
     monkeypatch.setenv("UVLOG", str(log))
     uv = tmp_path / "uv"
-    uv.write_text(FAKE_UV + "if [ \"$1\" = pip ]; then echo \"$@\" >> \"$UVLOG\"; echo ' + loopstructural==1.10.9'; "
+    uv.write_text(FAKE_UV + "if [ \"$1\" = pip ]; then echo \"$@\" >> \"$UVLOG\"; echo ' + loopstructural==1.12.0'; "
                   "[ -n \"$FAIL\" ] && exit 1; exit 0; fi\nexit 2\n")
     uv.chmod(0o755)
     env = tmp_path / "env"
@@ -314,10 +335,11 @@ def test_the_environment_installed_with_uv(tmp_path, monkeypatch):
     assert environment.install(Progress(lambda f, m: seen.append((f, m))), uv=uv) == env
     calls = log.read_text().strip().splitlines()
     assert len(calls) == 2 and "--no-deps" not in calls[0] and "--no-deps" in calls[1]
-    assert (env / environment.MARKER).exists() and environment.installed_info()["loopstructural"] == "1.10.9"
+    assert not any("loop-interpolation-core" in c for c in calls)  # the native solver only when asked for
+    assert (env / environment.MARKER).exists() and environment.installed_info()["loopstructural"] == "1.12.0"
     assert environment.worker_python() == environment.env_python(env) and environment.known_usable()
-    assert environment.where() == ("environment", "1.10.9") and "1.10.9" in environment.status_text()
-    assert seen[-1] == (1.0, "LoopStructural pronto (1.10.9)")
+    assert environment.where() == ("environment", "1.12.0") and "1.12.0" in environment.status_text()
+    assert seen[-1] == (1.0, "LoopStructural pronto (1.12.0)")
     fractions = [f for f, _m in seen]
     assert fractions == sorted(fractions)
     # a failure leaves no environment that looks ready
@@ -331,6 +353,102 @@ def test_the_environment_installed_with_uv(tmp_path, monkeypatch):
     with pytest.raises(environment.LoopMissing, match="loop_common"):
         environment.install(uv=uv)
     assert not environment.is_installed()
+
+
+def test_the_native_solver_command():
+    native = environment.native_command(Path("/uv"), Path("/env/bin/python"), "darwin", "arm64")
+    assert native[:3] == ["/uv", "pip", "install"] and "--no-deps" in native
+    assert native[native.index("--only-binary") + 1] == ":all:" and native[-1] == "loop-interpolation-core>=0.1,<0.2"
+    for system, machine in (("linux", "x86_64"), ("linux", "aarch64"), ("win32", "AMD64"), ("darwin", "x86_64")):
+        assert environment.native_command(Path("/uv"), Path("/py"), system, machine)
+    assert environment.native_command(Path("/uv"), Path("/py"), "win32", "ARM64") is None  # no wheel there
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake uv is a shell script")
+def test_the_native_solver_is_installed_on_request(tmp_path, monkeypatch):
+    monkeypatch.setattr(environment, "local_available", lambda: False)
+    monkeypatch.setattr(environment, "unsupported", lambda *a: None)
+    monkeypatch.setattr(environment, "_CHECKED", {})
+    answer = tmp_path / "answer.json"
+    answer.write_text(json.dumps(ANSWER_OK))
+    monkeypatch.setenv("ANSWER", str(answer))
+    log = tmp_path / "uv.log"
+    monkeypatch.setenv("UVLOG", str(log))
+    uv = tmp_path / "uv"
+    uv.write_text(FAKE_UV + "if [ \"$1\" = pip ]; then echo \"$@\" >> \"$UVLOG\"; exit 0; fi\nexit 2\n")
+    uv.chmod(0o755)
+    env = tmp_path / "env"
+    monkeypatch.setenv(environment.ENV_VAR, str(env))
+    environment.install(uv=uv)
+    assert environment.installed_info()["native"] is None and "solutore Python" in environment.status_text()
+    assert environment.native_problem() is None  # it can be added
+    answer.write_text(json.dumps({**ANSWER_OK, "native": "0.1.0"}))
+    assert environment.install_native(uv=uv) == "0.1.0"
+    assert "--only-binary" in log.read_text().splitlines()[-1]
+    assert environment.installed_info()["native"] == "0.1.0" and environment.installed_info()["loopstructural"]
+    assert "solutore nativo 0.1.0" in environment.status_text()
+    # a failure of the request says why, and what was there stays
+    uv.write_text(FAKE_UV + "if [ \"$1\" = pip ]; then echo 'error: no wheel'; exit 1; fi\nexit 2\n")
+    with pytest.raises(RuntimeError, match="no wheel"):
+        environment.install_native(uv=uv)
+    assert environment.installed_info()["native"] == "0.1.0"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake uv is a shell script")
+def test_an_environment_of_an_older_plugin_asks_to_be_installed_again(tmp_path, monkeypatch):
+    """LoopStructural 1.10 from 0.3.x: not usable, the status says to install it again, no native solver on it."""
+    monkeypatch.setattr(environment, "local_available", lambda: False)
+    monkeypatch.setattr(environment, "unsupported", lambda *a: None)
+    monkeypatch.setattr(environment, "_CHECKED", {})
+    env = tmp_path / "env"
+    (env / "bin").mkdir(parents=True)
+    old = {**ANSWER_OK, "loopstructural": "1.10.0"}
+    answer = tmp_path / "answer.json"
+    answer.write_text(json.dumps(old))
+    monkeypatch.setenv("ANSWER", str(answer))
+    python = env / "bin" / "python"
+    python.write_text('#!/bin/sh\ncat "$ANSWER"\n')
+    python.chmod(0o755)
+    (env / environment.MARKER).write_text(json.dumps({"loopstructural": "1.10.0", "python": "3.12"}))
+    monkeypatch.setenv(environment.ENV_VAR, str(env))
+    assert environment.where() == ("environment", "1.10.0") and environment.outdated()
+    assert not environment.usable(old) and "1.12" in environment.problem_text(old)
+    assert "installalo di nuovo" in environment.status_text().lower()
+    info = environment.check(python=python)
+    assert not environment.usable(info) and not environment.known_usable()
+    assert "1.12" in environment.native_problem()
+    with pytest.raises(environment.LoopMissing, match="1.12"):
+        environment.install_native(uv=tmp_path / "uv")
+    assert environment.usable(ANSWER_OK)
+
+
+def test_an_older_loopstructural_in_this_python_is_left_to_it(monkeypatch):
+    monkeypatch.setattr(environment.importlib.util, "find_spec", lambda name, *a: object())
+    monkeypatch.setattr(environment, "local_version", lambda: "1.12.1")
+    assert environment.local_available()
+    monkeypatch.setattr(environment, "local_version", lambda: "1.10.0")
+    assert not environment.local_available()  # the plugin's own environment instead
+
+
+def test_where_the_native_solver_cannot_go(monkeypatch):
+    monkeypatch.setattr(environment, "unsupported", lambda *a: None)
+    monkeypatch.setattr(environment, "local_available", lambda: True)
+    monkeypatch.setattr(environment, "local_version", lambda: "1.12.0")
+    assert environment.native_problem()  # LoopStructural in the program's own Python: not the plugin's to change
+    monkeypatch.setattr(environment, "local_available", lambda: False)
+    monkeypatch.setattr(environment, "installed_info", lambda env=None: {"loopstructural": "1.12.0"})
+    monkeypatch.setattr(environment.platform, "machine", lambda: "ARM64")
+    monkeypatch.setattr(environment.sys, "platform", "win32")
+    assert "ARM64" in environment.native_problem()
+
+
+def test_the_benchmark_is_kept_beside_the_environment(tmp_path, monkeypatch):
+    monkeypatch.setattr(environment, "_DATA", tmp_path)
+    assert environment.benchmark_info() == {}
+    found = {"python": {"solver": "python", "seconds": 13.9, "peak_mb": 807.7},
+             "native": {"solver": "native", "seconds": 3.8, "peak_mb": 189.8}}
+    environment.save_benchmark(found)
+    assert environment.benchmark_info()["runs"] == found and environment.benchmark_info()["when"]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the fake uv is a shell script")
@@ -352,7 +470,7 @@ def test_uv_without_its_cache_tries_again_with_the_plugins(tmp_path, monkeypatch
                   "  exit 2\n"
                   "fi\n"
                   "mkdir -p \"$UV_CACHE_DIR\" && echo cached > \"$UV_CACHE_DIR/wheel\"\n"
-                  "echo ' + loopstructural==1.10.9'\n"
+                  "echo ' + loopstructural==1.12.0'\n"
                   "exit 0\n")
     uv.chmod(0o755)
     env = tmp_path / "env"

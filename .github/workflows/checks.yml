@@ -120,7 +120,7 @@ jobs:
         if: matrix.plugin == 'plugins/landscape'
         run: '"$PPG_TEST_LANDLAB" -m pytest -q -p no:cacheprovider plugins/landscape/tests'
       - name: LoopStructural for the tests of geoarchaeology (its other tests run without it)
-        # the environment the plugin makes for the user, by the plugin's own two commands: the libraries, then
+        # the environment the plugin makes for the user, by the plugin's own commands: the libraries, then
         # LoopStructural with --no-deps, no VTK; the program never imports it; PPG_TEST_LOOP names its Python
         if: matrix.plugin == 'plugins/geoarchaeology'
         run: |
@@ -130,14 +130,30 @@ jobs:
           import os, shutil, subprocess
           from pathlib import Path
           from ppg_geoarchaeology.environment import commands
-          for command in commands(Path(shutil.which("uv")), Path(os.environ["RUNNER_TEMP"]) / "loop/bin/python"):
+          uv, loop = Path(shutil.which("uv")), Path(os.environ["RUNNER_TEMP"]) / "loop/bin/python"
+          for command in commands(uv, loop):
               subprocess.run(command, check=True)
           PY
           VIRTUAL_ENV="$RUNNER_TEMP/loop" uv pip install pytest
           echo "PPG_TEST_LOOP=$RUNNER_TEMP/loop/bin/python" >> "$GITHUB_ENV"
-      - name: The engine of geoarchaeology, in the Python that has LoopStructural
+      - name: The engine of geoarchaeology, in the Python that has LoopStructural (Python solver only)
         if: matrix.plugin == 'plugins/geoarchaeology'
         run: '"$PPG_TEST_LOOP" -m pytest -q -p no:cacheprovider plugins/geoarchaeology/tests/test_implicit_engine.py'
+      - name: The native solver of geoarchaeology (optional, a missing wheel skips its tests)
+        # as the user adds it, on request; a missing wheel does not fail the job, its tests then skip
+        # the install alone is optional (a warning); a failing native test fails the job
+        if: matrix.plugin == 'plugins/geoarchaeology'
+        run: |
+          python - <<'PY'
+          import os, shutil, subprocess
+          from pathlib import Path
+          from ppg_geoarchaeology.environment import native_command
+          uv, loop = Path(shutil.which("uv")), Path(os.environ["RUNNER_TEMP"]) / "loop/bin/python"
+          native = native_command(uv, loop)
+          if native and subprocess.run(native).returncode != 0:
+              print("::warning::the native solver of loop-interpolation could not be installed")
+          PY
+          "$PPG_TEST_LOOP" -m pytest -q -p no:cacheprovider plugins/geoarchaeology/tests/test_implicit_engine.py -k "native or solver or benchmark or faulted"
       - name: The uv cache of CadQuery's environment (architecture)
         if: matrix.plugin == 'plugins/architecture'
         uses: actions/cache@v4

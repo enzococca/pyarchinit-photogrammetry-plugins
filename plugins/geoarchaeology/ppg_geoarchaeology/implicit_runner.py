@@ -37,6 +37,7 @@ PHASES = {
     "solids": ("solidi delle unità", "the solids of the units"),
     "loo": ("validazione incrociata", "leave-one-out"),
     "save": ("scrittura dei risultati", "writing the results"),
+    "bench": ("prova dei solutori", "benchmark of the solvers"),
     "done": ("fatto", "done"),
 }
 
