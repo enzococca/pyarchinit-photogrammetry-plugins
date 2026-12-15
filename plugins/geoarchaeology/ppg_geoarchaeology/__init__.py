@@ -36,7 +36,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import num, plural, signed, t
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 SECTION_COLOUR = "#ff7f0e"
 KIND_WORDS = {"erosiva": "erode", "erosional": "erode", "erosione": "erode", "erosion": "erode"}
 
