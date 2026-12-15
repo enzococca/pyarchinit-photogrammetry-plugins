@@ -15,7 +15,7 @@ not loaded the one of the folder, at the next start of the program (in :func:`lo
 when it has: a compiled module stays in the process that loaded it, and on Windows its file cannot be
 removed. Whatever fails on the way leaves the terrio that worked where it was.
 
-The plugin works with terrio from 0.3.2 up to the 0.9 releases; the steps added in 0.2.0 of the
+The plugin works with terrio from 0.3.2 up to the 0.14 releases; the steps added in 0.2.0 of the
 plugin (cleaning, colours from rasters, heights, Planetary Computer) need terrio 0.5
 (:data:`FEATURES_SINCE`) and say so when an older one is installed (:class:`TerrioTooOld`). From
 0.6 terrio may fall back to a rougher coordinate transformation when a grid is missing: the plugin
@@ -37,8 +37,8 @@ import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
-TERRIO_VERSION = "0.9.0"  # the version the plugin is written and tested with, the one install() downloads
-OLDEST, NEWEST = (0, 3, 2), (0, 10)  # accepted: from 0.3.2 up to (not including) 0.10
+TERRIO_VERSION = "0.14.0"  # the version the plugin is written and tested with, the one install() downloads
+OLDEST, NEWEST = (0, 3, 2), (0, 15)  # accepted: from 0.3.2 up to (not including) 0.15
 FEATURES_SINCE = (0, 5)  # LOF, DBSCAN, colorization, heights through geoid grids, Planetary Computer signing
 PYPI = "https://pypi.org/pypi/terrio/{version}/json"
 USER_AGENT = "pyarchinit-photogrammetry plugin terrio"
@@ -102,7 +102,7 @@ def dotted(version: tuple) -> str:
 
 
 def requirement(minimum: tuple = FEATURES_SINCE) -> str:
-    """What pip is asked for: at least ``minimum``, below :data:`NEWEST` (``terrio>=0.5,<0.10``, the
+    """What pip is asked for: at least ``minimum``, below :data:`NEWEST` (``terrio>=0.5,<0.15``, the
     line of ``pyproject.toml``)."""
     return f"terrio>={dotted(minimum)},<{dotted(NEWEST)}"
 

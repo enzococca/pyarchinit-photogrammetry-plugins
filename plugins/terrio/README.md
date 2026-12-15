@@ -66,7 +66,7 @@ put in its place at the next start of the program, and the window says to close 
   pip install "ppg-terrio @ git+https://github.com/enzococca/pyarchinit-photogrammetry-plugins#subdirectory=plugins/terrio"
   ```
 
-The plugin is written for terrio 0.9.0 and pip installs `terrio>=0.5,<0.10`. An older terrio (0.3.2 and
+The plugin is written for terrio 0.14.0 and pip installs `terrio>=0.5,<0.15`. An older terrio (0.3.2 and
 the 0.4 releases, as the plugin folder of the application may hold) still runs the import, the ground
 classification, the reference rasters and the exports; the cleaning, the colours and values, the heights and
 the Planetary Computer need 0.5 and say so - the window offers to download it. terrio is young and its API
