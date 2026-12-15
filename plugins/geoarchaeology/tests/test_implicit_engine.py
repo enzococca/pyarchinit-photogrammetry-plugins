@@ -7,6 +7,7 @@ skipped where it is not (the program's own venv) - run them with a Python that h
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 import pytest
@@ -1577,3 +1578,338 @@ def test_an_absent_unit_passing_through_a_fill_leaves_no_solid_there():
         assert engine.mesh_volume(vertices, faces) == pytest.approx(result.volumes[unit], rel=0.03), unit
     vertices = result.solids["U"][0]
     assert not ((vertices[:, 0] > 43) & (vertices[:, 0] < 51)).any()
+
+
+# ---------------------------------------------------------------------- 0.4.0: LoopStructural 1.12
+def test_the_series_are_split_at_a_boundary():
+    order = ["T", "A", "B", "C", "D"]
+    series = [{"name": "ground", "space": "depth", "units": ["A", "B", "C", "D"]},
+              {"name": "x", "space": "elevation", "units": ["T"]}]
+    out = engine.split_series(series, order, {"B"})
+    assert [(s["name"], s["units"]) for s in out] == [("ground", ["A", "B"]), ("ground under B", ["C", "D"]),
+                                                      ("x", ["T"])]
+    assert out[1]["space"] == "depth"
+    assert engine.split_series(series, order, set()) == series
+
+
+def test_the_base_of_an_erosion_is_the_first_older_contact_of_each_hole():
+    column = [("T", "layer"), ("B", "layer"), ("P", "layer"), ("Q", "layer")]
+    contacts = [("B", 0.0, 0.0, 10.0, 1.0, "1"), ("P", 0.0, 0.0, 9.0, 1.0, "1"), ("Q", 0.0, 0.0, 6.0, 1.0, "1"),
+                ("B", 5.0, 0.0, 10.0, 1.0, "2"), ("Q", 5.0, 0.0, 5.0, 1.0, "2"),
+                ("P", 9.0, 0.0, 9.0, 1.0, "3")]  # no B there: not a point of its base
+    points = engine.erosion_contacts(contacts, column, "B")
+    assert sorted((c[5], c[0], c[3]) for c in points) == [("1", "P", 9.0), ("2", "Q", 5.0)]
+
+
+def test_the_marks_are_checked():
+    column = [("T", "layer"), ("B", "layer"), ("C", "cut")]
+    assert engine.check_marks({"unconformities": {"B": "erode"}}, column)[0] == {"B": "erode"}
+    with pytest.raises(ValueError, match="unknown kind"):
+        engine.check_marks({"unconformities": {"B": "slide"}}, column)
+    with pytest.raises(ValueError, match="base of a layer"):
+        engine.check_marks({"unconformities": {"C": "erode"}}, column)
+    with pytest.raises(ValueError, match="dip"):
+        engine.check_marks({"faults": [{"name": "F", "trace": [[0, 0], [1, 1]], "dip": 0}]}, column)
+    with pytest.raises(ValueError, match="sealed"):
+        engine.check_marks({"faults": [{"name": "F", "trace": [[0, 0], [1, 1]], "dip": 60, "sealed_by": "Z"}]}, column)
+
+
+def test_the_side_of_a_fault_follows_its_dip():
+    ground = Ground(40, 1.0)
+    frame = engine.Frame({"grid": ground.grid, "zmin": 0.0, "zmax": 12.0, "dz": 0.5}, np.full((40, 40), 10.0))
+    fault = {"name": "F", "trace": [[20.0, 0.0], [20.0, 40.0]], "dip": 45.0, "dip_direction": 90.0}
+    # at 4 m under the ground the surface is 4 m east of the trace
+    side = engine.fault_side(frame, fault, np.array([[23.0, 20.0, 6.0], [25.0, 20.0, 6.0], [21.0, 20.0, 10.0]]))
+    assert side == pytest.approx([-1.0, 1.0, 1.0])
+    towards, normal, updip = engine.fault_unit_vectors(fault)
+    assert towards == pytest.approx([1.0, 0.0]) and normal[0] > 0 and updip[0] < 0 and updip[2] > 0
+
+
+def test_a_solver_records_why_it_falls_back(monkeypatch):
+    monkeypatch.setattr(engine, "native_available", lambda: False)
+    assert engine.Solver("native").wanted() == ("python", "not_installed")
+    assert engine.Solver("auto").wanted() == ("python", None)
+    monkeypatch.setattr(engine, "native_available", lambda: True)
+    assert engine.Solver("auto").wanted() == ("native", None)
+    assert engine.Solver("native", precision=0.01).wanted() == ("python", "precision")
+    with pytest.raises(ValueError):
+        engine.Solver("fast")
+    with pytest.raises(ValueError):
+        engine.Solver("python", precision=0.0)
+
+
+@loop
+def test_the_verification_lists_every_contact_with_its_misfit(layered):
+    job, _dem, _rare, result = layered
+    rows = result.info["verification"]["rows"]
+    contacts = [r for r in rows if r["kind"] == "contact"]
+    assert len(contacts) == len(job["contacts"])
+    assert all(r["status"] == "used" and r["misfit_m"] is not None for r in contacts)
+    assert result.info["verification"]["exclusions"] == []
+    by_unit = {}
+    for r in contacts:
+        by_unit.setdefault(r["unit"], []).append(r["misfit_m"])
+    for unit, values in by_unit.items():  # a contact the field honours, within a few centimetres
+        assert float(np.sqrt(np.mean(np.square(values)))) < 0.15, unit
+
+
+@loop
+def test_the_misfit_is_the_vertical_distance_to_the_surface(layered):
+    """The residual of LoopStructural over the gain of the field is the distance along the column."""
+    job, dem, _rare, _result = layered
+    noisy = dict(job, contacts=[list(c) for c in job["contacts"]], options={"folds": None})
+    noisy["contacts"][0][3] += 0.6  # a contact the others do not follow
+    result = engine.run(noisy, dem)
+    row = next(r for r in result.info["verification"]["rows"] if r["hole"] == noisy["contacts"][0][5]
+               and r["unit"] == noisy["contacts"][0][0])
+    x, y = row["x"], row["y"]
+    grid = engine.Grid(job["grid"])
+    r_, c_, _w = grid.cell_of(np.array([x]), np.array([y]))
+    surface = float(result.tops[row["unit"]][r_[0], c_[0]])
+    assert row["misfit_m"] < 0  # the model passes under the contact raised by hand
+    assert row["misfit_m"] == pytest.approx(surface - row["z"], abs=0.15)
+
+
+@loop
+def test_an_orientation_has_its_angle_in_the_world():
+    ground = Ground(40, 1.0)
+    dem = np.full((40, 40), 12.0)
+    slope = math.tan(math.radians(8))
+    contacts = [["A", x, y, 8.0 + slope * x, 1.0, f"S{i}"] for i, (x, y) in enumerate(ground.holes(4, 0.1))]
+    contacts += [["B", x, y, 5.0 + slope * x, 1.0, f"S{i}"] for i, (x, y) in enumerate(ground.holes(4, 0.1))]
+    job = layers_job(ground, dem, contacts, ["T", "A", "B"], zmax=13.0, dz=0.25)
+    job["series"][0]["units"] = ["A", "B"]
+    normal = [-math.sin(math.radians(8)), 0.0, math.cos(math.radians(8))]
+    job["orientations"] = [["A", 20.0, 20.0, 8.0 + slope * 20, *normal]]
+    result = engine.run(job, dem)
+    row = next(r for r in result.info["verification"]["rows"] if r["kind"] == "orientation")
+    assert row["status"] == "used" and row["angle_deg"] < 3.0 and row["angle_fitted_deg"] is not None
+
+
+@loop
+def test_an_orientation_the_engine_left_out_is_listed():
+    ground = Ground(40, 1.0)
+    dem = np.full((40, 40), 12.0)
+    contacts = [["A", x, y, 8.0, 1.0, f"S{i}"] for i, (x, y) in enumerate(ground.holes(4, 0.1))]
+    contacts += [["B", x, y, 5.0, 1.0, f"S{i}"] for i, (x, y) in enumerate(ground.holes(4, 0.1))]
+    job = layers_job(ground, dem, contacts, ["T", "A", "B"], zmax=13.0, dz=0.25)
+    job["series"][0]["units"] = ["A", "B"]
+    job["orientations"] = [["A", 20.0, 20.0, 8.0, 0.999, 0.0, -0.04]]  # nearly vertical, against the contact
+    result = engine.run(job, dem)
+    rows = [r for r in result.info["verification"]["rows"] if r["kind"] == "orientation"]
+    dropped = any(w["code"] == "orientation_dropped" for w in result.info["warnings"])
+    assert len(rows) == 1
+    assert (rows[0]["status"] == "dropped" and rows[0]["reason"] == "turned_the_field_over") == dropped
+
+
+@loop
+def test_a_precision_stops_the_solver_and_keeps_the_model(layered):
+    job, dem, rare, reference = layered
+    result = engine.run(dict(job, options=dict(job["options"], precision=0.01)), dem)
+    solver = result.info["solver"]
+    assert solver["precision"] == 0.01 and solver["used"] == ["python"]
+    assert all(r["position_tolerance"] == 0.01 for r in solver["fields"])
+    assert result.loo["B"]["rmse"] < _idw_loo(rare[:, :2], rare[:, 2])
+    assert result.loo["A"]["rmse"] < 0.5 and result.loo["C"]["rmse"] < 0.5
+    for unit in ("A", "B", "C"):  # within the precision of the reference, give or take a voxel
+        diff = np.abs(result.tops[unit] - reference.tops[unit])
+        assert np.nanquantile(diff, 0.99) < 0.01 + job["dz"], unit
+
+
+@loop
+@pytest.mark.skipif(not engine.native_available(), reason="the native core of loop-interpolation is not installed")
+def test_the_native_solver_gives_the_same_model(layered):
+    job, dem, rare, reference = layered
+    result = engine.run(dict(job, options=dict(job["options"], solver="native")), dem)
+    assert result.info["solver"]["used"] == ["native"] and not result.info["solver"]["fallbacks"]
+    assert result.loo["B"]["rmse"] < _idw_loo(rare[:, :2], rare[:, 2])
+    for unit in ("A", "B", "C"):
+        diff = np.abs(result.tops[unit] - reference.tops[unit])
+        assert np.nanquantile(diff, 0.99) < job["dz"], unit
+
+
+@loop
+def test_a_failing_native_solve_is_done_again_in_python(monkeypatch, layered):
+    job, dem, _rare, _reference = layered
+    real = engine._build
+
+    def broken(lo, hi, steps, nelements, solver, precision):
+        if solver == "native":
+            raise RuntimeError("no core here")
+        return real(lo, hi, steps, nelements, solver, precision)
+
+    monkeypatch.setattr(engine, "_build", broken)
+    monkeypatch.setattr(engine, "native_available", lambda: True)
+    result = engine.run(dict(job, options={"solver": "auto"}), dem)
+    solver = result.info["solver"]
+    assert solver["used"] == ["python"] and solver["fallbacks"]
+    assert "no core here" in solver["fallbacks"][0]["fallback"]
+
+
+@pytest.fixture(scope="module")
+def channel():
+    """Two flat older layers cut by an erosional channel filled by B: the base of B goes down to 5 m in the
+    channel, 9 m outside it; B's top is flat at 10 m."""
+    ground = Ground(60, 1.0)
+    dem = np.full((60, 60), 12.0)
+    base = lambda x: np.where(np.abs(x - 30.0) < 10.0, 9.0 - 4.0 * np.cos(np.clip((x - 30.0) / 10.0, -1, 1) * np.pi / 2),
+                              9.0)  # noqa: E731
+    contacts = []
+    for i, (x, y) in enumerate(ground.holes(11, 0.05)):
+        e = float(base(x))
+        contacts.append(["B", x, y, 10.0, 1.0, f"S{i}"])
+        if e > 6.0 + 1e-9:
+            contacts.append(["P", x, y, min(e, 9.0), 1.0, f"S{i}"])
+        contacts.append(["Q", x, y, min(e, 6.0), 1.0, f"S{i}"])
+        contacts.append(["R", x, y, 3.0, 1.0, f"S{i}"])
+    job = layers_job(ground, dem, contacts, ["T", "B", "P", "Q", "R"], zmax=13.0, dz=0.2)
+    job["series"][0]["units"] = ["B", "P", "Q", "R"]
+    return ground, dem, job, base
+
+
+@loop
+def test_an_erosion_gives_the_channel_to_the_younger_unit(channel):
+    ground, dem, job, base = channel
+    truth = base(ground.X)
+    inside = np.abs(ground.X - 30.0) < 6.0
+    plain = engine.run(job, dem)
+    marked = engine.run(dict(job, unconformities={"B": "erode"}), dem)
+    under_b = {r: res.tops["P"] for r, res in (("plain", plain), ("marked", marked))}
+    # the top of what lies under B is the base of B: the erosion follows the channel, the plain model does not
+    error_marked = np.nanmean(np.abs(under_b["marked"][inside] - truth[inside]))
+    error_plain = np.nanmean(np.abs(under_b["plain"][inside] - truth[inside]))
+    assert error_marked < 0.5 and error_plain > 1.5
+    outside = np.abs(ground.X - 30.0) > 14.0
+    assert np.nanmean(np.abs(marked.tops["P"][outside] - 9.0)) < 0.3  # untouched away from the channel
+    truth_b = float(np.sum(10.0 - truth)) * job["grid"]["cell"] ** 2  # B from its base to 10 m
+    assert marked.volumes["B"] == pytest.approx(truth_b, rel=0.03)
+    assert abs(plain.volumes["B"] - truth_b) > 0.08 * truth_b
+    rel = marked.info["relations"]["unconformities"]["B"]
+    assert rel["kind"] == "erode" and rel["surface"] == "base of B" and set(rel["truncates"]) >= {"P", "Q", "R"}
+
+
+@loop
+def test_the_painter_ends_older_units_where_loopstructural_does(channel):
+    """The truncation the painter makes is the region of the unconformity of LoopStructural."""
+    _ground, dem, job, _base = channel
+    marks, faults = engine.check_marks(dict(job, unconformities={"B": "erode"}), engine.check_column(job))
+    frame = engine.Frame(job, dem)
+    column = engine.check_column(job)
+    order = [u for u, _k in column]
+    contacts = engine.contact_table(job)
+    spec = {"name": "young", "space": "elevation", "units": ["B"]}
+    erosion = {"unit": "B", "contacts": engine.erosion_contacts(contacts, column, "B")}
+    fitted = engine.fit_series(frame, spec, contacts, [], order, 4.0, 20000, [], (), erosion)
+    assert fitted.erosion is fitted and "base of B" in fitted.values
+    x, y, z = frame.points()
+    pick = np.random.default_rng(0).choice(len(x), 20000, replace=False)
+    x, y, z = x[pick], y[pick], z[pick]
+    scaled = fitted.coordinate(x, y, z)
+    keep = (scaled > fitted.zlo) & (scaled < fitted.zhi)  # LoopStructural has no field past the box
+    pts = np.column_stack([x, y, scaled])[keep]
+    exists = np.isfinite(fitted.feature.evaluate_value(pts))  # LoopStructural's own: no field under the unconformity
+    above = (fitted.values["base of B"] - fitted.at(x, y, z) < 0)[keep]
+    assert keep.sum() > 10000 and np.mean(exists == above) > 0.999
+
+
+@pytest.fixture(scope="module")
+def onlap():
+    """An older surface rising towards the east (O); two younger flat layers lapping onto it."""
+    ground = Ground(60, 1.0)
+    dem = np.full((60, 60), 13.0)
+    old = lambda x: 2.0 + 0.15 * x  # noqa: E731
+    contacts = []
+    for i, (x, y) in enumerate(ground.holes(7, 0.06)):
+        o = float(old(x))
+        if o < 10.0:
+            contacts.append(["Y2", x, y, 10.0, 1.0, f"S{i}"])
+        if o < 7.0:
+            contacts.append(["Y1", x, y, 7.0, 1.0, f"S{i}"])
+        contacts.append(["O", x, y, min(o, 12.5), 1.0, f"S{i}"])
+        contacts.append(["Z", x, y, o - 2.0, 1.0, f"S{i}"])
+    job = layers_job(ground, dem, contacts, ["T", "Y2", "Y1", "O", "Z"], zmin=-1.0, zmax=14.0, dz=0.2)
+    job["series"][0]["units"] = ["Y2", "Y1", "O", "Z"]
+    return ground, dem, job, old
+
+
+@loop
+def test_an_onlap_keeps_the_older_surface(onlap):
+    ground, dem, job, old = onlap
+    truth = np.minimum(old(ground.X), 12.5)
+    marked = engine.run(dict(job, unconformities={"Y1": "onlap"}), dem)
+    plain = engine.run(job, dem)
+    error = {name: float(np.sqrt(np.nanmean((res.tops["O"] - truth) ** 2))) for name, res in
+             (("marked", marked), ("plain", plain))}
+    assert error["marked"] < 0.35 and error["plain"] > 2 * error["marked"]
+    names = [s["name"] for s in marked.info["series"]]
+    assert names == ["layers", "layers under Y1"]
+    rel = marked.info["relations"]["unconformities"]["Y1"]
+    assert rel["kind"] == "onlap" and rel["surface"] == "O" and rel["above"][-1] == "Y1"
+
+
+@pytest.fixture(scope="module")
+def faulted():
+    """Flat layers cut by a normal fault striking north, dipping 60 degrees east, 2 m of throw."""
+    ground = Ground(60, 1.0)
+    dem = np.full((60, 60), 14.0)
+    tan = math.tan(math.radians(60))
+    at = lambda z: 30.0 + (14.0 - z) / tan  # noqa: E731 - the fault at height z
+    tops = {"A": 11.0, "B": 8.0, "C": 5.0}
+    contacts = []
+    for i, (x, y) in enumerate(ground.holes(8, 0.05)):
+        if 27.0 < x < 40.0:  # a borehole through the fault: its contacts are on the plane, not where the layers are
+            continue
+        for unit, z in tops.items():
+            moved = z - 2.0
+            contacts.append([unit, x, y, moved if x > at(moved) else z, 1.0, f"S{i}"])
+    job = layers_job(ground, dem, contacts, ["T", "A", "B", "C"], zmax=15.0, dz=0.2)
+    job["series"][0]["units"] = ["A", "B", "C"]
+    fault = {"name": "F1", "trace": [[30.0, 0.0], [30.0, 60.0]], "dip": 60.0, "dip_direction": 90.0}
+    return ground, dem, job, fault, tops, at
+
+
+@loop
+def test_a_fault_moves_the_hanging_wall_by_its_throw(faulted):
+    ground, dem, job, fault, tops, at = faulted
+    result = engine.run(dict(job, faults=[fault]), dem)
+    info = result.info["faults"]["F1"]
+    assert info["estimated"] and info["throw"] == pytest.approx(2.0, abs=0.25)
+    for unit, z in tops.items():
+        truth = np.where(ground.X > at(z - 2.0), z - 2.0, z)
+        away = np.abs(ground.X - at(z - 1.0)) > 3.0
+        rmse = float(np.sqrt(np.nanmean((result.tops[unit][away] - truth[away]) ** 2)))
+        assert rmse < 0.3, unit
+        assert info["model_offsets"][unit] == pytest.approx(2.0, abs=0.3), unit
+        assert info["data_offsets"][unit] == pytest.approx(2.0, abs=0.2), unit
+    assert result.info["relations"]["faults"]["F1"]["displaces"] == ["A", "B", "C"]
+    assert not [w for w in result.info["warnings"] if w["code"].startswith("fault_")]
+
+
+@loop
+def test_a_sealed_fault_leaves_the_younger_units_and_says_an_offset_against_it(faulted):
+    ground, dem, job, fault, tops, at = faulted
+    sealed = dict(fault, sealed_by="A", throw=2.0)
+    result = engine.run(dict(job, faults=[sealed]), dem)
+    rel = result.info["relations"]["faults"]["F1"]
+    assert rel["displaces"] == ["B", "C"] and rel["sealed_by"] == "A"
+    assert [s["name"] for s in result.info["series"]] == ["layers", "layers under A"]
+    said = [w for w in result.info["warnings"] if w["code"] == "fault_offset_above_seal"]
+    assert [w["unit"] for w in said] == ["A"]  # the data show A offset: the seal contradicts them
+    truth = np.where(ground.X > at(6.0), 6.0, 8.0)
+    away = np.abs(ground.X - at(7.0)) > 3.0
+    assert float(np.sqrt(np.nanmean((result.tops["B"][away] - truth[away]) ** 2))) < 0.3
+
+
+@loop
+def test_the_benchmark_solves_one_field_with_each_solver():
+    python = engine.benchmark("python", 6000)
+    assert python["solver"] == "python" and python["seconds"] > 0 and python["misfit"] < 0.05
+    if os.name != "nt":
+        assert python["peak_mb"] >= python["peak_mb_before"] > 0
+    native = engine.benchmark("native", 6000)
+    if engine.native_available():
+        assert native["solver"] == "native" and native["misfit"] == pytest.approx(python["misfit"], abs=0.01)
+    else:
+        assert native == {"solver": "native", "available": False}
+    with pytest.raises(ValueError):
+        engine.benchmark("auto")
