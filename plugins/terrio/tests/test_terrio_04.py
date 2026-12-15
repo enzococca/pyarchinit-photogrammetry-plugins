@@ -482,3 +482,30 @@ def test_a_virtual_cloud_needs_tiles_of_one_system(tmp_path):
     terrio.PointCloud.from_dict({"x": [12.5], "y": [41.9], "z": [1.0]}, crs="EPSG:4326").write(str(b))
     with pytest.raises(RuntimeError):
         vpc.build([a, b], tmp_path / "x.vpc")
+
+
+# ------------------------------------------------------------------ 6. the raster calculator's results on the cloud
+def test_a_result_of_the_raster_calculator_goes_on_the_points(tmp_path):
+    """The program's raster calculator (a DEM difference here) is a source of values of the points: the plugin does
+    not repeat the calculator, it takes what the calculator made."""
+    from pyarchinit_photogrammetry.engine import rastercalc
+
+    from ppg_terrio import cloudfile, colour
+
+    doc = _project(tmp_path)
+    chunk = doc.chunk
+    version = rasters.reference_raster(chunk, _regional(tmp_path, value=99.5), product="dem", margin=0.0,
+                                       resolution=0.5, name="prima")
+    name = [r.name for r in rastercalc.rasters(chunk) if r.source == "version"][0]
+    rastercalc.calculate(chunk, f"dem@1 - {name}@1", "scavato")
+    keys = {r["key"]: r for r in colour.chunk_rasters(chunk)}
+    assert "calculator:scavato" in keys and keys["calculator:scavato"]["mode"] == "value"
+    out = colour.colorize(chunk, "calculator:scavato")
+    assert out["name"] == "scavato"
+    values = cloudfile.read_extras(chunk.product_path("point_cloud"))["scavato"]
+    world = chunk.to_world(chunk.point_cloud.xyz)
+    expected = 100.0 + 0.02 * np.floor((world[:, 0] - ORIGIN[0]) / 0.5) * 0.5 - 99.5
+    inside = np.isfinite(values) & ((world[:, 0] - ORIGIN[0]) > 0.5) & ((world[:, 0] - ORIGIN[0]) < SIZE - 0.5)
+    assert inside.sum() > 0.8 * len(values)
+    assert np.allclose(values[inside], expected[inside], atol=0.02)
+    assert version["version"]
