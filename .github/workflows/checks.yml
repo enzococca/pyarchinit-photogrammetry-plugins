@@ -141,8 +141,8 @@ jobs:
         run: '"$PPG_TEST_LOOP" -m pytest -q -p no:cacheprovider plugins/geoarchaeology/tests/test_implicit_engine.py'
       - name: The native solver of geoarchaeology (optional, a missing wheel skips its tests)
         # as the user adds it, on request; a missing wheel does not fail the job, its tests then skip
+        # the install alone is optional (a warning); a failing native test fails the job
         if: matrix.plugin == 'plugins/geoarchaeology'
-        continue-on-error: true
         run: |
           python - <<'PY'
           import os, shutil, subprocess
