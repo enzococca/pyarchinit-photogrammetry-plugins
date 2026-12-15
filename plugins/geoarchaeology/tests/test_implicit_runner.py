@@ -184,7 +184,7 @@ def test_the_real_worker_through_the_runner(tmp_path):
     result = runner.run(_real_job(tmp_path, nelements=4000, folds=3), tmp_path / "work",
                         Progress(lambda f, m: seen.append(m)), python=LOOP)
     out = tmp_path / "run"
-    assert result["versions"]["loopstructural"].startswith("1.10") and result["units"] == ["A", "B", "C"]
+    assert result["versions"]["loopstructural"].startswith("1.12") and result["units"] == ["A", "B", "C"]
     assert (out / "model.json").exists() and sorted(result["loo"]) == ["B", "C"]
     labels = np.load(out / "labels.npy")
     assert labels.shape == (40, 40, 24) and set(np.unique(labels)) == {-1, 0, 1, 2}
@@ -232,7 +232,7 @@ def test_a_real_pit_through_the_worker(tmp_path):
 def test_the_check_of_a_real_loopstructural():
     info = environment.probe(LOOP)
     assert environment.usable(info), environment.problem_text(info)
-    assert info["loopstructural"].startswith("1.10")
+    assert info["loopstructural"].startswith("1.12")
 
 
 # ---------------------------------------------------------------------- where LoopStructural runs
@@ -275,7 +275,8 @@ def test_the_install_commands_keep_vtk_out():
     assert set(environment.PACKAGES) == {"numpy", "scipy", "pandas", "scikit-image", "scikit-learn", "pydantic",
                                          "pyyaml"}
     assert libraries[:3] == ["/uv", "pip", "install"] and "/env/bin/python" in loop
-    assert loop[-3:] == ["LoopStructural>=1.10,<1.11", "loop-common<0.1", "loop-interpolation<0.1"]
+    assert loop[-3:] == ["LoopStructural>=1.12,<1.13", "loop-common>=0.2,<0.3",
+                         "loop-interpolation>=0.3,<0.4"]
     assert not any("vtk" in c.lower() or "pyvista" in c.lower() for c in libraries + loop)
 
 
