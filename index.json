@@ -404,7 +404,7 @@
     },
     {
       "name": "terrio",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "title": "terrio",
       "description": "Point clouds of any format (LAS, LAZ, COPC, EPT, PLY, E57, also from the web) into the project; ground classification (SMRF, CSF, PMF); cleaning with LOF and DBSCAN; colours or values (temperature, NDVI) from rasters; ellipsoidal and geoid heights (EGM2008, EGM96); reference rasters from the web and Planetary Computer; E57, EPT, PMTiles exports; through terrio",
       "i18n": {
@@ -419,8 +419,8 @@
       "api": 1,
       "min_app": "1.1.0",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/terrio-v0.3.0/ppg_terrio-0.3.0-py3-none-any.whl",
-      "sha256": "9b2a0293a3cd8f0b236657a3b19d67ae588f141894862f04c799f65eefa61fe3"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/terrio-v0.3.1/ppg_terrio-0.3.1-py3-none-any.whl",
+      "sha256": "c164337617244ee8cbb551309a6c529d09962dcafa753157862f454d328d70a8"
     },
     {
       "name": "underwater",
