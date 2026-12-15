@@ -394,7 +394,9 @@ def test_the_plugin_in_the_program(tmp_path):
     assert [a.title for a in manager.actions if a.plugin == "terrio"] == [
         "Importa nuvola di punti...", "Classifica il terreno (SMRF, CSF, PMF)...", "Pulisci la nuvola (LOF, DBSCAN)...",
         "Colori e valori da un raster...", "Valori dei punti nella vista 3D...", "Quote ellissoidiche e sul geoide...",
-        "Raster di riferimento dal web...", "Impostazioni di terrio...", "Installa terrio..."]
+        "Raster di riferimento dal web...", "Curve e fasce altimetriche...", "Vettori nel DEM...",
+        "Nuvola virtuale (piu' tasselli o anni)...", "Layer vettoriale dal web...", "Impostazioni di terrio...",
+        "Installa terrio..."]
     assert "terrio" in manager.commands
     assert [e.suffix for e in manager.exporters if e.plugin == "terrio"] == [".e57", ".ept", ".pmtiles", ".mbtiles"]
     assert environment.lib_dir() == tmp_path / "plugins" / "_data" / "terrio" / "lib"

@@ -580,3 +580,130 @@ def test_reference_rasters_of_more_formats(tmp_path, suffix, driver):
     kept = terrio.open_raster(str(report["path"]), lazy=True)
     assert kept.width == 20 and kept.height == 20, "the survey at the 2 m of the source"
     assert np.allclose(kept.read(1), 80, atol=2)
+
+
+# ------------------------------------------------------------------ the window: pane, dialogs, workspace, QGIS
+class _Window:
+    """What the plugin uses of the program's window: panes, tasks run at once, the QGIS providers."""
+
+    def __init__(self):
+        self.panes, self.qgis_providers = [], []
+
+    def add_pane(self, widget, title, icon=None, area="right", name=""):
+        self.panes.append((title, widget))
+        return widget
+
+    def show_pane(self, widget):
+        pass
+
+    def run_task(self, title, job, done=None, refresh=True, save=True):
+        result = job(lambda *a: None)
+        if done is not None:
+            done(result)
+
+
+def _plugin(tmp_path, monkeypatch, answers):
+    from ppg_terrio import TerrioPlugin
+    from pyarchinit_photogrammetry.gui import dialogs
+    from pyarchinit_photogrammetry.plugins import Context
+
+    shown = []
+    monkeypatch.setattr(dialogs.ParamDialog, "ask", staticmethod(
+        lambda parent, title, fields, intro="": {f.name: f.default for f in fields} | answers))
+    monkeypatch.setattr(dialogs, "message", lambda parent, kind, title, text, **k: shown.append((kind, text)))
+    monkeypatch.setattr(dialogs, "choice", lambda *a, **k: 0)
+    window = _Window()
+    plugin = TerrioPlugin()
+    plugin.activate(Context("terrio", tmp_path / "_data", window=window))
+    return plugin, window, shown
+
+
+def test_the_pane_runs_the_steps_and_lists_their_products(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    from pyarchinit_photogrammetry.app import app
+
+    QApplication.instance() or QApplication([])
+    doc = _project(tmp_path)
+    answers = {"interval": 0.2}
+    plugin, window, shown = _plugin(tmp_path, monkeypatch, answers)
+    assert [title for title, _ in window.panes] == ["terrio"] and plugin._qgis_entries in window.qgis_providers
+    pane = plugin.pane
+    previous, app.document = app.document, doc
+    try:
+        plugin.refresh_pane()
+        assert pane.table.rowCount() == 0 and "non ancora" in pane.l_steps.text()
+        pane.buttons["contours"].click()
+        answers.update({"file": str(_excavation(tmp_path / "scavo.gpkg")), "attribute": "prof", "add": True,
+                        "where": "tipo = 'scavo'"})
+        pane.buttons["burn"].click()
+        answers.update({"file": str(_sites(tmp_path / "siti.fgb")), "url": ""})
+        pane.buttons["vector"].click()
+        assert pane.table.rowCount() == 3
+        text = pane.l_steps.text()
+        assert "Curve e fasce: 1 prodotti" in text and "Vettori nel DEM: 1 prodotti" in text
+        assert "Layer dal web: 1 prodotti" in text and "Nuvola virtuale: non ancora" in text
+        rasters_, vectors = plugin._qgis_entries()
+        assert len(rasters_) == 1 and {v["table"] for v in vectors} >= {"fasce_altimetriche", "curve_di_livello"}
+        tree = plugin._tree_items(doc.chunk)
+        assert tree[0]["label"] == "terrio" and len(tree[0]["children"]) == 3
+        assert any("celle cambiate" in text for _, text in shown)
+        pane.table.selectRow(0)
+        pid = pane.current_id()
+        pane.b_remove.click()
+        assert pane.table.rowCount() == 2 and pid not in [e["id"] for e in pane.entries]
+        plugin.deactivate()
+        assert plugin._qgis_entries not in window.qgis_providers
+    finally:
+        app.document = previous
+
+
+def test_the_virtual_cloud_dialog_makes_a_chunk_of_the_tiles(tmp_path, monkeypatch):
+    from pyarchinit_photogrammetry.app import app
+
+    doc = _project(tmp_path)
+    n = len(doc.chunk.point_cloud)
+    _tiles(doc, tmp_path / "tiles")
+    answers = {"files": f"{tmp_path / 'tiles' / '2023'};{tmp_path / 'tiles' / '2024'}", "label": "anni"}
+    plugin, window, shown = _plugin(tmp_path, monkeypatch, answers)
+    window.doc = doc  # the open project of the window
+    previous, app.document = app.document, doc
+    try:
+        plugin.vpc_dialog()
+    finally:
+        app.document = previous
+    new = next(c for c in doc.chunks if c.label == "anni")
+    assert doc.chunk is new, "the new chunk is the active one"
+    assert len(new.point_cloud) == 2 * n and shown[-1][1].endswith("da 8 tasselli in anni.")
+    assert not list((tmp_path / "_data" / "vpc").glob("*.vpc")), "the index of the plugin folder is not kept"
+
+
+def test_the_command_line_of_the_steps(tmp_path, capsys):
+    import pyarchinit_photogrammetry as ppg
+
+    from ppg_terrio import TerrioPlugin
+    from pyarchinit_photogrammetry.plugins import Context
+
+    doc = _project(tmp_path)
+    tiles = _tiles(doc, tmp_path / "tiles", years=(2024,))
+    plugin = TerrioPlugin()
+    plugin.activate(Context("terrio", tmp_path / "_data"))
+    project = str(doc.path)
+    assert plugin.command("--threads", "2", "contours", project, "--interval", "0.25") == 0
+    assert runtime.threads() == 2
+    runtime.set_threads(0)
+    assert plugin.command("burn", project, str(_excavation(tmp_path / "scavo.gpkg")), "--attribute", "prof", "--add",
+                          "--where", "tipo = 'scavo'") == 0
+    assert "400 cells changed" in capsys.readouterr().out
+    assert plugin.command("vector", project, str(_sites(tmp_path / "siti.parquet"))) == 0
+    assert "3 features" in capsys.readouterr().out
+    assert plugin.command("vpc", *map(str, tiles), "--output", str(tmp_path / "indice.vpc")) == 0
+    assert "4 tiles" in capsys.readouterr().out
+    assert plugin.command("vpc", project, str(tmp_path / "indice.vpc"), "--label", "lidar", "--survey",
+                          "rilievo") == 0
+    assert "(4 tiles)" in capsys.readouterr().out
+    saved = ppg.Document.open(doc.path)
+    kinds = sorted(e["kind"] for e in saved.chunk.meta["terrio_products"])
+    assert kinds == ["contours", "dem_version", "vector"] and saved.chunk.label == "rilievo"
+    assert any(c.label == "lidar" for c in saved.chunks)
+    assert plugin.command("burn", project, str(tmp_path / "scavo.gpkg")) == 1, "neither attribute nor value"
