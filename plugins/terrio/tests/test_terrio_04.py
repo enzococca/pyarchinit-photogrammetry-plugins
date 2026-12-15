@@ -298,3 +298,187 @@ def test_burning_a_constant_and_cells_without_data_stay_without(tmp_path):
     assert z2[50, 30] == pytest.approx(z[50, 30] - 2.0)
     with pytest.raises(ValueError):
         surfaces.burn(chunk, tmp_path / "scavo.gpkg")  # neither a value nor an attribute
+
+
+# ------------------------------------------------------------------ 10. vector layers of the web, over the survey only
+def _sites(path, far: int = 0, crs=CRS):
+    """Points of sites: three on the survey, ``far`` + 2 far away (10-30 km); in ``crs``."""
+    rng = np.random.default_rng(5)
+    near = [(ORIGIN[0] + x, ORIGIN[1] + y) for x, y in ((5, 5), (20, 30), (35, 12))]
+    away = [(ORIGIN[0] + 12000, ORIGIN[1]), (ORIGIN[0], ORIGIN[1] - 30000)]
+    away += [(ORIGIN[0] + rng.uniform(10000, 30000), ORIGIN[1] + rng.uniform(10000, 30000)) for _ in range(far)]
+    features = [{"type": "Feature", "properties": {"nome": f"sito {i}", "vicino": int(i < 3)},
+                 "geometry": {"type": "Point", "coordinates": list(xy)}} for i, xy in enumerate(near + away)]
+    layer = terrio.Layer.from_geojson(json.dumps({"type": "FeatureCollection", "features": features}), name="siti",
+                                      crs=CRS)
+    if crs != CRS:
+        layer = layer.to_crs(crs)
+    terrio.write_vector(layer, str(path))
+    return path
+
+
+@pytest.mark.parametrize("suffix", [".gpkg", ".fgb", ".parquet", ".shp"])
+def test_a_vector_layer_is_read_over_the_survey_only(tmp_path, suffix):
+    from ppg_terrio import products, vectors
+
+    doc = _project(tmp_path)
+    entry = vectors.web_layer(doc.chunk, str(_sites(tmp_path / f"siti{suffix}")), margin=10.0)
+    path = products.path(doc.chunk, entry)
+    found = _features(path, entry["layers"][0]["table"])
+    assert sorted(p["nome"] for p, _ in found) == ["sito 0", "sito 1", "sito 2"]
+    assert entry["params"]["features"] == 3 and entry["kind"] == "vector"
+    assert list(_tables(path).values()) == [32637]
+
+
+def test_a_vector_layer_in_degrees_comes_into_the_system_of_the_chunk(tmp_path):
+    from ppg_terrio import products, vectors
+
+    doc = _project(tmp_path)
+    entry = vectors.web_layer(doc.chunk, str(_sites(tmp_path / "siti.gpkg", crs="EPSG:4326")), margin=10.0)
+    found = _features(products.path(doc.chunk, entry), entry["layers"][0]["table"])
+    xy = sorted((round(g.x - ORIGIN[0], 3), round(g.y - ORIGIN[1], 3)) for _, g in found)
+    assert np.allclose(xy, [(5, 5), (20, 30), (35, 12)], atol=0.01)
+
+
+class _Ranges:
+    """A web server of one folder that answers range requests and counts the bytes it sends."""
+
+    def __init__(self, folder):
+        import http.server
+
+        sent = self.sent = []
+
+        class Handler(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a, **k):
+                super().__init__(*a, directory=str(folder), **k)
+
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):  # noqa: N802
+                path = self.translate_path(self.path)
+                if not os.path.isfile(path):
+                    return self.send_error(404)
+                data = open(path, "rb").read()
+                spec = self.headers.get("Range")
+                if spec and spec.startswith("bytes="):
+                    a, _, b = spec[6:].partition("-")
+                    a, b = int(a or 0), min(int(b) if b else len(data) - 1, len(data) - 1)
+                    body = data[a:b + 1]
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {a}-{b}/{len(data)}")
+                else:
+                    body = data
+                    self.send_response(200)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                sent.append(len(body))
+
+            def do_HEAD(self):  # noqa: N802
+                path = self.translate_path(self.path)
+                if not os.path.isfile(path):
+                    return self.send_error(404)
+                self.send_response(200)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(os.path.getsize(path)))
+                self.end_headers()
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def test_a_flatgeobuf_on_the_web_is_read_by_ranges(tmp_path):
+    """A FlatGeobuf with a spatial index on a web server: only its index and the features over the survey travel."""
+    from ppg_terrio import products, vectors
+
+    doc = _project(tmp_path)
+    web = tmp_path / "web"
+    web.mkdir()
+    big = _sites(web / "siti.fgb", far=20000)
+    server = _Ranges(web)
+    try:
+        entry = vectors.web_layer(doc.chunk, f"{server.url}/siti.fgb", margin=10.0)
+    finally:
+        server.close()
+    found = _features(products.path(doc.chunk, entry), entry["layers"][0]["table"])
+    assert sorted(p["nome"] for p, _ in found) == ["sito 0", "sito 1", "sito 2"]
+    assert 0 < sum(server.sent) < big.stat().st_size / 4, (sum(server.sent), big.stat().st_size)
+
+
+# ------------------------------------------------------------------ 5. virtual point clouds
+def _tiles(doc, folder, years=(2023, 2024)):
+    """The dense cloud of the survey as four LAZ tiles a year (west/east, south/north), each year 0.25 m higher."""
+    folder.mkdir(parents=True, exist_ok=True)
+    chunk = doc.chunk
+    world = chunk.to_world(chunk.point_cloud.xyz)
+    out = []
+    for k, year in enumerate(years):
+        sub = folder / str(year)
+        sub.mkdir(exist_ok=True)
+        for i, (west, south) in enumerate(((True, True), (False, True), (True, False), (False, False))):
+            local = world - ORIGIN
+            m = ((local[:, 0] < SIZE / 2) == west) & ((local[:, 1] < SIZE / 2) == south)
+            p = world[m]
+            path = sub / f"tile_{i}.laz"
+            terrio.PointCloud.from_dict({"x": p[:, 0], "y": p[:, 1], "z": p[:, 2] + 0.25 * k,
+                                         "classification": np.full(len(p), 2, np.uint8)}, crs=CRS).write(str(path))
+            out.append(path)
+    return out
+
+
+def test_tiles_of_two_years_come_in_as_one_cloud(tmp_path):
+    from ppg_terrio import clouds, colour, products, vpc
+
+    doc = _project(tmp_path)
+    n = len(doc.chunk.point_cloud)
+    tiles = _tiles(doc, tmp_path / "tiles")
+    index = vpc.build(tiles, tmp_path / "tiles" / "rilievi.vpc")
+    info = vpc.read_index(index)
+    assert len(info["tiles"]) == 8 and info["points"] == 2 * n and info["crs"]
+    new = clouds.import_cloud(doc, index, label="due anni")
+    pc = new.point_cloud
+    assert len(pc) == 2 * n and new.crs == CRS
+    values = colour.values(new)
+    assert "tile" in values, values
+    from ppg_terrio import cloudfile
+
+    tile = cloudfile.read_extras(new.product_path("point_cloud"))["tile"]
+    z = new.to_world(pc.xyz)[:, 2]
+    first, second = tile < 4, tile >= 4
+    assert first.sum() == n and second.sum() == n
+    assert np.median(z[second]) - np.median(z[first]) == pytest.approx(0.25, abs=0.01), "the years apart"
+    assert new.meta["terrio_import"]["tiles"][4].endswith("2024/tile_0.laz")
+    assert any(e["kind"] == "vpc" for e in products.products(new))
+
+
+def test_a_folder_of_tiles_read_only_over_an_area(tmp_path):
+    from ppg_terrio import clouds, vpc
+
+    doc = _project(tmp_path)
+    n = len(doc.chunk.point_cloud)
+    _tiles(doc, tmp_path / "tiles", years=(2024,))
+    index = vpc.build([tmp_path / "tiles" / "2024"], tmp_path / "solo.vpc")
+    area = (ORIGIN[0], ORIGIN[1], ORIGIN[0] + SIZE / 2 - 0.01, ORIGIN[1] + SIZE)  # the west half: two tiles of four
+    xyz, rgb, cls, crs, tile, names = vpc.read(index, bounds=area)
+    assert set(np.unique(tile).tolist()) <= {0, 2} or len(set(tile.tolist())) == 2
+    assert (xyz[:, 0] <= area[2]).all() and 0.4 * n < len(xyz) < 0.6 * n
+    new = clouds.import_cloud(doc, index, bounds=area)
+    assert len(new.point_cloud) == len(xyz)
+
+
+def test_a_virtual_cloud_needs_tiles_of_one_system(tmp_path):
+    from ppg_terrio import vpc
+
+    a = tmp_path / "a.laz"
+    b = tmp_path / "b.laz"
+    terrio.PointCloud.from_dict({"x": [ORIGIN[0]], "y": [ORIGIN[1]], "z": [1.0]}, crs=CRS).write(str(a))
+    terrio.PointCloud.from_dict({"x": [12.5], "y": [41.9], "z": [1.0]}, crs="EPSG:4326").write(str(b))
+    with pytest.raises(RuntimeError):
+        vpc.build([a, b], tmp_path / "x.vpc")
