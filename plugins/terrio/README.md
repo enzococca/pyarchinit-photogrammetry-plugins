@@ -126,7 +126,12 @@ may still change before 1.0. terrio's licence expression is `MIT AND MPL-2.0` up
 * The bands and lines need terrio 0.12, the vectors into the DEM 0.10, the web layers 0.11, the virtual point
   clouds 0.14; the window says so with an older one.
 * Web vector layers: only formats with a spatial index are read by ranges (FlatGeobuf with its index, GeoPackage,
-  GeoParquet, a shapefile with its `.qix`); others are downloaded whole. PROJ's network stays as the program set it.
+  GeoParquet, a shapefile with its `.qix`). Others on a web server (GeoJSON, files without an index) are downloaded
+  whole, once, into a temporary folder; above 50 MB, or when the server does not give the size, the window asks
+  first (`--allow-download` on the command line). On s3, gs and az they are left to terrio. GeoJSON is read by one
+  thread (terrio 0.14 fails reading it by several under a thread limit). PROJ's network stays as the program set it.
+* The contours and the index of a virtual cloud (`terrio vpc build`) run to their end once started: *Annulla* is
+  heard before and after them. Burning vectors holds the DEM in memory, as the program's own DEM tools do.
 * Virtual point clouds: a cloud of all the tiles must fit in memory - choose the survey's area, a limit of points
   or classes for large ones.
 * Planetary Computer: used without an account, with its rate limits; a subscription key in

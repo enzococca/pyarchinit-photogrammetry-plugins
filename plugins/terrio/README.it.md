@@ -123,8 +123,13 @@ terrio è giovane e le sue funzioni possono ancora cambiare prima della 1.0. L'e
 * Le fasce e le curve richiedono terrio 0.12, i vettori nel DEM la 0.10, i layer dal web la 0.11, le nuvole
   virtuali la 0.14; con un terrio più vecchio la finestra lo dice.
 * Layer vettoriali dal web: solo i formati con un indice spaziale si leggono a intervalli (FlatGeobuf con il suo
-  indice, GeoPackage, GeoParquet, uno shapefile con il suo `.qix`); gli altri si scaricano interi. La rete di
-  PROJ resta come l'ha impostata il programma.
+  indice, GeoPackage, GeoParquet, uno shapefile con il suo `.qix`). Gli altri su un server web (GeoJSON, file senza
+  indice) si scaricano interi, una volta, in una cartella temporanea; sopra i 50 MB, o quando il server non dice la
+  dimensione, la finestra chiede prima (`--allow-download` dalla riga di comando). Su s3, gs e az li legge terrio. Il
+  GeoJSON si legge con un thread (terrio 0.14 sbaglia a leggerlo con più thread sotto un limite). La rete di PROJ
+  resta come l'ha impostata il programma.
+* Le curve e l'indice di una nuvola virtuale (`terrio vpc build`) vanno fino in fondo una volta partiti: *Annulla*
+  si sente prima e dopo. Bruciare vettori tiene il DEM in memoria, come gli strumenti DEM del programma.
 * Nuvole virtuali: una nuvola di tutti i tasselli deve stare in memoria - per quelle grandi scegli l'area del
   rilievo, un limite di punti o delle classi.
 * Planetary Computer: usato senza account, con i suoi limiti di accesso; una chiave in
