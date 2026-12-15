@@ -161,6 +161,36 @@ def planetary_source(bbox, collection: str, asset: str | None = None, datetime_r
     return f'STACIT:"{PLANETARY}/search?{urllib.parse.urlencode(params)}":' + ",".join(options)
 
 
+def version_path(chunk, product: str) -> tuple[str, Path]:
+    """A new id of a version of ``product`` and the path of its file, its folder made
+    (``<chunk data>/versions/<product>/<id>/``, as :mod:`core.versions` keeps them)."""
+    vid = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    folder = chunk.data_dir / "versions" / product / vid
+    folder.mkdir(parents=True)
+    return vid, folder / FILES[product]
+
+
+def write_version(raster, out: Path, resampling: str = "average") -> None:
+    """The GeoTIFF of a version: tiled, compressed, with overviews (``resampling`` of the overviews); its folder
+    removed when the writing fails."""
+    try:
+        raster.write(str(out), compress="DEFLATE", tile_size=512, overviews=[2, 4, 8, 16],
+                     overview_resampling=resampling)
+    except BaseException:
+        import shutil
+
+        shutil.rmtree(out.parent, ignore_errors=True)
+        raise
+
+
+def record_version(chunk, product: str, vid: str, out: Path, label: str, params: dict) -> dict:
+    """The version ``vid`` (its file ``out``) among the kept versions of ``product`` (menu *Versioni*)."""
+    entry = {"id": vid, "name": str(label)[:100], "created": datetime.now().isoformat(timespec="seconds"),
+             "params": params, "files": {product: str(out.relative_to(chunk.data_dir))}}
+    chunk.meta.setdefault("versions", {}).setdefault(product, []).append(entry)
+    return entry
+
+
 @runtime.bounded
 def reference_raster(chunk, url: str | None = None, product: str | None = None, margin: float = 20.0,
                      resolution: float | None = None, name: str | None = None, heights_from: str | None = None,
@@ -217,12 +247,8 @@ def reference_raster(chunk, url: str | None = None, product: str | None = None, 
                 heights.label(heights_from), heights.label(heights_to)))
             raster, shift = heights.shift_raster(raster, chunk.crs, heights_from, heights_to, **(grids or {}))
     progress(0.8, f"Writing {FILES[product]}")
-    vid = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    folder = chunk.data_dir / "versions" / product / vid
-    folder.mkdir(parents=True)
-    out = folder / FILES[product]
-    raster.write(str(out), compress="DEFLATE", tile_size=512, overviews=[2, 4, 8, 16],
-                 overview_resampling="average")
+    vid, out = version_path(chunk, product)
+    write_version(raster, out)
     if name:
         label = name
     elif collection:
@@ -242,9 +268,7 @@ def reference_raster(chunk, url: str | None = None, product: str | None = None, 
 
         params.update({"heights": heights.normalise(heights_to), "heights_from": heights.normalise(heights_from),
                        "height_shift": [round(v, 4) for v in shift]})
-    entry = {"id": vid, "name": label, "created": datetime.now().isoformat(timespec="seconds"),
-             "params": params, "files": {product: str(out.relative_to(chunk.data_dir))}}
-    chunk.meta.setdefault("versions", {}).setdefault(product, []).append(entry)
+    record_version(chunk, product, vid, out, label, params)
     progress(1.0, f"{raster.width} x {raster.height} pixels")
     return {"path": out, "version": vid, "name": label, "width": int(raster.width), "height": int(raster.height),
             "resolution": tuple(float(v) for v in raster.res), "bounds": tuple(float(v) for v in raster.bounds),

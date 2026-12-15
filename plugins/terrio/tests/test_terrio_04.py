@@ -145,3 +145,156 @@ def test_the_thread_limit_is_a_setting_of_the_plugin(tmp_path, monkeypatch):
         assert runtime.threads() == 2 and json.loads((folder / "settings.json").read_text())["threads"] == 2
     finally:
         runtime.set_threads(0)
+
+
+# ------------------------------------------------------------------ helpers of the vector steps
+def _features(path, table):
+    """``[(properties, shapely geometry)]`` of ``table`` of a GeoPackage, read back with terrio."""
+    import shapely.geometry
+
+    layer = next(lay for lay in terrio.open_vector(str(path)).layers if lay.name == table)
+    data = layer.to_geojson()
+    data = json.loads(data) if isinstance(data, (str, bytes)) else data
+    return [(f["properties"], shapely.geometry.shape(f["geometry"])) for f in data["features"]]
+
+
+def _tables(path):
+    with sqlite3.connect(path) as c:
+        return dict(c.execute("select table_name, srs_id from gpkg_contents").fetchall())
+
+
+# ------------------------------------------------------------------ 3. elevation bands and contours
+def test_elevation_bands_and_contours_as_a_geopackage(tmp_path):
+    """The synthetic DEM rises 0.01 m a cell (0.5 m) along x from 100 m: bands of 0.1 m are strips 5 m wide across the
+    40 m of the survey (terrio closes them on the edges of the DEM), the line of 100.3 m runs 15.25 m from the west
+    edge (through the centres of the cells)."""
+    from ppg_terrio import products, surfaces
+
+    doc = _project(tmp_path)
+    chunk = doc.chunk
+    seen = []
+    entry = surfaces.contours(chunk, interval=0.1, progress=lambda f, m="": seen.append(f))
+    path = products.path(chunk, entry)
+    assert path.suffix == ".gpkg" and path.exists() and seen[-1] == 1.0
+    assert _tables(path) == {"fasce_altimetriche": 32637, "curve_di_livello": 32637}
+    bands = _features(path, "fasce_altimetriche")
+    inner = [(p, g) for p, g in bands if 100.05 < p["quota_min"] < 100.65]
+    assert len(inner) == 6 and all(abs(p["quota_max"] - p["quota_min"] - 0.1) < 1e-6 for p, _ in inner)
+    for p, g in inner:
+        assert g.area == pytest.approx(5.0 * SIZE, rel=0.01), p
+    assert sum(g.area for _, g in bands) == pytest.approx(SIZE * SIZE, rel=0.01), "the bands tile the DEM"
+    lines = {round(p["quota"], 3): g for p, g in _features(path, "curve_di_livello")}
+    xs = np.asarray(lines[100.3].coords)[:, 0] - ORIGIN[0]
+    assert np.allclose(xs, 15.25, atol=0.01)
+    assert chunk.meta["terrio_products"][0]["kind"] == "contours"
+    assert entry["params"]["interval"] == 0.1 and entry["params"]["dem"] == "active"
+    rasters_, vectors = products.qgis_entries(chunk)
+    assert {(v["table"], v["geometry"]) for v in vectors} == {("fasce_altimetriche", "MULTIPOLYGON"),
+                                                               ("curve_di_livello", "LINESTRING")}
+    only_bands = surfaces.contours(chunk, interval=0.25, lines=False)
+    assert _tables(products.path(chunk, only_bands)) == {"fasce_altimetriche": 32637}
+    products.remove(chunk, entry["id"])
+    assert not path.exists() and [e["id"] for e in products.products(chunk)] == [only_bands["id"]]
+
+
+def test_contours_of_a_kept_version_of_the_dem(tmp_path):
+    from ppg_terrio import products, surfaces
+
+    doc = _project(tmp_path)
+    version = rasters.reference_raster(doc.chunk, _regional(tmp_path, value=80.0), product="dem", margin=0.0)
+    entry = surfaces.contours(doc.chunk, interval=5.0, dem=version["version"])
+    bands = _features(products.path(doc.chunk, entry), "fasce_altimetriche")
+    assert [(p["quota_min"], p["quota_max"]) for p, _ in bands] == [(80.0, 85.0)] or \
+        all(p["quota_min"] <= 80.0 <= p["quota_max"] for p, _ in bands)
+    assert entry["params"]["dem"] == version["version"]
+
+
+# ------------------------------------------------------------------ 7. burning vector layers into a copy of the DEM
+def _excavation(path, crs=CRS):
+    """An excavated area 1.5 m deep (``prof`` -1.5), a breakline at 120 m and a spot height at 99 m (``quota``)."""
+    x0, y0 = ORIGIN[0], ORIGIN[1]
+    pit = [[x0 + 10, y0 + 10], [x0 + 20, y0 + 10], [x0 + 20, y0 + 20], [x0 + 10, y0 + 20], [x0 + 10, y0 + 10]]
+    gj = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"prof": -1.5, "quota": None, "tipo": "scavo"},
+         "geometry": {"type": "Polygon", "coordinates": [pit]}},
+        {"type": "Feature", "properties": {"prof": 0.0, "quota": 120.0, "tipo": "linea"},
+         "geometry": {"type": "LineString", "coordinates": [[x0 + 2.1, y0 + 30.1], [x0 + 30.1, y0 + 30.1]]}},
+        {"type": "Feature", "properties": {"prof": 0.0, "quota": 99.0, "tipo": "punto"},
+         "geometry": {"type": "Point", "coordinates": [x0 + 35.1, y0 + 5.1]}}]}
+    layer = terrio.Layer.from_geojson(json.dumps(gj), crs=CRS) if hasattr(terrio.Layer, "from_geojson") else None
+    if crs != CRS:
+        layer = layer.to_crs(crs)
+        terrio.write_vector(layer, str(path))
+    else:
+        terrio.write_vector(gj, str(path), crs=CRS, layer_name="scavo")
+    return path
+
+
+def _cell(chunk, path, x, y):
+    import rasterio
+
+    with rasterio.open(path) as s:
+        return float(next(s.sample([(ORIGIN[0] + x, ORIGIN[1] + y)]))[0])
+
+
+def test_an_excavation_is_burned_into_a_new_version_of_the_dem(tmp_path):
+    from pyarchinit_photogrammetry.core import versions
+
+    from ppg_terrio import products, surfaces
+
+    doc = _project(tmp_path)
+    chunk = doc.chunk
+    before = chunk.dem_path.read_bytes()
+    vector = _excavation(tmp_path / "scavo.gpkg")
+    out = surfaces.burn(chunk, vector, attribute="prof", add=True, where="tipo = 'scavo'")
+    assert chunk.dem_path.read_bytes() == before, "the active DEM is never written"
+    new = versions.version_file(chunk, "dem", out["version"])
+    for x, y in ((15.1, 15.1), (11.1, 19.1)):
+        assert _cell(chunk, new, x, y) == pytest.approx(_cell(chunk, chunk.dem_path, x, y) - 1.5, abs=1e-4)
+    for x, y in ((5.1, 5.1), (25.1, 15.1)):
+        assert _cell(chunk, new, x, y) == pytest.approx(_cell(chunk, chunk.dem_path, x, y), abs=1e-6)
+    assert out["cells"] == 400, "10 x 10 m of 0.5 m cells"
+    lines = surfaces.burn(chunk, vector, attribute="quota", where="tipo <> 'scavo'", name="linee e punti")
+    new = versions.version_file(chunk, "dem", lines["version"])
+    assert _cell(chunk, new, 15.1, 30.1) == pytest.approx(120.0) and _cell(chunk, new, 35.1, 5.1) == pytest.approx(99.0)
+    assert _cell(chunk, new, 15.1, 15.1) == pytest.approx(_cell(chunk, chunk.dem_path, 15.1, 15.1))
+    names = [e["name"] for e in versions.versions(chunk, "dem")]
+    assert names[-1] == "linee e punti" and len(names) == 2
+    assert [e["kind"] for e in products.products(chunk)] == ["dem_version", "dem_version"]
+
+
+def test_a_layer_in_another_system_is_burned_where_it_lies(tmp_path):
+    from pyarchinit_photogrammetry.core import versions
+
+    from ppg_terrio import surfaces
+
+    doc = _project(tmp_path)
+    chunk = doc.chunk
+    out = surfaces.burn(chunk, _excavation(tmp_path / "scavo_wgs84.gpkg", crs="EPSG:4326"), attribute="prof",
+                        add=True, where="tipo = 'scavo'")
+    new = versions.version_file(chunk, "dem", out["version"])
+    assert _cell(chunk, new, 15.1, 15.1) == pytest.approx(_cell(chunk, chunk.dem_path, 15.1, 15.1) - 1.5, abs=1e-4)
+    assert abs(out["cells"] - 400) <= 40, "the same 10 x 10 m within a row of cells"
+
+
+def test_burning_a_constant_and_cells_without_data_stay_without(tmp_path):
+    import rasterio
+
+    from pyarchinit_photogrammetry.core import versions
+
+    from ppg_terrio import surfaces
+
+    doc = _project(tmp_path)
+    chunk = doc.chunk
+    with rasterio.open(chunk.dem_path, "r+") as d:  # a hole in the DEM under the excavation
+        z = d.read(1)
+        z[44:48, 24:28] = -9999.0
+        d.write(z, 1)
+    out = surfaces.burn(chunk, _excavation(tmp_path / "scavo.gpkg"), value=-2.0, add=True, where="tipo = 'scavo'")
+    with rasterio.open(versions.version_file(chunk, "dem", out["version"])) as s:
+        z2 = s.read(1)
+        assert s.nodata == -9999.0
+    assert (z2[44:48, 24:28] == -9999.0).all(), "no height is made up where the DEM has none"
+    assert z2[50, 30] == pytest.approx(z[50, 30] - 2.0)
+    with pytest.raises(ValueError):
+        surfaces.burn(chunk, tmp_path / "scavo.gpkg")  # neither a value nor an attribute
