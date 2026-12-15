@@ -105,6 +105,18 @@ def test_an_existing_output_is_refused_and_kept(tmp_path, fake):
     assert (tmp_path / "run" / "mine.txt").read_text() == "keep"
 
 
+def test_a_benchmark_goes_there_and_comes_back(tmp_path, fake):
+    seen = []
+    job = {"protocol": 1, "benchmark": {"solver": "native", "nelements": 5000}}
+    result = runner.run(job, tmp_path / "work", Progress(lambda f, m: seen.append(m)), python=Path(sys.executable),
+                        script=FAKE)
+    assert result["benchmark"] == {"solver": "native", "elements": 5000, "seconds": 0.5, "peak_mb": 10.0}
+    assert "LoopStructural: prova dei solutori" in seen
+    with pytest.raises(runner.WorkerError, match="python and native"):
+        runner.run({"protocol": 1, "benchmark": {"solver": "auto"}}, tmp_path / "work", python=Path(sys.executable),
+                   script=FAKE)
+
+
 def test_cancelling_stops_the_worker_at_once(tmp_path, fake):
     import time
 
@@ -190,6 +202,15 @@ def test_the_real_worker_through_the_runner(tmp_path):
     assert labels.shape == (40, 40, 24) and set(np.unique(labels)) == {-1, 0, 1, 2}
     assert np.load(out / result["files"]["tops"]["B"]).shape == (40, 40)
     assert "LoopStructural: validazione incrociata" in seen and "LoopStructural: solidi delle unità" in seen
+
+
+@real
+def test_the_real_benchmark_of_the_solvers(tmp_path):
+    result = runner.run({"protocol": 1, "benchmark": {"solver": "python", "nelements": 5000}}, tmp_path / "work",
+                        python=LOOP)
+    bench = result["benchmark"]
+    assert bench["solver"] == "python" and bench["elements"] == 5000 and bench["misfit"] < 0.05
+    assert result["versions"]["loopstructural"].startswith("1.12")
 
 
 @real
@@ -313,7 +334,8 @@ def test_the_environment_installed_with_uv(tmp_path, monkeypatch):
     seen = []
     assert environment.install(Progress(lambda f, m: seen.append((f, m))), uv=uv) == env
     calls = log.read_text().strip().splitlines()
-    assert len(calls) == 2 and "--no-deps" not in calls[0] and "--no-deps" in calls[1]
+    assert len(calls) == 3 and "--no-deps" not in calls[0] and "--no-deps" in calls[1]
+    assert "--only-binary" in calls[2] and environment.NATIVE[0] in calls[2]  # the native solver, wheels only
     assert (env / environment.MARKER).exists() and environment.installed_info()["loopstructural"] == "1.10.9"
     assert environment.worker_python() == environment.env_python(env) and environment.known_usable()
     assert environment.where() == ("environment", "1.10.9") and "1.10.9" in environment.status_text()
@@ -331,6 +353,57 @@ def test_the_environment_installed_with_uv(tmp_path, monkeypatch):
     with pytest.raises(environment.LoopMissing, match="loop_common"):
         environment.install(uv=uv)
     assert not environment.is_installed()
+
+
+def test_the_native_solver_command():
+    native = environment.native_command(Path("/uv"), Path("/env/bin/python"), "darwin", "arm64")
+    assert native[:3] == ["/uv", "pip", "install"] and "--no-deps" in native
+    assert native[native.index("--only-binary") + 1] == ":all:" and native[-1] == "loop-interpolation-core>=0.1,<0.2"
+    for system, machine in (("linux", "x86_64"), ("linux", "aarch64"), ("win32", "AMD64"), ("darwin", "x86_64")):
+        assert environment.native_command(Path("/uv"), Path("/py"), system, machine)
+    assert environment.native_command(Path("/uv"), Path("/py"), "win32", "ARM64") is None  # no wheel there
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake uv is a shell script")
+def test_the_native_solver_is_optional(tmp_path, monkeypatch):
+    monkeypatch.setattr(environment, "local_available", lambda: False)
+    monkeypatch.setattr(environment, "unsupported", lambda *a: None)
+    monkeypatch.setattr(environment, "_CHECKED", {})
+    answer = tmp_path / "answer.json"
+    answer.write_text(json.dumps(ANSWER_OK))
+    monkeypatch.setenv("ANSWER", str(answer))
+    uv = tmp_path / "uv"
+    # the native core fails to install (no wheel, no network): LoopStructural is ready all the same
+    uv.write_text(FAKE_UV + "if [ \"$1\" = pip ]; then case \"$*\" in *only-binary*) echo 'error: no wheel'; exit 1;; "
+                  "esac; exit 0; fi\nexit 2\n")
+    uv.chmod(0o755)
+    env = tmp_path / "env"
+    monkeypatch.setenv(environment.ENV_VAR, str(env))
+    seen = []
+    environment.install(Progress(lambda f, m: seen.append(m)), uv=uv)
+    assert environment.is_installed() and environment.installed_info()["native"] is None
+    assert any("solutore nativo" in m.lower() and "Python" in m for m in seen)
+    assert "solutore nativo" not in environment.status_text()
+    # installed later, on its own
+    uv.write_text(FAKE_UV + "if [ \"$1\" = pip ]; then exit 0; fi\nexit 2\n")
+    answer.write_text(json.dumps({**ANSWER_OK, "native": "0.1.0"}))
+    assert environment.install_native(uv=uv) == "0.1.0"
+    assert environment.installed_info()["native"] == "0.1.0" and environment.installed_info()["loopstructural"]
+    assert "solutore nativo 0.1.0" in environment.status_text()
+    # a failure of an explicit request says why
+    uv.write_text(FAKE_UV + "if [ \"$1\" = pip ]; then echo 'error: no wheel'; exit 1; fi\nexit 2\n")
+    with pytest.raises(RuntimeError, match="no wheel"):
+        environment.install_native(uv=uv)
+    assert environment.installed_info()["native"] == "0.1.0"  # what was there stays
+
+
+def test_the_benchmark_is_kept_beside_the_environment(tmp_path, monkeypatch):
+    monkeypatch.setattr(environment, "_DATA", tmp_path)
+    assert environment.benchmark_info() == {}
+    found = {"python": {"solver": "python", "seconds": 13.9, "peak_mb": 807.7},
+             "native": {"solver": "native", "seconds": 3.8, "peak_mb": 189.8}}
+    environment.save_benchmark(found)
+    assert environment.benchmark_info()["runs"] == found and environment.benchmark_info()["when"]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the fake uv is a shell script")

@@ -13,6 +13,12 @@ VTK (650 MB more), and the only thing they use it for is drawing. The worker put
 place of pyvista. All of it has wheels for macOS (Apple Silicon and Intel), Linux (x86-64 and
 aarch64) and Windows (x64 and ARM64).
 
+A third command, optional, adds the native solver of loop-interpolation (``loop-interpolation-core``,
+the extra ``loop-interpolation[native]``): wheels only (there is none for Windows ARM64, where it is
+not tried), and a failure leaves the environment ready with the Python solver. :func:`install_native`
+adds it to an environment installed before. The engine falls back to the Python solver when it is not
+there or a native solve fails (:class:`implicit_engine.Solver`).
+
 Before the first run of a session :func:`check` runs a probe in a process of its own: with the stub
 in place it imports ``GeologicalModel``, pandas and scikit-image and reports the versions; a failure
 stops there with what to do (:func:`problem_text`).
@@ -35,8 +41,11 @@ PACKAGES = ("numpy", "scipy", "pandas", "scikit-image", "scikit-learn", "pydanti
 # with --no-deps: the versions the engine was tried on (the API of LoopStructural is moving); the three
 # move together, each LoopStructural asks for its own loop-common and loop-interpolation
 PINNED = ("LoopStructural>=1.12,<1.13", "loop-common>=0.2,<0.3", "loop-interpolation>=0.3,<0.4")
+# the native core of the solver of loop-interpolation (loop-interpolation[native]): wheels only, with --no-deps
+NATIVE = ("loop-interpolation-core>=0.1,<0.2",)
 PYTHON = "3.12"
 MARKER = "ppg-geoarch-loop.json"
+BENCHMARK = "ppg-geoarch-solvers.json"  # the last benchmark of the solvers, in the plugin's folder
 ENV_VAR = "PPG_GEOARCH_LOOP_ENV"
 _DATA: Path | None = None  # the plugin's folder (configure())
 # what a Python with LoopStructural answers (one line of JSON): the versions
@@ -51,6 +60,9 @@ try:
     out["loopstructural"] = md.version("LoopStructural")
     for name in ("numpy", "pandas", "scipy", "scikit-image"):
         out[name] = md.version(name)
+    import importlib.util
+    out["native"] = md.version("loop-interpolation-core") if importlib.util.find_spec("loop_interpolation_core") \
+        else None
 except Exception as exc:
     out["error"] = type(exc).__name__ + ": " + str(exc)
 print(json.dumps(out))
@@ -156,12 +168,15 @@ def status_text() -> str:
             known = None
         if known is not None and not usable(known):
             return problem_text(known)
+    native = native_version()
+    solver = (t(", solutore nativo {0}", ", native solver {0}").format(native) if native
+              else t(", solutore Python", ", Python solver"))
     if kind == "local":
-        return t("LoopStructural {0} di questo Python, in un processo separato.",
-                 "LoopStructural {0} of this Python, in a process of its own.").format(version)
+        return t("LoopStructural {0} di questo Python, in un processo separato{1}.",
+                 "LoopStructural {0} of this Python, in a process of its own{1}.").format(version, solver)
     if kind == "environment":
-        return t("LoopStructural {0} nell'ambiente del plugin ({1}).",
-                 "LoopStructural {0} in the environment of the plugin ({1}).").format(version, env_dir())
+        return t("LoopStructural {0} nell'ambiente del plugin ({1}){2}.",
+                 "LoopStructural {0} in the environment of the plugin ({1}){2}.").format(version, env_dir(), solver)
     return t("LoopStructural non è installato: Installa LoopStructural lo scarica in un ambiente del plugin "
              "(circa 300 MB).",
              "LoopStructural is not installed: Install LoopStructural downloads it into an environment of the "
@@ -191,6 +206,28 @@ def worker_python() -> Path:
     if not usable(info):
         raise LoopMissing(problem_text(info))
     return python
+
+
+def native_version() -> str | None:
+    """The version of the native solver where LoopStructural runs (None without it): what the check of this
+    session found, else the marker of the environment, else (this Python) a look at its metadata."""
+    try:
+        known = _CHECKED.get(str(_python()))
+    except LoopMissing:
+        return None
+    if known is not None and usable(known) and "native" in known:
+        return known.get("native") or None
+    kind, _version = where()
+    if kind == "environment":
+        return installed_info().get("native") or None
+    if kind == "local" and importlib.util.find_spec("loop_interpolation_core") is not None:
+        import importlib.metadata as md
+
+        try:
+            return md.version("loop-interpolation-core")
+        except md.PackageNotFoundError:
+            return None
+    return None
 
 
 def probe(python: Path) -> dict:
@@ -329,6 +366,21 @@ def _uv(cmd: list[str], env: dict, progress, start: float, end: float, own_cache
         _run(cmd, env, progress, exc.fraction, end)
 
 
+def native_command(uv: Path, python: Path, system: str | None = None, machine: str | None = None) -> list[str] | None:
+    """The command that adds the native solver, wheels only; None where there is no wheel (Windows ARM64)."""
+    system = system or sys.platform
+    machine = (machine or platform.machine()).lower()
+    if system.startswith("win") and machine in ("arm64", "aarch64"):
+        return None
+    return [str(uv), "pip", "install", "--upgrade", "--no-deps", "--only-binary", ":all:", "--python", str(python),
+            *NATIVE]
+
+
+def _write_marker(env: Path, info: dict) -> None:
+    (env / MARKER).write_text(json.dumps({k: info.get(k) for k in ("loopstructural", "numpy", "pandas", "python",
+                                                                    "native")}), encoding="utf-8")
+
+
 def commands(uv: Path, python: Path) -> list[list[str]]:
     """The two commands that fill the environment: the libraries, then LoopStructural without VTK."""
     return [[str(uv), "pip", "install", "--upgrade", "--python", str(python), *PACKAGES],
@@ -357,7 +409,17 @@ def install(progress=None, env: Path | None = None, uv: Path | None = None) -> P
     progress(0.2, t("Installazione di LoopStructural (alcuni minuti)", "Installing LoopStructural (a few minutes)"))
     libraries, loop = commands(uv, env_python(env))
     _uv(libraries, clean, progress, 0.2, 0.8, own_cache)
-    _uv(loop, clean, progress, 0.8, 0.9, own_cache)
+    _uv(loop, clean, progress, 0.8, 0.88, own_cache)
+    native = native_command(uv, env_python(env))
+    if native is not None:
+        progress(0.88, t("Installazione del solutore nativo", "Installing the native solver"))
+        try:
+            _uv(native, clean, progress, 0.88, 0.9, own_cache)
+        except (CommandFailed, OSError) as exc:  # optional: the Python solver does the work without it
+            said = (str(exc).strip().splitlines() or ["?"])[-1][:200]
+            progress(0.9, t("Solutore nativo non installato ({0}): i campi si calcolano col solutore Python.",
+                            "Native solver not installed ({0}): the fields are solved with the Python solver.")
+                     .format(said))
     if clean.get("UV_CACHE_DIR") == str(own_cache):  # the environment does not need the cache any more
         shutil.rmtree(own_cache, ignore_errors=True)
     progress(0.92, t("Prova di LoopStructural", "Trying LoopStructural"))
@@ -365,10 +427,71 @@ def install(progress=None, env: Path | None = None, uv: Path | None = None) -> P
     _CHECKED[str(env_python(env))] = info
     if not usable(info):
         raise LoopMissing(problem_text(info))
-    (env / MARKER).write_text(json.dumps({k: info.get(k) for k in ("loopstructural", "numpy", "pandas", "python")}),
-                              encoding="utf-8")
+    _write_marker(env, info)
     progress(1.0, t("LoopStructural pronto ({0})", "LoopStructural ready ({0})").format(info.get("loopstructural", "")))
     return env
+
+
+def install_native(progress=None, env: Path | None = None, uv: Path | None = None) -> str:
+    """Add the native solver to the environment of the plugin (or to this Python's, when LoopStructural runs
+    there: with uv, into the same interpreter); its version. Raises when it cannot be installed: the
+    environment stays as it was."""
+    from pyarchinit_photogrammetry.core.progress import as_progress
+
+    progress = as_progress(progress)
+    if env is None and where()[0] == "local":
+        python = Path(sys.executable)
+        env = None
+    else:
+        env = Path(env) if env is not None else env_dir()
+        if not is_installed(env):
+            raise LoopMissing(t("Prima installa LoopStructural.", "Install LoopStructural first."))
+        python = env_python(env)
+    command = native_command(Path(uv) if uv is not None else find_uv(progress), python)
+    if command is None:
+        raise LoopMissing(t("Il solutore nativo non c'è per Windows ARM64: resta il solutore Python.",
+                            "There is no native solver for Windows ARM64: the Python solver stays."))
+    clean = clean_environment(for_uv=True)
+    own_cache = (_DATA or (env.parent if env is not None else Path.home())) / "uv-cache"
+    progress(0.1, t("Installazione del solutore nativo", "Installing the native solver"))
+    _uv(command, clean, progress, 0.1, 0.8, own_cache)
+    if clean.get("UV_CACHE_DIR") == str(own_cache):
+        shutil.rmtree(own_cache, ignore_errors=True)
+    progress(0.85, t("Prova di LoopStructural", "Trying LoopStructural"))
+    info = probe(python)
+    _CHECKED[str(python)] = info
+    if not usable(info):
+        raise LoopMissing(problem_text(info))
+    if not info.get("native"):
+        raise RuntimeError(t("Il solutore nativo è installato ma non si trova.",
+                             "The native solver is installed but cannot be found."))
+    if env is not None:
+        _write_marker(env, info)
+    progress(1.0, t("Solutore nativo pronto ({0})", "Native solver ready ({0})").format(info["native"]))
+    return str(info["native"])
+
+
+def _benchmark_file() -> Path:
+    return (_DATA if _DATA is not None else env_dir().parent) / BENCHMARK
+
+
+def benchmark_info() -> dict:
+    """The last benchmark of the solvers (:func:`save_benchmark`): ``{"when", "runs": {solver: {...}}}``."""
+    try:
+        return json.loads(_benchmark_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError, LoopMissing):
+        return {}
+
+
+def save_benchmark(runs: dict) -> dict:
+    """Keep ``runs`` (solver -> what :func:`implicit_engine.benchmark` found) with the date, for the report."""
+    import datetime
+
+    info = {"when": datetime.datetime.now().isoformat(timespec="seconds"), "runs": runs}
+    path = _benchmark_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(info, indent=1), encoding="utf-8")
+    return info
 
 
 def remove(env: Path | None = None) -> None:
