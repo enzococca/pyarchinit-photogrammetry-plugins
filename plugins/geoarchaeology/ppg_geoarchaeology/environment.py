@@ -13,11 +13,16 @@ VTK (650 MB more), and the only thing they use it for is drawing. The worker put
 place of pyvista. All of it has wheels for macOS (Apple Silicon and Intel), Linux (x86-64 and
 aarch64) and Windows (x64 and ARM64).
 
-A third command, optional, adds the native solver of loop-interpolation (``loop-interpolation-core``,
-the extra ``loop-interpolation[native]``): wheels only (there is none for Windows ARM64, where it is
-not tried), and a failure leaves the environment ready with the Python solver. :func:`install_native`
-adds it to an environment installed before. The engine falls back to the Python solver when it is not
-there or a native solve fails (:class:`implicit_engine.Solver`).
+The native solver of loop-interpolation (``loop-interpolation-core``, the extra
+``loop-interpolation[native]``) is never installed on its own: :func:`install_native`, on the user's
+request, adds it to the environment of the plugin, wheels only (there is none for Windows ARM64; nor
+is it added to the program's own Python, which is not the plugin's to change: :func:`native_problem`).
+The engine falls back to the Python solver when it is not there or a native solve fails
+(:class:`implicit_engine.Solver`).
+
+The engine of this plugin is made for LoopStructural 1.12 (:data:`NEEDED`): an environment of an older
+plugin (LoopStructural 1.10) is not usable, and the pane and :func:`status_text` say to install it
+again (:func:`outdated`).
 
 Before the first run of a session :func:`check` runs a probe in a process of its own: with the stub
 in place it imports ``GeologicalModel``, pandas and scikit-image and reports the versions; a failure
@@ -43,6 +48,7 @@ PACKAGES = ("numpy", "scipy", "pandas", "scikit-image", "scikit-learn", "pydanti
 PINNED = ("LoopStructural>=1.12,<1.13", "loop-common>=0.2,<0.3", "loop-interpolation>=0.3,<0.4")
 # the native core of the solver of loop-interpolation (loop-interpolation[native]): wheels only, with --no-deps
 NATIVE = ("loop-interpolation-core>=0.1,<0.2",)
+NEEDED = (1, 12)  # the minor version of LoopStructural of PINNED
 PYTHON = "3.12"
 MARKER = "ppg-geoarch-loop.json"
 BENCHMARK = "ppg-geoarch-solvers.json"  # the last benchmark of the solvers, in the plugin's folder
@@ -95,14 +101,15 @@ def unsupported(system: str | None = None, machine: str | None = None) -> str | 
 
 
 def local_available() -> bool:
-    """LoopStructural and what the engine needs installed for this Python (looked up, not imported).
+    """LoopStructural 1.12 and what the engine needs installed for this Python (looked up, not imported).
     Never in the packaged application: its executable is not a Python."""
     if getattr(sys, "frozen", False):
         return False
     try:
-        return all(importlib.util.find_spec(name) is not None for name in ("LoopStructural", "pandas", "skimage"))
+        found = all(importlib.util.find_spec(name) is not None for name in ("LoopStructural", "pandas", "skimage"))
     except (ImportError, ValueError):
         return False
+    return found and recent(local_version())  # another LoopStructural there: the environment of the plugin
 
 
 def local_version() -> str:
@@ -161,6 +168,8 @@ def status_text() -> str:
     if problem:
         return problem
     kind, version = where()
+    if kind is not None and not recent(version):
+        return _old_text(version)
     if kind is not None:
         try:
             known = _CHECKED.get(str(_python()))
@@ -250,9 +259,23 @@ def probe(python: Path) -> dict:
             "warning": said[-4000:]}
 
 
+def recent(version) -> bool:
+    """``version`` is a LoopStructural the engine is made for (:data:`NEEDED`)."""
+    try:
+        return tuple(int(p) for p in str(version or "").split(".")[:2]) == NEEDED
+    except ValueError:
+        return False
+
+
+def outdated() -> bool:
+    """LoopStructural is there but of another version (an environment of an older plugin)."""
+    kind, version = where()
+    return kind is not None and not recent(version)
+
+
 def usable(info: dict) -> bool:
-    """LoopStructural and what the engine needs import."""
-    return bool(info.get("loopstructural")) and not info.get("error")
+    """LoopStructural 1.12 and what the engine needs import."""
+    return bool(info.get("loopstructural")) and not info.get("error") and recent(info.get("loopstructural"))
 
 
 def check(progress=None, python: Path | None = None, again: bool = False) -> dict:
@@ -284,9 +307,18 @@ def known_usable() -> bool:
 
 def problem_text(info: dict) -> str:
     """Why LoopStructural does not work, from what :func:`check` found, and what to do."""
+    if info.get("loopstructural") and not info.get("error") and not recent(info["loopstructural"]):
+        return _old_text(info["loopstructural"])
     said = (info.get("error") or "?").strip().splitlines() or ["?"]
     return t("LoopStructural non si importa ({0}). Installa di nuovo LoopStructural.",
              "LoopStructural does not import ({0}). Install LoopStructural again.").format(said[-1][:300])
+
+
+def _old_text(version: str) -> str:
+    return t("LoopStructural {0} è di una versione precedente del plugin, che ora vuole LoopStructural {1}: installalo di "
+             "nuovo (Installa LoopStructural).",
+             "LoopStructural {0} is from an older version of the plugin, which now needs LoopStructural {1}: install "
+             "it again (Install LoopStructural).").format(version, ".".join(map(str, NEEDED)))
 
 
 def clean_environment(for_uv: bool = False) -> dict:
@@ -409,17 +441,7 @@ def install(progress=None, env: Path | None = None, uv: Path | None = None) -> P
     progress(0.2, t("Installazione di LoopStructural (alcuni minuti)", "Installing LoopStructural (a few minutes)"))
     libraries, loop = commands(uv, env_python(env))
     _uv(libraries, clean, progress, 0.2, 0.8, own_cache)
-    _uv(loop, clean, progress, 0.8, 0.88, own_cache)
-    native = native_command(uv, env_python(env))
-    if native is not None:
-        progress(0.88, t("Installazione del solutore nativo", "Installing the native solver"))
-        try:
-            _uv(native, clean, progress, 0.88, 0.9, own_cache)
-        except (CommandFailed, OSError) as exc:  # optional: the Python solver does the work without it
-            said = (str(exc).strip().splitlines() or ["?"])[-1][:200]
-            progress(0.9, t("Solutore nativo non installato ({0}): i campi si calcolano col solutore Python.",
-                            "Native solver not installed ({0}): the fields are solved with the Python solver.")
-                     .format(said))
+    _uv(loop, clean, progress, 0.8, 0.9, own_cache)
     if clean.get("UV_CACHE_DIR") == str(own_cache):  # the environment does not need the cache any more
         shutil.rmtree(own_cache, ignore_errors=True)
     progress(0.92, t("Prova di LoopStructural", "Trying LoopStructural"))
@@ -432,27 +454,43 @@ def install(progress=None, env: Path | None = None, uv: Path | None = None) -> P
     return env
 
 
+def native_problem() -> str | None:
+    """Why the native solver cannot be added here (None when it can): no LoopStructural of the plugin, an
+    environment of an older plugin, LoopStructural in the program's own Python (or the packaged application),
+    which the plugin does not change, no wheel for this computer."""
+    kind, version = where()
+    if kind is None:
+        return t("Prima installa LoopStructural.", "Install LoopStructural first.")
+    if not recent(version):
+        return _old_text(version)
+    if kind == "local":
+        return t("LoopStructural è nel Python del programma: il plugin non lo modifica, resta il solutore Python.",
+                 "LoopStructural is in the program's own Python: the plugin does not change it, the Python solver "
+                 "stays.")
+    if native_command(Path("uv"), Path("python")) is None:
+        return t("Il solutore nativo non c'è per Windows ARM64: resta il solutore Python.",
+                 "There is no native solver for Windows ARM64: the Python solver stays.")
+    return None
+
+
 def install_native(progress=None, env: Path | None = None, uv: Path | None = None) -> str:
-    """Add the native solver to the environment of the plugin (or to this Python's, when LoopStructural runs
-    there: with uv, into the same interpreter); its version. Raises when it cannot be installed: the
-    environment stays as it was."""
+    """Add the native solver to the environment of the plugin, on request; its version. Raises when it cannot
+    (:func:`native_problem`) or the installation fails: the environment stays as it was."""
     from pyarchinit_photogrammetry.core.progress import as_progress
 
     progress = as_progress(progress)
-    if env is None and where()[0] == "local":
-        python = Path(sys.executable)
-        env = None
-    else:
-        env = Path(env) if env is not None else env_dir()
-        if not is_installed(env):
-            raise LoopMissing(t("Prima installa LoopStructural.", "Install LoopStructural first."))
-        python = env_python(env)
+    problem = native_problem() if env is None else None
+    if problem:
+        raise LoopMissing(problem)
+    env = Path(env) if env is not None else env_dir()
+    if not recent(installed_info(env).get("loopstructural")):
+        raise LoopMissing(_old_text(installed_info(env).get("loopstructural") or "?"))
+    python = env_python(env)
     command = native_command(Path(uv) if uv is not None else find_uv(progress), python)
     if command is None:
-        raise LoopMissing(t("Il solutore nativo non c'è per Windows ARM64: resta il solutore Python.",
-                            "There is no native solver for Windows ARM64: the Python solver stays."))
+        raise LoopMissing(native_problem() or "?")
     clean = clean_environment(for_uv=True)
-    own_cache = (_DATA or (env.parent if env is not None else Path.home())) / "uv-cache"
+    own_cache = (_DATA or env.parent) / "uv-cache"
     progress(0.1, t("Installazione del solutore nativo", "Installing the native solver"))
     _uv(command, clean, progress, 0.1, 0.8, own_cache)
     if clean.get("UV_CACHE_DIR") == str(own_cache):
@@ -465,8 +503,7 @@ def install_native(progress=None, env: Path | None = None, uv: Path | None = Non
     if not info.get("native"):
         raise RuntimeError(t("Il solutore nativo è installato ma non si trova.",
                              "The native solver is installed but cannot be found."))
-    if env is not None:
-        _write_marker(env, info)
+    _write_marker(env, info)
     progress(1.0, t("Solutore nativo pronto ({0})", "Native solver ready ({0})").format(info["native"]))
     return str(info["native"])
 
