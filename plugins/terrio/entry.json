@@ -1,10 +1,10 @@
 {
   "title": "terrio",
-  "description": "Point clouds of any format (LAS, LAZ, COPC, EPT, PLY, E57, also from the web) into the project; ground classification (SMRF, CSF, PMF); cleaning with LOF and DBSCAN; colours or values (temperature, NDVI) from rasters; ellipsoidal and geoid heights (EGM2008, EGM96); reference rasters from the web and Planetary Computer; contours and elevation bands; vectors burned into the DEM; virtual point clouds of many tiles or years; vector layers from the web by area; E57, EPT, PMTiles exports; through terrio",
+  "description": "Point clouds of any format (LAS, LAZ, COPC, EPT, PLY, E57, also from the web) into the project; ground classification, cleaning, colours or values from rasters, geoid heights; contours and elevation bands, vectors into the DEM, virtual clouds of many tiles or years, web vector layers by area; exports; through terrio",
   "i18n": {
     "it": {
       "title": "terrio",
-      "description": "Nuvole di punti di ogni formato (LAS, LAZ, COPC, EPT, PLY, E57, anche dal web) nel progetto; terreno (SMRF, CSF, PMF); pulizia con LOF e DBSCAN; colori o valori (temperatura, NDVI) da raster; quote ellissoidiche e sul geoide (EGM2008, EGM96); raster di riferimento dal web e dal Planetary Computer; curve e fasce altimetriche; vettori nel DEM; nuvole virtuali di molti tasselli o anni; layer vettoriali dal web per area; esportazioni E57, EPT, PMTiles; con terrio"
+      "description": "Nuvole di punti di ogni formato (LAS, LAZ, COPC, EPT, PLY, E57, anche dal web) nel progetto; terreno, pulizia, colori o valori da raster, quote sul geoide; curve e fasce altimetriche, vettori nel DEM, nuvole virtuali di molti tasselli o anni, layer vettoriali dal web per area; esportazioni; con terrio"
     }
   },
   "min_app": "1.1.0",
