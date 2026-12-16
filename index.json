@@ -404,7 +404,7 @@
     },
     {
       "name": "terrio",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "title": "terrio",
       "description": "Point clouds of any format (LAS, LAZ, COPC, EPT, PLY, E57, also from the web) into the project; ground classification, cleaning, colours or values from rasters, geoid heights; contours and elevation bands, vectors into the DEM, virtual clouds of many tiles or years, web vector layers by area; exports; through terrio",
       "i18n": {
@@ -419,8 +419,8 @@
       "api": 1,
       "min_app": "1.1.0",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/terrio-v0.4.0/ppg_terrio-0.4.0-py3-none-any.whl",
-      "sha256": "4422cbdae5785fc890ee97debb0f86dbd8578cda65ef783214407515ee7e50a0"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/terrio-v0.4.1/ppg_terrio-0.4.1-py3-none-any.whl",
+      "sha256": "88f80cd6ae03623e01b99fff8a60d97696dc04d97b4cf647b62c3a73ac983eb5"
     },
     {
       "name": "underwater",
