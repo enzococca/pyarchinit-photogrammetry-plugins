@@ -553,6 +553,61 @@ def test_a_classified_reference_raster_keeps_its_classes_colours_and_names(tmp_p
     assert entry["params"]["classes"] == report["classes"] and entry["params"]["resampling"] == "near"
 
 
+def test_a_classified_collection_of_the_planetary_computer_keeps_its_classes(tmp_path, monkeypatch):
+    """A catalogue mosaic terrio cannot open before the warp (esa-worldcover): its classes and colours come from
+    the collection's STAC metadata, the warp takes the nearest class, never a mean of two."""
+    import rasterio
+
+    n = 60
+    a = (10 * (1 + (np.arange(n)[None, :] // 3) % 4)).repeat(n, 0).astype(np.uint8)  # 10-40 in 6 m strips
+    plain = tmp_path / "mosaico.tif"
+    terrio.Raster.from_array(a, (ORIGIN[0] - 20, 2.0, 0.0, ORIGIN[1] + SIZE + 20, 0.0, -2.0), crs=CRS,
+                             nodata=0).write(str(plain))
+    asked = []
+
+    def collection(name):
+        asked.append(name)
+        return {"item_assets": {"map": {"classification:classes": [
+            {"value": 10, "color-hint": "006400", "description": "Tree cover"},
+            {"value": 20, "color-hint": "FFBB22", "description": "Shrubland"},
+            {"value": 30, "color_hint": "FFFF4C", "description": "Grassland"},
+            {"value": 40, "color-hint": "F096FF", "description": "Cropland"}]}}}
+
+    monkeypatch.setattr(rasters, "planetary_source", lambda *a, **k: str(plain))
+    monkeypatch.setattr(rasters, "planetary_collection", collection)
+    doc = _project(tmp_path)
+    report = rasters.reference_raster(doc.chunk, collection="esa-worldcover", asset="map", product="orthomosaic",
+                                      margin=0.0, resolution=0.7)
+    assert asked == ["esa-worldcover"]
+    with rasterio.open(report["path"]) as s:
+        values = set(np.unique(s.read(1)).tolist())
+        assert values <= {0, 10, 20, 30, 40} and len(values - {0}) >= 3, values
+        assert s.colormap(1)[20][:3] == (0xFF, 0xBB, 0x22) and s.colormap(1)[30][:3] == (0xFF, 0xFF, 0x4C)
+    kept = terrio.open_raster(str(report["path"]), lazy=True)
+    assert kept.band_categories(1)[10] == "Tree cover" and kept.band_categories(1)[40] == "Cropland"
+    assert report["classes"] == {"10": "Tree cover", "20": "Shrubland", "30": "Grassland", "40": "Cropland"}
+    entry = doc.chunk.meta["versions"]["orthomosaic"][-1]
+    assert entry["params"]["resampling"] == "near" and entry["params"]["classes"] == report["classes"]
+
+
+def test_a_collection_without_classes_is_warped_as_before(tmp_path, monkeypatch):
+    """No classes in the STAC metadata (or no answer): an ordinary raster, cubic for an orthomosaic."""
+    n = 60
+    plain = tmp_path / "immagine.tif"
+    terrio.Raster.from_array(np.full((n, n), 80, np.uint8), (ORIGIN[0] - 20, 2.0, 0.0, ORIGIN[1] + SIZE + 20, 0.0,
+                             -2.0), crs=CRS).write(str(plain))
+
+    def offline(name):
+        raise OSError("offline")
+
+    monkeypatch.setattr(rasters, "planetary_source", lambda *a, **k: str(plain))
+    monkeypatch.setattr(rasters, "planetary_collection", offline)
+    doc = _project(tmp_path)
+    report = rasters.reference_raster(doc.chunk, collection="sentinel-2-l2a", product="orthomosaic", margin=0.0)
+    assert report["classes"] is None
+    assert doc.chunk.meta["versions"]["orthomosaic"][-1]["params"]["resampling"] == "cubic"
+
+
 # ------------------------------------------------------------------ 9. more raster formats
 @pytest.mark.parametrize("suffix,driver", [(".img", "HFA"), (".png", "PNG"), (".jpg", "JPEG")])
 def test_reference_rasters_of_more_formats(tmp_path, suffix, driver):

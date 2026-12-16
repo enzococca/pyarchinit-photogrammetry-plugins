@@ -41,7 +41,7 @@ from . import environment
 from .steps import StepsMixin
 from .texts import class_label, dec, num, signed, t  # noqa: F401 (the plugin's texts, for its modules too)
 
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 
 METHOD_LABELS = [("smrf", "SMRF (Simple Morphological Filter)"), ("csf", "CSF (Cloth Simulation Filter)"),
                  ("pmf", "PMF (Progressive Morphological Filter)")]
