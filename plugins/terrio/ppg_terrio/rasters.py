@@ -222,6 +222,62 @@ def planetary_source(bbox, collection: str, asset: str | None = None, datetime_r
     return f'STACIT:"{PLANETARY}/search?{urllib.parse.urlencode(params)}":' + ",".join(options)
 
 
+def planetary_collection(collection: str) -> dict:
+    """The STAC metadata of a collection of the Planetary Computer (its ``item_assets``)."""
+    import urllib.request
+
+    req = urllib.request.Request(f"{PLANETARY}/collections/{urllib.parse.quote(collection)}",
+                                 headers={"User-Agent": "ppg-terrio"})
+    with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 - the fixed https address of the catalogue
+        return json.loads(r.read().decode("utf-8"))
+
+
+def collection_classes(collection: str, asset: str | None) -> dict | None:
+    """The legend of a classified asset of a Planetary Computer collection (a land cover: ``esa-worldcover``,
+    ``esa-cci-lc``) from the ``classification:classes`` of its STAC metadata - its mosaic cannot be opened before
+    the warp, so :func:`classes_of` does not see it: ``{"categories", "rat", "classes", "colours"}`` as
+    :func:`classes_of` gives (``colours``: ``{value: (r, g, b, 255)}``), None without classes or without an
+    answer (the raster is warped as any other then)."""
+    asset = asset or CATALOGUE.get(collection, {}).get("asset")
+    if not asset:
+        return None
+    try:
+        meta = planetary_collection(collection)
+    except Exception:  # noqa: BLE001 - offline or refused: an ordinary raster
+        return None
+    entries = ((meta.get("item_assets") or {}).get(asset) or {}).get("classification:classes") or []
+    classes, colours = {}, {}
+    for e in entries:
+        try:
+            value = int(e["value"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if e.get("no_data") or not 0 <= value <= 255:
+            continue
+        classes[value] = str(e.get("description") or e.get("name") or value)
+        hint = str(e.get("color-hint") or e.get("color_hint") or "")
+        if len(hint) == 6:
+            try:
+                colours[value] = (int(hint[0:2], 16), int(hint[2:4], 16), int(hint[4:6], 16), 255)
+            except ValueError:
+                pass
+    if not classes:
+        return None
+    categories = [""] * (max(classes) + 1)
+    for value, label in classes.items():
+        categories[value] = label
+    return {"categories": categories, "rat": None, "classes": {str(v): classes[v] for v in sorted(classes)},
+            "colours": colours}
+
+
+def write_colours(path: Path, colours: dict) -> None:
+    """The colour table ``colours`` (``{value: (r, g, b, a)}``) in the GeoTIFF ``path`` itself."""
+    import rasterio
+
+    with rasterio.open(path, "r+") as d:
+        d.write_colormap(1, {int(v): tuple(int(c) for c in rgba) for v, rgba in colours.items()})
+
+
 def version_path(chunk, product: str) -> tuple[str, Path]:
     """A new id of a version of ``product`` and the path of its file, its folder made
     (``<chunk data>/versions/<product>/<id>/``, as :mod:`core.versions` keeps them)."""
@@ -291,6 +347,8 @@ def reference_raster(chunk, url: str | None = None, product: str | None = None, 
     extent = (x0 - m, y0 - m, x1 + m, y1 + m)
     progress(0.1, f"Reading {collection or url}")
     legend = classes_of(terrio, url)  # a land cover, a geological map: classes, never means of two
+    if legend is None and collection:  # a catalogue mosaic: its classes are in the collection's metadata
+        legend = collection_classes(collection, asset)
     resampling = "near" if legend is not None else "bilinear" if product == "dem" else "cubic"
     kw = {"t_srs": chunk.crs, "te": extent, "resampling": resampling}
     if resolution:
@@ -314,6 +372,8 @@ def reference_raster(chunk, url: str | None = None, product: str | None = None, 
     write_version(raster, out, "nearest" if legend is not None else "average")
     if legend is not None:
         try:
+            if legend.get("colours"):
+                write_colours(out, legend["colours"])
             write_legend(out, legend)
         except BaseException:  # a version without its classes is not kept, nor recorded
             import shutil

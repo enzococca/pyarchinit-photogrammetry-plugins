@@ -80,7 +80,8 @@ chiuderlo e riaprirlo.
 * terrio usa di base tutti i core meno uno (*Impostazioni di terrio*, `--threads`).
 * Un raster classificato (uso del suolo, carta geologica) preso come riferimento tiene le sue classi: ricampionato
   con la cella più vicina, con tabella dei colori, nomi delle categorie e tabella degli attributi (`.aux.xml`
-  accanto al GeoTIFF, che QGIS legge).
+  accanto al GeoTIFF, che QGIS legge). Una raccolta classificata del Planetary Computer (`esa-worldcover` con
+  `--asset map`, `esa-cci-lc`) prende classi, nomi e colori dai metadati STAC della raccolta.
 * I risultati del calcolatore raster del programma sono fra i raster i cui valori vanno sui punti.
 * Raster di riferimento da file ERDAS Imagine (`.img`), PNG e JPEG con i loro world file o le panoramiche.
 * Non aggiunti: il bacino di visibilità (c'è nel plugin *terrain*) e un calcolatore raster (c'è nel programma).

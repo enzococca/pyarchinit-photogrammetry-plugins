@@ -78,7 +78,8 @@ put in its place at the next start of the program, and the window says to close 
 * terrio uses all the cores but one by default (*Impostazioni di terrio*, `--threads`).
 * A classified raster (land cover, a geological map) taken as a reference keeps its classes: resampled by the
   nearest cell, with its colour table, category names and attribute table (`.aux.xml` beside the GeoTIFF, which
-  QGIS reads).
+  QGIS reads). A classified collection of the Planetary Computer (`esa-worldcover` with `--asset map`,
+  `esa-cci-lc`) takes its classes, names and colours from the collection's STAC metadata.
 * The results of the program's raster calculator are offered among the rasters whose values go onto the points.
 * Reference rasters from ERDAS Imagine (`.img`), PNG and JPEG files with their world files or overviews.
 * Not added: a viewshed (the *terrain* plugin has one) and a raster calculator (the program has one).
