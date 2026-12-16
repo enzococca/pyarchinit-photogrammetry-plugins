@@ -180,14 +180,14 @@ def _in_use(folder: Path, pypi, version: str = "0.6.1"):
 
 
 def test_the_first_terrio_goes_into_the_plugin_folder_and_is_used_at_once(folder, pypi):
-    pypi.add("0.14.0")
+    pypi.add("0.14.2")
     said = []
     with pytest.raises(environment.TerrioMissing, match="terrio is not installed"):
         environment.load()
     out = environment.install(lambda fraction, text: said.append((fraction, text)))
-    assert out == folder / "lib" == environment.lib_dir() and environment.folder_version(out) == "0.14.0"
+    assert out == folder / "lib" == environment.lib_dir() and environment.folder_version(out) == "0.14.2"
     module = environment.load()
-    assert module.__version__ == "0.14.0" and Path(module.__file__).parent == out / "terrio"
+    assert module.__version__ == "0.14.2" and Path(module.__file__).parent == out / "terrio"
     assert _beside(folder) == ["lib"], "nothing else is left in the plugin folder"
     assert said[0][0] == 0.0 and said[-1][0] == 1.0 and str(out) in said[-1][1]
 
@@ -198,30 +198,30 @@ def test_an_update_of_the_terrio_in_use_waits_beside_it_for_the_next_start(folde
     lib = folder / "lib"
     old = _in_use(folder, pypi)
     before = _files(lib)
-    pypi.add("0.14.0")
+    pypi.add("0.14.2")
     out = environment.install()
     assert _files(lib) == before, "the terrio in use is where it was, whole"
     assert environment.load() is old and old._native.BUILD == "0.6.1", "and it is still the one the plugin uses"
-    assert out == folder / "lib.new" == environment.pending_dir() and environment.pending_version() == "0.14.0"
-    assert set(_files(out)) == {"terrio/__init__.py", "terrio/_native.py", "terrio-0.14.0.dist-info/METADATA"}
+    assert out == folder / "lib.new" == environment.pending_dir() and environment.pending_version() == "0.14.2"
+    assert set(_files(out)) == {"terrio/__init__.py", "terrio/_native.py", "terrio-0.14.2.dist-info/METADATA"}
     assert _beside(folder) == ["lib", "lib.new"]
     assert environment.load() is old, "nothing changes however many times terrio is asked for"
     _restart(folder)
     new = environment.load()
-    assert new.__version__ == "0.14.0" and Path(new.__file__).parent == lib / "terrio"
-    assert new._native.BUILD == "0.14.0", "every module is of the new terrio"
+    assert new.__version__ == "0.14.2" and Path(new.__file__).parent == lib / "terrio"
+    assert new._native.BUILD == "0.14.2", "every module is of the new terrio"
     assert _beside(folder) == ["lib"] and environment.pending_version() == ""
-    assert environment.folder_version(lib) == "0.14.0" and "terrio-0.6.1.dist-info/METADATA" not in _files(lib)
+    assert environment.folder_version(lib) == "0.14.2" and "terrio-0.6.1.dist-info/METADATA" not in _files(lib)
 
 
 def test_an_update_of_a_terrio_that_is_not_in_use_takes_its_place_at_once(folder, pypi):
     lib = folder / "lib"
     _in_use(folder, pypi)
     _restart(folder)  # the terrio of the folder is there, this process has not loaded it
-    pypi.add("0.14.0")
+    pypi.add("0.14.2")
     assert environment.install() == lib
-    assert environment.load().__version__ == "0.14.0" and _beside(folder) == ["lib"]
-    assert set(_files(lib)) == {"terrio/__init__.py", "terrio/_native.py", "terrio-0.14.0.dist-info/METADATA"}
+    assert environment.load().__version__ == "0.14.2" and _beside(folder) == ["lib"]
+    assert set(_files(lib)) == {"terrio/__init__.py", "terrio/_native.py", "terrio-0.14.2.dist-info/METADATA"}
 
 
 def test_a_second_download_takes_the_place_of_the_one_that_waits(folder, pypi):
@@ -229,11 +229,11 @@ def test_a_second_download_takes_the_place_of_the_one_that_waits(folder, pypi):
     pypi.add("0.8.0")
     environment.install(version="0.8.0")
     assert environment.pending_version() == "0.8.0"
-    pypi.add("0.14.0")
+    pypi.add("0.14.2")
     assert environment.install() == folder / "lib.new"
-    assert environment.pending_version() == "0.14.0" and environment.load() is old
+    assert environment.pending_version() == "0.14.2" and environment.load() is old
     assert set(_files(folder / "lib.new")) == {"terrio/__init__.py", "terrio/_native.py",
-                                               "terrio-0.14.0.dist-info/METADATA"}, "none of the files of 0.8.0"
+                                               "terrio-0.14.2.dist-info/METADATA"}, "none of the files of 0.8.0"
     assert _beside(folder) == ["lib", "lib.new"]
 
 
@@ -243,7 +243,7 @@ def test_a_swap_that_cannot_be_done_leaves_the_terrio_that_works(folder, pypi, m
     the terrio of before is whole in its place and is the one used, the new one still waits, the log says why."""
     lib = folder / "lib"
     _in_use(folder, pypi)
-    pypi.add("0.14.0")
+    pypi.add("0.14.2")
     environment.install()
     before, waiting, rename = _files(lib), _files(folder / "lib.new"), Path.rename
     _restart(folder)
@@ -252,14 +252,14 @@ def test_a_swap_that_cannot_be_done_leaves_the_terrio_that_works(folder, pypi, m
         module = environment.load()
     assert module.__version__ == "0.6.1" and Path(module.__file__).parent == lib / "terrio"
     assert _files(lib) == before and _files(folder / "lib.new") == waiting
-    assert _beside(folder) == ["lib", "lib.new"] and environment.pending_version() == "0.14.0"
+    assert _beside(folder) == ["lib", "lib.new"] and environment.pending_version() == "0.14.2"
     lines = _warnings(caplog)
-    assert len(lines) == 1 and "0.14.0" in lines[0] and "in use by another program" in lines[0], lines
+    assert len(lines) == 1 and "0.14.2" in lines[0] and "in use by another program" in lines[0], lines
     environment.load()
     assert len([r for r in caplog.records if r.name == LOGGER]) == 1, "said once, not at every step"
     monkeypatch.setattr(Path, "rename", rename)
     _restart(folder)
-    assert environment.load().__version__ == "0.14.0" and _beside(folder) == ["lib"], "done at the start after"
+    assert environment.load().__version__ == "0.14.2" and _beside(folder) == ["lib"], "done at the start after"
 
 
 @pytest.mark.parametrize("left", ["between the moves", "before the removal", "an older leftover", "only the one aside"])
@@ -268,9 +268,9 @@ def test_what_a_stopped_swap_left_is_put_right_at_the_next_start(folder, pypi, l
     start ends with one whole terrio in ``lib`` - the new one when it is there - and nothing beside it."""
     lib, aside, waiting = folder / "lib", folder / "lib.old", folder / "lib.new"
     _in_use(folder, pypi)
-    pypi.add("0.14.0")
+    pypi.add("0.14.2")
     environment.install()
-    wanted = "0.14.0"
+    wanted = "0.14.2"
     if left == "between the moves":  # the terrio of before set aside, the new one not moved in
         lib.rename(aside)
     elif left == "before the removal":  # the new one in place, the one of before not removed
@@ -295,16 +295,16 @@ def test_an_update_that_cannot_be_put_in_place_says_to_close_the_program_and_wai
     _in_use(folder, pypi)
     _restart(folder)
     before, rename = _files(lib), Path.rename
-    pypi.add("0.14.0")
+    pypi.add("0.14.2")
     monkeypatch.setattr(Path, "rename", _stuck("lib"))
     with pytest.raises(environment.TerrioMissing, match="chiudi il programma") as error:
         environment.install()
-    assert "terrio 0.14.0" in str(error.value) and "in use by another program" in str(error.value)
+    assert "terrio 0.14.2" in str(error.value) and "in use by another program" in str(error.value)
     assert _files(lib) == before and _beside(folder) == ["lib", "lib.new"]
-    assert environment.pending_version() == "0.14.0" and environment.load().__version__ == "0.6.1"
+    assert environment.pending_version() == "0.14.2" and environment.load().__version__ == "0.6.1"
     monkeypatch.setattr(Path, "rename", rename)
     _restart(folder)
-    assert environment.load().__version__ == "0.14.0" and _beside(folder) == ["lib"]
+    assert environment.load().__version__ == "0.14.2" and _beside(folder) == ["lib"]
 
 
 @pytest.mark.parametrize("failure", ["digest", "no digest", "path", "cut", "empty"])
@@ -312,15 +312,15 @@ def test_a_download_that_fails_leaves_the_terrio_that_works_where_it_was(folder,
     lib = folder / "lib"
     old = _in_use(folder, pypi)
     before = _files(lib)
-    pypi.add("0.14.0", digest={"digest": "wrong", "no digest": "none"}.get(failure, "right"), cut=failure == "cut",
+    pypi.add("0.14.2", digest={"digest": "wrong", "no digest": "none"}.get(failure, "right"), cut=failure == "cut",
              members={"../outside.py": "x = 1\n"} if failure == "path" else None)
     if failure == "empty":  # a wheel of something else under the name of terrio
-        name, _ = _wheel("0.14.0")
+        name, _ = _wheel("0.14.2")
         data = io.BytesIO()
         with zipfile.ZipFile(data, "w") as z:
             z.writestr("other/__init__.py", "")
         pypi.files[f"https://files.invalid/{name}"] = (data.getvalue(), False)
-        pypi.listings[environment.PYPI.format(version="0.14.0")][1]["digests"] = {
+        pypi.listings[environment.PYPI.format(version="0.14.2")][1]["digests"] = {
             "sha256": hashlib.sha256(data.getvalue()).hexdigest()}
     wanted = {"digest": (environment.TerrioMissing, "does not match its SHA-256"),
               "no digest": (environment.TerrioMissing, "no SHA-256"), "path": (environment.TerrioMissing, "unsafe path"),
@@ -355,27 +355,27 @@ def _window(folder: Path, monkeypatch, answer=0):
 
 def test_the_window_offers_to_update_an_older_terrio_and_says_to_reopen_the_program(folder, pypi, monkeypatch):
     _in_use(folder, pypi)
-    pypi.add("0.14.0")
+    pypi.add("0.14.2")
     plugin, asked, said = _window(folder, monkeypatch)
     plugin.install_dialog()
     assert len(asked) == 1, f"the update is offered: {said}"
     text, options = asked[0]
-    assert "terrio 0.6.1" in text and "terrio 0.14.0" in text and f"circa {MIB} MB" in text and options == ["Aggiorna"]
-    assert environment.pending_version() == "0.14.0" and environment.load().__version__ == "0.6.1"
+    assert "terrio 0.6.1" in text and "terrio 0.14.2" in text and f"circa {MIB} MB" in text and options == ["Aggiorna"]
+    assert environment.pending_version() == "0.14.2" and environment.load().__version__ == "0.6.1"
     assert len(said) == 1 and "chiudi e riapri il programma" in said[0], said
-    assert "terrio 0.14.0" in said[0] and "resta in uso terrio 0.6.1" in said[0]
+    assert "terrio 0.14.2" in said[0] and "resta in uso terrio 0.6.1" in said[0]
     downloads = len(pypi.asked)
     plugin.install_dialog()
     assert len(asked) == 1 and len(pypi.asked) == downloads, "the terrio that waits is not downloaded again"
-    assert len(said) == 2 and "chiudi e riapri il programma" in said[1] and "terrio 0.14.0" in said[1]
+    assert len(said) == 2 and "chiudi e riapri il programma" in said[1] and "terrio 0.14.2" in said[1]
     _restart(folder)
     plugin.install_dialog()
-    assert said[2] == "terrio 0.14.0 e' gia' disponibile." and len(asked) == 1 and len(pypi.asked) == downloads
+    assert said[2] == "terrio 0.14.2 e' gia' disponibile." and len(asked) == 1 and len(pypi.asked) == downloads
 
 
 def test_an_update_that_is_not_wanted_downloads_nothing(folder, pypi, monkeypatch):
     _in_use(folder, pypi)
-    pypi.add("0.14.0")
+    pypi.add("0.14.2")
     downloads = len(pypi.asked)
     plugin, asked, said = _window(folder, monkeypatch, answer=None)
     plugin.install_dialog()
@@ -387,26 +387,26 @@ def test_a_step_does_not_offer_again_the_terrio_that_waits_for_the_next_start(fo
     """A step that needs a newer terrio than the one in use offers the download once; asked again before the
     program is closed, it says that the new terrio waits."""
     _in_use(folder, pypi, "0.4.2")
-    pypi.add("0.14.0")
+    pypi.add("0.14.2")
     plugin, asked, said = _window(folder, monkeypatch)
     assert plugin._ready(environment.FEATURES_SINCE, "La pulizia") is False
     assert len(asked) == 1 and "La pulizia richiede terrio 0.5" in asked[0][0] and asked[0][1] == ["Scarica"]
-    assert environment.pending_version() == "0.14.0" and "chiudi e riapri il programma" in said[-1]
+    assert environment.pending_version() == "0.14.2" and "chiudi e riapri il programma" in said[-1]
     downloads = len(pypi.asked)
     assert plugin._ready(environment.FEATURES_SINCE, "La pulizia") is False
     assert len(asked) == 1 and len(pypi.asked) == downloads, "not offered and not downloaded a second time"
-    assert len(said) == 2 and "terrio 0.14.0" in said[1] and "chiudi e riapri il programma" in said[1]
+    assert len(said) == 2 and "terrio 0.14.2" in said[1] and "chiudi e riapri il programma" in said[1]
     assert said[1].startswith("La pulizia richiede terrio 0.5 o successivo.") and "resta in uso terrio 0.4.2" in said[1]
     _restart(folder)
     assert plugin._ready(environment.FEATURES_SINCE, "La pulizia") is True and len(asked) == 1 and len(said) == 2
 
 
 def test_the_first_download_from_the_window_is_ready_at_once(folder, pypi, monkeypatch):
-    pypi.add("0.14.0")
+    pypi.add("0.14.2")
     plugin, asked, said = _window(folder, monkeypatch)
     assert plugin._ready() is False
     assert len(asked) == 1 and "terrio non e' installato" in asked[0][0] and asked[0][1] == ["Scarica"]
-    assert len(said) == 1 and "terrio 0.14.0 installato in" in said[0] and "Avvia di nuovo il passo" in said[0]
+    assert len(said) == 1 and "terrio 0.14.2 installato in" in said[0] and "Avvia di nuovo il passo" in said[0]
     assert plugin._ready() is True and _beside(folder) == ["lib"]
 
 
@@ -415,7 +415,7 @@ def test_a_first_terrio_that_cannot_be_put_in_place_is_not_downloaded_twice(fold
     Windows): the window does not offer the download again, the log says why once, and the step after - the
     folder free again - the terrio is put in place and used."""
     rename = Path.rename
-    pypi.add("0.14.0")
+    pypi.add("0.14.2")
     plugin, asked, said = _window(folder, monkeypatch)
     monkeypatch.setattr(Path, "rename", _stuck("lib.new"))
     with pytest.raises(environment.TerrioMissing, match="chiudi il programma"):  # the window shows it as an error
@@ -425,13 +425,13 @@ def test_a_first_terrio_that_cannot_be_put_in_place_is_not_downloaded_twice(fold
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         assert plugin._ready() is False
     assert len(asked) == 1 and len(pypi.asked) == downloads, "not offered and not downloaded a second time"
-    assert said == ["terrio 0.14.0 e' gia' scaricato nella cartella del plugin: chiudi e riapri il programma per "
+    assert said == ["terrio 0.14.2 e' gia' scaricato nella cartella del plugin: chiudi e riapri il programma per "
                     "usarlo."], "and nothing of a terrio in use: there is none"
     lines = _warnings(caplog)
-    assert len(lines) == 1 and "0.14.0" in lines[0] and "in use by another program" in lines[0], lines
+    assert len(lines) == 1 and "0.14.2" in lines[0] and "in use by another program" in lines[0], lines
     monkeypatch.setattr(Path, "rename", rename)
     assert plugin._ready() is True and _beside(folder) == ["lib"] and len(asked) == 1 and len(said) == 1
-    assert environment.load().__version__ == "0.14.0"
+    assert environment.load().__version__ == "0.14.2"
 
 
 @pytest.mark.parametrize("found", ["0.15.0", "0.3.0"])
@@ -447,7 +447,7 @@ def test_a_terrio_outside_the_accepted_range_is_named_with_the_range(folder, pyp
     text, options = asked[0]
     assert "non e' installato" not in text
     assert f"terrio {found}" in text and "da 0.3.2" in text and "0.15 escluso" in text, text
-    assert "terrio 0.14.0" in text and options == ["Scarica"]
+    assert "terrio 0.14.2" in text and options == ["Scarica"]
 
 
 def test_a_newer_terrio_of_the_environment_is_named_and_pip_is_said(folder, pypi, monkeypatch):
@@ -463,7 +463,7 @@ def test_a_newer_terrio_of_the_environment_is_named_and_pip_is_said(folder, pypi
     assert "pip install" in said[0] and environment.requirement() in said[0]
 
 
-@pytest.mark.parametrize("failure", [environment.TerrioMissing("no wheel of terrio 0.14.0 for this computer"),
+@pytest.mark.parametrize("failure", [environment.TerrioMissing("no wheel of terrio 0.14.2 for this computer"),
                                      ConnectionResetError(54, "Connection reset by peer")])
 def test_an_install_from_the_command_line_that_fails_is_a_sentence(folder, monkeypatch, capsys, failure):
     """``ppg plugin terrio install``: a download that fails is said in one line and the command ends with 1."""

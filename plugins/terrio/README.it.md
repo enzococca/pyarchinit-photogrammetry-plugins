@@ -96,7 +96,7 @@ chiuderlo e riaprirlo.
   pip install "ppg-terrio @ git+https://github.com/enzococca/pyarchinit-photogrammetry-plugins#subdirectory=plugins/terrio"
   ```
 
-Il plugin è scritto per terrio 0.14.0 e pip installa `terrio>=0.5,<0.15`. Un terrio più vecchio (0.3.2 e le
+Il plugin è scritto per terrio 0.14.2 e pip installa `terrio>=0.5,<0.15`. Un terrio più vecchio (0.3.2 e le
 versioni 0.4, come quello che può trovarsi nella cartella del plugin dell'applicazione) fa ancora
 l'importazione, la classificazione del terreno, i raster di riferimento e le esportazioni; la pulizia, i colori
 e i valori, le quote e il Planetary Computer richiedono la 0.5 e lo dicono - la finestra propone di scaricarla.
@@ -125,8 +125,9 @@ terrio è giovane e le sue funzioni possono ancora cambiare prima della 1.0. L'e
 * Layer vettoriali dal web: solo i formati con un indice spaziale si leggono a intervalli (FlatGeobuf con il suo
   indice, GeoPackage, GeoParquet, uno shapefile con il suo `.qix`). Gli altri su un server web (GeoJSON, file senza
   indice) si scaricano interi, una volta, in una cartella temporanea; sopra i 50 MB, o quando il server non dice la
-  dimensione, la finestra chiede prima (`--allow-download` dalla riga di comando). Su s3, gs e az li legge terrio. Il
-  GeoJSON si legge con un thread (terrio 0.14 sbaglia a leggerlo con più thread sotto un limite). La rete di PROJ
+  dimensione, la finestra chiede prima (`--allow-download` dalla riga di comando). Su s3, gs e az li legge terrio. Con
+  terrio 0.14.0 e 0.14.1 il GeoJSON si legge con un thread (sbagliano a leggerlo con più thread sotto un limite;
+  corretto nella 0.14.2). La rete di PROJ
   resta come l'ha impostata il programma.
 * Le curve e l'indice di una nuvola virtuale (`terrio vpc build`) vanno fino in fondo una volta partiti: *Annulla*
   si sente prima e dopo. Bruciare vettori tiene il DEM in memoria, come gli strumenti DEM del programma.

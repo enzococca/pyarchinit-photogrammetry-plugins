@@ -94,7 +94,7 @@ put in its place at the next start of the program, and the window says to close 
   pip install "ppg-terrio @ git+https://github.com/enzococca/pyarchinit-photogrammetry-plugins#subdirectory=plugins/terrio"
   ```
 
-The plugin is written for terrio 0.14.0 and pip installs `terrio>=0.5,<0.15`. An older terrio (0.3.2 and
+The plugin is written for terrio 0.14.2 and pip installs `terrio>=0.5,<0.15`. An older terrio (0.3.2 and
 the 0.4 releases, as the plugin folder of the application may hold) still runs the import, the ground
 classification, the reference rasters and the exports; the cleaning, the colours and values, the heights and
 the Planetary Computer need 0.5 and say so - the window offers to download it. terrio is young and its API
@@ -128,8 +128,8 @@ may still change before 1.0. terrio's licence expression is `MIT AND MPL-2.0` up
 * Web vector layers: only formats with a spatial index are read by ranges (FlatGeobuf with its index, GeoPackage,
   GeoParquet, a shapefile with its `.qix`). Others on a web server (GeoJSON, files without an index) are downloaded
   whole, once, into a temporary folder; above 50 MB, or when the server does not give the size, the window asks
-  first (`--allow-download` on the command line). On s3, gs and az they are left to terrio. GeoJSON is read by one
-  thread (terrio 0.14 fails reading it by several under a thread limit). PROJ's network stays as the program set it.
+  first (`--allow-download` on the command line). On s3, gs and az they are left to terrio. With terrio 0.14.0 and
+  0.14.1 GeoJSON is read by one thread (they fail reading it by several under a thread limit; fixed in 0.14.2). PROJ's network stays as the program set it.
 * The contours and the index of a virtual cloud (`terrio vpc build`) run to their end once started: *Annulla* is
   heard before and after them. Burning vectors holds the DEM in memory, as the program's own DEM tools do.
 * Virtual point clouds: a cloud of all the tiles must fit in memory - choose the survey's area, a limit of points
