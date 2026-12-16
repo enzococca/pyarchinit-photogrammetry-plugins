@@ -142,15 +142,28 @@ def warp_progress(progress, start: float, span: float):
 
 
 TEXT_VECTORS = (".geojson", ".json", ".geojsonl", ".geojsons", ".ndjson")
+SPLIT_GEOJSON = ((0, 14), (0, 14, 2))  # terrio 0.14.0 and 0.14.1 (opengeos/terrio#1939, fixed in 0.14.2)
+
+
+def _version(terrio) -> tuple:
+    out = []
+    for part in str(getattr(terrio, "__version__", "0")).split("."):
+        digits = "".join(ch for ch in part if ch.isdigit())
+        if not digits:
+            break
+        out.append(int(digits))
+    return tuple(out)
 
 
 @contextmanager
 def vector_read(terrio, source):
-    """Around a read of the vector file ``source``: terrio 0.14 panics reading a GeoJSON file by several threads
-    under ``thread_limit`` (an index out of range in its parallel parser), so such a file is read by one thread."""
+    """Around a read of the vector file ``source``: terrio 0.14.0 and 0.14.1 panic reading a GeoJSON file by
+    several threads under ``thread_limit`` (an index out of range in its parallel parser, opengeos/terrio#1939),
+    so with them such a file is read by one thread. From 0.14.2 it is read within the step's limit like the rest."""
     path = str(source).split("?")[0].lower()
     limit = getattr(terrio, "thread_limit", None)
-    if limit is not None and path.endswith(TEXT_VECTORS):
+    low, high = SPLIT_GEOJSON
+    if limit is not None and path.endswith(TEXT_VECTORS) and low <= _version(terrio) < high:
         with limit(1):
             yield
     else:

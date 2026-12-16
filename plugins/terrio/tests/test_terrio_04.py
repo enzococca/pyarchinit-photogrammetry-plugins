@@ -911,7 +911,8 @@ def test_a_step_that_fails_while_writing_leaves_no_file_behind(tmp_path, monkeyp
 
 
 def test_a_geojson_layer_is_read_within_the_thread_limit(tmp_path, monkeypatch):
-    """terrio 0.14 panics reading GeoJSON by several threads under a thread limit: the plugin reads it by one."""
+    """A GeoJSON layer burned under a limit of 4 threads: by one thread with terrio 0.14.0-0.14.1 (which panic
+    otherwise), by the step's limit from 0.14.2."""
     from ppg_terrio import surfaces
 
     doc = _project(tmp_path)
@@ -919,3 +920,26 @@ def test_a_geojson_layer_is_read_within_the_thread_limit(tmp_path, monkeypatch):
     out = surfaces.burn(doc.chunk, _excavation(tmp_path / "scavo.geojson"), attribute="prof", add=True,
                         where="tipo = 'scavo'")
     assert out["cells"] == 400
+
+
+def test_only_the_terrio_releases_with_the_geojson_panic_read_it_by_one_thread():
+    """opengeos/terrio#1939: 0.14.0 and 0.14.1 read GeoJSON by one thread, 0.14.2 and later within the step's limit,
+    other formats always within it."""
+    limits = []
+
+    class Fake:
+        def __init__(self, version):
+            self.__version__ = version
+
+        @contextmanager
+        def thread_limit(self, n):
+            limits.append(n)
+            yield
+
+    for version, source, expected in [("0.14.0", "a.geojson", [1]), ("0.14.1", "b.json?x=1", [1]),
+                                      ("0.14.2", "a.geojson", []), ("0.14.10", "a.ndjson", []),
+                                      ("0.14.1", "a.gpkg", [])]:
+        limits.clear()
+        with runtime.vector_read(Fake(version), source):
+            pass
+        assert limits == expected, (version, source, limits)

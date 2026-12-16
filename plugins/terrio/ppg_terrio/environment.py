@@ -37,7 +37,7 @@ import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
-TERRIO_VERSION = "0.14.0"  # the version the plugin is written and tested with, the one install() downloads
+TERRIO_VERSION = "0.14.2"  # the version the plugin is written and tested with, the one install() downloads
 OLDEST, NEWEST = (0, 3, 2), (0, 15)  # accepted: from 0.3.2 up to (not including) 0.15
 FEATURES_SINCE = (0, 5)  # LOF, DBSCAN, colorization, heights through geoid grids, Planetary Computer signing
 PYPI = "https://pypi.org/pypi/terrio/{version}/json"
