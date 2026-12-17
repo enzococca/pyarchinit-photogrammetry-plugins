@@ -16,8 +16,8 @@
    frame; known positions (USBL) place it (:mod:`.levelling`).
 
 The *Subacqueo* pane and the *Plugin > Subacqueo* menu in the window, the products under each chunk
-in the workspace; ``ppg plugin underwater ...`` from the command line; *File > Esporta > Foto
-subacquee (CSV)*.
+in the workspace; ``ppg plugin underwater ...`` from the command line; *File > Esporta > Dai plugin >
+Foto subacquee (CSV)*.
 """
 from __future__ import annotations
 

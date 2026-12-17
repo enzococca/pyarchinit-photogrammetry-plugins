@@ -142,7 +142,7 @@ almeno 1: sotto 1 l'incisione sarebbe più rapida sulle celle piatte e nessuna s
   drenata, istantanee, differenze), opacità, *Aggiungi come versione del DEM*, *Confronta con un altro
   chunk...*, *Esporta...*, *Rimuovi*;
 * le simulazioni nell'albero dell'area di lavoro, nel progetto QGIS del programma, nel calcolatore
-  raster (programma 1.4.0 o successivo); *File > Esporta > Paesaggio nel tempo (GeoTIFF)*;
+  raster (programma 1.4.0 o successivo); *File > Esporta > Dai plugin > Paesaggio nel tempo (GeoTIFF)*;
 * dalla 0.2.0, con il programma 2.2.0 o successivo, ogni raster di una simulazione nel registro dei
   layer del progetto (`landscape:<simulazione>_final`, `_dz`, `_area`; un'istantanea
   `landscape:snap_<anni>`, `snap_<anni>_2`... per le simulazioni successive), con il nome

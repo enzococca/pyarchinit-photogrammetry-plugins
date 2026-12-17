@@ -137,7 +137,7 @@ fotogrammetrico (il DEM e l'ortofoto del chunk).
   sezione per i sondaggi nell'ordine in cui sono stati scelti, le tracce delle sezioni come layer
   (sondaggi e tracce ridisegnati su ogni raster che la vista mostra),
   le esportazioni, il progetto QGIS (superfici, sondaggi e sezioni; anche per un chunk in un sistema
-  locale). *File > Esporta > Sondaggi e superfici geoarcheologiche (GeoPackage)*.
+  locale). *File > Esporta > Dai plugin > Sondaggi e superfici geoarcheologiche (GeoPackage)*.
 * `ppg plugin geoarchaeology import|list|order|archaeological|surfaces|section|model|model-chunk|logs|implicit|implicit-data|implicit-mark|implicit-fault|implicit-verification|implicit-status|implicit-install|implicit-benchmark|export|remove PROGETTO ...`;
   `ppg plugin geoarchaeology help` stampa le opzioni di ogni comando.
 

@@ -9,8 +9,8 @@ same ground.
   orthomosaic or DEM (or on an empty view, framed on the grid) with band, palette and opacity,
   the anomalies drawn on the view, the exports (GeoTIFF, Surfer GRD, GeoPackage of the outlines
   and the anomalies), the QGIS project;
-* *Plugin > Geofisica* menu actions for the same; *File > Esporta > Griglie e anomalie geofisiche
-  (GeoPackage)*;
+* *Plugin > Geofisica* menu actions for the same; *File > Esporta > Dai plugin >
+  Griglie e anomalie geofisiche (GeoPackage)*;
 * ``ppg plugin geophysics import|list|georef|filter|export ...`` from the command line;
 * electrical resistivity tomography (0.2.0): the *ERT* tab of the pane, the readings of a
   resistivity meter, the line in the survey, the pseudosection and its filters, the inversion with

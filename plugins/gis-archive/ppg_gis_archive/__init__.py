@@ -3,7 +3,7 @@ contour lines, stratigraphic units, sections, stones, markers, DEM and orthomosa
 database outside PyArchInit: a GeoPackage, a PostgreSQL/PostGIS database or a SpatiaLite file.
 
 * *Plugin > Archivio GIS > Salva in un database GIS...* - choose the database and what to save;
-* *File > Esporta > Archivio GIS (GeoPackage)...* - everything into a GeoPackage at once;
+* *File > Esporta > Dai plugin > Archivio GIS (GeoPackage)...* - everything into a GeoPackage at once;
 * ``ppg plugin gis-archive PROJECT TARGET [--what ...]`` - the same from the command line.
 """
 from __future__ import annotations

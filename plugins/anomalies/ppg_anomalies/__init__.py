@@ -7,7 +7,7 @@ sources and its concordance - checked against the boreholes (the validation poin
   thresholds, the boreholes, the run in the background; the maps made, their polygons and the check; the polygons on
   the view (layer *Anomalie concordanti*), the GeoPackage, the web site (off; on only by an explicit choice, after a
   warning: the anomalies show unexcavated sites);
-* *File > Esporta > Anomalie concordanti (GeoPackage)*;
+* *File > Esporta > Dai plugin > Anomalie concordanti (GeoPackage)*;
 * ``ppg plugin anomalies layers|run|list|export|site|remove PROJECT ...``.
 
 The method is in :mod:`.engine`, the runs of a chunk in :mod:`.runs` (``<chunk data>/anomalies/<run>/``,

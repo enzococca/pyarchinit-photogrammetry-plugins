@@ -140,7 +140,7 @@ incision would be fastest on flat cells and no estimate would hold.
   drainage area, snapshots, differences), opacity, *Add as a version of the DEM*, *Compare with
   another chunk...*, *Export...*, *Remove*;
 * the runs in the workspace tree, in the QGIS project of the program, in the raster calculator
-  (program 1.4.0 or later); *File > Esporta > Paesaggio nel tempo (GeoTIFF)*;
+  (program 1.4.0 or later); *File > Esporta > Dai plugin > Paesaggio nel tempo (GeoTIFF)*;
 * since 0.2.0, with the program 2.2.0 or later, every raster of a run in the register of the layers
   of the project (`landscape:<run>_final`, `_dz`, `_area`; a snapshot `landscape:snap_<years>`,
   `snap_<years>_2`... for the runs after), with its name in both

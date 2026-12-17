@@ -131,7 +131,7 @@ DEM and the orthomosaic of the chunk).
   through the boreholes in the order they were picked, the section traces as a layer (boreholes
   and traces drawn again on every raster the view shows), the
   exports, the QGIS project (surfaces, boreholes and sections; also for a chunk in a local
-  system). *File > Esporta > Sondaggi e superfici geoarcheologiche (GeoPackage)*.
+  system). *File > Esporta > Dai plugin > Sondaggi e superfici geoarcheologiche (GeoPackage)*.
 * `ppg plugin geoarchaeology import|list|order|archaeological|surfaces|section|model|model-chunk|logs|implicit|implicit-data|implicit-mark|implicit-fault|implicit-verification|implicit-status|implicit-install|implicit-benchmark|export|remove PROJECT ...`;
   `ppg plugin geoarchaeology help` prints the options of every command.
 

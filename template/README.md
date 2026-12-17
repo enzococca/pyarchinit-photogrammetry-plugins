@@ -3,7 +3,7 @@
 The start of a [pyarchinit-photogrammetry](https://github.com/enzococca/pyarchinit-photogrammetry)
 plugin (1.1 or later). It adds two menu actions (a summary of the chunk, the statistics of the DEM
 computed in the background), a command (`ppg plugin chunk-summary PROJECT`) and an export format
-(*File > Esporta > Riepilogo del chunk (Markdown)*). The guide is
+(*File > Esporta > Dai plugin > Riepilogo del chunk (Markdown)*). The guide is
 [docs/plugins.md](https://github.com/enzococca/pyarchinit-photogrammetry/blob/main/docs/plugins.md).
 
 1. Copy this folder and rename the package (`ppg_my_plugin`), the distribution (`name` in

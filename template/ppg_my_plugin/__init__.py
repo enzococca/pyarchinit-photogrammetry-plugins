@@ -6,7 +6,7 @@ It shows what a plugin can add:
 * two menu actions (*Plugin > Il mio plugin*): a summary of the active chunk in a message, and the
   statistics of the DEM computed in the background with the progress bar of the window;
 * a command of the command line: ``ppg plugin chunk-summary PROJECT [--chunk LABEL]``;
-* an export format: *File > Esporta > Riepilogo del chunk (Markdown)...*;
+* an export format: *File > Esporta > Dai plugin > Riepilogo del chunk (Markdown)...*;
 * settings kept between sessions (how many times the summary was shown).
 """
 from __future__ import annotations

@@ -15,9 +15,9 @@ shapely ed ezdxf arrivano con lui.
 | *... > Mostra le linee elettriche* | Di nuovo i layer, per esempio dopo aver riaperto il progetto. |
 | *... > Elenco delle linee elettriche...* | Una tabella: id, linea, lunghezza, freccia, franco, ostacolo, azimut, punti; i pali con altezza e conduttori. |
 | *... > Dimentica le linee elettriche* | Toglie il risultato; i punti classificati dal plugin riprendono la classe che avevano. Le classi 14 e 15 di un lidar importato o di un altro strumento, e le etichette date a mano, restano. |
-| *File > Esporta > Linee elettriche (GeoPackage)* | Tabelle `linee_elettriche` (LINESTRING Z, un vertice ogni metro, gli attributi della tabella) e `pali` (POINT Z a terra), nel CRS del chunk. Un GeoPackage esistente tiene le sue altre tabelle; un file che esiste e non è un GeoPackage non viene mai cancellato: l'esportazione si ferma con un errore. |
-| *File > Esporta > Linee elettriche (DXF)* | Polilinee 3D sul layer `LINEE_ELETTRICHE`, i pali come linee verticali su `PALI`, etichette `L1`, `P1`... su `ETICHETTE`; metri, coordinate mondo. |
-| *File > Esporta > Linee elettriche (CSV)* | Una riga per conduttore con attributi ed estremi; i pali in `<nome>_pali.csv` accanto. |
+| *File > Esporta > Dai plugin > Linee elettriche (GeoPackage)* | Tabelle `linee_elettriche` (LINESTRING Z, un vertice ogni metro, gli attributi della tabella) e `pali` (POINT Z a terra), nel CRS del chunk. Un GeoPackage esistente tiene le sue altre tabelle; un file che esiste e non è un GeoPackage non viene mai cancellato: l'esportazione si ferma con un errore. |
+| *File > Esporta > Dai plugin > Linee elettriche (DXF)* | Polilinee 3D sul layer `LINEE_ELETTRICHE`, i pali come linee verticali su `PALI`, etichette `L1`, `P1`... su `ETICHETTE`; metri, coordinate mondo. |
+| *File > Esporta > Dai plugin > Linee elettriche (CSV)* | Una riga per conduttore con attributi ed estremi; i pali in `<nome>_pali.csv` accanto. |
 
 Dalla riga di comando:
 

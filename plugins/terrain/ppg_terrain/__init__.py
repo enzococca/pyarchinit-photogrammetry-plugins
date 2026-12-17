@@ -8,7 +8,7 @@
   elongation of every nested polygon), the viewshed from a point; the products in a table, the
   overlay on the orthomosaic or DEM with palette and opacity, the vectors as layers of the view,
   the exports (GeoTIFF, GeoPackage), the QGIS project;
-* *Plugin > Terreno* menu actions for the same; *File > Esporta > Analisi del terreno (GeoPackage)*;
+* *Plugin > Terreno* menu actions for the same; *File > Esporta > Dai plugin > Analisi del terreno (GeoPackage)*;
 * ``ppg plugin terrain hydrology|geomorph|depressions|viewshed|list|export|remove ...``.
 
 WhiteboxTools is a program (MIT): its binary for this computer is downloaded once into the

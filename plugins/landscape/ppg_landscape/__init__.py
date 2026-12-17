@@ -8,7 +8,8 @@ and deposition with SPACE), simulated with Landlab (MIT, CSDMS) on the DEM of th
   surface added as a version of the DEM, the comparison with the DEM of another chunk (a later
   phase), the export; the runs in the workspace tree, in the QGIS project and in the raster
   calculator;
-* *Plugin > Paesaggio nel tempo* menu actions; *File > Esporta > Paesaggio nel tempo (GeoTIFF)*;
+* *Plugin > Paesaggio nel tempo* menu actions; *File > Esporta > Dai plugin > Paesaggio
+  nel tempo (GeoTIFF)*;
 * ``ppg plugin landscape run|estimate|list|show|export|version|compare|remove|install|status``.
 
 Landlab is never imported by the program: it runs in a process of its own (:mod:`.worker`, the

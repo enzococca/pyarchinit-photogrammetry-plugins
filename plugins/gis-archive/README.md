@@ -47,7 +47,7 @@ psycopg2, or psycopg 3 where psycopg2 is missing (the Windows ARM64 application)
 * *Plugin > Archivio GIS > Salva in un database GIS...*: the database (a file, or server, port,
   database, user, password and schema of PostgreSQL) and what to save. Everything but the password
   is remembered for the next time.
-* *File > Esporta > Archivio GIS (GeoPackage)...*: everything into a GeoPackage at once.
+* *File > Esporta > Dai plugin > Archivio GIS (GeoPackage)...*: everything into a GeoPackage at once.
 * Command line:
 
   ```bash

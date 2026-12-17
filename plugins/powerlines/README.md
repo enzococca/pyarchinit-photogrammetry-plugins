@@ -15,9 +15,9 @@ numpy, SciPy, shapely and ezdxf come with it.
 | *... > Mostra le linee elettriche* | The layers again, for example after the project is reopened. |
 | *... > Elenco delle linee elettriche...* | A table: id, line, length, sag, clearance, obstacle, azimuth, points; the poles with their height and conductors. |
 | *... > Dimentica le linee elettriche* | Removes the result; the points the plugin classified take back the class they had. The classes 14 and 15 of an imported lidar or of another tool, and the labels given by hand, stay. |
-| *File > Esporta > Linee elettriche (GeoPackage)* | Tables `linee_elettriche` (LINESTRING Z, a vertex every metre, the attributes of the table) and `pali` (POINT Z at the ground), in the CRS of the chunk. An existing GeoPackage keeps its other tables; a file that exists and is not a GeoPackage is never deleted: the export stops with an error. |
-| *File > Esporta > Linee elettriche (DXF)* | 3D polylines on the layer `LINEE_ELETTRICHE`, the poles as vertical lines on `PALI`, labels `L1`, `P1`... on `ETICHETTE`; metres, world coordinates. |
-| *File > Esporta > Linee elettriche (CSV)* | One row per conductor with its attributes and ends; the poles in `<name>_pali.csv` beside it. |
+| *File > Esporta > Dai plugin > Linee elettriche (GeoPackage)* | Tables `linee_elettriche` (LINESTRING Z, a vertex every metre, the attributes of the table) and `pali` (POINT Z at the ground), in the CRS of the chunk. An existing GeoPackage keeps its other tables; a file that exists and is not a GeoPackage is never deleted: the export stops with an error. |
+| *File > Esporta > Dai plugin > Linee elettriche (DXF)* | 3D polylines on the layer `LINEE_ELETTRICHE`, the poles as vertical lines on `PALI`, labels `L1`, `P1`... on `ETICHETTE`; metres, world coordinates. |
+| *File > Esporta > Dai plugin > Linee elettriche (CSV)* | One row per conductor with its attributes and ends; the poles in `<name>_pali.csv` beside it. |
 
 From the command line:
 

@@ -2,8 +2,8 @@
 
 Under water the colour of a pixel depends on that distance: the light it sends is absorbed along
 the way, and the suspended particles add their own light (backscatter) growing with it. The program
-knows the distance from its depth maps (*Flusso di lavoro > Mappe di profondità*, also built by the
-dense cloud): COLMAP depth maps of the *undistorted* photos, written in
+knows the distance from its depth maps (*Flusso di lavoro > Costruisci nuvola densa...*, or only them with
+*Solo le mappe di profondità*): COLMAP depth maps of the *undistorted* photos, written in
 ``<chunk data>/dense/stereo/depth_maps/<image name>.geometric.bin``, one per aligned photo, with
 the pinhole camera of the undistorted photo in ``dense/sparse``. A depth map holds ``z`` (along the
 optical axis) in the units of the internal frame, its pixel ``(col, row)`` seeing the ray

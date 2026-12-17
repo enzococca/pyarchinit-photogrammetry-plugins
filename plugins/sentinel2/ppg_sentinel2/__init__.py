@@ -11,8 +11,8 @@ them, weaker or greener in some seasons).
   month with its chart, the overlay of a date or a period (or natural colour) on the
   orthomosaic, the crop-mark maps (the index minus its smooth background, as a z-score) and
   the composites of a period, the exports (GeoTIFF stack, CSV, PNG), the QGIS project;
-* *Plugin > Sentinel-2* menu actions; *File > Esporta > Serie temporale Sentinel-2 (CSV)* and
-  *Stack Sentinel-2 (GeoTIFF)*;
+* *Plugin > Sentinel-2* menu actions; *File > Esporta > Dai plugin > Serie temporale
+  Sentinel-2 (CSV)* and *Stack Sentinel-2 (GeoTIFF)*;
 * ``ppg plugin sentinel2 search|fetch|compute|series|composite|cropmarks|list|export|remove|remove-scene PROJECT ...``;
 * from program 1.3.4, a *Sentinel-2* node per chunk in the project's tree: the acquisitions read, the
   indices by date, the series, the composites and the crop-mark maps, shown by a double click; and

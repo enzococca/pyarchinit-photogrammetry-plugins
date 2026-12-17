@@ -12,8 +12,8 @@ photogrammetric survey (the DEM and the orthomosaic of the chunk).
   dips, in a process of its own); the boreholes and the section
   traces as layers of the view (drawn again on every raster the view shows), a surface or a
   thickness over the orthomosaic or DEM with palette and opacity, the exports, the QGIS project;
-* *Plugin > Geoarcheologia* menu actions for the same; *File > Esporta > Sondaggi e superfici
-  geoarcheologiche (GeoPackage)*;
+* *Plugin > Geoarcheologia* menu actions for the same; *File > Esporta > Dai plugin >
+  Sondaggi e superfici geoarcheologiche (GeoPackage)*;
 * ``ppg plugin geoarchaeology import|list|order|surfaces|section|model|model-chunk|logs|export|remove|
   implicit|implicit-data|implicit-mark|implicit-fault|implicit-verification|implicit-status|implicit-install|
   implicit-benchmark|archaeological PROJECT ...``;
