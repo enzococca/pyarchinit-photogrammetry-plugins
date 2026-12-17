@@ -164,8 +164,8 @@ Chiedere di nuovo di un'ipotesi non ancora accettata («falla più alta») la so
 
 Muri, torri, tratti di cerchio e archi li fa il plugin con le misure che dà il modello, sulla pianta dei resti: sono solidi chiusi, con il
 loro volume. Un piano antico è steso sul rilievo alla distanza che dici. **Uno più basso del rilievo ne è coperto**, come dal proxy dello
-strato che ha sopra: per vederlo nascondili in Blender (l'occhio nell'elenco degli oggetti). Le ipotesi sono forme semplici di un solo
-colore, senza texture: mostrano ciò che si suppone, non l'aspetto che aveva.
+strato che ha sopra: per vederlo nascondili in Blender (l'occhio nell'elenco degli oggetti). Le ipotesi sono forme semplici, all'inizio di un
+solo colore: mostrano ciò che si suppone, non l'aspetto che aveva. Vedi *Ipotesi o realistico* qui sotto.
 
 ### Ipotesi e contesto illustrativo
 
@@ -177,6 +177,36 @@ possono nascondere o svuotare.
 Le unità virtuali sono scritte in un file loro, `<sito>.recon.em.json`, accanto all'em.json del sito, che non viene toccato: PyArchInit
 ed EMtools possono riscriverlo senza perderle. Un'unità dello stesso tempo di quella che completa ha nella matrice il rapporto
 `has_same_time`; la scheda US lo dice a parole e non come *Si lega a* o *Uguale a*, che affermano un legame fisico.
+
+### Ipotesi o realistico
+
+*Aspetto*, nel pannello, vale per tutta la scena. **Ipotesi**, quello di partenza, dà a ogni ricostruzione il colore della sua
+epoca. **Realistico** la mostra con la **muratura dei resti**: dalle fotografie del modello, sul tratto migliore dell'unità che completa, il
+plugin ricava un campione che si ripete senza giunture e lo mette sull'ipotesi in scala, con i filari in piano e alla quota di quelli
+veri. La prima volta servono una decina di secondi per unità su un modello di un milione di facce; si può annullare. Cambia solo come Blender mostra le ricostruzioni: la matrice, i volumi, la scheda
+US, l'IFC, il sito web e la vista 3D del programma restano quelli dell'ipotesi.
+
+* **Materiale**, sulla scheda, con *Realistico* acceso: *Come 1.USM2* per ogni unità completata, poi intonaco, terra cruda, legno, foglie di
+  palma, terreno, acqua. Un'unità senza fotografie adatte è in elenco ma non si può scegliere, e sotto c'è il motivo. Il plugin parte dalla prima muratura
+  usabile, altrimenti dall'intonaco (dal terreno per una superficie); l'assistente può proporne un altro, ma la tua scelta vale di più e
+  resta quando accetti, ritocchi o ritiri l'ipotesi.
+* *Dettaglio basso* vuol dire che le fotografie mostrano poco da vicino; *campione piccolo*, sotto i 3 m circa, che la ripetizione può vedersi.
+* **La muratura ricostruita è un po' più chiara di quella dei resti**, e ha una traccia del colore dell'epoca: è voluto, come in un
+  restauro, perché ciò che è aggiunto si distingua da ciò che è stato trovato.
+* Piante, acqua e terreno del contesto hanno il loro materiale nel riquadro *Ambiente*, in tutti e due gli aspetti; con *Ipotesi* è smorzato.
+* **Salva immagine...** salva la vista 3D di Blender in PNG, 1600 o 3200 pixel sul lato lungo. Nell'angolo c'è scritto *Ricostruzione
+  ipotetica*, con le unità, l'aspetto e la data; le stesse parole sono nei dati del file. Non ci sono coordinate, cartelle, nomi di
+  persone o la tua richiesta. Non sostituisce un file senza chiedere.
+
+Limiti dell'aspetto realistico:
+
+* Il contorno resta quello della forma costruita: spigoli dritti, senza pietre sporgenti.
+* Su un muro tondo o ovale che si restringe verso l'alto la muratura è stesa a fasce di circa un metro, ciascuna con le pietre della
+  larghezza giusta a metà altezza: in una torre di 4 m di raggio, alta 10 m, con la scarpa del 10 %, una pietra è larga o stretta circa
+  del 2 % al più rispetto al vero (stesa tutta insieme arriverebbe al 14 %); sono valori calcolati, non misurati su un'immagine.
+* Oltre 60.000 facce, o su una forma fatta di migliaia di pezzi staccati, la muratura è proiettata da tre lati: i filari non girano attorno al muro.
+* Mentre sposti o modifichi un oggetto la muratura si muove con lui; i filari tornano alla loro quota quando si ferma.
+* Un Ctrl+Z in Blender può riportare la scena all'aspetto di prima: il pannello continua a dire *Realistico*. Premi *Ipotesi* e poi *Realistico* per rimetterlo.
 
 ### Riservatezza
 

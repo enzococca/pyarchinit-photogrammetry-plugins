@@ -95,7 +95,9 @@ def _choice(grid: QGridLayout, title: QLabel, options: list[tuple], now, picked,
     for value, label in options:
         combo.addItem(label, value)
         if value in off:
-            combo.model().item(combo.count() - 1).setEnabled(False)
+            item = combo.model().item(combo.count() - 1)
+            item.setEnabled(False)
+            item.setForeground(combo.palette().brush(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text))  # the theme does not tell them apart
     combo.setCurrentIndex(values.index(now))
     combo.activated.connect(lambda i: picked(values[i]) if values[i] != now else None)
     row = grid.rowCount()
