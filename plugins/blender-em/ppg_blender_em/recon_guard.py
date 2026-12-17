@@ -21,7 +21,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 import numpy as np
 import shapely
@@ -34,7 +34,7 @@ RECON, CONTEXT = "PPG Ricostruzioni", "PPG Contesto ambientale"
 LIVE = ("PPG Proxy", "PPG Rilievo", "PPG Camere")  # COLLECTIONS of blender_live.py, which only Blender can import
 ILLUSTRATIVE = "illustrative"  # custom property of the objects of the context
 LINK = "ppg_"  # the custom properties by which the live link knows its objects, and these tools their own
-REGULAR = "ppg_regular"  # on a solid whose plan was made regular: the greatest and the mean distance from the remains, metres
+REGULAR = "ppg_regular"  # on a solid whose plan was made regular, or was not because too much of it would move: see _Judge.even
 MADE = "ppg_made"  # on the materials made here, with their name: a copy made by the user has that of the first
 PAGE = 500  # rows asked at a time
 PAGES, SECONDS = 100, 90.0  # of one listing
@@ -605,6 +605,7 @@ class Plan:
     renamed: dict[str, str] = field(default_factory=dict)  # new name -> the one in the listing
     objects: dict[str, dict] = field(default_factory=dict)  # after the steps
     notes: list[str] = field(default_factory=list)  # what is not as it was asked, for the model and the user
+    undecided: set[str] = field(default_factory=set)  # the outlines left as they are, which the user may want regular
 
 
 def with_shapes() -> None:
@@ -623,14 +624,48 @@ def _cm(metres: float) -> int | str:
     return max(1, math.ceil(metres * 100 - 1e-6)) if math.isfinite(metres) else "-"
 
 
-def far_off(greatest: float, mean: float) -> str:
-    """In words, how far a plan made regular is from the remains."""
-    return t("scarto massimo {0} cm, medio {1} cm dai resti", "at most {0} cm from the remains, {1} cm on average").format(_cm(greatest), _cm(mean))
+_COMPASS = {"n": ("nord", "north"), "ne": ("nord-est", "north-east"), "e": ("est", "east"), "se": ("sud-est", "south-east"),
+            "s": ("sud", "south"), "sw": ("sud-ovest", "south-west"), "w": ("ovest", "west"), "nw": ("nord-ovest", "north-west")}
+
+
+def _where(place: dict) -> str:
+    """In words, a :class:`.recon_regular.Place`."""
+    side, end, ring, part = (t(*_COMPASS.get(place[k], (place[k],) * 2)) for k in ("side", "end", "ring", "part"))
+    ring = t("della faccia esterna", "of the outer face") if not ring else t("del vano", "of the room") if ring == "." else \
+        t("del vano a {0}", "of the room to the {0}").format(ring)
+    ring += t(" nel tratto a {0}", " in the stretch to the {0}").format(part) if part else ""
+    if end:
+        return t("sul lato {0} {1}, a {2:g} m dal capo {3}", "on the {0} side {1}, {2:g} m from its {3} end").format(side, ring, place["along"], end)
+    return t("sulla curva {1}, a {0}, {2:g} m da est in senso antiorario", "on the curve {1}, to the {0}, {2:g} m anticlockwise from the east").format(side, ring, place["along"])
+
+
+def regularity(mark: dict) -> str:
+    """In words, what was done to the uneven plan of a solid: how far it was moved, or would be, and where."""
+    place = _where(mark["place"]) if mark.get("place") else ""
+    if mark["made"]:
+        return t("Pianta regolarizzata, scarto massimo {0} cm, medio {1} cm dai resti", "Plan made regular, at most {0} cm from the remains, {1} cm on average").format(
+            _cm(mark["greatest_m"]), _cm(mark["mean_m"])) + (t(": può aver chiuso una rientranza o una sporgenza {0}", ": it may have closed a recess or a projection {0}").format(place) if place else "")
+    return t("Pianta lasciata com'è nei resti: una forma regolare la sposterebbe fino a {0} cm {1}: forse una rientranza o una sporgenza",
+             "Plan left as it is in the remains: a regular shape would move it by up to {0} cm {1}: perhaps a recess or a projection").format(_cm(mark["greatest_m"]), place)
+
+
+def a_regularity(mark) -> bool:
+    """Whether ``mark`` is one that :func:`regularity` reads: it goes through a file of Blender and one of the project."""
+    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)  # noqa: E731
+    if not isinstance(mark, dict) or not isinstance(mark.get("made"), bool) or not number(mark.get("greatest_m")) or mark["made"] and not number(mark.get("mean_m")):
+        return False
+    place = mark.get("place")
+    return mark["made"] if place is None else isinstance(place, dict) and all(isinstance(place.get(k), str) for k in ("side", "end", "ring", "part")) and \
+        number(place.get("along"))
+
+
+def _lower(text: str) -> str:
+    return text[:1].lower() + text[1:]
 
 
 class _Judge:
-    def __init__(self, scene: dict, into: str | None, outline: Callable[[str, float | None], tuple] | None = None):
-        self.outline = outline
+    def __init__(self, scene: dict, into: str | None, outline: Callable[[str, float | None], tuple] | None = None, undecided: Iterable[str] = ()):
+        self.outline, self.undecided = outline, frozenset(undecided)
         scene = copy.deepcopy(scene)
         self.objects: dict[str, dict] = scene.get("objects") or {}
         self.collections = {k: v if isinstance(v, dict) else {"writable": v is True, "context": k == CONTEXT}
@@ -640,8 +675,8 @@ class _Judge:
         self.listed = frozenset(self.objects)
         self.after: list[dict] = []  # what marks the result of the step, right after it
         self.added = 0  # triangles
-        self.evened: dict[tuple, recon_regular.Found] = {}  # the plans made regular: a batch may build many solids on one
-        self.off: tuple[float, float] | None = None  # of the plan of the solid being made, when it was made regular
+        self.evened: dict[tuple, recon_regular.Found | recon_regular.Irregular] = {}  # a batch may build many solids on one plan
+        self.off: dict | None = None  # what was done to the plan of the solid being made: see :meth:`even`
 
     # -- names ---------------------------------------------------------------------------------
 
@@ -815,7 +850,7 @@ class _Judge:
             self.plan.steps += [{"op": op, "args": args, **({"step": number} if k == told else {})}, *self.after]
         if tool in SHAPES and self.off:
             self.plan.steps.append({"op": "object", "args": {"action": "custom_props", "objects": [arguments["name"]],
-                                                              "props": {REGULAR: " ".join(f"{v:.4f}" for v in self.off)}}})
+                                                              "props": {REGULAR: json.dumps(self.off)}}})
         self.off = None
 
     # -- shapes --------------------------------------------------------------------------------
@@ -830,7 +865,7 @@ class _Judge:
                 raise Refused(t("La pianta di «{0}» non si legge", "The plan of '{0}' cannot be read").format(outline[:80]))
             plan, at = self.outline(outline, z)
             plan = self.even(plan, args, at is not None) if args else plan
-            out = plan if self.off and recon_shapes.corners(plan) <= MAX_CORNERS else recon_shapes.tidy(recon_shapes.simple(plan, min(MAX_CORNERS, 200 * sum(1 + len(p.interiors) for p in shapely.get_parts(plan)))))
+            out = plan if self.off and self.off["made"] and recon_shapes.corners(plan) <= MAX_CORNERS else recon_shapes.tidy(recon_shapes.simple(plan, min(MAX_CORNERS, 200 * sum(1 + len(p.interiors) for p in shapely.get_parts(plan)))))
             if recon_shapes.corners(out) > MAX_CORNERS or not out.is_valid:
                 raise Refused(t("{0}: la pianta di «{1}» è in troppi pezzi: dai in «outline» i vertici del tratto che serve",
                                 "{0}: the plan of '{1}' is in too many pieces: give in 'outline' the corners of the stretch needed").format(what, outline[:80]))
@@ -847,27 +882,45 @@ class _Judge:
 
     def even(self, plan, args: dict, wall: bool):
         """``plan`` with the regular shape of its walls, which the noise of a survey hides: by itself for the plan of remains that stand
-        (``wall``), else when ``regular`` is asked. Asked for and not found, it is refused."""
-        asked = args.get("regular")
+        (``wall``) when nothing of it moves by more than NEAR, for a recess or a projection goes with the noise; else when ``regular`` is
+        asked. Asked for and not found, it is refused. What was done, or why it was not, is in ``off`` for the mark of the solid."""
+        asked, name = args.get("regular"), args.get("name")
         if asked is False or not (asked or wall):
             return plan
-        try:
-            found = self.evened.get(key := (plan.wkb, bool(asked))) or self.evened.setdefault(key, recon_regular.regular(plan, rough=not asked))
-        except recon_regular.Irregular as exc:
+        if asked and wall and args["outline"] in self.undecided:
+            raise Refused(t("solid: la pianta di «{0}» è rimasta com'è nei resti e se renderla regolare lo decide l'utente: costruisci senza «regular», e diglielo",
+                            "solid: the plan of '{0}' was left as it is in the remains and whether to make it regular is for the user to decide: build without 'regular', and tell them")
+                          .format(args["outline"][:80]))
+        key = plan.wkb, bool(asked)
+        if key not in self.evened:
+            try:
+                self.evened[key] = recon_regular.regular(plan, asked=bool(asked))
+            except recon_regular.Irregular as exc:
+                self.evened[key] = exc
+        found = self.evened[key]
+        mark = {"greatest_m": round(found.greatest, 4) if math.isfinite(found.greatest) else None,
+                **({"place": {k: v for k, v in asdict(found.place).items() if k not in ("x", "y")}} if found.place and (found.greatest > recon_regular.NEAR or isinstance(found, recon_regular.Irregular)) else {})}
+        if isinstance(found, recon_regular.Irregular):
             if asked:
                 raise Refused(t("solid: la pianta di «{0}» non ha una forma regolare abbastanza vicina ai resti (la migliore ne sta fino a {1} cm): senza «regular» "
                                 "resta com'è, oppure di' tu la forma, con «ring» o coi vertici, e che è un'ipotesi",
                                 "solid: the plan of '{0}' has no regular shape near enough to the remains (the best is up to {1} cm from them): without 'regular' it stays as it "
                                 "is, or say the shape yourself, with 'ring' or with its corners, and that it is a guess").format(
-                    args["outline"][:80] if isinstance(args["outline"], str) else args.get("name"), _cm(exc.greatest))) from exc
-            self.plan.notes.append(t("«{0}»: la pianta è com'è nei resti, nessuna forma regolare è abbastanza vicina",
-                                     "'{0}': the plan is as it is in the remains, no regular shape is near enough").format(args.get("name")))
+                    args["outline"][:80] if isinstance(args["outline"], str) else name, _cm(found.greatest))) from found
+            if not found.place:
+                self.plan.notes.append(t("«{0}»: la pianta è com'è nei resti, nessuna forma regolare è abbastanza vicina",
+                                         "'{0}': the plan is as it is in the remains, no regular shape is near enough").format(name))
+                return plan
+            self.off = {"made": False, **mark}
+            self.plan.undecided.add(args["outline"])
+            self.plan.notes.append(t("«{0}»: {1}. Dillo all'utente, che decide: regular=true la regolarizza lo stesso, ma non sei tu a sceglierlo",
+                                     "'{0}': {1}. Tell the user, who decides: regular=true makes it regular all the same, but that is not for you to choose")
+                                   .format(name, _lower(regularity(self.off))))
             return plan
         if found.greatest:
-            self.off = found.greatest, found.mean
-            self.plan.notes.append(t("«{0}»: pianta regolarizzata, {1}: dillo all'utente; regular=false la lascia com'è nei resti",
-                                     "'{0}': the plan was made regular, {1}: tell the user; regular=false leaves it as it is in the remains")
-                                   .format(args.get("name"), far_off(*self.off)))
+            self.off = {"made": True, "mean_m": round(found.mean, 4), **mark}
+            self.plan.notes.append(t("«{0}»: {1}. Dillo all'utente; regular=false la lascia com'è nei resti",
+                                     "'{0}': {1}. Tell the user; regular=false leaves it as it is in the remains").format(name, _lower(regularity(self.off))))
         return found.plan
 
     @staticmethod
@@ -1346,10 +1399,11 @@ class _Judge:
         return {"target": f'objects["{name}"]', "values": values}
 
 
-def judge(tool: str, arguments: dict, scene: dict, into: str | None = None, outline: Callable[[str, float | None], tuple] | None = None) -> Plan:
+def judge(tool: str, arguments: dict, scene: dict, into: str | None = None, outline: Callable[[str, float | None], tuple] | None = None,
+          undecided: Iterable[str] = ()) -> Plan:
     """The steps a build may send, or :class:`Refused`. ``into``: the collection of the objects that name none;
-    ``outline``: gives the plan of the unit whose proxy is named."""
-    judge_ = _Judge(scene if isinstance(scene, dict) else {}, into, outline)
+    ``outline``: gives the plan of the unit whose proxy is named; ``undecided``: the units whose plan only the user may have made regular."""
+    judge_ = _Judge(scene if isinstance(scene, dict) else {}, into, outline, undecided)
     if tool != "batch":
         judge_.step(tool, arguments)
         return judge_.plan
@@ -1381,5 +1435,5 @@ def guard(server_tool: str, arguments: dict, scene: dict) -> str | None:
     return None
 
 
-__all__ = ["RECON", "CONTEXT", "LINK", "LOOK", "MEASURE", "MODIFIERS", "Plan", "Refused", "absent", "fields", "guard",
-           "inspected", "judge", "marked", "matches", "meant", "read_scene", "reserved", "said", "tidy", "with_shapes"]
+__all__ = ["RECON", "CONTEXT", "LINK", "LOOK", "MEASURE", "MODIFIERS", "Plan", "Refused", "a_regularity", "absent", "fields", "guard",
+           "inspected", "judge", "marked", "regularity", "matches", "meant", "read_scene", "reserved", "said", "tidy", "with_shapes"]

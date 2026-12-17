@@ -4,7 +4,10 @@ stands on it, in flutes that no builder made.
 
 Each ring of the plan - the outer face, every room - is divided where that costs least: a piece costs the more the farther
 the outline is from it and the more numbers it takes, so that the simplest shape near enough wins. What fell from a wall is
-missing on one side only: it counts little, and the faces go on across it. Nothing here knows of Blender."""
+missing on one side only: it counts little, and the faces go on across it.
+
+With the noise a recess or a projection may go too: asked to, a plan is moved as far as FAR; by itself no farther than NEAR, else it
+stays as it is and the place is told. Nothing here knows of Blender."""
 from __future__ import annotations
 
 import math
@@ -16,7 +19,7 @@ import numpy as np
 import shapely
 from shapely.geometry import LineString, MultiPolygon, Polygon
 
-NEAR, FAR = 0.10, 0.50  # metres, at most: how near a face is to the outline where it is sound, and how far anywhere
+NEAR, FAR = 0.10, 0.50  # metres, at most: how near a face is to the outline where it is sound, and how far anywhere, when it is asked: else NEAR
 SOUND = 0.75  # of the length of a ring: what must be near
 SAME = 0.01  # metres: a plan so near its regular shape is left as it is
 AREA = 0.10  # how much of its area a plan may gain or lose
@@ -31,26 +34,46 @@ UNEVEN = 15.0  # what a curve that is none of those costs more: it is for when t
 SIZES = {"line": 2, "circle": 3, "ellipse": 5}
 GAPS = (1.0, 4.0)  # what a point missing costs: little closes a fallen corner, more keeps one that goes in; the better is taken
 SLANT = 4.0  # what a corner of two straight sides that is not right costs
+STRAIGHT = 0.25  # of a ring in straight sides: with more it is no smooth curve
+PLAINLY = 2.5  # how many times nearer the sides of a polygon are, squared, than a curve, for it to be a polygon
 BENT = 6.0  # what a stretch of a curve costs more than its numbers: a small projection has straight sides
 
 
-class Irregular(ValueError):
-    """No regular shape is near enough: ``greatest``, metres, how far the nearest is."""
+@dataclass
+class Place:
+    """Where a plan is farthest from a regular shape: the point; the ``side`` it is on, by the point of the compass it looks to as seen from
+    within ("n", "ne", ...); how many metres ``along`` the side, from its ``end`` at that point of the compass, or "" on a curve, which goes
+    anticlockwise from the east. ``ring``: which room it is in, by where it is, "" for the outer face and "." for the only room; ``part``: the
+    same of the stretch, "" for the only one."""
 
-    def __init__(self, greatest: float):
-        self.greatest = greatest
+    x: float
+    y: float
+    side: str
+    along: float
+    end: str
+    ring: str = ""
+    part: str = ""
+
+
+class Irregular(ValueError):
+    """No regular shape is near enough: ``greatest``, metres, how far the nearest is, and the ``place`` where, when one was found."""
+
+    def __init__(self, greatest: float, place: Place | None = None):
+        self.greatest, self.place = greatest, place
         super().__init__(f"no regular shape within the limit: the nearest is {greatest:.2f} m away")
 
 
 @dataclass
 class Found:
     """A regular plan, how far it is from the outline - the ``greatest`` and the ``mean`` distance, metres - and the shape of
-    each ring, the outer one of a part before its rooms: "sides", "circle", "ellipse", "mixed" (sides and curves), "curve", "own"."""
+    each ring, the outer one of a part before its rooms: "sides", "circle", "ellipse", "mixed" (sides and curves), "curve", "own".
+    ``place``: where the greatest distance is."""
 
     plan: Polygon | MultiPolygon
     greatest: float
     mean: float
     shapes: tuple[str, ...]
+    place: Place | None = None
 
 
 # -- pieces ----------------------------------------------------------------------------------------
@@ -119,6 +142,7 @@ class _Runs:
         self.cost = np.full((len(GAPS), m, m + 1), np.inf)
         self.kind = np.full((len(GAPS), m, m + 1), "", object)
         self.shape: dict = {}
+        self.straight = np.full((m, m + 1), np.inf), np.full((m, m + 1), "line", object), {}  # the same of the lines alone
         start, count, inside, at = start[keep], count[keep], inside[keep], at[keep]
         middle, size = p.mean(0), float(np.hypot(*p.std(0)))
         z = (p - middle) / size
@@ -134,6 +158,10 @@ class _Runs:
             for g, gap in enumerate(GAPS):
                 cost = (_costs(off * size, near, far, gap) * inside[rows]).sum(1) + _price(kind)
                 cost[~good] = np.inf
+                if kind == "line" and not g:
+                    self.straight[0][start[rows], count[rows]] = cost
+                    for j, row in enumerate(rows):
+                        self.straight[2][(start[row], count[row])] = self._back(kind, shapes[j], middle, size)
                 for j in np.flatnonzero(cost < self.cost[g, start[rows], count[rows]]):
                     i = start[rows[j]], count[rows[j]]
                     self.cost[g][i], self.kind[g][i], self.shape[(g, *i)] = cost[j], kind, self._back(kind, shapes[j], middle, size)
@@ -206,17 +234,18 @@ class _Runs:
         off = way[:, None] * (1 - far) * far / np.maximum(np.hypot(u / one[:, None], v / two[:, None]), 1e-12)
         return np.column_stack([centre, one, two, turn, way]), off, good
 
-    def best(self, g: int) -> list[tuple[int, str, np.ndarray, int]]:
-        """The pieces the ring is best divided in where what is missing costs GAPS[g]: the point each starts from, its kind, its
-        shape and way."""
-        m = len(self.ends)
+    def best(self, g: int | None) -> list[tuple[int, str, np.ndarray, int]]:
+        """The pieces the ring is best divided in where what is missing costs GAPS[g], or the lines alone when it is None: the point each
+        starts from, its kind, its shape and way, fitted again to its points."""
+        m, n = len(self.ends), len(self.p)
+        cost, kind, shape = self.straight if g is None else (self.cost[g], self.kind[g], {k[1:]: v for k, v in self.shape.items() if k[0] == g})
         # total[s, k]: the least cost of the k ends after s, every start at once
         total, came = np.full((m, m + 1), np.inf), np.zeros((m, m + 1), int)
         total[:, 0] = 0
         row = np.arange(m)
         for k in range(1, m + 1):
             before = np.arange(k)
-            costs = total[:, :k] + self.cost[g][(row[:, None] + before) % m, k - before]
+            costs = total[:, :k] + cost[(row[:, None] + before) % m, k - before]
             came[:, k] = costs.argmin(1)
             total[:, k] = costs[row, came[:, k]]
         s = int(total[:, m].argmin())
@@ -226,9 +255,20 @@ class _Runs:
         while k > 0:
             j = int(came[s, k])
             i = (s + j) % m, k - j
-            out.append((int(self.ends[i[0]]), self.kind[g][i], *self.shape[(g, *i)]))
+            out.append((int(self.ends[i[0]]), kind[i], *shape[i]))
             k = j
-        return out[::-1]
+        out = out[::-1]
+        return [(a, kind, _refined(kind, shape, way, self.p[np.arange(a, b + (b <= a) * n + 1) % n]), way)
+                for (a, kind, shape, way), b in zip(out, [q[0] for q in (*out[1:], out[0])])]
+
+
+def _pieces_off(pieces: list, p: np.ndarray, near: float) -> tuple[np.ndarray, np.ndarray]:
+    """How far each of the points is from its piece, squared and no more than ``near``, and which are on a curve."""
+    n, off, bent = len(p), np.zeros(len(p)), np.zeros(len(p), bool)
+    for (a, kind, shape, way), b in zip(pieces, [q[0] for q in (*pieces[1:], pieces[0])]):
+        at = np.arange(a, b + (b <= a) * n) % n
+        off[at], bent[at] = np.minimum(np.abs(_off(kind, shape, way, p[at])), near)**2, kind != "line"
+    return off, bent
 
 
 # -- rings -----------------------------------------------------------------------------------------
@@ -327,6 +367,8 @@ class _Ring:
     mean: float
     sides: tuple[tuple[float, float], ...] = ()  # direction and length of each straight side
     turned: Callable[[list[float]], _Ring | None] | None = None  # the ring with those sides in other directions
+    at: tuple[float, float] = (0.0, 0.0)  # where the outline is farthest
+    off: np.ndarray | None = None  # how far each point of the outline is
 
 
 def _judged(corners: np.ndarray, shape: str, numbers: float, p: np.ndarray, old, near: float, far: float) -> _Ring | None:
@@ -336,10 +378,16 @@ def _judged(corners: np.ndarray, shape: str, numbers: float, p: np.ndarray, old,
     places = shapely.points(p)
     far_off = shapely.distance(polygon.exterior, places)
     off = np.where(shapely.contains(polygon, places) == old.is_ccw, 1, -1) * far_off
-    dense = shapely.line_interpolate_point(polygon.exterior, np.arange(0, polygon.exterior.length, max(0.02, polygon.exterior.length / 600)))
-    back = shapely.distance(old, dense)
+    (here, there), (out, back) = zip(*(_dense(a, b) for a, b in ((old, polygon.exterior), (polygon.exterior, old))))
+    at = shapely.get_coordinates(here[out.argmax()] if out.max() >= back.max() else there[back.argmax()])[0]
     return _Ring(corners, shape, float(_costs(off, near, far).sum()) + numbers, float((far_off <= near).mean()),
-                 float(max(far_off.max(), back.max())), float((far_off.mean() + back.mean()) / 2))
+                 float(max(out.max(), back.max())), float((out.mean() + back.mean()) / 2), at=(float(at[0]), float(at[1])), off=far_off)
+
+
+def _dense(a, b) -> tuple[np.ndarray, np.ndarray]:
+    """Points close together on the ring ``a``, and how far they are from ``b``."""
+    places = shapely.line_interpolate_point(a, np.arange(0, a.length, max(0.02, a.length / 600)))
+    return places, shapely.distance(b, places)
 
 
 def _made(pieces: list, p: np.ndarray, old, near: float, far: float, to: list[float] | None = None) -> _Ring | None:
@@ -358,8 +406,9 @@ def _made(pieces: list, p: np.ndarray, old, near: float, far: float, to: list[fl
     return out
 
 
-def _ring(ring, far: float) -> _Ring:
-    """The regular shape of a ring of the plan, which has the solid on its left."""
+def _ring(ring, far: float, asked: bool) -> _Ring:
+    """The regular shape of a ring of the plan, which has the solid on its left. When it is not ``asked`` a ring that has straight sides
+    keeps them."""
     area = abs(Polygon(ring).area)
     near = min(NEAR, max(0.02, 0.03 * math.sqrt(area)))
     n = 2 * round(float(np.clip(ring.length / 0.16, 36, 80)))
@@ -376,14 +425,24 @@ def _ring(ring, far: float) -> _Ring:
             shape, way = _Runs._back(kind, shapes[0], middle, size)
             shape = _refined(kind, shape, way, p)
             found.append(_judged(_curve(shape, 0.0, way * 2 * math.pi, closed=True), kind, NUMBER * SIZES[kind], p, ring, near, far))
-    runs = _Runs(p, near, far)
-    for g in range(len(GAPS)):
-        if len(pieces := runs.best(g)) < 2:
-            continue
-        pieces = [(a, kind, _refined(kind, shape, way, p[np.arange(a, b + (b <= a) * n + 1) % n]), way)
-                  for (a, kind, shape, way), b in zip(pieces, [q[0] for q in (*pieces[1:], pieces[0])])]
-        found.append(_made(pieces, p, ring, near, far))
-    found += [_judged(_smooth(p, k), "curve", NUMBER * (4 * k + 2) + UNEVEN, p, ring, near, far) for k in range(2, 7)]
+    runs, whole = _Runs(p, near, far), len(found)
+    divided = [pieces for g in range(len(GAPS)) if len(pieces := runs.best(g)) > 1]
+    found += [_made(pieces, p, ring, near, far) for pieces in divided]
+    smooth = True
+    if not asked:
+        lines = runs.best(None)
+        straight, _ = _pieces_off(lines, p, near)
+        for k, pieces in enumerate(divided):
+            off, bent = _pieces_off(pieces, p, near)
+            if bent.any() and straight[bent].sum() * (PLAINLY if bent.mean() > STRAIGHT else 1) < off[bent].sum():  # a short arc among sides has to be nearer
+                found[whole + k] = None
+            smooth = smooth and bent.mean() > 1 - STRAIGHT
+        found.append(_made(lines, p, ring, near, far))
+    if smooth:
+        found += [_judged(_smooth(p, k), "curve", NUMBER * (4 * k + 2) + UNEVEN, p, ring, near, far) for k in range(2, 7)]
+    if not asked:
+        whole_curve = ("circle", "ellipse", "curve")
+        found = [f for f in found if f and (f.shape not in whole_curve or straight.sum() * PLAINLY >= (np.minimum(f.off, near)**2).sum())]
     found = [f for f in found if f]
     sound = [f for f in found if f.near >= SOUND and f.greatest <= far]
     if not sound:
@@ -419,26 +478,44 @@ def _drawn_so(ring) -> bool:
     return corners <= MANY or ring.length / corners >= SIDE
 
 
-def regular(plan: Polygon | MultiPolygon, rough: bool = False) -> Found:
-    """``plan`` with each ring in its regular shape; with ``rough``, only those uneven as a survey makes them. Raises :class:`Irregular` when a ring has none near enough, or the walls would
-    get thicker or thinner with it."""
+def regular(plan: Polygon | MultiPolygon, asked: bool = True) -> Found:
+    """``plan`` with each ring in its regular shape, within FAR. Not ``asked``, only the rings as uneven as a survey makes them, nowhere
+    farther than NEAR: else a recess or a projection that was built goes with the noise. Raises :class:`Irregular` when a ring has no
+    shape near enough, or the walls would get thicker or thinner with it."""
+    try:
+        return _regular(plan, asked)
+    except Irregular:
+        if asked:
+            raise
+    try:  # how far it would go, and where
+        found = _regular(plan, True)
+    except Irregular as exc:
+        raise Irregular(exc.greatest) from exc
+    raise Irregular(found.greatest, found.place)
+
+
+def _regular(plan: Polygon | MultiPolygon, asked: bool) -> Found:
     def own(ring) -> _Ring:
         return _Ring(shapely.get_coordinates(ring)[:-1], "own", 0.0, 1.0, 0.0, 0.0)
 
-    parts, shapes, worst, means = [], [], 0.0, []
+    parts, shapes, worst, means, place = [], [], 0.0, [], None
     for part in shapely.get_parts(shapely.orient_polygons(plan)):
         far = min(FAR, max(0.05, part.area / part.length))
         rings = []
         for ring in (part.exterior, *part.interiors):
             try:
-                found = own(ring) if rough and _drawn_so(ring) else _ring(ring, far)
+                found = own(ring) if not asked and _drawn_so(ring) else _ring(ring, far, asked)
             except Irregular:
                 if Polygon(ring).area > SMALL:
                     raise
                 found = own(ring)
             rings.append(found)
         rings = _squared(rings)
-        worst = max(worst, *(r.greatest for r in rings))
+        if not asked and max(r.greatest for r in rings) > NEAR:
+            raise Irregular(max(r.greatest for r in rings))
+        for k, r in enumerate(rings):
+            if r.greatest > worst:
+                worst, place = r.greatest, _place(r, k, part, plan)
         means += [(r.mean, ring.length) for r, ring in zip(rings, (part.exterior, *part.interiors))]
         parts.append(Polygon(rings[0].corners, [r.corners for r in rings[1:]]))
         shapes += [r.shape for r in rings]
@@ -449,7 +526,37 @@ def regular(plan: Polygon | MultiPolygon, rough: bool = False) -> Found:
         raise Irregular(worst)
     if worst <= SAME:
         return Found(plan, 0.0, 0.0, tuple(shapes))
-    return Found(out, worst, sum(m * long for m, long in means) / sum(long for _, long in means), tuple(shapes))
+    return Found(out, worst, sum(m * long for m, long in means) / sum(long for _, long in means), tuple(shapes), place)
 
 
-__all__ = ["FAR", "Found", "Irregular", "NEAR", "regular"]
+def _compass(way) -> str:
+    return ("e", "ne", "n", "nw", "w", "sw", "s", "se")[round(math.degrees(math.atan2(way[1], way[0])) / 45) % 8]
+
+
+def _place(r: _Ring, k: int, part: Polygon, plan) -> Place:
+    """Where the ring ``r``, the ``k``-th of ``part``, is farthest from the outline."""
+    p, at = r.corners[::-1] if k else r.corners, np.array(r.at)  # anticlockwise
+    middle = shapely.get_coordinates(Polygon(p).centroid)[0]
+    a, b = p, np.roll(p, -1, 0)
+    long = np.hypot(*(b - a).T)
+    share = np.clip(((at - a) * (b - a)).sum(1) / np.maximum(long, 1e-12)**2, 0, 1)
+    far = np.hypot(*(a + share[:, None] * (b - a) - at).T)
+    i = int(far.argmin())
+    sides = np.where(long >= SIDE, far, np.inf)  # the jamb of a recess is no side
+    if r.sides and sides.min() <= far[i] + SIDE:
+        i = int(sides.argmin())
+        way = (b[i] - a[i]) / long[i]
+        side, along = _compass((way[1], -way[0])), share[i] * long[i]
+        along, way = (along, -way) if along <= long[i] / 2 else (long[i] - along, way)  # from the nearer end
+        end = _compass(way)
+    else:
+        far = np.concatenate([[0], np.cumsum(long)])
+        east = int((np.abs(np.arctan2(*(p - middle).T[::-1]))).argmin())
+        side, end, along = _compass(at - middle), "", (far[i] + share[i] * long[i] - far[east]) % far[-1]
+    rooms, parts = len(part.interiors), len(shapely.get_parts(plan))
+    return Place(round(float(at[0]), 2), round(float(at[1]), 2), side, round(float(along), 1), end,
+                 "" if not k else "." if rooms == 1 else _compass(middle - shapely.get_coordinates(part.centroid)[0]),
+                 "" if parts == 1 else _compass(shapely.get_coordinates(part.centroid)[0] - shapely.get_coordinates(plan.centroid)[0]))
+
+
+__all__ = ["FAR", "Found", "Irregular", "NEAR", "Place", "regular"]

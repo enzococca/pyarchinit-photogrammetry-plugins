@@ -35,7 +35,7 @@ from .inbox import world_of
 from .mcp_client import _without_folders
 from .recon import TYPES, Ledger, live, propose
 from .recon_guard import (CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, NUM, OBJECT, RECON, REGULAR, Refused,
-                          absent, fields, guard, inspected, judge, marked, matches, meant, read_scene, reserved, said, tidy, with_shapes)
+                          a_regularity, absent, fields, guard, inspected, judge, marked, matches, meant, read_scene, reserved, said, tidy, with_shapes)
 from .recon_originals import MARKS, of_another, originals, refuse_unsure
 from .texts import t
 
@@ -226,6 +226,7 @@ class LiveSession:
         self._token, self._count = uuid.uuid4().hex[:8], 0
         self._builds: list[_Build] = []
         self._doubted: set[tuple] = set()  # the proposals refused once, by turn
+        self._undecided: set[str] = set()  # the units whose plan was left as it is in this request: the user decides
         self._deleted: set[str] = set()  # by the builds of this session
         self._late: _Build | None = None  # sent, and not known to have ended
         self._lock = threading.Lock()
@@ -239,6 +240,7 @@ class LiveSession:
     def new_turn(self) -> None:
         """A new request of the user: what is built from now on is what it proposes."""
         self.turn_objects = []
+        self._undecided = set()
         self._turn += 1
 
     def run(self, tool: str, arguments: dict) -> dict:
@@ -710,7 +712,8 @@ class LiveSession:
                 raise Refused(t("«{0}» visto dall'alto non copre nulla", "'{0}' covers nothing seen from above").format(name[:80]))
             return found, at
 
-        plan = judge(arguments["tool"], arguments["arguments"], scene, into, outline)
+        # a request that speaks of it has decided
+        plan = judge(arguments["tool"], arguments["arguments"], scene, into, outline, () if re.search(r"\bregol|\bregular", self.request, re.IGNORECASE) else self._undecided)
         # the name goes to the mesh too, or to the curve
         taken = {*plan.names} - self._free(("object", "mesh", "curve"), plan.names)
         if taken:
@@ -741,6 +744,7 @@ class LiveSession:
                 raise
         self._builds.append(build)
         self._late = None
+        self._undecided |= plan.undecided
         try:
             after = {n: o for n, o in self._listing()["objects"].items() if o["writable"]}
         except Refused:
@@ -874,9 +878,10 @@ class LiveSession:
         proposal = {"name": arguments["name"].strip(), "type": kind, "part": part, "later": arguments.get("later"), "epoch": ref(epoch),
                     "completes": completes, "rests_on": rests_on, "method": arguments["method"].strip(), "objects": names,
                     "measures": self._measures(names)}
-        uneven = [found for n in names if (found := _off(known[n]["props"].get(REGULAR)))]
-        if uneven:
-            proposal["regular"] = dict(zip(("greatest_m", "mean_m"), max(uneven)))
+        marks = sorted(filter(None, (_mark_of(known[n]["props"].get(REGULAR)) for n in names)), key=lambda m: m["greatest_m"])
+        worst = {m["made"]: m for m in marks}  # one left as it is, one made regular
+        if worst:
+            proposal["regular"] = [worst[k] for k in sorted(worst)]
         taken = self.propose({**proposal, "doubts": [*filled.values()], "deleted": sorted(self._deleted - {*known}), "built_in": ref(built), "collections": sorted({c for n in names for c in known[n]["collections"]})})
         if "error" in taken:
             return {"error": taken["error"]}
@@ -997,13 +1002,13 @@ class LiveSession:
         return out
 
 
-def _off(text) -> tuple[float, float] | None:
-    """What the mark of a solid says of its plan, made regular: the greatest and the mean distance from the remains."""
+def _mark_of(text) -> dict | None:
+    """What the mark of a solid says of its plan: see :func:`.recon_guard.regularity`."""
     try:
-        greatest, mean = map(float, str(text or "").split())
+        mark = json.loads(str(text or ""))
     except ValueError:
         return None
-    return (greatest, mean) if np.isfinite([greatest, mean]).all() else None
+    return mark if a_regularity(mark) else None
 
 
 # -- the tools offered -----------------------------------------------------------------------------
@@ -1065,8 +1070,9 @@ def _offered() -> list[tuple[str, str, dict]]:
          "tool and its arguments (objects is always a list of names; prefer solid to a list of faces):\n"
          "- solid: a closed solid by its measures, the way to make walls, towers, curved walls and arches. name and one of: outline (the name "
          "of the proxy of a unit, for the plan it has - its rooms stay open and all its stretches rise -, or a list of [x, y], for a plan without "
-         "holes) with z [bottom, top]; the plan of a unit that a survey left uneven is made regular by itself - straight sides, true curves - and then "
-         "notes say how far that is from the remains (without such a note it was not, and you do not say it was): regular=false to keep every bump; batter for walls that lean: how many degrees from the vertical the outer faces go into the wall going up, "
+         "holes) with z [bottom, top]; the plan of a unit that a survey left uneven is made regular by itself - straight sides, true curves - when nothing "
+         "of it moves by more than 10 cm. notes say what was done (without such a note nothing was, and you do not say it was) or, when the plan was left as it is, where a "
+         "recess or a projection may be: tell the user. regular=true, which may close it, only when the user asks for it; regular=false to keep every bump; batter for walls that lean: how many degrees from the vertical the outer faces go into the wall going up, "
          "or [outer, inner] when those of the rooms lean too (a negative number leans out of the wall: a room closes going up; of a straight wall all the faces are outer); to go on as "
          "the remains do give their name as outline and the outer_deg of plan as batter; ring {centre [x, y], inner, outer, from, "
          "to} with z, and batter if it leans - radii in metres at the bottom, degrees anticlockwise from x: what is missing of a wall standing from 35 to 250 goes from 250 to 395; "

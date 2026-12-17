@@ -456,7 +456,7 @@ def test_retouch_does_not_hold_the_window(pane, monkeypatch):
 def test_a_proposal_says_everything_on_its_card(pane):
     pane.opened()
     key = pane.propose("Muro", name="Merlatura", measures={"height_m": 3, "box_footprint_m2": 2, "approximate": "Muro"},
-                       method="Altezza per confronto con il muro est", regular={"greatest_m": 0.0512, "mean_m": 0.0134})
+                       method="Altezza per confronto con il muro est", regular=[{"made": True, "greatest_m": 0.0512, "mean_m": 0.0134}])
     shown = said(pane.card(key))
     for text in ("Merlatura", "1.USVs1", "Completa: 1.USM2", "Altezza circa 3 m", "ingombro circa 2 m²", "volume non misurato",
                  "Altezza per confronto con il muro est", "Alza il muro", "Età romana",
@@ -469,6 +469,19 @@ def test_a_proposal_says_everything_on_its_card(pane):
     ledger.save(p)
     pane.section.refresh()
     assert "Le epoche non hanno date" in said(pane.card(key))
+
+
+def test_a_card_says_where_a_plan_is_not_regular(pane):
+    """Left as it is, or made regular because it was asked: where a recess, or a projection, is or was."""
+    pane.opened()
+    place = {"side": "n", "along": 3.4, "end": "w", "ring": "", "part": ""}
+    key = pane.propose("Muro", name="Muro", regular=[
+        {"made": False, "greatest_m": 0.305, "place": place}, {"made": True, "greatest_m": 0.24, "mean_m": 0.02, "place": {**place, "side": "ne", "end": "", "ring": "e", "part": "s"}}])
+    shown = said(pane.card(key))
+    for text in ("Pianta lasciata com'è nei resti: una forma regolare la sposterebbe fino a 31 cm sul lato nord della faccia esterna, a 3.4 m dal capo ovest: forse una rientranza o una sporgenza",
+                 "Pianta regolarizzata, scarto massimo 24 cm, medio 2 cm dai resti: può aver chiuso una rientranza o una sporgenza sulla curva del vano a est nel tratto a sud, a nord-est, "
+                 "3.4 m da est in senso antiorario"):
+        assert text in shown, text
 
 
 def test_numbers_are_written_as_in_the_language(pane, monkeypatch):

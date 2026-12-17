@@ -349,7 +349,7 @@ def test_the_plan_of_a_unit_is_made_regular(session, blender):
     assert mesh.is_watertight and mesh.volume == pytest.approx(3 * plan.area, rel=0.015)
     assert len(sides) < 72 + 2 * 45  # of the curves; the outline has some hundreds
     note = next(n for n in answer["notes"] if "regolarizzata" in n)
-    worst, mean = map(float, marks(blender)[0].split())
+    worst, mean = json.loads(marks(blender)[0])["greatest_m"], json.loads(marks(blender)[0])["mean_m"]
     assert f"scarto massimo {math.ceil(worst * 100)} cm" in note and 0.02 < worst < 0.1 and 0 < mean < 0.03 and "«Rialzo»" in note
 
 
@@ -408,11 +408,67 @@ def test_the_card_tells_how_far_the_regular_plan_is(session, blender):
         {"op": "solid", "args": {"name": n, "outline": "US12", "z": z, **more}} for n, z, more in (("Sotto", [1.5, 3], {}), ("Sopra", [3, 4], {"regular": False}))]})
     blender.shapes |= {n: box(at=(40, 0, 0)) for n in ("Sotto", "Sopra")}  # this Blender does not keep what is built
     said = run(session, "recon_propose", name="Torre", **call)
-    worst, mean = map(float, marks(blender)[0].split())
-    assert said["regular"] == {"greatest_m": worst, "mean_m": mean}
-    assert Ledger(blender.folders).all()[-1].regular == [worst, mean]
+    mark = json.loads(marks(blender)[0])
+    assert mark["made"] and said["regular"] == [mark] == Ledger(blender.folders).all()[-1].regular
     said = run(session, "recon_propose", name="Torre", objects=["Sopra"], **call)
     assert "regular" not in said and Ledger(blender.folders).all()[-1].regular == []
+
+
+def recess(blender):
+    """US12 becomes a wall with a recess 30 cm deep, as a survey gives it."""
+    return uneven(blender, rectangle(0, 0, 8, 1).difference(rectangle(3, 0.7, 4, 1)), 0.015, seed=0)
+
+
+def test_a_recess_is_not_taken_away_unasked(session, blender):
+    """The plan stays as it is; the answer and the card say how far a regular shape would move it, and where."""
+    from ppg_blender_em.recon import Ledger
+
+    _, found = recess(blender)
+    answer = run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US12", "z": [1.5, 4.5]}, epoch="Fase II")
+    assert solid(built(blender)).volume == pytest.approx(3 * found.area, rel=2e-3)
+    note = answer["notes"][0]
+    for text in ("«Rialzo»", "com'è nei resti", "fino a 31 cm", "lato nord", "dal capo ovest", "rientranza", "l'utente", "decide", "regular=true"):
+        assert text in note, text
+    mark = json.loads(marks(blender)[0])
+    assert not mark["made"] and mark["greatest_m"] == pytest.approx(0.31, abs=0.005) and mark["place"]["side"] == "n" and 3 <= mark["place"]["along"] <= 4
+    blender.shapes["Rialzo"] = box(at=(40, 0, 0))
+    said = run(session, "recon_propose", name="Muro", completes=["1.US12"], method="prova", epoch="Fase II")
+    assert said["regular"] == [mark] == Ledger(blender.folders).all()[-1].regular
+
+
+def test_the_model_does_not_ask_for_it_by_itself(session, blender):
+    """Told of the recess, the model tells the user: it is for the next request, or for one that says it."""
+    recess(blender)
+    call = {"name": "Rialzo", "outline": "US12", "z": [1.5, 4.5]}
+    run(session, "build", tool="solid", arguments=call, epoch="Fase II")
+    for arguments in ({"tool": "solid", "arguments": {**call, "name": "Altro", "regular": True}},
+                      {"tool": "batch", "arguments": {"steps": [{"op": "solid", "args": {**call, "name": "Altro", "regular": True}}]}}):
+        error = session.run("build", arguments)["error"]
+        assert "l'utente" in error and "regular" in error and "US12" in error
+    session.request = "Alza il muro, con la pianta regolare anche se la nicchia si perde"
+    run(session, "build", tool="solid", arguments={**call, "name": "Detto", "regular": True}, epoch="Fase II")
+    session.request = ""
+    session.new_turn()
+    note = run(session, "build", tool="solid", arguments={**call, "name": "Deciso", "regular": True}, epoch="Fase II")["notes"][0]
+    assert "regolarizzata" in note and "rientranza" in note and "lato nord" in note and len(built(blender)[0]) == 8
+    mark = json.loads(marks(blender)[-1])
+    assert mark["made"] and mark["greatest_m"] > 0.3 and mark["place"]["side"] == "n"
+
+
+def test_asked_from_the_start_it_is_made(session, blender):
+    recess(blender)
+    run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US12", "z": [1.5, 4.5], "regular": True}, epoch="Fase II")
+    assert len(built(blender)[0]) == 8
+
+
+def test_many_solids_on_a_plan_that_stays_take_no_longer(session, blender, monkeypatch):
+    from ppg_blender_em import recon_regular
+
+    recess(blender)
+    asked, regular = [], recon_regular.regular
+    monkeypatch.setattr(recon_regular, "regular", lambda *a, **k: asked.append(1) or regular(*a, **k))
+    said = run(session, "build", tool="batch", arguments={"steps": [{"op": "solid", "args": {"name": f"S{k}", "outline": "US12", "z": [1.5 + k, 2.5 + k]}} for k in range(6)]}, epoch="Fase II")
+    assert len(asked) == 1 and len(said["notes"]) == 6
 
 
 def test_a_ring_with_batter(session, blender):

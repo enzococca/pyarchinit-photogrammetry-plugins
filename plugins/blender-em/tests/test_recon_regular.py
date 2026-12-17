@@ -147,15 +147,99 @@ def test_what_is_regular_stays_as_it_is():
         assert found.plan is plan and found.greatest == found.mean == 0
 
 
-def test_only_what_is_rough():
+def test_by_default_only_what_is_rough():
     """A plan drawn with few corners has the small ones because somebody put them there; the rest of it is still made regular."""
     drawn = box(0, 0, 8, 1).union(box(3, 1, 3.5, 1.08)).union(box(7.9, 1, 8, 1.1))
-    assert recon_regular.regular(drawn, rough=True).plan is drawn and recon_regular.regular(drawn).plan is not drawn
+    assert recon_regular.regular(drawn, asked=False).plan is drawn and recon_regular.regular(drawn).plan is not drawn
     house = box(0, 0, 7, 5).difference(box(1, 1, 6, 4).difference(box(1, 2, 1.1, 2.4)))
     plan = Polygon(rough(box(0, 0, 7, 5), 0.02).exterior, house.interiors)
-    found = recon_regular.regular(plan, rough=True)
+    found = recon_regular.regular(plan, asked=False)
     assert found.shapes == ("sides", "own") and len(found.plan.exterior.coords) == 5 and Polygon(found.plan.interiors[0]).equals(Polygon(house.interiors[0]))
     assert 0.02 < found.greatest < 0.1
+
+
+def octagon(radius):
+    k = np.radians(45 * np.arange(8))
+    return Polygon(radius * np.column_stack([np.cos(k), np.sin(k)]))
+
+
+STRIPS = [rotate(box(3.5, -0.3, 4.15, 0.3), 45 * k, origin=(0, 0)) for k in range(8)]
+BUILT = {  # name: (the plan, where it has something a regular shape may take away)
+    "a recess": (box(0, 0, 8, 1).difference(hole := box(3, 0.7, 4, 1)), hole),
+    "a niche": (box(0, 0, 8, 1).difference(hole := box(3, 0.55, 3.9, 1)), hole),
+    "a buttress": (box(0, 0, 10, 1).union(box(4, 1, 5.5, 1.3)), box(4, 1, 5.5, 1.3)),
+    "pilaster strips": (disc(4, 144, (0, 0)).union(shapely.union_all(STRIPS)).difference(disc(2.8, 144, (0, 0))), shapely.union_all(STRIPS).difference(disc(4, 144, (0, 0)))),
+    "a wide recess": (box(0, 0, 9, 1).difference(hole := box(3, 0.75, 6, 1)), hole),
+    "an octagon": (octagon(3.2).difference(octagon(2.2)), None)}
+
+
+@pytest.mark.parametrize("by", [0.015, 0.025])
+@pytest.mark.parametrize("name", BUILT)
+def test_by_default_what_was_built_stays(name, by):
+    """Nothing is moved by more than 10 cm unless it is asked: a plan that would lose a recess or a projection is regular with it, or is
+    left as it is, and where it would change is told."""
+    built, there = BUILT[name]
+    for seed in range(4):
+        plan = rough(built, by, within=0.15 if by > 0.02 else 0.25, seed=seed)
+        try:
+            found = recon_regular.regular(plan, asked=False)
+        except recon_regular.Irregular as said:
+            assert said.greatest > 0.08, seed
+            if name in ("a recess", "a niche", "a buttress", "a wide recess") and said.place:
+                assert said.place.side == "n", seed
+            continue
+        assert found.greatest <= 0.1 and off(found.plan, plan) < 0.11, seed
+        if there is None:
+            assert [sharp(r) for r in shapely.get_rings(found.plan)] == [8, 8] and off(found.plan, built) < 0.08, seed
+        else:
+            assert found.plan.symmetric_difference(built).intersection(there.buffer(-0.02)).area < 0.35 * there.area, seed
+
+
+@pytest.mark.parametrize("plan, shapes", [(TOWER, ["ellipse", "mixed", "mixed"]), (box(0, 0, 7, 5).difference(box(1, 1, 6, 4)), ["sides", "sides"]),
+                                          (disc(3, 72).difference(disc(1.9, 72)), ["circle", "circle"]), (Polygon(L), ["sides"])])
+def test_by_default_a_plain_plan_is_made_regular(plan, shapes):
+    for seed in range(3):
+        found = recon_regular.regular(rough(plan, 0.02, seed=seed), asked=False)
+        assert [*found.shapes] == shapes and off(found.plan, plan) < 0.08 and found.greatest <= 0.1
+
+
+def test_a_smooth_curve_is_not_for_what_has_straight_sides():
+    """Not asked, a ring with straight sides never becomes a curve, however near it goes."""
+    hall = box(0, 0, 4, 2.6).union(Polygon([(0, 0), (4, 0), (2, -0.35)]))
+    for plan in (hall, octagon(1.6), box(0, 0, 3, 2).buffer(0.4)):
+        for seed in range(4):
+            try:
+                assert "curve" not in recon_regular.regular(rough(plan, 0.025, seed=seed), asked=False).shapes
+            except recon_regular.Irregular:
+                pass
+    k = np.radians(np.arange(360))
+    far = 4 + 0.5 * np.cos(2 * k) + 0.35 * np.cos(3 * k + 1)
+    egg = Polygon(np.column_stack([far * np.cos(k), far * np.sin(k)]))
+    assert recon_regular.regular(rough(egg, 0.015), asked=False).shapes == ("curve",)
+
+
+def test_where_a_plan_is_far_from_a_regular_shape():
+    """On which side of the plan, and how many metres along it."""
+    wall = box(0, 0, 8, 1)
+
+    def place(plan, **more):
+        with pytest.raises(recon_regular.Irregular) as said:
+            recon_regular.regular(rough(plan, 0.01, **more), asked=False)
+        return said.value
+
+    fallen = wall.difference(Point(6, 1.1).buffer(0.35))  # a rounded hollow in the north side
+    said = place(fallen)
+    assert 0.15 < said.greatest < 0.35 and (said.place.side, said.place.end, said.place.ring, said.place.part) == ("n", "e", "", "")
+    assert said.place.along == pytest.approx(2, abs=0.3) and (said.place.x, said.place.y) == pytest.approx((6, 0.8), abs=0.3)
+    assert place(rotate(fallen, 90, origin=(0, 0))).place.side == "w"
+    rooms = box(0, 0, 9, 5).difference(shapely.union_all([box(1, 1, 4, 4), box(5, 1, 8, 4).union(Point(6, 1).buffer(0.35))]))  # in the wall of a room
+    said = place(rooms).place
+    assert (said.ring, said.side, said.end) == ("e", "s", "w") and said.along == pytest.approx(1, abs=0.3)
+    tower = disc(4, 144, (0, 0)).difference(disc(2.8, 144, (0, 0))).difference(Point(0, 4.1).buffer(0.35))
+    said = place(tower).place  # of a curve: anticlockwise from the east
+    assert (said.ring, said.side, said.end) == ("", "n", "") and said.along == pytest.approx(2 * math.pi, abs=0.4)
+    two = shapely.union_all([wall, box(12, 0, 20, 1).difference(Point(14, 1.1).buffer(0.35))])
+    assert place(two).place.part == "e"
 
 
 def test_it_refuses_rather_than_invent():

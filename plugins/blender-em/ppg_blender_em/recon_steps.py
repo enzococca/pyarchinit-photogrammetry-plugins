@@ -21,7 +21,7 @@ from . import recon
 from .inbox import holders, pending
 from .recon import ACCEPTED, DISCARDED, PROPOSED, Ledger, Proposal, live
 from .recon_back import database, deliver, form_there, to_pyarchinit
-from .recon_guard import Refused, far_off
+from .recon_guard import Refused, regularity
 from .recon_link import READY, Link
 from .recon_originals import of_another, originals, unsure_text
 from .recon_tools import assistant_tools
@@ -234,7 +234,7 @@ class Steps:
                  t("con i resti dentro", "with the remains inside") if p.part == "whole" else "",
                  t("aggiunta posteriore", "later addition") if p.later and accepted else ""]
         row.lines = [x for x in ((" · ".join(w for w in what if w) if accepted else ""), " · ".join(a for a in about if a), self._size(p, entry),
-                                 t("Pianta regolarizzata, {0}", "Plan made regular, {0}").format(far_off(*p.regular)) if p.regular else "",
+                                 *map(regularity, p.regular),
                                  t("Richiesta: «{0}»", "Request: '{0}'").format(" ".join(p.request.split())[:300]) if p.request else "") if x]
         called, unsure = {n: n for n in p.objects}, {}
         if seen is not None:
