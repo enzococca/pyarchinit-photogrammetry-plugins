@@ -360,7 +360,7 @@ def test_what_no_photograph_sees_is_left_out(tmp_path):
     assert period(t.image, t.mpp, COURSE, 0) == pytest.approx(COURSE, rel=0.03)
     picture[:] = 127
     said = look.sample(walls.flat(tmp_path / "all", picture, 5, 2.5), unit())
-    assert not said.usable and "fotografi" in said.reason
+    assert not said.usable and "non c'è una fotografia, o ha il grigio delle facce che nessuna foto vede" in said.reason
 
 
 def test_the_vegetation_is_left_out(tmp_path):

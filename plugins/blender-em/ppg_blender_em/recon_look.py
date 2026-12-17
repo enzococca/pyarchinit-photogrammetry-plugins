@@ -932,8 +932,8 @@ def _why(j: _Judged) -> str:
     """Why there is no room for a sample on a face: what there would be room without."""
     if not _room(j.there, j.cell):
         return _small() if not _room(j.wall, j.cell) else \
-            t("della parete non c'è una fotografia: ne servono almeno {0} × {0} m con i colori delle fotografie",
-              "there is no photograph of the wall: at least {0} x {0} m of it with the colours of photographs are needed").format(number(SMALLEST_M))
+            t("della parete non c'è una fotografia, o ha il grigio delle facce che nessuna foto vede: ne servono almeno {0} × {0} m con i colori delle fotografie",
+              "there is no photograph of the wall, or it has the grey of the faces that no photograph sees: at least {0} x {0} m of it with the colours of photographs are needed").format(number(SMALLEST_M))
     if not _room(j.mine, j.cell):
         return t("dove sta l'unità il modello mostra altro (terra in pendenza, un'altra unità): della sua parete ne servono almeno {0} × {0} m",
                  "where the unit is the model shows something else (earth that slopes, another unit): at least {0} x {0} m of its wall are needed").format(number(SMALLEST_M))
