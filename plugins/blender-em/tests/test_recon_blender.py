@@ -455,6 +455,38 @@ def test_what_is_discarded_comes_back_with_one_undo(live, site):
 
 
 @linked
+def test_the_shapes_of_the_plugin(live):
+    """Closed, looking outwards and where they were asked, as Blender itself measures them; a surface at its distance from the ground."""
+    plan, = live.done("measure", action="plan", objects=["1.USM2"])["plans"]
+    (x0, y0), (x1, y1) = np.min(plan["outline"], axis=0), np.max(plan["outline"], axis=0)
+    low, high = plan["z"]
+    steps = [{"op": "solid", "args": {"name": "Alzato", "outline": "1.USM2", "z": [high, high + 1]}},
+             {"op": "solid", "args": {"name": "Anello", "ring": {"centre": [4, 7], "inner": 2, "outer": 2.5, "from": 140, "to": 20}, "z": [0, 0.6]}},
+             {"op": "solid", "args": {"name": "Giro", "ring": {"centre": [4, 7], "inner": 2, "outer": 2.5, "from": 0, "to": 360}, "z": [0, 0.6]}},
+             {"op": "solid", "args": {"name": "Arco", "arch": {"centre": [8, 1, 2], "inner": 0.75, "outer": 1.05, "along": [1, 0], "depth": 0.6}}},
+             {"op": "surface", "args": {"name": "Piano", "outline": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], "offset": -0.3, "over": ["1.USM2"]}}]
+    built = live.done("build", tool="batch", arguments={"steps": steps}, epoch="Età romana")
+    assert {*built["created"]} == {"Alzato", "Anello", "Giro", "Arco", "Piano"} and "warnings" not in built, built
+    seen = live.user("""
+        import bmesh
+        out = {}
+        for name in names:
+            o, m = bpy.data.objects[name], bmesh.new()
+            m.from_mesh(o.data)
+            z = [(o.matrix_world @ v.co).z for v in m.verts]
+            out[name] = [m.calc_volume(signed=True), all(e.is_contiguous for e in m.edges), min(z), max(z)]
+    """, names=built["created"])
+    ring = np.pi * 2.25 * 0.6
+    for name, volume, z in (("Alzato", plan["area_m2"], [high, high + 1]), ("Anello", ring * 240 / 360, [0, 0.6]), ("Giro", ring, [0, 0.6]),
+                            ("Arco", np.pi * (1.05**2 - 0.75**2) / 2 * 0.6, [2, 3.05])):
+        assert seen[name][0] == pytest.approx(volume, rel=3e-3) and seen[name][1] and seen[name][2:] == pytest.approx(z, abs=1e-3), name
+    assert high - 0.4 < seen["Piano"][2] <= seen["Piano"][3] == pytest.approx(high - 0.3, abs=2e-3)
+    off = [[x0, y0], [x1 + 1, y0], [x1 + 1, y1], [x0, y1]]  # a part of it has no ground
+    said = live.done("build", tool="surface", arguments={"name": "Fuori", "outline": off, "over": ["1.USM2"]}, epoch="Età romana")
+    assert "Fuori" in said["warnings"][0]
+
+
+@linked
 def test_given_up_while_blender_is_busy(live, site):
     """*Annulla* does not wait for a Blender that does not answer, and the link goes on after it."""
     from ppg_blender_em.recon_guard import Refused

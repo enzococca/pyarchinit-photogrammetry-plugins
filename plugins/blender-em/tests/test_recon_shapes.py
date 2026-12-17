@@ -1,0 +1,278 @@
+"""The shapes the plugin makes for the assistant, the plan of the remains, and the slips of a model that are read for what they mean."""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+import trimesh
+from fake_blender import FakeBlender, box
+from shapely.geometry import Point, Polygon
+from shapely.geometry import box as rectangle
+
+from ppg_blender_em import recon_guard, recon_shapes, recon_tools, scene
+from ppg_blender_em.recon_guard import Refused
+
+L = ((0, 0), (3, 0), (3, 1), (1, 1), (1, 2), (0, 2))  # concave
+
+
+def solid(shape) -> trimesh.Trimesh:
+    v, f = shape
+    return trimesh.Trimesh(v, [t for face in f for t in triangles(np.asarray(v), face)], process=True)
+
+
+def triangles(v, face):
+    """A face of many corners in triangles: here by ears, as Blender does."""
+    if len(face) == 3:
+        return [face]
+    normal = sum(np.cross(v[a], v[b]) for a, b in zip(face, face[1:] + face[:1]))
+    left, out = list(face), []
+    while len(left) > 3:
+        for k in range(len(left)):
+            a, b, c = left[k - 1], left[k], left[(k + 1) % len(left)]
+            ear = np.cross(v[b] - v[a], v[c] - v[b])
+            others = [o for o in left if o not in (a, b, c)]
+            if ear @ normal > 1e-12 and not any(all(np.cross(v[q] - v[p], v[o] - v[p]) @ normal >= -1e-12 for p, q in ((a, b), (b, c), (c, a))) for o in others):
+                out.append([a, b, c])
+                left.pop(k)
+                break
+        else:
+            raise AssertionError("no ear")
+    return [*out, left]
+
+
+# -- shapes ----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("outline", [L, L[::-1]])
+def test_a_prism_is_closed_and_looks_outwards(outline):
+    mesh = solid(recon_shapes.prism(outline, 1.0, 3.0))
+    assert mesh.is_watertight and mesh.volume == pytest.approx(8.0) and mesh.bounds.tolist() == [[0, 0, 1], [3, 2, 3]]
+
+
+@pytest.mark.parametrize("start, end", [(140, 380), (0, 360), (-90, 90)])
+def test_a_ring_is_closed_and_looks_outwards(start, end):
+    mesh = solid(recon_shapes.ring((4, 7), 2.0, 2.5, start, end, 0.0, 0.6))
+    assert mesh.is_watertight and mesh.volume == pytest.approx(np.pi * 2.25 * (end - start) / 360 * 0.6, rel=2e-3)
+
+
+@pytest.mark.parametrize("along", [(1, 0), (0, 1), (-1, 1)])
+def test_an_arch_stands_on_its_springers(along):
+    mesh = solid(recon_shapes.arch((8.25, 1.3, 2.0), 0.75, 1.05, 0, 180, along, 0.6))
+    assert mesh.is_watertight and mesh.volume == pytest.approx(np.pi * (1.05**2 - 0.75**2) / 2 * 0.6, rel=2e-3)
+    assert mesh.bounds[:, 2].tolist() == pytest.approx([2.0, 3.05])
+    flat = mesh.vertices[:, :2] - (8.25, 1.3)
+    assert np.abs(flat @ np.array(along) / np.hypot(*along)).max() == pytest.approx(1.05)
+
+
+def test_a_sheet_covers_its_outline():
+    v, f = recon_shapes.sheet(Polygon(L), 0.13)
+    area = sum(Polygon(np.asarray(v)[face][:, :2]).area for face in f)
+    assert area == pytest.approx(4.0) and all(p[2] == 0 for p in v) and len({tuple(p) for p in v}) == len(v)
+    assert all(Polygon(np.asarray(v)[face][:, :2]).exterior.is_ccw for face in f)  # it looks up
+
+
+# -- the plan --------------------------------------------------------------------------------------
+
+def arc(inner, outer, start, end, centre=(4, 7), n=60, rough=0.0):
+    rng, k = np.random.default_rng(1), np.radians(np.linspace(start, end, n))
+    ring = lambda r: np.column_stack([np.cos(k), np.sin(k)]) * (r + rough * rng.uniform(-1, 1, (n, 1))) + centre  # noqa: E731
+    return Polygon(np.concatenate([ring(outer), ring(inner)[::-1]]))
+
+
+@pytest.mark.parametrize("rough", [0.0, 0.03])
+def test_the_circle_of_a_stretch_of_wall(rough):
+    found = recon_shapes.circle(arc(2.0, 2.5, 20, 140, rough=rough))
+    assert found["centre"] == pytest.approx([4, 7], abs=0.01 + rough) and found["outer_radius"] == pytest.approx(2.5, abs=0.01 + rough)
+    assert found["inner_radius"] == pytest.approx(2.0, abs=0.01 + rough) and [found["from_deg"], found["to_deg"]] == pytest.approx([20, 140], abs=2)
+
+
+def test_a_whole_ring_and_a_disc():
+    whole = recon_shapes.circle(Point(1, 1).buffer(3, 32).difference(Point(1, 1).buffer(2, 32)))
+    assert whole["centre"] == pytest.approx([1, 1], abs=0.01) and whole["inner_radius"] == pytest.approx(2, abs=0.02) and whole["to_deg"] - whole["from_deg"] == 360
+    disc = recon_shapes.circle(Point(1, 1).buffer(3, 32))
+    assert disc["outer_radius"] == pytest.approx(3, abs=0.02) and "inner_radius" not in disc
+
+
+@pytest.mark.parametrize("shape", [rectangle(1, 1, 5, 1.6), rectangle(0, 0, 3, 3), Polygon(L), Polygon([(9, 5), (14, 5.5), (14.5, 9), (10, 9.5)])])
+def test_what_is_not_round_has_no_circle(shape):
+    assert recon_shapes.circle(shape) is None
+
+
+def test_the_outline_is_short_and_true():
+    steps = [(x, y) for k in range(400) for x, y in ((k / 100, (k // 3) / 1000), ((k + 1) / 100, (k // 3) / 1000))]
+    rough = Polygon([*steps, (4, 2), (0, 2)])
+    short = recon_shapes.simple(rough, 60)
+    assert len(short.exterior.coords) <= 61 and short.symmetric_difference(rough).area < 0.05
+
+
+# -- through the tools -----------------------------------------------------------------------------
+
+@pytest.fixture
+def blender(tmp_path):
+    blender, folders = FakeBlender(), scene.project_folders(root=tmp_path)
+    import shapely
+
+    def proxy(name, polygon, low, high):
+        v, f = recon_shapes.prism(shapely.get_coordinates(polygon.exterior)[:-1], low, high)
+        f = [t for face in f for t in triangles(np.asarray(v), face)]
+        scene.write_proxy_glb(folders.proxies / f"{name}.glb", name, np.asarray(v), np.asarray(f), (0, 0, 0))
+        blender.add(name, "PPG Proxy", ppg_kind="proxy", ppg_node_id="n" + name[2:],
+                    ppg_file=(folders.proxies / f"{name}.glb").relative_to(folders.base).as_posix())
+        blender.shapes[name] = (np.asarray(v, float), np.asarray(f), np.eye(4))
+
+    blender.state["objects"].pop("US12"), blender.state["objects"].pop("US13")
+    blender.state["objects"]["Rilievo"]["props"]["ppg_kind"] = "survey"
+    proxy("US12", rectangle(1, 1, 5, 1.6), 0, 0.8)
+    proxy("US13", arc(2.0, 2.5, 20, 140), 0, 0.6)
+    blender.folders = folders
+    return blender
+
+
+@pytest.fixture
+def session(blender):
+    from test_recon_tools import matrix
+
+    return recon_tools.LiveSession(blender, pid=1, folders=blender.folders, matrix=matrix())
+
+
+def run(session, name, /, **arguments):
+    answer = session.run(name, arguments)
+    assert "error" not in answer, answer["error"]
+    return answer
+
+
+def steps(blender):
+    return [s for s in blender.sent if not (s["op"] == "object" and s["args"]["action"] in ("collection", "custom_props")) and s["op"] != "set"]
+
+
+def test_the_plan_of_the_remains(session, blender):
+    wall, circle = run(session, "measure", action="plan", objects=["US12", "US13"])["plans"]
+    assert wall["object"] == "US12" and wall["z"] == [0.0, 0.8] and wall["area_m2"] == 2.4 and len(wall["outline"]) == 4 and "circle" not in wall
+    assert circle["circle"]["centre"] == pytest.approx([4, 7], abs=0.01) and circle["circle"]["inner_radius"] == pytest.approx(2, abs=0.01)
+
+
+def test_the_plan_is_of_proxies(session, blender):
+    blender.add("Muro", recon_guard.RECON)
+    assert "US12" in session.run("measure", {"action": "plan", "objects": ["Rilievo"]})["error"]
+    blender.state["objects"]["US12"]["props"]["ppg_detached"] = True
+    assert "Blender" in session.run("measure", {"action": "plan", "objects": ["US12"]})["error"]  # its file is not its shape any more
+    blender.state["objects"]["US12"]["props"] |= {"ppg_detached": False, "ppg_file": "../../x.glb"}
+    assert "error" in session.run("measure", {"action": "plan", "objects": ["US12"]})
+
+
+def test_the_plan_is_where_the_proxy_stands(session, blender):
+    """Moved by the user, its file says another place."""
+    blender.shapes["US12"][2][0, 3] = 1.0
+    assert "section" in session.run("measure", {"action": "plan", "objects": ["US12"]})["error"]
+    assert "section" in session.run("build", {"tool": "solid", "arguments": {"name": "A", "outline": "US12", "z": [0.8, 2]}})["error"]
+
+
+def test_a_solid_on_the_plan_of_a_unit(session, blender):
+    said = run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US12", "z": [0.8, 2.4]}, epoch="Fase II")
+    create, geometry = steps(blender)
+    assert said["created"] == ["Rialzo"] and said["collection"] == "Fase II" and [s["step"] for s in said["steps"]] == [1]
+    assert create["args"]["location"] == [3, 1.3, 0.8] and geometry["args"]["op"] == "set_geometry"
+    world = np.add(geometry["args"]["verts"], create["args"]["location"])
+    assert world.min(0).tolist() == pytest.approx([1, 1, 0.8]) and world.max(0).tolist() == pytest.approx([5, 1.6, 2.4])
+
+
+def test_the_solids_of_a_batch_keep_their_numbers(session, blender):
+    said = run(session, "build", tool="batch", arguments={"steps": [
+        {"op": "solid", "args": {"name": "A", "outline": [[0, 0], [1, 0], [1, 1]], "z": [0, 1]}},
+        {"op": "solid", "args": {"name": "B", "ring": {"centre": [4, 7], "inner": 2, "outer": 2.5, "from": 140, "to": 380}, "z": [0, 0.6]}},
+        {"op": "solid", "args": {"name": "C", "arch": {"centre": [8, 1, 2], "inner": 0.7, "outer": 1, "along": [1, 0], "depth": 0.6}}},
+        {"op": "object", "args": {"action": "transform", "objects": ["A"], "location": [0, 0, 1]}}]})
+    assert [s["step"] for s in said["steps"]] == [1, 2, 3, 4] and {*said["created"]} == {"A", "B", "C"}
+
+
+def test_a_surface_follows_the_survey(session, blender):
+    run(session, "build", tool="surface", arguments={"name": "Calpestio", "outline": "US12", "offset": -0.3}, epoch="Fase II")
+    create, geometry, drape = steps(blender)
+    assert drape["args"] == {"action": "drape", "objects": ["Calpestio"], "surface": ["Rilievo"], "mode": "vertex_project", "offset": -0.3}
+    assert len(geometry["args"]["faces"]) > 500
+
+
+def test_a_surface_off_the_survey_is_said(session, blender, monkeypatch):
+    """The server leaves where they are, at height 0, the points with nothing below them."""
+    plain = blender._batch
+
+    def batch(a):
+        answer = plain(a)
+        for r in answer["data"]["results"] if a.get("atomic") else ():
+            r["text"] = "Calpestio: 900 vertices projected onto the surface" + missing
+        return answer
+
+    monkeypatch.setattr(blender, "_batch", batch)
+    for missing, name in (("", "A"), (", 40 with nothing below left in place", "B")):
+        said = run(session, "build", tool="surface", arguments={"name": name, "outline": "US12"}, epoch="Fase II")
+        assert ("40" in str(said.get("warnings"))) is bool(missing)
+
+
+@pytest.mark.parametrize("tool, arguments, says", [
+    ("solid", {"name": "A", "z": [0, 1]}, "outline"),
+    ("solid", {"name": "A", "outline": "US12"}, "z"),
+    ("solid", {"name": "A", "outline": "US12", "z": [1, 1]}, "z"),
+    ("solid", {"name": "A", "outline": "US99", "z": [0, 1]}, "US99"),
+    ("solid", {"name": "A", "outline": [[0, 0], [1, 1], [1, 0], [0, 1]], "z": [0, 1]}, "outline"),  # it crosses itself
+    ("solid", {"name": "US12", "outline": [[0, 0], [1, 0], [1, 1]], "z": [0, 1]}, "US12"),
+    ("solid", {"name": "A", "ring": {"centre": [0, 0], "inner": 2, "outer": 1, "from": 0, "to": 90}, "z": [0, 1]}, "outer"),
+    ("solid", {"name": "A", "arch": {"centre": [0, 0, 0], "inner": 1, "outer": 2, "along": [0, 0], "depth": 1}}, "along"),
+    ("surface", {"name": "A", "outline": "US12", "over": ["US13", "nessuno"]}, "nessuno"),
+])
+def test_shapes_that_cannot_be_made(session, blender, tool, arguments, says):
+    assert says in session.run("build", {"tool": tool, "arguments": arguments})["error"] and not blender.sent
+
+
+# -- what a model writes ---------------------------------------------------------------------------
+
+def test_a_refusal_says_what_is_wanted():
+    for table, key, value, says in ((recon_guard.OBJECT["drape"], "mode", "nearest", "rigid_contact"), (recon_guard.OBJECT["transform"], "location", [1, 2], "[x, y, z]"),
+                                    (recon_guard.MEASURE, "limit", 3000, "200"), (recon_guard.OBJECT["drape"], "surface", 3, "nomi"),
+                                    (recon_guard.MESH_EDIT["set_geometry"], "verts", [[1, 2]], "[x, y, z]"), (recon_guard.OBJECT["delete"], "include_children", "sì", "true")):
+        with pytest.raises(Refused, match="vuole") as said:
+            recon_guard.fields({key: value}, table, "x")
+        assert says in str(said.value)
+
+
+def sent(session, blender, call):
+    blender.sent.clear()
+    answer = session.run("build", call)
+    assert "error" not in answer, answer["error"]
+    return steps(blender)
+
+
+def test_slips_that_have_one_meaning(session, blender):
+    cube = {"action": "create", "kind": "cube", "name": "Muro"}
+    made = sent(session, blender, {"tool": "batch", "arguments": {"epoch": "Fase II", "steps": [{"op": "object", "args": cube}]}})
+    assert made[0]["args"]["collection"] == "Fase II"
+    assert sent(session, blender, {"tool": "batch", "arguments": json.dumps({"steps": [{"op": "object", "args": {**cube, "name": "Due"}}]})})[0]["args"]["name"] == "Due"
+    one = sent(session, blender, {"tool": "batch", "arguments": {"steps": [
+        {"op": "rename", "args": {"object": "Muro", "name": "Muro nord"}},
+        {"op": "boolean", "args": {"objects": "Muro nord", "other": "Due", "mode": "DIFFERENCE"}},
+        {"op": "delete", "args": {"objects": "Muro nord"}}]}})
+    assert [(s["op"], s["args"].get("action") or s["args"]["op"]) for s in one] == [("object", "rename"), ("mesh_edit", "boolean"), ("object", "delete")]
+    assert one[0]["args"]["objects"] == ["Muro"] and one[1]["args"]["mode"] == "difference"
+
+
+def test_what_is_read_for_its_meaning_is_judged_all_the_same(session, blender):
+    for call in ({"tool": "batch", "arguments": {"steps": [{"op": "delete", "args": {"objects": "US12"}}]}},
+                 {"tool": "batch", "arguments": {"epoch": "Fase II", "steps": [{"op": "rename", "args": {"object": "Cubo utente", "name": "x"}}]}},
+                 {"tool": "object", "arguments": '{"action": "delete", "objects": ["US*"]}'}):
+        assert "sola lettura" in session.run("build", call)["error"]
+    assert not blender.sent
+    assert "error" in session.run("build", {"tool": "batch", "epoch": "Fase I", "arguments": {"epoch": "Fase II", "steps": [{"op": "object", "args": {}}]}})
+
+
+def test_the_fields_are_in_the_description():
+    text = next(d for n, d, _ in recon_tools._offered() if n == "build")
+    for part in ("rename(objects, name", "boolean(objects, other", "drape(objects, surface", "solid", "surface", "apply(objects, name)"):
+        assert part in text, part
+
+
+def test_a_whole_proposed_as_the_missing_part_is_said(session, blender):
+    """Its box holds all the remains it completes: either it is the whole, or it is built through them."""
+    for name, (low, high), part, warned in (("Tutto", (0, 2.4), "missing", True), ("Sopra", (0.8, 2.4), "missing", False), ("Intero", (0, 2.4), "whole", False)):
+        blender.shapes[name] = box((4, 0.6, high - low), (3, 1.3, (low + high) / 2))
+        run(session, "build", tool="object", arguments={"action": "create", "kind": "cube", "name": name})
+        said = run(session, "recon_propose", name=name, completes=["1.US12"], method="prova", objects=[name], part=part, epoch="Fase II")
+        assert any("whole" in w for w in said["warnings"]) is warned, name

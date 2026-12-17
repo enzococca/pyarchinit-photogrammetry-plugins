@@ -186,6 +186,7 @@ def _picture(path: str, size=(1000, 700)) -> None:
     others = [o for o in scene.objects if o.get("ppg_kind") == "proxy"]
     for o in scene.objects:
         o.color = (0.9, 0.4, 0.1, 1) if o in mine else (0.5, 0.5, 0.55, 1) if o in others else (0.75, 0.68, 0.55, 1)
+        o.hide_render = o not in mine and not o.get("ppg_kind")  # the cube every new scene of Blender has
     corners = [o.matrix_world @ Vector(c) for o in (mine or others) if o.type == "MESH" for c in o.bound_box]
     low, high = (Vector([f(c[i] for c in corners) for i in range(3)]) for f in (min, max))
     camera = bpy.data.objects.new("picture", bpy.data.cameras.new("picture"))

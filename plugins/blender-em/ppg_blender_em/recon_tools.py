@@ -29,11 +29,13 @@ from pathlib import Path
 
 import numpy as np
 
+from . import recon_shapes
 from .emjson import Epoch, Matrix, Unit, _parsed
+from .inbox import world_of
 from .mcp_client import _without_folders
 from .recon import TYPES, Ledger, live, propose
-from .recon_guard import (CONTEXT, LINK, MEASURE, MODIFIERS, NAME_BYTES, RECON, Refused, absent, fields, guard,
-                          inspected, judge, marked, matches, read_scene, reserved)
+from .recon_guard import (CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, OBJECT, RECON, Refused, absent,
+                          fields, guard, inspected, judge, marked, matches, meant, read_scene, reserved, tidy)
 from .recon_originals import MARKS, of_another, originals, refuse_unsure
 from .texts import t
 
@@ -524,10 +526,53 @@ class LiveSession:
         answer = self._ask(tool, arguments)
         return {k: answer[k] for k in ("data", "text") if answer.get(k)} or answer
 
+    def _proxy(self, name: str, objects: dict) -> tuple[np.ndarray, np.ndarray]:
+        """The mesh of the proxy of a unit, from the file the program wrote it into: the server has no way to give it whole.
+        Refused when the object in Blender is no longer where, or what, the file says."""
+        o = objects.get(name)
+        if o is None or o["props"].get(LINK + "kind") != "proxy":
+            known = [n for n, x in objects.items() if x["props"].get(LINK + "kind") == "proxy"]
+            raise Refused(t("«{0}» non è il proxy di un'unità: la pianta si legge dei proxy ({1})",
+                            "'{0}' is not the proxy of a unit: the plan is read of the proxies ({1})").format(name[:80], ", ".join(known[:30]) or "-"))
+        changed = Refused(t("La forma di «{0}» in Blender non è quella del suo file, e la pianta non si legge: misuralo con measure section",
+                            "The shape of '{0}' in Blender is not the one of its file, and its plan cannot be read: use measure section").format(name))
+        if self.folders is None or o["props"].get(LINK + "detached"):
+            raise changed
+        path = (self.folders.base / str(o["props"].get(LINK + "file"))).resolve()
+        if path.suffix != ".glb" or not path.is_relative_to(self.folders.base.resolve()) or not path.is_file():
+            raise changed
+        try:
+            vertices, faces = world_of(path, None)
+        except Exception as exc:  # whatever a broken file makes the reader say
+            raise changed from exc
+        used = vertices[np.unique(faces)]
+        if np.abs(np.array(self._boxes([name])[name]) - (used.min(0), used.max(0))).max() > 0.02:
+            raise changed
+        return vertices, faces
+
+    def _plans(self, arguments: dict) -> dict:
+        arguments = fields({k: v for k, v in arguments.items() if k != "action"}, {"objects": MEASURE["objects"]}, "measure plan")
+        objects = self._listing(arguments)["objects"]
+        patterns = arguments.get("objects")
+        if patterns is None:
+            raise Refused(t("measure plan: manca «objects»", "measure plan: 'objects' is missing"))
+        names = dict.fromkeys(n for p in patterns for n in ([p] if p in objects else [x for x in objects if matches(p, x)] or [p]))
+        rows = []
+        for name in [*names][:10]:
+            found = recon_shapes.plan(*self._proxy(name, objects))
+            if found is None:
+                raise Refused(t("«{0}» visto dall'alto non copre nulla", "'{0}' covers nothing seen from above").format(name))
+            rows.append({"object": name, **found})
+        return {"plans": rows, **({"left_out": [*names][10:]} if len(names) > 10 else {})}
+
     def _measure(self, arguments: dict) -> dict:
+        arguments = tidy(arguments, MEASURE)
+        if arguments.get("action") == "plan":
+            return self._plans(arguments)
         return self._read("measure", fields(arguments, MEASURE, "measure"))
 
     def _look(self, arguments: dict) -> dict:
+        arguments = tidy(arguments, LOOK)
         refusal = guard("look", arguments, {})
         if refusal:
             raise Refused(refusal)
@@ -615,7 +660,21 @@ class LiveSession:
                 return name, steps
         raise Refused(t("Nessun nome libero per la collezione dell'epoca «{0}»", "No free name for the collection of the epoch '{0}'").format(epoch))
 
+    @staticmethod
+    def _meant(arguments: dict) -> dict:
+        """The call with the slips that have one meaning put right: see :func:`.recon_guard.meant`; the epoch and the context
+        may be among the arguments of the tool."""
+        if not {"tool", "arguments"} <= {*arguments}:
+            return arguments
+        tool, inner = meant(arguments["tool"], arguments["arguments"])
+        out = {**arguments, "tool": tool, "arguments": inner}
+        for key in ("epoch", "context") if isinstance(inner, dict) else ():
+            if key in inner and inner[key] == out.setdefault(key, inner[key]):
+                out["arguments"] = {k: v for k, v in out["arguments"].items() if k != key}
+        return out
+
     def _build(self, arguments: dict) -> dict:
+        arguments = self._meant(arguments)
         fields(arguments, {"tool": lambda v: isinstance(v, str), "arguments": lambda v: isinstance(v, dict),
                            "epoch": lambda v: isinstance(v, str), "context": lambda v: isinstance(v, bool)}, "build")
         if not {"tool", "arguments"} <= {*arguments}:
@@ -629,7 +688,14 @@ class LiveSession:
         scene = self._listing(arguments["arguments"])
         before = {*scene["objects"]}
         into, steps = self._where(scene, epoch, context)
-        plan = judge(arguments["tool"], arguments["arguments"], scene, into)
+
+        def outline(name: str):
+            found = recon_shapes.footprint(*self._proxy(name, scene["objects"]))
+            if found is None:
+                raise Refused(t("«{0}» visto dall'alto non copre nulla", "'{0}' covers nothing seen from above").format(name[:80]))
+            return found
+
+        plan = judge(arguments["tool"], arguments["arguments"], scene, into, outline)
         # the name goes to the mesh too, or to the curve
         taken = {*plan.names} - self._free(("object", "mesh", "curve"), plan.names)
         if taken:
@@ -673,6 +739,11 @@ class LiveSession:
             answer["collection"] = places.pop()
         answer["steps"] = [{"step": s["step"], "tool": s["op"], **{k: r[k] for k in ("text", "data") if r.get(k)}}
                            for s, r in zip(plan.steps, results[first:]) if "step" in s and isinstance(r, dict)]
+        off = [m for s in answer["steps"] for m in re.findall(r"^(.+): \d+ vertices projected onto the surface, (\d+) with nothing below", str(s.get("text")), re.M)]
+        if off:
+            answer["warnings"] = [t("«{0}»: {1} punti non hanno il rilievo sotto e sono rimasti fuori posto: rifalla con un contorno tutto sul rilievo",
+                                    "'{0}': {1} points have no survey below them and were left out of place: make it again with an outline all on the "
+                                    "survey").format(*m) for m in off]
         return answer
 
     # -- undoing -------------------------------------------------------------------------------
@@ -721,6 +792,7 @@ class LiveSession:
         return propose(proposal, self.matrix, self.folders, request=self.request, provider=self.provider, model=self.model)
 
     def _propose(self, arguments: dict) -> dict:
+        arguments = {k: [v] if k in ("completes", "rests_on", "objects") and isinstance(v, str) else v for k, v in arguments.items()}
         words = lambda v: isinstance(v, str) and bool(v.strip())  # noqa: E731
         refs = lambda v: isinstance(v, list) and len(v) <= 50 and all(map(words, v))  # noqa: E731
         fields(arguments, {"name": words, "type": lambda v: isinstance(v, str), "completes": refs, "rests_on": refs,
@@ -776,9 +848,26 @@ class LiveSession:
             taken["areas"] = sorted(areas)
         answer = {**proposal, **{k: v for k, v in taken.items() if k != "id"}, "proposal": taken.get("id"),
                   "completes": [u["name"] for u in completes], "rests_on": [u["name"] for u in rests_on]}
+        if part == "missing":
+            whole = self._holding(names, {u["id"] for u in completes}, known)
+            if whole:
+                answer["warnings"] = [*answer.get("warnings", []), t(
+                    "Questi oggetti occupano anche il posto di {0}, ma sono proposti come parte mancante (part=missing): se rifanno tutta l'unità "
+                    "riproponili con part=whole; se deve essere solo ciò che manca, costruiscila da dove finiscono i resti",
+                    "These objects also fill the place of {0}, but are proposed as the missing part (part=missing): when they make the whole unit "
+                    "propose them again with part=whole; when only what is lost is meant, build it from where the remains end").format(", ".join(whole))]
         if context:
             answer["left_out"] = context
         return answer
+
+    def _holding(self, names: list[str], units: set[str], known: dict) -> list[str]:
+        """The proxies of the ``units`` that are wholly inside the box of the objects."""
+        proxies = [n for n, o in known.items() if o["props"].get(LINK + "kind") == "proxy" and str(o["props"].get(LINK + "node_id")) in units]
+        if not proxies:
+            return []
+        boxes = self._boxes([*names, *proxies])
+        low, high = np.min([boxes[n][0] for n in names], axis=0) - 0.02, np.max([boxes[n][1] for n in names], axis=0) + 0.02
+        return [n for n in proxies if (np.array(boxes[n][0]) >= low).all() and (np.array(boxes[n][1]) <= high).all()]
 
     def _boxes(self, names: list[str]) -> dict[str, list]:
         """The two ends of the box of each object in the scene."""
@@ -849,6 +938,11 @@ def _schema(properties: dict, *required: str) -> dict:
     return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
 
 
+def _actions(tables: dict) -> str:
+    """The actions of a tool with the fields each takes, as its guard knows them."""
+    return ", ".join(f"{name}({', '.join(table)})" for name, table in tables.items())
+
+
 def _offered() -> list[tuple[str, str, dict]]:
     """Name, description and parameters of the tools, for the model."""
     number, flag, text = {"type": "number"}, {"type": "boolean"}, {"type": "string"}
@@ -861,11 +955,13 @@ def _offered() -> list[tuple[str, str, dict]]:
          _schema({"names": {**_NAMES, "description": "only the units and objects of these names or globs"},
                   "epoch": {**text, "description": "only what belongs to this epoch"}, "offset": {"type": "integer", "minimum": 0}})),
         ("measure",
-         "Measure in Blender, changing nothing. action: bounds (boxes of objects), distance (first two objects), raycast (origin, "
+         "Measure in Blender, changing nothing. action: plan (the proxies of units in objects: outline seen from above as [x, y] corners, "
+         "z [bottom, top], area and, for a round or curved wall, its circle: centre, inner and outer radius, from which to which degree it "
+         "stands, anticlockwise from x: start from this), bounds (boxes of objects), distance (first two objects), raycast (origin, "
          "direction or rays), nearest (points), surface_sample (heights of a surface on a grid), section (cut by the plane through "
          "origin of normal direction), overlaps, islands, placement (objects on ground), check (closed mesh, volume with "
          "profile=print), camera_pick. Measure the remains before you build on them.",
-         _schema({"action": {"type": "string", "enum": ["bounds", "distance", "raycast", "nearest", "surface_sample", "section",
+         _schema({"action": {"type": "string", "enum": ["plan", "bounds", "distance", "raycast", "nearest", "surface_sample", "section",
                                                         "overlaps", "islands", "placement", "check", "camera_pick"]},
                   "objects": _NAMES, "origin": _V3, "direction": _V3, "max_distance": number,
                   "points": {"type": "array", "items": _V3}, "spacing": number, "bounds": {"type": "array", "items": _V3},
@@ -885,18 +981,26 @@ def _offered() -> list[tuple[str, str, dict]]:
                   "section": _schema({"point": _V3, "normal": _V3}, "point", "normal")})),
         ("build",
          f"Build or change a reconstruction in Blender. {_LIMIT} A call that touches anything else is refused whole.\n"
-         "tool and its arguments:\n"
-         "- object: action create (kind cube, cylinder, cone, sphere, plane, grid, torus, curve, text, empty, instance; name; location; "
-         "rotation in degrees; scale; options such as size, radius, depth, vertices; material; parent), transform, duplicate (one object, "
-         "name), delete, parent, join, apply, origin, collection (mode move or create), visibility, rename, convert, drop, custom_props, "
-         "drape (surface), scatter (surface, count)\n"
-         "- mesh_edit: op set_geometry (objects [name], verts, faces: the way to make a precise shape), boolean (other; a proxy as other "
-         "needs keep_other=true), bevel, extrude, inset, decimate, remesh, fill_holes, normals, merge, separate_loose...\n"
-         f"- modifier: action add, set, apply, remove, move; type one of {', '.join(MODIFIERS)}; props. A proxy may be the object or target "
+         "tool and its arguments (objects is always a list of names; prefer solid to a list of faces):\n"
+         "- solid: a closed solid by its measures, the way to make walls, towers, curved walls and arches. name and one of: outline (the name "
+         "of the proxy of a unit, for the plan it has, or a list of [x, y]) with z [bottom, top]; ring {centre [x, y], inner, outer, from, "
+         "to} with z - radii in metres, degrees anticlockwise from x: what is missing of a wall standing from 20 to 140 goes from 140 to 380; "
+         "arch {centre [x, y, z], inner, outer, along [x, y], depth}: centre in the middle of the opening and of the depth, at the height of "
+         "the springers; inner half the opening; along the direction from one springer to the other\n"
+         "- surface: an ancient ground. name, outline as above, offset (metres from the survey, negative is lower), over (default the survey)\n"
+         f"- object: action {_actions(OBJECT)}. kind of create: cube, cylinder, cone, sphere, plane, grid, torus, curve, text, empty, "
+         "instance; options: size, radius, depth, vertices; rotation in degrees\n"
+         f"- mesh_edit: op {_actions(MESH_EDIT)}. verts are relative to the location of the object; a proxy as other of a boolean needs "
+         "keep_other=true\n"
+         f"- modifier: action {_actions(MODIFIER)}; type one of {', '.join(MODIFIERS)}. A proxy may be the object or target "
          "of a modifier: it is only read\n"
          '- set: target "object:Name", "material:Name" or objects["Name"].modifiers["Name"]; values\n'
-         "- material: action set (name, base_color, roughness, metallic, alpha, objects), assign, replace; no image files\n"
-         "- batch: steps [{op, args}] of the tools above and measure, at most 100, all or nothing. Prefer it.\n"
+         "- material: action set (name, base_color, roughness, metallic, alpha, objects), assign (name, objects), replace; no image files\n"
+         "- batch: steps [{op: one of the tools above or measure, args: its arguments}], at most 100, all or nothing. Prefer it. Example: "
+         '{"tool": "batch", "epoch": "...", "arguments": {"steps": [{"op": "solid", "args": {"name": "Wall", "outline": "1.USM7", '
+         '"z": [0.5, 3]}}, {"op": "object", "args": {"action": "rename", "objects": ["Old"], "name": "New"}}]}}\n'
+         "A height the user gives from the base counts from the bottom of the remains, not from their top; only the lost part starts where "
+         "the remains end.\n"
          "Every new object needs a new name of its own; to delete and create the same name in one batch is refused. Materials: you edit "
          "only those you made; others you may assign, not change. A build that would add more than about two million faces is refused: when an "
          "object is heavy, decimate a copy in a build of its own, then use that copy. epoch: the epoch of the matrix the reconstruction belongs to; its objects "
@@ -904,9 +1008,8 @@ def _offered() -> list[tuple[str, str, dict]]:
          "marked as illustrative and are never proposed as units: every tree, field, canal or ground that only sets the scene goes there, "
          "never in the collection of an epoch.\n"
          "An object you change keeps its name: built again under a new name, it leaves the old one, and its proposal, behind.\n"
-         "For an ancient ground surface do not invent the relief: duplicate the survey mesh (or sample it with measure "
-         "surface_sample), keep the part within the polygon of the area, and raise or lower that.",
-         _schema({"tool": {"type": "string", "enum": ["batch", "object", "mesh_edit", "modifier", "set", "material"]},
+         "For an ancient ground do not invent the relief: surface lays it on the survey, within the outline.",
+         _schema({"tool": {"type": "string", "enum": ["batch", "solid", "surface", "object", "mesh_edit", "modifier", "set", "material"]},
                   "arguments": {"type": "object", "description": "the arguments of the tool; for batch {\"steps\": [{\"op\", \"args\"}]}"},
                   "epoch": text, "context": flag}, "tool", "arguments")),
         ("undo",

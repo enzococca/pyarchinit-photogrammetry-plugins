@@ -13,7 +13,9 @@ not exactly of its form stops everything.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
+import json
 import math
 import re
 import time
@@ -21,6 +23,11 @@ import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
+import numpy as np
+import shapely
+from shapely.geometry import Polygon
+
+from . import recon_shapes
 from .texts import t
 
 RECON, CONTEXT = "PPG Ricostruzioni", "PPG Contesto ambientale"
@@ -234,14 +241,25 @@ def read_scene(ask: Callable[[str, dict], dict], mentioned: Iterable[str] = ()) 
 
 # -- values ----------------------------------------------------------------------------------------
 
-def _number(low: float = -1e6, high: float = 1e6) -> Callable:
-    def check(v) -> bool:
-        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and low <= v <= high
+def _said(check: Callable, it: str, en: str) -> Callable:
+    """``check`` with what it wants in words, for who gave it something else."""
+    check.wants = (it, en)
     return check
 
 
+def wants(check) -> str:
+    return t(*getattr(check, "wants", ("un valore di un altro tipo", "a value of another kind")))
+
+
+def _number(low: float = -1e6, high: float = 1e6) -> Callable:
+    def check(v) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and low <= v <= high
+    return _said(check, f"un numero da {low:g} a {high:g}", f"a number from {low:g} to {high:g}")
+
+
 def _int(low: int, high: int) -> Callable:
-    return lambda v: isinstance(v, int) and not isinstance(v, bool) and low <= v <= high
+    return _said(lambda v: isinstance(v, int) and not isinstance(v, bool) and low <= v <= high,
+                 f"un intero da {low} a {high}", f"an integer from {low} to {high}")
 
 
 def _bool(v) -> bool:
@@ -249,7 +267,10 @@ def _bool(v) -> bool:
 
 
 def _list(check: Callable, low: int = 0, high: int = 1000) -> Callable:
-    return lambda v: isinstance(v, (list, tuple)) and low <= len(v) <= high and all(check(x) for x in v)
+    it, en = getattr(check, "wants", ("valori", "values"))
+    many = f"{low}" if low == high else f"{low}-{high}"
+    return _said(lambda v: isinstance(v, (list, tuple)) and low <= len(v) <= high and all(check(x) for x in v),
+                 f"un elenco ({many}) di: {it}", f"a list ({many}) of: {en}")
 
 
 def _text(v, size: int = 200) -> bool:
@@ -257,7 +278,9 @@ def _text(v, size: int = 200) -> bool:
 
 
 def _one(*values: str) -> Callable:
-    return lambda v: isinstance(v, str) and v in values
+    check = _said(lambda v: isinstance(v, str) and v in values, "uno tra " + ", ".join(values), "one of " + ", ".join(values))
+    check.values = values
+    return check
 
 
 def _enum(v) -> bool:
@@ -265,9 +288,15 @@ def _enum(v) -> bool:
     return isinstance(v, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*", v) is not None
 
 
+_said(_bool, "true o false", "true or false")
+_said(_text, "un testo breve su una riga", "a short text on one line")
+_said(_enum, "un valore di Blender, in maiuscolo", "a value of Blender, in capitals")
+
+
 NUM, POS, UNIT = _number(), _number(0), _number(0, 1)
-VEC3, VEC2, COLOR = _list(NUM, 3, 3), _list(NUM, 2, 2), _list(UNIT, 3, 4)
-NAMES = _list(lambda v: _text(v) and bool(v.strip()), 1, 1000)
+VEC3, VEC2 = _said(_list(NUM, 3, 3), "[x, y, z]", "[x, y, z]"), _said(_list(NUM, 2, 2), "[a, b]", "[a, b]")
+COLOR = _said(_list(UNIT, 3, 4), "[r, g, b] o [r, g, b, a] da 0 a 1", "[r, g, b] or [r, g, b, a] from 0 to 1")
+NAMES = _said(_list(lambda v: _text(v) and bool(v.strip()), 1, 1000), "un elenco di nomi", "a list of names")
 _ANY = object()  # checked by the code of the action
 
 # the options of the add operators that are only numbers and flags
@@ -397,8 +426,12 @@ OBJECT = {
     "delete": {"objects": NAMES, "include_children": _bool},
     "parent": {"objects": NAMES, "parent": _ANY},
     "join": {"objects": NAMES},
-    "apply": {"objects": NAMES, "options": lambda v: isinstance(v, dict) and all(k in _PLACE and _bool(x) for k, x in v.items())},
-    "origin": {"objects": NAMES, "origin": lambda v: VEC3(v) or _one("geometry", "bottom", "center_of_mass")(v)},
+    "apply": {"objects": NAMES, "options": _said(lambda v: isinstance(v, dict) and all(k in _PLACE and _bool(x) for k, x in v.items()),
+                                                 "un oggetto con location, rotation, scale: true o false",
+                                                 "an object with location, rotation, scale: true or false")},
+    "origin": {"objects": NAMES, "origin": _said(lambda v: VEC3(v) or _one("geometry", "bottom", "center_of_mass")(v),
+                                                "[x, y, z] o uno tra geometry, bottom, center_of_mass",
+                                                "[x, y, z] or one of geometry, bottom, center_of_mass")},
     "collection": {"objects": NAMES, "collection": _ANY, "parent": _ANY, "mode": _MODE,
                    "options": lambda v: isinstance(v, dict) and {*v} <= {"mode"} and _MODE(v.get("mode", "move"))},
     "visibility": {"objects": NAMES, "visible": _bool},
@@ -421,7 +454,9 @@ MODIFIER = {
 }
 _SELECT = {"domain": _one("face", "edge", "vert"), "indices": _list(_int(0, 10**8), 0, 20000), "material": _text,
            "bounds": _list(VEC3, 2, 2), "space": _one("world", "local")}
-_PART = {"select": lambda v: isinstance(v, dict) and all(k in _SELECT and _SELECT[k](x) for k, x in v.items())}
+_PART = {"select": _said(lambda v: isinstance(v, dict) and all(k in _SELECT and _SELECT[k](x) for k, x in v.items()),
+                         "un oggetto con domain (face, edge o vert) e indices, o material, o bounds [[x, y, z], [x, y, z]] con space",
+                         "an object with domain (face, edge or vert) and indices, or material, or bounds [[x, y, z], [x, y, z]] with space")}
 _NORMALS = {"preserve_normals": _bool}
 MESH_EDIT = {op: {"objects": NAMES, **more} for op, more in {
     "set_geometry": {"verts": _list(VEC3, 1, 20000), "faces": _list(_list(_int(0, 20000), 3, 1000), 0, 40000),
@@ -441,6 +476,14 @@ MESH_EDIT = {op: {"objects": NAMES, **more} for op, more in {
     "bevel": {"distance": POS, "segments": _int(1, 64), "profile": UNIT, **_PART},
     "set_face_material": {"material": _ANY, **_PART}, "set_sharp": {"angle": POS, "mode": _one("clear"), **_PART},
 }.items()}
+_FLAT = _said(lambda v: VEC2(v) or VEC3(v), "[x, y]", "[x, y]")
+_OUTLINE = _said(lambda v: _text(v) or _list(_FLAT, 3, 5000)(v), "il nome del proxy di un'unità o un elenco di [x, y]",
+                 "the name of the proxy of a unit or a list of [x, y]")
+_TURN = {"inner": _number(0.001), "outer": _number(0.001), "from": NUM, "to": NUM}
+_CURVES = {"ring": {"centre": _FLAT, **_TURN}, "arch": {"centre": VEC3, "along": _FLAT, "depth": _number(0.001), **_TURN}}
+# the shapes of the plugin, made of an object and its mesh: what takes the model many tries to list corner by corner
+SHAPES = {"solid": {"name": _ANY, "outline": _OUTLINE, "ring": _ANY, "arch": _ANY, "z": _said(_list(NUM, 2, 2), "[base, sommità]", "[bottom, top]")},
+          "surface": {"name": _ANY, "outline": _OUTLINE, "offset": NUM, "over": NAMES, "spacing": _number(0.01, 10)}}
 _SURFACE = {"base_color": COLOR, "metallic": UNIT, "roughness": UNIT, "emission": COLOR, "emission_strength": _number(0, 1000),
             "alpha": UNIT, "transmission": UNIT, "ior": _number(0, 10)}
 MATERIAL = {
@@ -468,7 +511,7 @@ LOOK = {"view": _one("angles", "camera", "viewpoints", "cameras", "pose", "secti
         "shading": _one("solid", "material", "xray", "clay", "material_id"), "labels": _bool,
         "pose": lambda v: isinstance(v, dict) and {"eye", "target"} <= {*v} and all(k in _POSE and _POSE[k](x) for k, x in v.items()),
         "section": lambda v: isinstance(v, dict) and {*v} == {*_CUT} and all(_CUT[k](x) for k, x in v.items())}
-CHANGES = ("object", "modifier", "mesh_edit", "set", "material")  # what a build is made of, besides measures
+CHANGES = ("object", "modifier", "mesh_edit", "set", "material", *SHAPES)  # what a build is made of, besides measures
 
 
 def fields(arguments, table: dict, what: str) -> dict:
@@ -480,8 +523,63 @@ def fields(arguments, table: dict, what: str) -> dict:
             raise Refused(t("{0}: il campo «{1}» non è tra quelli offerti ({2})", "{0}: the field '{1}' is not among the offered ones ({2})")
                           .format(what, str(key)[:60], ", ".join(table)))
         if table[key] is not _ANY and not table[key](value):
-            raise Refused(t("{0}: il valore di «{1}» non è ammesso", "{0}: the value of '{1}' is not accepted").format(what, key))
+            raise Refused(t("{0}: «{1}» vuole {2}", "{0}: '{1}' wants {2}").format(what, key, wants(table[key])))
     return arguments
+
+
+# -- what a model means ----------------------------------------------------------------------------
+
+_ACTIONS = {"object": ("action", OBJECT), "modifier": ("action", MODIFIER), "mesh_edit": ("op", MESH_EDIT), "material": ("action", MATERIAL)}
+
+
+def _parsed(value):
+    """An object written as JSON text, as the object."""
+    if isinstance(value, str) and value.lstrip().startswith("{"):
+        with contextlib.suppress(ValueError):
+            return json.loads(value)
+    return value
+
+
+def tidy(arguments, table: dict):
+    """``arguments`` with the slips that have one meaning put right: a name where a list of names goes, capitals."""
+    if not isinstance(arguments, dict):
+        return arguments
+    out = {**arguments}
+    if "objects" in table and "object" not in table and "objects" not in out and isinstance(out.get("object"), str):
+        out["objects"] = out.pop("object")
+    for key, value in out.items():
+        check = table.get(key) if isinstance(key, str) else None
+        if check is NAMES and isinstance(value, str):
+            out[key] = [value]
+        elif isinstance(value, str) and value not in getattr(check, "values", (value,)):
+            out[key] = next((v for v in check.values if v.casefold() == value.casefold()), value)
+    return out
+
+
+def meant(tool, arguments) -> tuple:
+    """A step as it was meant: an action given in place of its tool, arguments as JSON text, and :func:`tidy`. It is
+    judged afterwards like any other."""
+    arguments = _parsed(arguments)
+    if not isinstance(tool, str) or not isinstance(arguments, dict):
+        return tool, arguments
+    if tool not in (*CHANGES, "measure", "batch"):
+        homes = [(name, key) for name, (key, table) in _ACTIONS.items() if tool in table]
+        if len(homes) == 1 and homes[0][1] not in arguments:
+            arguments = {homes[0][1]: tool, **arguments}
+            tool = homes[0][0]
+    if tool == "batch":
+        steps = arguments.get("steps")
+        if isinstance(steps, list):
+            steps = [dict(zip(("op", "args"), meant(s.get("op"), s.get("args")))) if isinstance(s, dict) and {*s} == {"op", "args"} else s
+                     for s in map(_parsed, steps)]
+            arguments = {**arguments, "steps": steps}
+        return tool, arguments
+    if tool in _ACTIONS:
+        key, tables = _ACTIONS[tool]
+        table = tables.get(arguments.get(key)) if isinstance(arguments.get(key), str) else None
+    else:
+        table = MEASURE if tool == "measure" else SHAPES.get(tool)
+    return tool, tidy(arguments, table or {})
 
 
 def matches(pattern: str, name: str) -> bool:
@@ -508,7 +606,8 @@ def reserved(name: str) -> bool:
 
 
 class _Judge:
-    def __init__(self, scene: dict, into: str | None):
+    def __init__(self, scene: dict, into: str | None, outline: Callable[[str], Polygon] | None = None):
+        self.outline = outline
         scene = copy.deepcopy(scene)
         self.objects: dict[str, dict] = scene.get("objects") or {}
         self.collections = {k: v if isinstance(v, dict) else {"writable": v is True, "context": k == CONTEXT}
@@ -675,8 +774,85 @@ class _Judge:
             fields(arguments, {}, tool)
         self.after = []
         number = sum("step" in s for s in self.plan.steps) + 1
-        args = getattr(self, "do_" + tool)(copy.deepcopy(arguments))
-        self.plan.steps += [{"op": tool, "args": args, "step": number}, *self.after]
+        if tool in SHAPES:
+            made = getattr(self, "shape_" + tool)(copy.deepcopy(fields(arguments, SHAPES[tool], tool)))
+        else:
+            made = [(tool, copy.deepcopy(arguments))]
+        for left, (op, args) in zip(range(len(made) - 1, -1, -1), made):
+            self.after = []
+            args = getattr(self, "do_" + op)(args)
+            self.plan.steps += [{"op": op, "args": args, **({} if left else {"step": number})}, *self.after]
+
+    # -- shapes --------------------------------------------------------------------------------
+
+    def flat(self, outline, what: str) -> Polygon:
+        """The outline of a shape: the plan of a unit, or the points given."""
+        if outline is None:
+            raise Refused(t("{0}: manca «outline»", "{0}: 'outline' is missing").format(what))
+        if isinstance(outline, str):
+            if self.outline is None:
+                raise Refused(t("La pianta di «{0}» non si legge", "The plan of '{0}' cannot be read").format(outline[:80]))
+            return recon_shapes.simple(self.outline(outline), 200)
+        polygon = Polygon([p[:2] for p in outline])
+        if not polygon.is_valid or not polygon.area:
+            raise Refused(t("{0}: «outline» si incrocia o non ha area: dai i vertici in ordine, uno dopo l'altro lungo il bordo",
+                            "{0}: 'outline' crosses itself or has no area: give the corners in order, one after the other along the edge").format(what))
+        return polygon
+
+    @staticmethod
+    def mesh(name, shape) -> list[tuple[str, dict]]:
+        """The steps of an object with the corners of ``shape``, its origin in the middle of its base."""
+        verts = np.asarray(shape[0], float)
+        low, high = verts.min(0), verts.max(0)
+        at = [round(float(v), 4) for v in (*(low + high)[:2] / 2, low[2])]
+        return [("object", {"action": "create", "kind": "cube", "name": name, "location": at}),
+                ("mesh_edit", {"op": "set_geometry", "objects": [name], "verts": np.round(verts - at, 5).tolist(), "faces": shape[1]})]
+
+    def shape_solid(self, args: dict) -> list[tuple[str, dict]]:
+        given = [k for k in ("outline", "ring", "arch") if k in args]
+        if len(given) != 1:
+            raise Refused(t("solid: serve uno solo tra outline, ring e arch", "solid: exactly one of outline, ring and arch is needed"))
+        curve, z = given[0], args.get("z")
+        if curve == "arch":
+            if z is not None:
+                raise Refused(t("solid arch: l'altezza è quella del centro (centre), senza «z»", "solid arch: the height is that of centre, without 'z'"))
+        elif z is None or z[0] >= z[1]:
+            raise Refused(t("solid: «z» vuole [base, sommità], la base più in basso", "solid: 'z' wants [bottom, top], the bottom lower"))
+        if curve == "outline":
+            ends = shapely.get_coordinates(self.flat(args["outline"], "solid").exterior)[:-1]
+            return self.mesh(args.get("name"), recon_shapes.prism(ends, *z))
+        what = f"solid {curve}"
+        given = fields(args[curve], _CURVES[curve], what)
+        missing = [k for k in _CURVES[curve] if k not in given and not (curve == "arch" and k in ("from", "to"))]
+        if missing:
+            raise Refused(t("{0}: manca «{1}»", "{0}: '{1}' is missing").format(what, missing[0]))
+        inner, outer, start, end = given["inner"], given["outer"], given.get("from", 0), given.get("to", 180)
+        if inner >= outer:
+            raise Refused(t("{0}: «outer» deve superare «inner»", "{0}: 'outer' must be more than 'inner'").format(what))
+        end += 360 * math.ceil((start - end) / 360) if end < start else 0  # from 300 to 60 goes through 0
+        if not 0 < end - start <= 360:
+            raise Refused(t("{0}: da «from» a «to» vanno al più 360 gradi", "{0}: from 'from' to 'to' are at most 360 degrees").format(what))
+        if curve == "ring":
+            return self.mesh(args.get("name"), recon_shapes.ring(given["centre"], inner, outer, start, end, *z))
+        along = given["along"][:2]
+        if math.hypot(*along) < 1e-6:
+            raise Refused(t("solid arch: «along» è la direzione in pianta da una spalla all'altra, come [1, 0]",
+                            "solid arch: 'along' is the direction in plan from one springer to the other, as [1, 0]"))
+        return self.mesh(args.get("name"), recon_shapes.arch(given["centre"], inner, outer, start, end, along, given["depth"]))
+
+    def shape_surface(self, args: dict) -> list[tuple[str, dict]]:
+        over = self.find(args["over"], "over") if "over" in args else \
+            [n for n, o in self.objects.items() if o.get("props", {}).get(LINK + "kind") == "survey"]
+        if not over:
+            raise Refused(t("surface: nella scena non c'è il rilievo: indica in «over» l'oggetto da seguire",
+                            "surface: there is no survey in the scene: name in 'over' the object to follow"))
+        name = args.get("name")
+        flat = self.flat(args.get("outline"), "surface").buffer(-0.001, join_style="mitre")  # on the very edge there may be nothing below
+        if flat.geom_type != "Polygon" or flat.is_empty:
+            raise Refused(t("surface: «outline» è troppo stretto", "surface: 'outline' is too narrow"))
+        shape = recon_shapes.sheet(flat, args.get("spacing", 0.05))
+        return [*self.mesh(name, shape), ("object", {"action": "drape", "objects": [name], "surface": over, "mode": "vertex_project",
+                                                     "offset": args.get("offset", 0)})]
 
     def pick(self, args: dict, tables: dict, tool: str, key: str = "action") -> str:
         """The action of a call, its fields checked."""
@@ -899,7 +1075,7 @@ class _Judge:
             if _ANY in found:
                 value = self.one(value, key)
             elif not any(check(value) for check in found):
-                raise Refused(t("{0}: il valore di «{1}» non è ammesso", "{0}: the value of '{1}' is not accepted").format(what, key))
+                raise Refused(t("{0}: «{1}» vuole {2}", "{0}: '{1}' wants {2}").format(what, key, wants(found[0])))
             out[key] = value
         return out
 
@@ -1043,9 +1219,10 @@ class _Judge:
         return {"target": f'objects["{name}"]', "values": values}
 
 
-def judge(tool: str, arguments: dict, scene: dict, into: str | None = None) -> Plan:
-    """The steps a build may send, or :class:`Refused`. ``into``: the collection of the objects that name none."""
-    judge_ = _Judge(scene if isinstance(scene, dict) else {}, into)
+def judge(tool: str, arguments: dict, scene: dict, into: str | None = None, outline: Callable[[str], Polygon] | None = None) -> Plan:
+    """The steps a build may send, or :class:`Refused`. ``into``: the collection of the objects that name none;
+    ``outline``: gives the plan of the unit whose proxy is named."""
+    judge_ = _Judge(scene if isinstance(scene, dict) else {}, into, outline)
     if tool != "batch":
         judge_.step(tool, arguments)
         return judge_.plan
@@ -1078,4 +1255,4 @@ def guard(server_tool: str, arguments: dict, scene: dict) -> str | None:
 
 
 __all__ = ["RECON", "CONTEXT", "LINK", "LOOK", "MEASURE", "MODIFIERS", "Plan", "Refused", "absent", "fields", "guard",
-           "inspected", "judge", "marked", "matches", "read_scene", "reserved"]
+           "inspected", "judge", "marked", "matches", "meant", "read_scene", "reserved", "tidy"]

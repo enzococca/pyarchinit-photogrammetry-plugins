@@ -441,7 +441,7 @@ def test_a_listing_that_is_not_understood_stops_everything(blender, session, ans
     ("object", {"action": "transform", "objects": ["Muro"], "location": [0, 0, 1], "instance": 99}),
     ("object", {"action": "explode", "objects": ["Muro"]}),
     ("object", {"objects": ["Muro"]}),
-    ("object", {"action": "transform", "objects": "Muro", "location": [0, 0, 1]}),
+    ("object", {"action": "transform", "objects": "US12", "location": [0, 0, 1]}),
     ("object", {"action": "transform", "objects": ["Muro"], "location": "US12"}),
     ("object", {"action": "select", "objects": ["US12"]}),
     ("object", {"action": "proxy", "objects": ["Muro"]}),
@@ -1030,7 +1030,7 @@ def test_the_tools_offered(blender, built):
     by_name = {t.spec.name: t for t in tools}
     assert by_name["scene"].run({})["objects"]
     assert refused(blender, by_name["build"].run({"tool": "object", "arguments": {"action": "delete", "objects": ["US12"]}}))
-    assert "polygon" in by_name["build"].spec.description
+    assert "do not invent the relief" in by_name["build"].spec.description
     assert "delete and create the same name in one batch" in by_name["build"].spec.description
 
 
