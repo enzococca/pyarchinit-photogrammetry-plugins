@@ -45,6 +45,7 @@ FORMAT = "ppg-blender-em"
 FORMAT_VERSION = 1
 # the colours of the proxies when the matrix gives no epoch colour (as the IFC export of the program)
 PALETTE = ["#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6"]
+SURVEY_VERSION = "survey 2"  # of the file of the model: another one has it written again
 WRITING = threading.RLock()  # the manifest has two writers, the export and the looks (recon_aspect.update): one at a time reads the looks and writes
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
@@ -172,6 +173,12 @@ def write_proxy_glb(path: Path, name: str, vertices, faces, shift, color: str | 
     return path
 
 
+def _picture(geom):
+    """The picture of a textured mesh, None without one."""
+    material = getattr(geom.visual, "material", None)
+    return next((x for k in ("baseColorTexture", "image") if (x := getattr(material, k, None)) is not None), None)
+
+
 def write_survey_glb(chunk, path: Path, name: str, shift, extras: dict | None = None) -> Path:
     """The model of ``chunk`` as a glTF binary with its colours or its texture, shifted. The program
     writes the GLB (``chunk.export_model``) around the centre of the model; here its node takes the
@@ -191,6 +198,9 @@ def write_survey_glb(chunk, path: Path, name: str, shift, extras: dict | None = 
             geom = loaded.geometry[geom_name]
             if getattr(geom.visual, "kind", None) == "vertex":
                 geom.visual.vertex_colors = linear_colours(geom.visual.vertex_colors)
+            elif (image := _picture(geom)) is not None:  # as it comes it would be a metal, at 0.4 of its light: nearly black in Blender
+                geom.visual.material = trimesh.visual.material.PBRMaterial(name=label, baseColorTexture=image, metallicFactor=0.0,
+                                                                           roughnessFactor=0.9)
             out.add_geometry(geom, node_name=label, geom_name=label, transform=move @ transform)
         out.metadata = {"ppg": dict(extras or {})}
         data = out.export(file_type="glb")
@@ -334,7 +344,7 @@ def export_project(chunk, folders: Folders, matrix: Matrix | None = None, survey
         rel = (folders.survey / label / f"{label}.glb").relative_to(folders.base).as_posix()
         textured = chunk.product_path("model_textured")
         record = {"name": name, "kind": "survey", "file": rel,
-                  "source": _source(_model_path(chunk)) + _source(textured) + [name, shift]}
+                  "source": _source(_model_path(chunk)) + _source(textured) + [name, shift, SURVEY_VERSION]}
         place(rel, record, lambda path: write_survey_glb(chunk, path, name, shift,
                                                          {"chunk": chunk.label, "crs": chunk.crs, "shift": shift}))
     kept_files = {o["file"] for o in objects}
