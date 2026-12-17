@@ -180,9 +180,10 @@ def lines(dig, monkeypatch):  # noqa: F811
 
 def test_a_long_wall_takes_the_line_from_nobody(dig, lines):  # noqa: F811
     """One of 60 m has a coarser one, as wide as the others; one of 300 m none, and that is said."""
-    lines("ground(320, threes=False); wall('A', 1, 21, 60); wall('B', 1, 25, 4); wall('C', 1, 29, 300)")
+    lines("ground(320, threes=False); wall('A', 1, 21, 60); wall('B', 1, 25, 4); wall('C', 1, 29, 300); count()")
     for _ in range(3):
         dig.again()
+    assert "C" not in lines("out = done()")  # not even followed
     assert lines("out = lined('Muro', 'A', 'B', 'C')") == [True, True, True, False]
     assert [s for s in lines("out = live['STATE']['said']") if "line of detachment" in s] == ["C is too large for a line of detachment"]
     wide = lines("""i = bpy.data.images[E.NAME]; p = __import__('numpy').array(i.pixels[:]).reshape(i.size[1], i.size[0], 4)[..., 0]; out = []
@@ -190,6 +191,32 @@ for n in ('A', 'B'):
     d = E._DONE[bpy.data.objects[n].name_full]; part = max((q[2] for q in d['parts']), key=lambda q: q.shape[1]); far = part[:, part.shape[1] // 2] / 255 * E.REACH
     out.append([part.shape[1], float(far.min()), float((far < .025).sum() * (60 if n == 'A' else 4) / part.shape[1])])""")
     assert wide[0][0] > 7000 and all(low < 0.01 and 0.03 < w < 0.07 for _, low, w in wide), wide
+
+
+def test_a_long_rim_is_followed_in_little_memory(dig, lines):  # noqa: F811
+    """A wall of 250 m beside the remains, its lower rim followed: what that takes grows with the rim, not with its square."""
+    out = lines("""import tracemalloc
+ground(262); c = wall('C', 1, 21.2, 250, low=0.2); bpy.context.view_layer.update()
+models = E._known(live['AROUND'].models(bpy.context.scene)); tracemalloc.start()
+line = E._line(c, models); out = [len(line), tracemalloc.get_traced_memory()[1]]; tracemalloc.stop()""")
+    assert out[0] > 50000 and out[1] < 200e6, out
+
+
+def test_the_rim_is_where_it_was(dig, lines):  # noqa: F811
+    """Of a wall of 4 m, worked out as it was before it was made lighter."""
+    out = lines("""import numpy as np
+ground(20); c = wall('C', 1, 21.2, 4, low=0.2); bpy.context.view_layer.update()
+v = np.array([c.matrix_world @ x.co for x in c.data.vertices]); rims = E._rims(c, v)
+ends = E._along(rims[:, 0], rims[:, 1], 0.05)[::3]
+old = []
+for a, w in zip(rims[:, 0], rims[:, 1] - rims[:, 0]):
+    long = np.linalg.norm(w); p = E._along(a[None], (a + w)[None]); t = (ends - a) @ w / max(long, 1e-9) ** 2
+    on = t[(np.linalg.norm(ends - (a + t[:, None] * w), axis=1) < 1e-3) & (t > -1e-3) & (t < 1.001)]
+    if len(on):
+        old.append(p[np.abs(np.linspace(0, 1, len(p))[:, None] - on[None]).min(1) * long <= 0.026])
+new = E._near_rims(rims, ends)
+out = [len(np.vstack(old)), len(new), float(np.abs(np.vstack(old) - new).max())]""")
+    assert out[0] > 500 and out[0] == out[1] and out[2] < 1e-9, out
 
 
 def test_only_what_changed_is_worked_out_again(dig, lines):  # noqa: F811
@@ -245,6 +272,6 @@ def test_the_picture_is_in_the_file_of_the_scene(dig, lines):  # noqa: F811
     assert lines("out = done()") == [] and lines(look) == before
 
 
-for f in (test_a_long_wall_takes_the_line_from_nobody, test_only_what_changed_is_worked_out_again, test_many_are_worked_out_a_few_at_a_time,
+for f in (test_a_long_rim_is_followed_in_little_memory, test_the_rim_is_where_it_was, test_a_long_wall_takes_the_line_from_nobody, test_only_what_changed_is_worked_out_again, test_many_are_worked_out_a_few_at_a_time,
           test_the_line_comes_back_with_a_mesh_that_came_in_again, test_the_picture_is_in_the_file_of_the_scene):
     f.pytestmark = [*getattr(f, "pytestmark", []), *blend]

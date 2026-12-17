@@ -142,6 +142,14 @@ def _place(obj, shape: str) -> list:
     return [obj.name_full, shape, *(round(v, 5) for row in obj.matrix_world for v in row)]
 
 
+def _longest_rim(obj) -> float:
+    """Metres: a lower rim longer than the picture can hold at its coarsest has no line, and is not followed."""
+    v = np.empty(3 * len(obj.data.vertices))
+    obj.data.vertices.foreach_get("co", v)
+    rims = _rims(obj, _moved(v.reshape(-1, 3), obj.matrix_world))
+    return float(np.linalg.norm(rims[:, 1] - rims[:, 0], axis=1).max()) if len(rims) else 0.0
+
+
 def _line(obj, models) -> np.ndarray:
     """The points, in the world, where the surface of ``obj`` meets that of the ``models`` (:func:`_known`)."""
     mine, out = _moved(_triangles(obj), obj.matrix_world), []
@@ -160,18 +168,25 @@ def _line(obj, models) -> np.ndarray:
             out.append(_moved(_crossing(here[pairs[:, 0]], co[corner[pairs[:, 1]]].astype(float)), place))
         for k in np.flatnonzero(~near):
             near[k] = tree.find_nearest(into @ Vector(pieces[k]), GAP)[0] is not None
-    if near.any():  # the pieces of a rim that are near, at the step of the line
-        ends = pieces[near]
-        away = rims[:, 1] - rims[:, 0]
-        for a, w in zip(rims[:, 0], away):
-            long = np.linalg.norm(w)
-            p = _along(a[None], (a + w)[None])
-            t = (ends - a) @ w / max(long, 1e-9) ** 2
-            on = t[(np.linalg.norm(ends - (a + t[:, None] * w), axis=1) < 1e-3) & (t > -1e-3) & (t < 1.001)]
-            if len(on):
-                mine_t = np.linspace(0, 1, len(p))
-                out.append(p[np.abs(mine_t[:, None] - on[None]).min(1) * long <= 0.026])
+    if near.any():
+        out.append(_near_rims(rims, pieces[near]))
     return np.vstack(out) if out else np.empty((0, 3))
+
+
+def _near_rims(rims: np.ndarray, ends: np.ndarray) -> np.ndarray:
+    """Of the ``rims``, at the step of the line, what is beside the pieces ``ends`` that are near the remains: as much memory as the rims take."""
+    out = [np.empty((0, 3))]
+    for a, w in zip(rims[:, 0], rims[:, 1] - rims[:, 0]):
+        long = np.linalg.norm(w)
+        t = (ends - a) @ w / max(long, 1e-9) ** 2
+        on = np.sort(t[(np.linalg.norm(ends - (a + t[:, None] * w), axis=1) < 1e-3) & (t > -1e-3) & (t < 1.001)])
+        if len(on):
+            p = _along(a[None], (a + w)[None])
+            mine = np.linspace(0, 1, len(p))
+            k = np.searchsorted(on, mine)
+            away = np.minimum(np.abs(mine - on[np.maximum(k - 1, 0)]), np.abs(on[np.minimum(k, len(on) - 1)] - mine))
+            out.append(p[away * long <= 0.026])
+    return np.vstack(out)
 
 
 def _parts(obj, points: np.ndarray, fine: float = TEXEL) -> list[tuple]:
@@ -315,8 +330,8 @@ def put(scene, models, signature, say) -> None:
             continue
         there = _known(models)
         began = began or time.monotonic()
-        if len(o.data.polygons) > MOST or o.data.users > 1:
-            say(f"{o.name} has no line of detachment")
+        if len(o.data.polygons) > MOST or o.data.users > 1 or _longest_rim(o) > WIDE * COARSE:
+            say(f"{o.name} has no line of detachment" if len(o.data.polygons) > MOST or o.data.users > 1 else f"{o.name} is too large for a line of detachment")
             _DONE[name] = {"is": now[name], "line": np.empty((0, 3)), "fine": TEXEL, "parts": []}
         else:
             _DONE[name] = _drawn(o, now[name], _line(o, there), TEXEL, say)
