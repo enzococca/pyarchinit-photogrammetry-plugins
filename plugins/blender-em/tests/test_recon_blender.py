@@ -10,6 +10,7 @@ its extension answers from the loop of events: the assistant's tools from end to
 from __future__ import annotations
 
 import json
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -322,7 +323,7 @@ def live(site, tmp_path):
         session.request = "Alza il muro a 1,5 m"
         session.user, session.objects = opened.user, opened.objects
 
-        def run(tool, **arguments):
+        def run(tool, /, **arguments):
             answer = session.run(tool, arguments)
             assert "error" not in answer, answer["error"]
             return answer
@@ -451,3 +452,68 @@ def test_what_is_discarded_comes_back_with_one_undo(live, site):
     assert {"Muro", "Merlo"} <= {*live.objects()}
     live.select(["Muro"])  # and is framed, without an error
     assert live.user("out = [o.name for o in bpy.context.view_layer.objects if o.select_get()]") == ["Muro"]
+
+
+@linked
+def test_given_up_while_blender_is_busy(live, site):
+    """*Annulla* does not wait for a Blender that does not answer, and the link goes on after it."""
+    from ppg_blender_em.recon_guard import Refused
+
+    live.done("build", tool="batch", arguments={"steps": [_cube("Muro")]}, epoch="Età romana")
+    busy = threading.Thread(target=lambda: live.user("import time; time.sleep(6)"))
+    busy.start()
+    time.sleep(1.0)
+    started = time.monotonic()
+
+    def check():
+        if time.monotonic() - started > 1.0:
+            raise Refused("given up")
+
+    with pytest.raises(Refused, match="given up"):
+        live.export(["Muro"], site.folders.base / "x.glb", check)
+    assert time.monotonic() - started < 3.0
+    busy.join()
+    assert live.export(["Muro"], site.folders.base / "x.glb") == site.export()["shift"]
+
+
+@linked
+def test_the_link_from_the_start_to_the_end(site, tmp_path, monkeypatch):
+    """The server started after Blender; killed, and started again; the program closed, with Blender left open; Blender killed."""
+    from ppg_blender_em import recon_link, server
+
+    server._into_blender(BMCP, EXE, lambda *a: None)
+    monkeypatch.setattr(recon_link.server, "binary", lambda data_dir: BMCP)
+    opened, link = Studio(EXE, site.manifest, tmp_path, window=True), recon_link.Link(lambda: tmp_path)
+
+    def until(state):
+        end = time.monotonic() + recon_link.WAIT
+        while link.state != state:
+            assert time.monotonic() < end and (state == recon_link.FAILED or link.state != recon_link.FAILED), (link.state, link.error, opened.log())
+            link.check()
+            time.sleep(0.1)
+
+    try:
+        link.follow(opened.process, site.folders)
+        until(recon_link.READY)
+        # while Blender is open with the extension, it cannot be installed again, and the reason is said
+        with pytest.raises(RuntimeError, match="Close it first"):
+            server._into_blender(BMCP, EXE, lambda *a: None)
+        first = link.client._process
+        first.kill()
+        until(recon_link.FAILED)
+        assert link.blender_open() and "interrotto" in link.error
+        link.start()
+        until(recon_link.READY)
+        second = link.client._process
+        link.close()
+        assert second.poll() is not None and opened.process.poll() is None  # the server goes, Blender stays
+        link.follow(opened.process, site.folders)
+        until(recon_link.READY)
+        third = link.client._process
+        opened.process.kill()
+        opened.process.wait()
+        until(recon_link.FAILED)
+        assert "chiuso" in link.error and third.wait(10) is not None
+    finally:
+        link.close()
+        opened.close()
