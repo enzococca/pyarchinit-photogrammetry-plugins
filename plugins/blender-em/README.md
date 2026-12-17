@@ -175,8 +175,9 @@ point of the plan moves by more than 10 cm. The answer and the card say the grea
 projection less than 10 cm deep is smoothed with the rest: ask for "the plan as it is in the remains" to keep every unevenness.
 
 When a regular shape would move the plan farther than that, the plan stays as it is, and the answer and the card say by how much and where, as "up to 31 cm on the north
-side of the outer face, 3.2 m from its west end: perhaps a recess or a projection, or a fallen stone; so the bumps of the remains go up the whole height". Look there. If it was built, leave the plan as it is; if it is a fallen corner or a hollow, ask to make the
-plan regular, or its sides straight: the model may not do it by itself, not even the first time. Then the shape keeps within 10 cm of at least three quarters of each outline (less for a small room), and nowhere farther than 50 cm, or
+side of the outer face, 3.2 m from its west end: perhaps a recess or a projection, or a fallen stone; so the bumps of the remains go up the whole height". Look there. If it was built, leave the plan as it is; if it is a fallen corner or a hollow, press **Make the plan regular (moves it by up to 31 cm to the N)** on the
+card of the proposal. Only you can: the model cannot, whatever the request says, and the answer tells you of the button. The solid is made again in its place, as a retouch would,
+the card says that it was your choice, the ledger keeps it, and one Ctrl+Z in Blender takes it back. Then the shape keeps within 10 cm of at least three quarters of each outline (less for a small room), and nowhere farther than 50 cm, or
 than half the thickness of the wall, and the card says that a recess or a projection may have been closed. A plan drawn with few corners is left alone.
 
 **Rooms filled.** A model sometimes copies the corners of a plan and loses its rooms. When a proposal closes rooms of the unit it completes, the model is told once,
@@ -191,15 +192,19 @@ yourself. When the faces lean differently - one face of a straight wall and not 
 or that takes the faces aside by less than two cells of the survey. **Where the outline of the unit is drawn matters**: the program cuts the proxy out of
 the elevation model on it. Drawn at the foot of the wall, it leaves the faces as the survey has them; drawn on the edge of the top, the sides are those of
 the cut, upright whatever the wall does, and the answer says that neither batter nor lean can be read there: give them yourself. Posts and stretches of
-wall that end below the top, or thinner than 10 cm when the faces lean, are not in the plan, and the answer says how many. You may give any batter, for the outer faces and for the inner ones: every face is plane and has that lean. The inner faces are those around
+wall that end below the top, or thinner than 10 cm when the faces lean, are not in the plan, and the answer says how many. Where a ring is gone over more than a quarter of its round, what is left does not tell a lean from a
+batter: no lean is told, the faces near the ends of the gap - which slope down there - are left out, and where one side of the faces leans differently the answer says so ("from 4 to 12 degrees")
+and gives no number for the other. You may give any batter, for the outer faces and for the inner ones: every face is plane and has that lean. The inner faces are those around
 a room, or on the side of the centre of a circle: of a straight wall on its own all the faces are outer ones, its two ends included, and lean alike. The ends of a stretch of circle stay upright. When the faces would meet below the top you asked for, the solid is not made and the
 height where it stops is told. The outline of a survey, all of sides a few centimetres long, is made simpler for this, by 10 cm at most (less in a
 thin wall), and the answer says by how much.
 
 **Leaning towers.** When a whole tower leans, as where the ground has given way, its lean and its batter are told apart ("leans by about 7 degrees to the east; batter 5 degrees"; in a survey from above, which does not see what overhangs, within a degree or two for round, oval and one-room plans). With straight walls - an L, a U, several rooms - what is seen may be lean or batter:
-then it gives no batter, and says from how many degrees to how many ("leans by between 4 and 8 degrees to the east; the survey does not tell the lean from the batter"). What is raised on it stands upright, as the answer and
-the card say, also when you give its measures instead of the name of the unit, unless you ask for it to follow the lean: "make it lean as the remains do", or by so many degrees towards a direction, a bearing from north,
-clockwise. To a question of the assistant a plain "yes", or "yes, as the remains", is enough; a yes with something else in it is taken for the something else.
+then it gives no batter, and says from how many degrees to how many ("leans by between 4 and 8 degrees to the east; the survey does not tell the lean from the batter"); a range whose top is more
+than twice its bottom says nothing, and no lean is told. What is raised on it stands upright, as the answer and the card say, also when you give its measures instead of the name of the
+unit. Only you make it follow the lean, with the button **Follow the axis of the remains (7.5° to NE)** on the card of the proposal, there when the survey gives the lean as a number;
+directions are bearings from north, clockwise. The model cannot, whatever the request says, and its answer tells you of the button. As with the plan made regular, the solid is made
+again in its place, the card says that it was your choice, and one Ctrl+Z in Blender takes it back.
 
 An ancient ground is laid on the survey at the distance you say. **One lower than the survey is
 covered by it**, and by the proxy of the layer above: hide both in Blender (the eye in the list of the objects) to see it. The hypotheses

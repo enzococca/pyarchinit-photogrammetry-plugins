@@ -174,8 +174,9 @@ punto della pianta si sposta di più di 10 cm. La risposta e la scheda dicono lo
 sporgenza profonda meno di 10 cm si perde con il resto: chiedi «la pianta com'è nei resti» per tenere ogni irregolarità.
 
 Se una forma regolare sposterebbe la pianta di più, la pianta resta com'è, e la risposta e la scheda dicono di quanto e dove, per esempio «fino a 31 cm sul lato nord
-della faccia esterna, a 3,2 m dal capo ovest: forse una rientranza o una sporgenza, o una pietra caduta; così le irregolarità dei resti salgono per tutta l'altezza». Guarda lì. Se è costruita, lascia la pianta com'è; se è uno spigolo caduto o un vuoto, chiedi di rendere
-regolare la pianta, o di raddrizzarne i lati: il modello non può farlo di sua iniziativa, nemmeno la prima volta. Allora la forma sta entro 10 cm da almeno tre quarti di ogni contorno (meno per un vano piccolo), e in nessun punto oltre 50 cm, o
+della faccia esterna, a 3,2 m dal capo ovest: forse una rientranza o una sporgenza, o una pietra caduta; così le irregolarità dei resti salgono per tutta l'altezza». Guarda lì. Se è costruita, lascia la pianta com'è; se è uno spigolo caduto o un vuoto, premi **Regolarizza la pianta (sposta fino a 31 cm a N)** sulla
+scheda della proposta. Puoi farlo solo tu: il modello no, qualunque cosa dica la richiesta, e la risposta ti dice del pulsante. Il solido viene rifatto al suo posto, come farebbe un ritocco,
+la scheda dice che è una tua scelta, il registro la conserva, e in Blender un solo Ctrl+Z la annulla. Allora la forma sta entro 10 cm da almeno tre quarti di ogni contorno (meno per un vano piccolo), e in nessun punto oltre 50 cm, o
 oltre metà dello spessore del muro, e la scheda dice che può aver chiuso una rientranza o una sporgenza. Una pianta disegnata con pochi vertici non si tocca.
 
 **Vani riempiti.** A volte un modello copia i vertici di una pianta e ne perde i vani. Se una proposta chiude vani dell'unità che completa, al modello viene detto una volta,
@@ -188,16 +189,20 @@ contorni a nove altezze nei due terzi superiori - il crollo al piede resta fuori
 30 cm di altezza, o se i tratti differiscono di più di 5 gradi, dice che la scarpa non si misura: dalla tu. Se le facce sono inclinate in modo diverso - una sola delle due di un muro dritto - dice da quanti gradi a quanti, perché una sola scarpa non le descrive. Non dà un numero neppure per una scarpa che cambia quanto è grande lei stessa, o che fa rientrare le facce
 meno di due maglie del rilievo. **Conta dove è disegnato il contorno dell'unità**: su di esso il programma ritaglia il proxy dal modello di elevazione. Disegnato al piede del muro,
 lascia le facce come sono nel rilievo; disegnato sul bordo della sommità, i lati sono quelli del taglio, verticali qualunque cosa faccia il muro, e la risposta dice che da lì non si leggono
-né scarpa né pendenza: dalle tu. Pilastrini e tratti di muro che finiscono sotto la sommità, o più sottili di 10 cm quando le facce sono inclinate, non sono nella pianta, e la risposta dice quanti sono. Puoi dare la scarpa che vuoi,
+né scarpa né pendenza: dalle tu. Pilastrini e tratti di muro che finiscono sotto la sommità, o più sottili di 10 cm quando le facce sono inclinate, non sono nella pianta, e la risposta dice quanti sono. Dove un anello è perso per più di un quarto del giro, ciò che resta non distingue la pendenza dalla
+scarpa: nessuna pendenza viene detta, le facce vicino ai capi della lacuna - che lì scendono - restano fuori, e se un lato delle facce è inclinato in modo diverso la risposta lo dice («da 4 a 12 gradi»)
+e non dà un numero per l'altro. Puoi dare la scarpa che vuoi,
 per le facce esterne e per quelle interne: ogni faccia è piana e ha quell'inclinazione. Le facce interne sono quelle intorno
 a una stanza, o dal lato del centro di un cerchio: di un muro dritto isolato sono tutte esterne, anche le due testate, e si inclinano allo stesso modo. Le estremità di un tratto di cerchio restano a piombo. Se le facce si incontrassero prima della sommità chiesta, il solido non si fa e
 viene detta l'altezza a cui si ferma. Il contorno di un rilievo, fatto di lati di pochi centimetri, viene per questo semplificato, al più di 10 cm (meno in
 un muro sottile), e la risposta dice di quanto.
 
 **Torri che pendono.** Se una torre pende tutta intera, come dove ha ceduto il terreno, pendenza e scarpa vengono dette separate («pende di circa 7 gradi verso est; scarpa 5 gradi»; in un rilievo dall'alto, che non vede ciò che è a sbalzo, con un grado o due di errore per le piante tonde, ovali e di un solo vano). Coi muri dritti - a L, a U, con più vani - ciò che si vede può essere pendenza o scarpa:
-allora non dà la scarpa, e dice da quanti a quanti gradi («pende fra 4 e 8 gradi verso est; dal rilievo non si distingue la pendenza dalla scarpa»). Ciò che vi si rialza sta diritto, come dicono la risposta e
-la scheda, anche quando dai le misure invece del nome dell'unità, a meno che tu non chieda che segua l'inclinazione: «falla pendere come i resti», o di tanti gradi verso una direzione, in gradi da nord in
-senso orario. A una domanda dell'assistente basta «sì», o «sì, come i resti»; un sì con dentro altro vale per l'altro.
+allora non dà la scarpa, e dice da quanti a quanti gradi («pende fra 4 e 8 gradi verso est; dal rilievo non si distingue la pendenza dalla scarpa»); un intervallo il cui massimo è più
+del doppio del minimo non dice nulla, e nessuna pendenza viene detta. Ciò che vi si rialza sta diritto, come dicono la risposta e la scheda, anche quando dai le misure invece del nome
+dell'unità. Solo tu lo fai seguire l'inclinazione, col pulsante **Segui l'asse dei resti (7,5° verso NE)** sulla scheda della proposta, che c'è quando il rilievo dà la pendenza con un numero;
+le direzioni sono azimut, in gradi da nord in senso orario. Il modello non può, qualunque cosa dica la richiesta, e la sua risposta ti dice del pulsante. Come per la pianta regolarizzata, il
+solido viene rifatto al suo posto, la scheda dice che è una tua scelta, e in Blender un solo Ctrl+Z la annulla.
 
 Un piano antico è steso sul rilievo alla distanza che dici. **Uno più basso del rilievo ne è coperto**, come dal proxy dello
 strato che ha sopra: per vederlo nascondili in Blender (l'occhio nell'elenco degli oggetti). Le ipotesi sono forme semplici di un solo
