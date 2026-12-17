@@ -18,7 +18,7 @@ import logging
 from dataclasses import replace
 
 from .recon import ACCEPTED, _LOCK, Ledger, Proposal, ReconError, _write, live
-from .scene import MANIFEST, Folders, _replace, read_manifest
+from .scene import MANIFEST, WRITING, Folders, _replace, read_manifest
 from .texts import t
 
 log = logging.getLogger(__name__)
@@ -68,7 +68,7 @@ def set_context(folders: Folders, looks: dict[str, str | None]) -> None:
 
 
 def set_look(folders: Folders, proposal: str, key: str) -> None:
-    """What a hypothesis is made of, as the user chose; "": as it comes."""
+    """What a hypothesis is made of, as the user chose, also for what takes its place; "": as it comes."""
     if key and key not in PALETTE and not key.startswith(UNIT):
         raise ValueError(key)
     ledger = Ledger(folders)
@@ -76,7 +76,7 @@ def set_look(folders: Folders, proposal: str, key: str) -> None:
         p = ledger.get(proposal)
         if p is None:
             raise ReconError(t("L'ipotesi non c'è nel registro", "The hypothesis is not in the ledger"))
-        ledger.save(replace(p, look=key))
+        ledger.save(replace(p, look=key, chosen={**{k: v for k, v in p.chosen.items() if k != "look"}, **({"look": key} if key else {})}))
 
 
 def name_of(key: str, matrix) -> str:
@@ -85,6 +85,17 @@ def name_of(key: str, matrix) -> str:
         unit = _unit(key, matrix)
         return t("Come {0}", "As {0}").format(unit.name if unit is not None else "?")
     return t(*PALETTE[key]) if key in PALETTE else key
+
+
+def key_of(said: str, completes: list[dict]) -> str | None:
+    """The look called so (:func:`name_of`, in either language, or its key); of the units only those it ``completes``. None: there is none."""
+    text = " ".join(said.split()).casefold()
+    for key, names in PALETTE.items():
+        if text in (key, *(n.casefold() for n in names)):
+            return key
+    for word in ("come ", "as ", UNIT):
+        text = text.removeprefix(word)
+    return next((UNIT + u["id"] for u in completes if text and text in (u["name"].casefold(), u["id"].casefold())), None)
 
 
 def _unit(key: str, matrix):
@@ -106,11 +117,14 @@ def choices(chunk, proposal: Proposal, matrix) -> list[dict]:
     return out + [{"key": k, "name": name_of(k, matrix), "usable": True, "note": ""} for k in PALETTE]
 
 
-def look_of(chunk, proposal: Proposal, matrix) -> str:
-    """The look of a hypothesis: the user's, else the masonry of the first unit it completes that has photographs good enough."""
-    if proposal.look in PALETTE or (proposal.look and _unit(proposal.look, matrix) is not None):
-        return proposal.look
-    first = next((c["key"] for c in choices(chunk, proposal, matrix) if c["usable"] and c["key"] not in PALETTE), None)
+def look_of(chunk, proposal: Proposal, matrix, rows: list[dict] | None = None) -> str:
+    """The look of a hypothesis: the user's; the one the assistant proposed, if it can be had; else the masonry of the first unit it
+    completes that has photographs good enough. ``rows``: the :func:`choices`, when they are known."""
+    look = proposal.look
+    if look in PALETTE or (look and proposal.chosen.get("look") == look and _unit(look, matrix) is not None):
+        return look
+    good = [c["key"] for c in (choices(chunk, proposal, matrix) if rows is None else rows) if c["usable"] and c["key"] not in PALETTE]
+    first = look if look in good else next(iter(good), None)
     return first or ("plaster" if proposal.volume else "ground")
 
 
@@ -122,6 +136,7 @@ def _tile(chunk, folders: Folders, unit, known: dict, progress) -> dict:
     path = folders.base / str(before.get("file") or "-")
     if before.get("of") != of or not path.is_file() or not path.with_suffix(".json").is_file():
         sample = recon_look.sample(chunk, unit, progress=progress)
+        progress.check()
         path = recon_tile.save(recon_tile.tile(sample, unit.id), folders, unit)
         known[unit.id] = {"file": path.relative_to(folders.base).as_posix(), "of": of}
     said = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
@@ -133,18 +148,19 @@ def _tile(chunk, folders: Folders, unit, known: dict, progress) -> dict:
 def section(chunk, folders: Folders, matrix, shift, progress=None) -> tuple[dict, dict]:
     """What the manifest says under ``looks``, making the tiles that are missing; and the hypotheses that stay as they are,
     ``{name: why}``. Nothing is said as long as *Ipotesi* is on and the context has no materials."""
-    progress = progress or (lambda *a: None)
-    said = _said(folders)
+    from pyarchinit_photogrammetry.core.progress import as_progress
+
+    progress, said = as_progress(progress), _said(folders)
     materials, rows, left, tiles = {}, [], {}, dict(said["tiles"])
     for p in [p for p in Ledger(folders).all() if live(p)] if said["on"] == REALISTIC else ():
+        progress.check()
         key = look_of(chunk, p, matrix)
         if key not in materials and key in PALETTE:
             materials[key] = {"kind": key, "name": t(*PALETTE[key])}
         elif key not in materials:
             unit = _unit(key, matrix)
-            progress(0.0, t("Muratura di {0}", "Masonry of {0}").format(unit.name))
             try:
-                look = _tile(chunk, folders, unit, tiles, None)
+                look = _tile(chunk, folders, unit, tiles, progress)
             except (ReconError, OSError, ValueError, KeyError) as exc:
                 left[p.name] = str(exc)
                 log.warning("%s: %s", p.name, exc)
@@ -172,16 +188,17 @@ def _color(p: Proposal, matrix) -> str:
 def update(chunk, folders: Folders, matrix, progress=None) -> dict:
     """The looks in the manifest that Blender follows, and nothing else of it. Returns ``left``, the hypotheses that stay as they
     are with the reason, and whether it was ``written``: not when nothing changed, or when Blender was never opened."""
-    old = read_manifest(folders.base)
-    looks, left = section(chunk, folders, matrix, (old or {}).get("shift") or [0, 0, 0], progress)
-    if not old or (old.get("looks") or {}) == looks:
-        return {"left": left, "written": False}
-    new = {k: v for k, v in old.items() if k != "looks"} | ({"looks": looks} if looks else {}) | {"revision": int(old.get("revision") or 0) + 1}
-    path = folders.base / MANIFEST
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(new, indent=1, ensure_ascii=False), encoding="utf-8")
-    _replace(tmp, path)
-    return {"left": left, "written": True}
+    with WRITING:
+        old = read_manifest(folders.base)
+        looks, left = section(chunk, folders, matrix, (old or {}).get("shift") or [0, 0, 0], progress)
+        if not old or (old.get("looks") or {}) == looks:
+            return {"left": left, "written": False}
+        new = {k: v for k, v in old.items() if k != "looks"} | ({"looks": looks} if looks else {}) | {"revision": int(old.get("revision") or 0) + 1}
+        path = folders.base / MANIFEST
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(new, indent=1, ensure_ascii=False), encoding="utf-8")
+        _replace(tmp, path)
+        return {"left": left, "written": True}
 
 
-__all__ = ["HYPOTHESIS", "PALETTE", "REALISTIC", "aspect", "choices", "look_of", "name_of", "section", "set_aspect", "set_context", "set_look", "update"]
+__all__ = ["HYPOTHESIS", "PALETTE", "REALISTIC", "aspect", "choices", "key_of", "look_of", "name_of", "section", "set_aspect", "set_context", "set_look", "update"]

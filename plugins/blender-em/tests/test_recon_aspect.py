@@ -87,6 +87,80 @@ def test_the_choice_of_the_user_holds_also_for_what_takes_its_place(dig):
         recon_aspect.set_look(dig.folders, again.id, "gold")
 
 
+def test_the_choice_of_the_user_counts_more_than_the_one_of_the_assistant(dig):
+    p = dig.propose(objects=["Muro"], look="wood")
+    assert p.look == "wood" and dig.propose(objects=["Muro"]).look == "wood" and dig.propose(objects=["Muro"], look="palm").look == "palm"
+    recon_aspect.set_look(dig.folders, [x for x in Ledger(dig.folders).all() if recon.live(x)][0].id, "earth")
+    again = dig.propose(objects=["Muro"], look="wood")
+    assert again.look == "earth" and dig.propose(objects=["Muro"], look="palm").look == "earth"
+
+
+def test_what_the_assistant_says_gives_way_when_there_are_no_photographs(dig):
+    said = dig.propose(objects=["Muro"], look="unit:n13")
+    assert recon_aspect.look_of(dig.chunk, said, dig.matrix()) == "unit:n2"
+    recon_aspect.set_look(dig.folders, said.id, "unit:n13")  # the user said it: it stays, and the reason is given
+    assert recon_aspect.look_of(dig.chunk, Ledger(dig.folders).get(said.id), dig.matrix()) == "unit:n13"
+
+
+@pytest.mark.parametrize("said, key", [("plaster", "plaster"), ("Intonaco", "plaster"), (" terra cruda ", "earth"), ("Mud brick", "earth"), ("1.USM2", "unit:n2"),
+                                       ("Come 1.USM2", "unit:n2"), ("as 1.usm2", "unit:n2"), ("unit:n2", "unit:n2"), ("gold", None), ("1.US13", None), ("", None)])
+def test_a_look_is_known_by_its_name(dig, said, key):
+    assert recon_aspect.key_of(said, [{"id": "n2", "name": "1.USM2"}]) == key
+
+
+def test_the_look_stays_through_accepting_and_withdrawing(dig):
+    p = dig.propose(objects=["Muro"])
+    recon_aspect.set_look(dig.folders, p.id, "earth")
+    recon.accept(Ledger(dig.folders).get(p.id), dig.matrix(), dig.folders)
+    recon_aspect.set_aspect(dig.folders, recon_aspect.REALISTIC)
+    [row] = dig.export()["looks"]["proposals"]
+    assert row["look"] == "earth" and row["node_id"]
+    recon_aspect.set_look(dig.folders, p.id, "wood")  # an accepted one too
+    recon.withdraw(row["node_id"], dig.folders, matrix=dig.matrix())
+    dig.update()
+    assert scene.read_manifest(dig.folders.base)["looks"]["proposals"] == [] and Ledger(dig.folders).get(p.id).look == "wood"
+
+
+def test_two_writers_of_the_manifest_do_not_undo_each_other(dig, monkeypatch):
+    """The export of the live update is making a tile while the user goes back to Ipotesi."""
+    import threading
+
+    dig.propose()
+    dig.export()
+    recon_aspect.set_aspect(dig.folders, recon_aspect.REALISTIC)
+    making, go, plain = threading.Event(), threading.Event(), recon_look.sample
+
+    def slow(*a, **k):
+        making.set()
+        go.wait(20)
+        return plain(*a, **k)
+
+    monkeypatch.setattr(recon_look, "sample", slow)
+    before = scene.read_manifest(dig.folders.base)["revision"]
+    first = threading.Thread(target=dig.export)
+    first.start()
+    assert making.wait(20)
+    recon_aspect.set_aspect(dig.folders, recon_aspect.HYPOTHESIS)
+    second = threading.Thread(target=dig.update)
+    second.start()
+    go.set()
+    first.join(60), second.join(60)
+    now = scene.read_manifest(dig.folders.base)
+    assert "looks" not in now and now["revision"] == before + 2  # Blender sees that it changed, whichever it read
+
+
+def test_a_tile_can_be_given_up(dig):
+    from pyarchinit_photogrammetry.core.progress import Cancelled, Progress
+
+    dig.propose()
+    dig.export()
+    recon_aspect.set_aspect(dig.folders, recon_aspect.REALISTIC)
+    progress, before = Progress(lambda f, m: progress.cancel() if "di fronte" in m else None), scene.read_manifest(dig.folders.base)
+    with pytest.raises(Cancelled):
+        recon_aspect.update(dig.chunk, dig.folders, dig.matrix(), progress)
+    assert scene.read_manifest(dig.folders.base) == before
+
+
 def test_a_tile_is_made_once_for_a_model(dig, monkeypatch):
     dig.propose()
     recon_aspect.set_aspect(dig.folders, recon_aspect.REALISTIC)
