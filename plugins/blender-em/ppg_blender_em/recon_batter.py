@@ -23,6 +23,7 @@ SURE, TRUE, NOISE = 1.0, 1.5, 0.3  # degrees: how far off the lean of a whole ma
 UPRIGHT = 0.02  # metres at every metre: what a survey from above gives of a face that overhangs is no more than this
 CUT, STILL = 0.9, 0.001  # of the edge of a plan, and metres: where so much of it does not move from level to level, the sides are those of a cut
 DIFFER, BEYOND = 2.0, 20.0  # degrees between two faces: less is the same batter, more is a face that has come away
+OPEN = 0.25  # of a ring: where more is gone, what is left does not tell a lean from a batter
 
 
 # -- a solid that leans ----------------------------------------------------------------------------
@@ -265,7 +266,8 @@ class Faces(NamedTuple):
     looks: np.ndarray  # the way the face looks to
     room: np.ndarray  # whether it is on the edge of a room
     inner: np.ndarray  # the same, and the side of its centre of a stretch of a curved wall
-    ends: np.ndarray  # the short sides of such a stretch, which are of neither face
+    ends: np.ndarray  # the short sides of such a stretch, which are of neither face, and the faces near them
+    opening: np.ndarray  # how much of the ring of such a stretch is gone
 
     def of(self, which) -> Faces:
         return Faces(*(k[which] for k in self))
@@ -284,12 +286,17 @@ def _faces(plan, circle=None) -> Faces:
             edge, before, after = (shapely.get_coordinates(shapely.line_interpolate_point(ring, (at + by) % ring.length)) for by in (0, -0.15, 0.15))
             along = after - before
             looks = np.column_stack([along[:, 1], -along[:, 0]]) / np.maximum(np.hypot(*along.T), 1e-9)[:, None]
-            inner, ends = np.full(len(at), k > 0), np.zeros(len(at), bool)
+            inner, ends, opening = np.full(len(at), k > 0), np.zeros(len(at), bool), np.zeros(len(at))
             if found and "inner_radius" in found:
                 away = edge - found["centre"]
                 far = np.hypot(*away.T)
                 inner, ends = far < (found["inner_radius"] + found["outer_radius"]) / 2, np.abs((looks * away).sum(1)) < 0.8 * far
-            out.append(Faces(edge, looks, np.full(len(at), k > 0), inner, ends))
+                span = found["to_deg"] - found["from_deg"]
+                if span < 360:  # where the wall is gone the ends slope down: the faces within a thickness of the wall of them are not whole
+                    off = (np.degrees(np.arctan2(*away.T[::-1])) - found["from_deg"]) % 360
+                    near = np.radians(np.clip(np.minimum(off, span - off), 0, None)) * found["outer_radius"]
+                    ends, opening = ends | (near < found["outer_radius"] - found["inner_radius"]), np.full(len(at), 1 - span / 360)
+            out.append(Faces(edge, looks, np.full(len(at), k > 0), inner, ends, opening))
     return Faces(*map(np.concatenate, zip(*out)))
 
 
@@ -316,6 +323,7 @@ class Around(NamedTuple):
     looks: np.ndarray
     inner: np.ndarray
     rates: np.ndarray
+    opening: float = 0.0  # how much of a ring is gone, the most of its stretches
 
 
 def _behind(face: Faces, edge: Faces, shift) -> np.ndarray:
@@ -332,6 +340,7 @@ def around(remains: Remains, circle=None) -> Around:
     """How each face of what stands leans. ``circle``: see :func:`_faces`."""
     levels, _ = remains.levels()
     face = _faces(remains.plan(levels[-1])[0], circle)
+    opening = float(face.opening.max(initial=0.0))
     face, edges = face.of(~face.ends), [_faces(remains.at(z)) for z in levels]
     a, b = np.triu_indices(len(levels), 1)
     aside = np.zeros(2)  # metres the whole goes at every metre: with that put back, each point is in front of its own place below
@@ -344,7 +353,7 @@ def around(remains: Remains, circle=None) -> Around:
             break
         rates -= face.looks @ aside
         aside = -np.linalg.lstsq(np.column_stack([~face.inner, face.inner, face.looks]).astype(float), rates, rcond=None)[0][2:]
-    return Around(face.places, face.looks, face.inner, rates)
+    return Around(face.places, face.looks, face.inner, rates, opening)
 
 
 class Lean(NamedTuple):
@@ -410,6 +419,8 @@ def _leaning(found: Around, overhangs: bool = False) -> Lean | None:
                 off = np.degrees(np.sqrt(((rates - np.maximum(some @ other, 0))**2).mean()))
                 if off <= rough + max(NOISE, 0.1 * _lean(other[-2:])) and _lean(other[-2:]) > max(_lean(way), degrees + 1):
                     way, least = other[-2:], degrees
+    if least is not None and _lean(way) > 2 * least:
+        return None  # a range so wide tells nothing
     return Lean(_lean(way), float(np.degrees(np.arctan2(*way))) % 360, hidden, least)
 
 
@@ -417,7 +428,8 @@ def measured(remains: Remains, circle=None) -> dict[str, tuple[float, float] | A
     """The batter of the ``outer`` and of the ``inner`` faces of what stands, in degrees, and how much it changes from stretch
     to stretch; :class:`Apart` where one does not describe them, and a word where there is none to tell: the remains are too "low", the faces
     too "rough", as "uneven" as they lean, or no farther aside than two "cells" of the survey; it is "either" batter or lean; the sides are
-    those of the "cut". When the whole leans, ``axis`` is its :class:`Lean`, and the batter is that of the faces about it. ``circle``:
+    those of the "cut". When the whole leans, ``axis`` is its :class:`Lean`, and the batter is that of the faces about it; not of a ring
+    gone over more than a quarter of its round, whose faces lean "either" way where one side of them leans differently. ``circle``:
     see :func:`_faces`."""
     tall, (levels, cut) = (remains.top - remains.low) * (1 - FOOT) >= LOW, remains.levels()
     found = around(remains, circle)
@@ -427,7 +439,8 @@ def measured(remains: Remains, circle=None) -> dict[str, tuple[float, float] | A
         foot, top = (_edge(remains.at(levels[k]), rooms=True) for k in (0, -1))
         if not top.length or _cut_on(foot, top, remains.cell):  # its rooms are cut too, or it has none
             return {"outer": "cut"}
-    axis = _leaning(found, remains.overhangs) if tall and not cut else None
+    opened = found.opening > OPEN
+    axis = _leaning(found, remains.overhangs) if tall and not cut and not opened else None
     cells = np.degrees(np.arctan(2.2 * remains.cell / (remains.top - remains.low)))
     rates, seen = found.rates, np.full(len(found.rates), True)
     if axis:
@@ -449,6 +462,8 @@ def measured(remains: Remains, circle=None) -> dict[str, tuple[float, float] | A
         least, most = np.percentile(sectors, [16, 84])
         spread, batter = float(most - least) / 2, float(np.median(sectors))
         out[side] = "rough" if spread > ROUGH else "cells" if 1 <= batter <= cells else "uneven" if spread >= max(1, abs(batter)) else (batter, spread)
+    if opened and any(isinstance(k, Apart) for k in out.values()):  # the faces of one side lean as those of a whole that leans would: the others may hide it
+        out = {side: "either" if isinstance(k, tuple) and not isinstance(k, Apart) else k for side, k in out.items()}
     return out
 
 

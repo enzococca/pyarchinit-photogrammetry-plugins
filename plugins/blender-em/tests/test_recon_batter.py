@@ -298,12 +298,14 @@ def test_a_tall_tower_that_does_not_lean_has_the_batter_it_has():
 
 
 def test_the_ends_of_a_curved_wall_are_of_neither_face():
-    """They are upright, and look along the wall: of a stretch that leans they hid how."""
+    """They are upright, and look along the wall. A stretch of less than three quarters of the round does not tell a lean from a batter:
+    where it leans, its faces lean differently, and that is all that is said."""
     shape = recon_shapes.ring((0, 0), 2.8, 4.0, 20, 160, 0.0, 2.5, (6, 0))
     for towards in (0, 70, 140):
         found = recon_batter.measured(recon_batter.Remains(*leaned(shape, 7.5, towards)), recon_shapes.circle)
-        assert found["outer"] == pytest.approx((6, 0), abs=0.3) and found["inner"] == pytest.approx((0, 0), abs=0.3), towards
-        assert found["axis"].degrees == pytest.approx(7.5, abs=0.3) and (found["axis"].towards + towards) % 360 == pytest.approx(90, abs=2)
+        assert "axis" not in found and isinstance(found["outer"], recon_batter.Apart) and found["inner"] in ("either", found["inner"] if isinstance(found["inner"], recon_batter.Apart) else None), towards
+    found = recon_batter.measured(recon_batter.Remains(*mesh(shape)), recon_shapes.circle)
+    assert found["outer"] == pytest.approx((6, 0), abs=0.3) and found["inner"] == pytest.approx((0, 0), abs=0.3)
     found = recon_batter.measured(recon_batter.Remains(*seen_from_above(shape, 0.0, noise=0.02)), recon_shapes.circle)
     assert found["outer"][0] == pytest.approx(6, abs=1) and not isinstance(found["outer"], recon_batter.Apart) and "axis" not in found
 
@@ -541,3 +543,42 @@ def test_a_batter_that_changes_as_much_as_it_is_has_no_number():
     at = np.round(np.degrees(np.arctan2(v[top, 1], v[top, 0]))).astype(int) % 360
     v[top, :2] = ring(2.0, 4, lean)[at]
     assert recon_batter.measured(recon_batter.Remains(v, f))["outer"] == "uneven"
+
+
+def gone(batter, axis, seed, ramp, gap=120.0, high=3.0, at=270.0, towards=30.0):
+    """A round tower that leans ``axis`` degrees, seen from above, its wall gone to the ground over ``gap`` degrees about ``at``: the
+    ends of the gap go down over ``ramp`` metres of wall."""
+    remains, rng = recon_batter.Remains(*leaned(recon_shapes.prism(ROUND, 0.0, high, (batter, 0)), axis, towards)), np.random.default_rng(seed)
+
+    def height(x, y):
+        x2, y2 = (k + rng.normal(0, 0.01, k.shape) for k in (x, y))
+        out = np.zeros(x.shape)
+        for z in np.linspace(remains.low, remains.high, 120):
+            out[shapely.contains_xy(remains.at(z), x2, y2)] = z
+        off = np.radians(np.abs((np.degrees(np.arctan2(y, x)) - at + 180) % 360 - 180) - gap / 2) * np.hypot(x, y)
+        return np.clip(np.minimum(out, high * np.clip(off / ramp, 0, 1) + rng.normal(0, 0.03, x.shape)), 0, None)
+
+    return recon_batter.Remains(*relief(height, half=8.0))
+
+
+@pytest.mark.parametrize("batter", [0.0, 5.0])
+@pytest.mark.parametrize("seed", [1, 2])
+def test_a_ring_open_by_a_third_tells_no_one_lean(batter, seed):
+    """Where a tower is gone to the ground over a third of its round, the ends of the gap slope: they are no faces. And on what is left,
+    the lean and the batter go together: never one number for the lean, nor a batter where it leans."""
+    for axis in (0.0, 7.5):
+        for ramp, at in ((0.5, 270.0), (3.0, 270.0), (3.0, 30.0), (3.0, 120.0)):
+            found = recon_batter.measured(gone(batter, axis, seed, ramp, at=at), recon_shapes.circle)
+            where = (axis, ramp, at, found)
+            assert "axis" not in found or found["axis"].least is not None and found["axis"].least - 1 <= axis <= found["axis"].degrees + 1, where
+            for side, want in (("outer", batter), ("inner", 0.0)):
+                if isinstance(found.get(side), tuple) and not isinstance(found[side], recon_batter.Apart):
+                    assert not axis and found[side][0] == pytest.approx(want, abs=1.0), where
+
+
+def test_a_range_of_a_lean_twice_its_least_is_not_told():
+    """From 3.8 to 8.3 degrees says nothing a model could use: no lean then. One within twice its least is told."""
+    found = recon_batter.measured(recon_batter.Remains(*seen_from_above(recon_shapes.prism(WALLS["U"], 0.0, 2.5, (3, 0)), 4.0, towards=30.0)))
+    assert "axis" not in found
+    found = recon_batter.measured(recon_batter.Remains(*seen_from_above(recon_shapes.prism(WALLS["L"], 0.0, 2.5), 7.5, towards=45.001)))
+    assert [found["axis"].least, found["axis"].degrees] == pytest.approx([4.0, 7.7], abs=0.3)
