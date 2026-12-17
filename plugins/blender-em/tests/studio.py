@@ -252,6 +252,54 @@ def _picture(path: str, size=(1000, 700)) -> None:
         o.hide_viewport = False
 
 
+def _daylight(path: str, size=(1600, 1100)) -> None:
+    """The reconstructions on the remains in the light of a day, from the south-west and high enough to look into the rooms, in a PNG."""
+    import math
+
+    import bpy
+    from mathutils import Vector
+
+    scene = bpy.context.scene
+    shown = [o for o in scene.objects if o.type == "MESH" and not o.hide_render]
+    mine = {o for c in bpy.data.collections if c.name == "PPG Ricostruzioni" for o in c.all_objects}
+
+    def material(name, colour):
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        shader = next(n for n in m.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+        shader.inputs["Base Color"].default_value, shader.inputs["Roughness"].default_value = (*colour, 1), 0.9
+        return m
+
+    wall, remains, ground = material("wall", (0.58, 0.38, 0.20)), material("remains", (0.22, 0.20, 0.19)), material("ground", (0.24, 0.22, 0.13))
+    for o in shown:
+        o.data.materials.clear()
+        o.data.materials.append(wall if o in mine else remains)
+    corners = [o.matrix_world @ Vector(c) for o in shown for c in o.bound_box]
+    low, high = (Vector([f(c[i] for c in corners) for i in range(3)]) for f in (min, max))
+    middle, large = (low + high) / 2, (high - low).length
+    field = bpy.data.meshes.new("ground")
+    field.from_pydata([(middle.x + a * 40 * large, middle.y + b * 40 * large, low.z + 0.005) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))], [], [(0, 1, 2, 3)])
+    field.materials.append(ground)
+    sun, camera = bpy.data.lights.new("sun", "SUN"), bpy.data.cameras.new("daylight")
+    sun.energy, sun.angle, sun.color, camera.lens = 3.2, math.radians(0.6), (1, 0.95, 0.86), 50
+    made = {k: bpy.data.objects.new(k, d) for k, d in (("ground", field), ("sun", sun), ("daylight", camera))}
+    for o in made.values():
+        scene.collection.objects.link(o)
+    made["sun"].rotation_euler = Vector((-0.75, -0.2, 0.75)).to_track_quat("Z", "Y").to_euler()
+    away = Vector((-0.45, -0.8, 0.75)).normalized()
+    made["daylight"].location = middle + away * large * 1.75
+    made["daylight"].rotation_euler = away.to_track_quat("Z", "Y").to_euler()
+    scene.world = bpy.data.worlds.new("sky")
+    scene.world.use_nodes = True
+    sky = next(n for n in scene.world.node_tree.nodes if n.type == "BACKGROUND")
+    sky.inputs["Color"].default_value, sky.inputs["Strength"].default_value = (0.45, 0.62, 0.9, 1), 0.5
+    scene.camera, scene.render.engine = made["daylight"], "CYCLES"
+    scene.cycles.device, scene.cycles.samples, scene.cycles.use_denoising = "CPU", 96, True
+    scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = *size, 100
+    scene.render.image_settings.file_format, scene.render.filepath = "PNG", path
+    bpy.ops.render.render(write_still=True)
+
+
 def _asked(box: Path) -> list[Path]:
     return sorted(p for p in box.glob("*.json") if not p.with_suffix(".out").exists())
 
@@ -263,7 +311,7 @@ def _answer(box: Path, live: dict) -> None:
 
     for path in _asked(box):
         ask = json.loads(path.read_text(encoding="utf-8"))
-        names = {"bpy": bpy, "live": live, "meshes": _meshes, "make": _make, "push": _push, "undo": _undo, "picture": _picture, "out": None, **ask["values"]}
+        names = {"bpy": bpy, "live": live, "meshes": _meshes, "make": _make, "push": _push, "undo": _undo, "picture": _picture, "daylight": _daylight, "out": None, **ask["values"]}
         try:
             exec(compile(ask["code"], path.name, "exec"), names)
             bpy.context.view_layer.update()

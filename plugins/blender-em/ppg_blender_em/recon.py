@@ -117,6 +117,7 @@ class Proposal:
     replaced_by: str = ""
     left: list[str] = field(default_factory=list)
     form: dict = field(default_factory=dict)
+    doubts: list[str] = field(default_factory=list)  # of its shape, found when it was proposed: always among the warnings
     regular: list[float] = field(default_factory=list)  # the greatest and the mean distance, metres, of the plans made regular from the remains
 
     @property
@@ -185,7 +186,7 @@ def _proposal(row) -> Proposal:
     if not isinstance(p.regular, list) or len(p.regular) not in (0, 2) or not all(isinstance(v, (int, float)) for v in p.regular):
         raise TypeError("a field of an unexpected type")
     if not texts([p.id, p.name, p.node_type, p.state, p.node_id, p.unit, p.site, p.graph_id, p.overlay, p.request, p.method, p.provider,
-                  p.model, p.created, p.replaced_by]) or not all(map(texts, (p.objects, p.collections, p.warnings, p.left))) or \
+                  p.model, p.created, p.replaced_by]) or not all(map(texts, (p.objects, p.collections, p.warnings, p.doubts, p.left))) or \
             not all(isinstance(x, list) and all(map(named, x)) for x in (p.completes, p.rests_on)) or \
             not (p.epoch is None or named(p.epoch)) or not (p.area is None or isinstance(p.area, str)) or not isinstance(p.chosen, dict) or \
             not (p.chosen.get("epoch") is None or named(p.chosen["epoch"])) or \
@@ -462,9 +463,11 @@ def _back(starts: Iterable[tuple[str, bool]], earlier: dict[str, list[str]], sam
 
 
 def _leftover(p: Proposal) -> list[str]:
-    """What the user should know of the objects of the proposals ``p`` replaced that are not in it."""
-    return [t("Della proposta precedente restano in Blender, fuori da questa: {0}",
-              "Of the proposal before, these remain in Blender, outside this one: {0}").format(", ".join(p.left))] if p.left else []
+    """What the user should know of the objects of ``p``, whatever its relations: its doubts, and those of the proposals it replaced that
+    are not in it."""
+    left = t("Della proposta precedente restano in Blender, fuori da questa: {0}",
+             "Of the proposal before, these remain in Blender, outside this one: {0}").format(", ".join(p.left))
+    return [*(d[:1].upper() + d[1:] for d in p.doubts), *([left] if p.left else [])]
 
 
 def _relations(p: Proposal, matrix: Matrix) -> tuple[dict[str, str], list[str]]:
@@ -623,7 +626,7 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
                      measures.get("volume_m3"), measures.get("height_m"), measures.get("box_footprint_m2"), method=given.get("method", ""),
                      later=bool(kept.get("later") if given.get("later") is None else given["later"]),
                      collections=list(given.get("collections") or []), approximate=bool(measures.get("approximate")),
-                     unit=old[0].unit if old else "", regular=[given["regular"][k] for k in ("greatest_m", "mean_m")] if given.get("regular") else [])
+                     unit=old[0].unit if old else "", doubts=list(given.get("doubts") or []), regular=[given["regular"][k] for k in ("greatest_m", "mean_m")] if given.get("regular") else [])
         _check(p)
         p.left = [n for n in dict.fromkeys(n for x in old for n in (*x.left, *x.objects)) if n not in mine and n not in deleted and
                   not any(n in x.objects for x in standing if x not in old)]

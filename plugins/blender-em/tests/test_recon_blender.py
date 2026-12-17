@@ -133,7 +133,7 @@ def test_a_reconstruction_goes_round(studio, site):
 @alone
 def test_a_battered_tower_goes_on_in_blender(studio, tmp_path):
     """Oval, its outer face leaning 8 degrees, two rooms inside upright walls, broken at the top, as a survey gives it: plan and batter
-    are read from the remains alone, and the part above goes on from them."""
+    are read from the remains alone, the plan is made regular, and the part above goes on from them to three times their height."""
     from shapely.geometry import Polygon, box
     from test_recon_batter import TAN, relief
 
@@ -156,6 +156,7 @@ def test_a_battered_tower_goes_on_in_blender(studio, tmp_path):
     assert told["batter"]["outer_deg"] == pytest.approx(8, abs=1) and told["batter"]["inner_deg"] == pytest.approx(0, abs=1) and 1.4 < told["outline_z"] < 1.6
     made = recon_guard.judge("solid", {"name": "Alzato", "outline": "Resti", "z": [told["outline_z"], 6.0], "batter": told["batter"]["outer_deg"]},
                              {"collections": {RECON: True}}, RECON, lambda name, z: recon_shapes.standing(v, f, z)[:2])
+    assert any("regolarizzata" in n for n in made.notes)
     create, geometry = (s["args"] for s in made.steps if s["op"] in ("object", "mesh_edit") and s["args"].get("op") != "shade_auto" and s["args"].get("action") != "custom_props")
     volume, closed, leans, tops = studio.user("""
         import bmesh, math
@@ -165,6 +166,8 @@ def test_a_battered_tower_goes_on_in_blender(studio, tmp_path):
             mesh.from_pydata(v, [], f)
             assert not mesh.validate()
             bpy.data.objects[name].data = mesh
+            mesh.shade_smooth()
+            mesh.set_sharp_from_angle(angle=math.radians(30))
             if kind:
                 bpy.data.objects[name]["ppg_kind"] = kind
         for o in bpy.context.scene.objects:
@@ -178,12 +181,13 @@ def test_a_battered_tower_goes_on_in_blender(studio, tmp_path):
         leans = [(math.degrees(math.asin(p.normal.z)), p.calc_area()) for p in m.faces if abs(p.normal.z) < 0.9]
         tops = sorted({round((o.matrix_world @ v.co).z, 3) for v in m.verts})
         out = [m.calc_volume(signed=True), all(e.is_contiguous for e in m.edges), leans, tops]
-        picture(path, size=(1100, 750))
+        daylight(path)
     """, RECON=RECON, remains=[v.tolist(), f.tolist()], shape=[create["location"], geometry["verts"], geometry["faces"]], path=str(
-        picture := Path(os.environ.get("PPG_TEST_PICTURES") or tmp_path) / "battered-tower.png"))
+        picture := Path(os.environ.get("PPG_TEST_PICTURES") or tmp_path) / "regular-tower.png"))
     asked = told["batter"]["outer_deg"]
     assert closed and tops == [pytest.approx(told["outline_z"], abs=2e-3), 6.0] and picture.stat().st_size > 10_000
     assert all(min(abs(lean), abs(lean - asked)) < 0.05 for lean, area in leans if area > 0.05)
+    assert 60 < sum(lean > 1 for lean, _ in leans) < 80 and sum(abs(lean) < 1 for lean, _ in leans) < 90  # true curves, not the steps of the survey
     steps = [oval(5, 4.2).buffer(-z * TAN(8)).area - rooms.area for z in np.linspace(told["outline_z"], 6.0, 3)]
     assert volume == pytest.approx((6.0 - told["outline_z"]) * (steps[0] + 4 * steps[1] + steps[2]) / 6, rel=0.04)
 
@@ -562,17 +566,7 @@ def test_a_tower_raised_on_its_own_plan(live, site):
     outer, inner = (Polygon(np.column_stack([1.3 * np.cos(k), np.sin(k)]) * r + (6, 4)) for r in (3.0, 2.3))  # oval
     tower = outer.difference(inner).union(box(5.8, 1.5, 6.2, 6.5))
     plan = MultiPolygon([tower, box(12, 1, 12.6, 4)])
-    v, f = recon_shapes.prism(plan, 0.0, 0.9)
-    live.user("""
-        o = bpy.data.objects["1.USM2"]
-        mesh = bpy.data.meshes.new("torre")
-        mesh.from_pydata(verts, [], faces)
-        o.data = mesh
-        o.matrix_world = __import__("mathutils").Matrix()
-    """, verts=v, faces=f)
-    scene_file = live.user("out = bpy.data.objects['1.USM2']['ppg_file']")
-    triangles = [[a, b, c] for face in f for a, b, c in _fan(np.asarray(v), face)]
-    scene.write_proxy_glb(site.folders.base / scene_file, "1.USM2", np.asarray(v), np.asarray(triangles), (0, 0, 0))
+    _remains(live, site, plan, 0.9)
 
     told, = live.done("measure", action="plan", objects=["1.USM2"])["plans"]
     assert [len(p.get("holes", ())) for p in told["parts"]] == [2, 0] and told["area_m2"] == pytest.approx(plan.area, abs=2e-3)
@@ -609,6 +603,41 @@ def test_a_tower_raised_on_its_own_plan(live, site):
     measured = inbox.measure(vertices, faces)
     assert measured["volume_m3"] == pytest.approx(4.5 * plan.area, rel=2e-3)
     assert shapely.area(recon_shapes.footprint(vertices - vertices.min(0), faces)) == pytest.approx(plan.area, rel=2e-3)
+
+
+@linked
+def test_a_rough_plan_made_regular_and_the_rooms_that_are_filled(live, site):
+    """The mark of a regular plan goes and comes back through the server, and the rooms closed by a proposal are seen by its rays."""
+    from shapely.geometry import box
+    from test_recon_regular import TOWER, rough
+
+    _remains(live, site, rough(TOWER, 0.025), 1.5)
+    built = live.done("build", tool="solid", arguments={"name": "Torre", "outline": "1.USM2", "z": [1.5, 4.5]}, epoch="Età romana")
+    assert "regolarizzata" in built["notes"][0] and live.objects()["Torre"]["props"]["ppg_regular"]
+    call = dict(name="Alzato", completes=["1.USM2"], method="pianta dei resti")
+    said = live.done("recon_propose", **call)
+    assert said["measures"]["volume_m3"] == pytest.approx(3 * TOWER.area, rel=0.015) and 0.02 < said["regular"]["greatest_m"] < 0.1
+    assert not any("iempie" in w for w in said["warnings"])
+    live.done("build", tool="solid", arguments={"name": "Blocco", "outline": [list(p) for p in box(-6, -5, 6, 5).exterior.coords[:4]], "z": [1.5, 4.5]}, epoch="Età romana")
+    assert "riempie 2 vani della pianta di 1.USM2" in live.run("recon_propose", {**call, "objects": ["Blocco"]})["error"]
+    assert any("Riempie 2 vani" in w for w in live.done("recon_propose", **call, objects=["Blocco"])["warnings"])
+
+
+def _remains(live, site, plan, high) -> None:
+    """1.USM2 becomes a wall on this ``plan``, from 0 to ``high``: in Blender, and in its file."""
+    from ppg_blender_em import recon_shapes
+
+    v, f = recon_shapes.prism(plan, 0.0, high)
+    live.user("""
+        o = bpy.data.objects["1.USM2"]
+        mesh = bpy.data.meshes.new("torre")
+        mesh.from_pydata(verts, [], faces)
+        o.data = mesh
+        o.matrix_world = __import__("mathutils").Matrix()
+    """, verts=v, faces=f)
+    scene_file = live.user("out = bpy.data.objects['1.USM2']['ppg_file']")
+    triangles = [[a, b, c] for face in f for a, b, c in _fan(np.asarray(v), face)]
+    scene.write_proxy_glb(site.folders.base / scene_file, "1.USM2", np.asarray(v), np.asarray(triangles), (0, 0, 0))
 
 
 def _fan(v, face):

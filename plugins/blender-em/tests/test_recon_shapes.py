@@ -12,7 +12,7 @@ from fake_blender import FakeBlender, box
 from shapely.geometry import MultiPolygon, Point, Polygon
 from shapely.geometry import box as rectangle
 
-from ppg_blender_em import recon_guard, recon_shapes, recon_tools, scene
+from ppg_blender_em import recon, recon_guard, recon_shapes, recon_tools, scene
 from ppg_blender_em.recon_guard import Refused
 
 L = ((0, 0), (3, 0), (3, 1), (1, 1), (1, 2), (0, 2))  # concave
@@ -678,6 +678,75 @@ def test_a_whole_proposed_as_the_missing_part_is_said(session, blender):
             assert "whole" in error and "0.8" in error and len(Ledger(blender.folders).all()) == before
         said = run(session, "recon_propose", **call)
         assert any("whole" in w for w in said["warnings"]) is warned, name
+
+
+ROOMS = rectangle(0, 0, 8, 5).difference(shapely.union_all([rectangle(0.6, 0.6, 3.7, 4.4), rectangle(4.3, 0.6, 7.4, 4.4)]))
+
+
+def stands(session, blender, name, plan, low, high, batter=(0, 0)):
+    """An object built in this request, with this shape."""
+    run(session, "build", tool="object", arguments={"action": "create", "kind": "cube", "name": name}, epoch="Fase II")
+    v, f = recon_shapes.prism(plan, low, high, batter)
+    blender.shapes[name] = np.asarray(v, float), np.asarray([t for face in f for t in triangles(np.asarray(v), face)]), np.eye(4)
+
+
+FULL = rectangle(0, 0, 8, 5)
+FILLS = {  # name: (the objects - plan, bottom, top -, the rooms filled)
+    "Torre piena": ([(FULL, 0.8, 4)], 2),
+    "Alzato": ([(ROOMS, 0.8, 4)], 0),
+    "Metà piena": ([(FULL.difference(rectangle(0.6, 0.6, 3.7, 4.4)), 0.8, 4)], 1),
+    "Un tramezzo in più": ([(ROOMS.union(rectangle(0.6, 2, 3.7, 2.6)), 0.8, 4)], 1),
+    "Vani poco più stretti": ([(ROOMS.buffer(0.05, join_style="mitre"), 0.8, 4)], 0),
+    "Muri e solaio": ([(ROOMS, 0.8, 4), (FULL, 4, 4.3)], 0),  # its shape says it
+    "Muri e tetto": ([(ROOMS, 0.8, 4), (FULL, 4, 6)], 0),  # its name
+    "Due blocchi": ([(rectangle(0, 0, 4, 5), 0.8, 4), (rectangle(4, 0, 8, 5), 0.8, 4)], 2),
+    "Altrove": ([(rectangle(20, 0, 28, 5), 0.8, 4)], 0)}
+
+
+@pytest.mark.parametrize("name", FILLS)
+def test_a_proposal_that_fills_the_rooms_is_said(session, blender, name):
+    """A model that copies the corners of a plan loses its rooms. Said to it once, so that it can mend it; then on the card: the user may
+    want it so."""
+    from ppg_blender_em.recon import Ledger
+
+    made, rooms = FILLS[name]
+    put(blender, "US12", ROOMS, 0, 0.8)
+    names = [f"{name} {k}" if k == 0 or "tetto" not in name else f"Tetto {k}" for k in range(len(made))]
+    for n, (plan, low, high) in zip(names, made):
+        stands(session, blender, n, plan, low, high)
+    call = dict(name="Elevato", completes=["1.US12"], method="prova", objects=names, epoch="Fase II")
+    if rooms:
+        error = session.run("recon_propose", call)["error"]
+        assert ("riempie 2 vani della pianta di 1.US12" if rooms == 2 else "riempie 1 vano della pianta di 1.US12") in error
+        assert "outline" in error and "US12" in error and not Ledger(blender.folders).all()
+    said = run(session, "recon_propose", **call)
+    card = Ledger(blender.folders).all()[0]
+    assert [w for w in card.warnings if "Riempie 2 vani" in w or "vano della" in w] == [w for w in said["warnings"] if "Riempie 2 vani" in w or "vano della" in w]
+    assert len([w for w in card.warnings if "Riempie 2 vani" in w or "vano della" in w]) == bool(rooms)
+    # the relations worked out again leave it there
+    recon.choose(card, session.matrix, blender.folders)
+    assert any("Riempie" in w for w in Ledger(blender.folders).all()[0].warnings) is bool(rooms)
+
+
+def test_shapes_that_are_to_cover_the_rooms(session, blender):
+    """Floors, roofs and fills: their name says it, or that of the proposal, or the shape, thin or narrower going up."""
+    put(blender, "US12", ROOMS, 0, 0.8)
+    for title, name, high, batter in (("Copertura della torre", "Parte", 3, 0), ("Riempimento", "Strati", 3, 0), ("Parte alta", "Cupola", 3, 0),
+                                      ("Roof", "Part", 3, 0), ("Parte alta", "Cuspide", 2.8, 50), ("Parte alta", "Lastra", 1.2, 0)):
+        stands(session, blender, name, FULL, 0.8, high, (batter, 0))
+        said = run(session, "recon_propose", name=title, completes=["1.US12"], method="prova", objects=[name], epoch="Fase II")
+        assert not any("Riempie" in w for w in said["warnings"]), name
+        blender.user(lambda state: state["objects"].pop(name))
+
+
+def test_the_whole_tower_filled_through_the_remains(session, blender):
+    """Both doubts are told at once, and the proposal as it is goes on."""
+    put(blender, "US12", ROOMS, 0, 0.8)
+    stands(session, blender, "Torre", FULL, 0, 4)
+    call = dict(name="Torre", completes=["1.US12"], method="prova", objects=["Torre"], epoch="Fase II")
+    error = session.run("recon_propose", call)["error"]
+    assert "part=whole" in error and "riempie 2 vani" in error
+    assert len([w for w in run(session, "recon_propose", **call)["warnings"] if "Riempie 2 vani" in w or "part=whole" in w]) == 2
 
 
 def test_a_proposal_deleted_to_be_made_again_leaves_no_card(session, blender):

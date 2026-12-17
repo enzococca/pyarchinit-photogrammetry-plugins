@@ -29,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import recon_shapes
+from . import recon_rooms, recon_shapes
 from .emjson import Epoch, Matrix, Unit, _parsed
 from .inbox import world_of
 from .mcp_client import _without_folders
@@ -861,9 +861,14 @@ class LiveSession:
                 raise Refused(t("«{0}» è costruito nell'epoca «{1}», non in «{2}»", "'{0}' is built in the epoch '{1}', not in '{2}'")
                               .format(name, other, epoch.name))
         doubt = self._holding(names, {u["id"] for u in (*completes, *rests_on)}, known) if part == "missing" else ""
-        if doubt and (self._turn, *names) not in self._doubted:  # once: a box may be around the remains without touching them
+        filled = self._filled(arguments["name"], names, completes, known)
+        if (doubt or filled) and (self._turn, *names) not in self._doubted:  # once: a box may be around the remains without touching them
             self._doubted.add((self._turn, *names))
-            raise Refused(doubt)
+            raise Refused(" ".join(x for x in (doubt, *([t("Questa proposta {0}. La pianta dei resti ha lì dei vani: se devono restare aperti rifai il solido con outline = "
+                                                          "\"{1}\" (il nome, non i vertici: da solo il contorno non li ha), se invece sono davvero da chiudere ripeti la proposta com'è",
+                                                          "This proposal {0}. The plan of the remains has rooms there: when they are to stay open make the solid again with outline = "
+                                                          "\"{1}\" (the name, not the corners: the outline alone has none), when they really are to be closed repeat the proposal as it is")
+                                                        .format("; ".join(filled.values()), next(iter(filled)))] if filled else [])) if x))
         ref = lambda e: {"id": e.id, "name": e.name} if e else None  # noqa: E731
         built = next(iter(built_in.values())) if len(built_in) == 1 else None  # they were built for that epoch
         proposal = {"name": arguments["name"].strip(), "type": kind, "part": part, "later": arguments.get("later"), "epoch": ref(epoch),
@@ -872,7 +877,7 @@ class LiveSession:
         uneven = [found for n in names if (found := _off(known[n]["props"].get(REGULAR)))]
         if uneven:
             proposal["regular"] = dict(zip(("greatest_m", "mean_m"), max(uneven)))
-        taken = self.propose({**proposal, "deleted": sorted(self._deleted - {*known}), "built_in": ref(built), "collections": sorted({c for n in names for c in known[n]["collections"]})})
+        taken = self.propose({**proposal, "doubts": [*filled.values()], "deleted": sorted(self._deleted - {*known}), "built_in": ref(built), "collections": sorted({c for n in names for c in known[n]["collections"]})})
         if "error" in taken:
             return {"error": taken["error"]}
         if taken.get("places"):  # the graphs of PyArchInit are called as the site: only the saggio is for the model
@@ -901,6 +906,39 @@ class LiveSession:
                  "when only what is lost is meant make them again from where the remains end, when they make the whole unit propose them with part=whole. "
                  "When the remains are really outside them, repeat the proposal as it is").format(
             ", ".join(f"{n}: z {boxes[n][0][2]:g} - {boxes[n][1][2]:g}" for n in inside)) if inside else ""
+
+    def _filled(self, title: str, names: list[str], units: list[dict], known: dict) -> dict[str, str]:
+        """What to say of the rooms the objects close in the plans of the ``units`` they complete, by the name of the proxy."""
+        names = [n for n in names if known[n]["type"] == "MESH" and not recon_rooms.covers(n)]
+        if not names or recon_rooms.covers(title, 2) or recon_shapes.older():
+            return {}
+        called, out = {u["id"]: u["name"] for u in units}, {}
+        for proxy, o in known.items():
+            unit = str(o["props"].get(LINK + "node_id"))
+            if o["props"].get(LINK + "kind") != "proxy" or unit not in called:
+                continue
+            try:
+                plan = recon_shapes.standing(*self._proxy(proxy, known))[0]
+            except Refused:  # changed in Blender: its plan is not known
+                continue
+            rooms = recon_rooms.rooms(plan) if plan is not None else []
+            count = recon_rooms.closed([recon_rooms.points(r) for r in rooms], self._boxes(names), self._inside) if rooms else 0
+            if count:
+                out[proxy] = (t("riempie 1 vano della pianta di {1}", "fills 1 room of the plan of {1}") if count == 1 else
+                              t("riempie {0} vani della pianta di {1}", "fills {0} rooms of the plan of {1}")).format(count, called[unit])
+        return out
+
+    def _inside(self, name: str, points: np.ndarray) -> np.ndarray:
+        """Which of the ``points`` are inside the solid ``name``: going up from there its surface is met from within."""
+        out: list[bool] = []
+        for k in range(0, len(points), 25):  # a long answer is cut
+            rays = [{"origin": p, "direction": [0, 0, 1]} for p in np.round(points[k:k + 25], 4).tolist()]
+            data = self._ask("measure", {"action": "raycast", "objects": [name], "rays": rays}).get("data")
+            found = data.get("results") if isinstance(data, dict) else None
+            if not isinstance(found, list) or len(found) != len(rays):
+                raise Refused(t("Le misure degli oggetti non si leggono", "The measures of the objects cannot be read"))
+            out += [bool(r.get("hit")) and float(r["normal"][2]) > 0 for r in found]
+        return np.array(out, bool)
 
     def _boxes(self, names: list[str]) -> dict[str, list]:
         """The two ends of the box of each object in the scene."""

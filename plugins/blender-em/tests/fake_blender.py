@@ -292,6 +292,8 @@ class FakeBlender:
         return "\n".join(lines) + "\n"
 
     def _measure(self, a):
+        if a.get("action") == "raycast":
+            return {"text": "rays", "data": {"results": [self._ray(k, r, a.get("objects") or list(self.objects)) for k, r in enumerate(a["rays"])]}}
         if a.get("action") == "check":
             return "".join(f"{n}: 8v 12e 6f 12t | 2 x 1 x 3 | 1 shell(s) | watertight\n  info  volume 6000000 cm3\n"
                            for n in a["objects"])
@@ -313,6 +315,25 @@ class FakeBlender:
             corners = np.array([[x, y, z] for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], high[2])])
             lines.append(f"{n}: {_ends(corners @ place[:3, :3].T + place[:3, 3])}")
         return "\n".join(lines)
+
+    def _ray(self, k, ray, names):
+        """The first face a ray meets: by what is left and right of its sides, seen along it."""
+        start, way = np.asarray(ray["origin"], float), np.asarray(ray["direction"], float)
+        found = {"ray": k, "origin": ray["origin"], "direction": ray["direction"], "hit": False}
+        best = np.inf
+        for n in names:
+            vertices, faces, matrix = self.shapes.get(n) or box()
+            corners = (np.asarray(vertices, float) @ np.asarray(matrix, float)[:3, :3].T + np.asarray(matrix, float)[:3, 3])[np.asarray(faces)]
+            normal = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+            around = [np.cross(corners[:, (j + 1) % 3] - corners[:, j], start - corners[:, j]) @ way for j in range(3)]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                far = ((corners[:, 0] - start) * normal).sum(1) / (normal @ way)
+            inside = (np.all([a >= 0 for a in around], 0) | np.all([a <= 0 for a in around], 0)) & (np.abs(normal @ way) > 1e-12) & (far > 1e-6)
+            if inside.any() and (near := np.where(inside, far, np.inf).argmin()) is not None and far[near] < best:
+                best = far[near]
+                found |= {"hit": True, "object": n, "distance": float(best), "point": (start + way * best).tolist(),
+                          "normal": (normal[near] / np.linalg.norm(normal[near])).tolist()}
+        return found
 
     def _world(self, name) -> np.ndarray:
         shape = self.shapes.get(name)
