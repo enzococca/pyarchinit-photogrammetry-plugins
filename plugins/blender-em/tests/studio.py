@@ -41,6 +41,10 @@ NO_BLENDER = "no Blender: PPG_TEST_BLENDER is the program (a Python with bpy is 
 NO_SERVER = "no rust-blender-mcp: PPG_TEST_BMCP is the program, else it is the one installed from the pane of the plugin"
 
 
+USER = ("BLENDER_USER_RESOURCES", "BLENDER_USER_CONFIG", "BLENDER_USER_SCRIPTS", "BLENDER_USER_EXTENSIONS", "BLENDER_USER_DATAFILES")
+MARK = "of-the-tests"  # a file in the user folder of Blender made by isolate()
+
+
 def isolate(folder: Path, setenv=os.environ.__setitem__) -> None:
     """From now on Blender, and the server, see ``folder`` as the home, and a user folder of Blender in it. The folders Blender lets
     the user name one by one are set too: where they are, they count more than ``BLENDER_USER_RESOURCES``."""
@@ -51,6 +55,25 @@ def isolate(folder: Path, setenv=os.environ.__setitem__) -> None:
                         ("LOCALAPPDATA", "home/local")):
         (folder / where).mkdir(parents=True, exist_ok=True)
         setenv(name, str(folder / where))
+    (folder / "blender" / MARK).touch()
+
+
+def not_isolated(env=None) -> list[str]:
+    """The user folders of Blender that in ``env`` are not those of :func:`isolate`: with one of them Blender reads and writes files
+    of who runs the tests."""
+    env = os.environ if env is None else env
+    return [n for n in USER if not env.get(n) or not any((f / MARK).is_file() for f in (Path(env[n]), Path(env[n]).parent))]
+
+
+def starts_blender(command, executable=None) -> bool:
+    """Whether a ``command`` is Blender, or the server that opens it (``--blender`` is its option), not a file with that name in it."""
+    words = [os.fsdecode(w) for w in ([command] if isinstance(command, (str, bytes, os.PathLike)) else command)]
+    if len(words) == 1:  # a line for the shell, or a program in a folder with spaces
+        words += words[0].split()
+    names = [w.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower() for w in words]
+    named = {os.environ[k] for k in ("PPG_TEST_BLENDER", "PPG_TEST_BMCP") if os.environ.get(k)}
+    return "blender" in names[0] or bool({"blender", "blender.exe", "blender.app", "--blender"} & {*names}) or bool(named & {*words}) or \
+        executable is not None and starts_blender([executable])
 
 
 class Studio:
@@ -59,6 +82,8 @@ class Studio:
     def __init__(self, exe: str, manifest: Path, folder: Path, window: bool = False, blend: Path | None = None):
         from ppg_blender_em import blender
 
+        if found := not_isolated():
+            raise RuntimeError(f"isolate() first: {', '.join(found)} of the user")
         self.box, self._count = folder / f"user-{time.monotonic_ns()}", 0
         self.box.mkdir(parents=True)
         command = blender.command(exe, manifest, blend)
@@ -115,7 +140,7 @@ def linked_studio(exe: str, bmcp: Path, manifest: Path, folder: Path, folders, m
     from ppg_blender_em import recon_tools, server
     from ppg_blender_em.mcp_client import McpClient
 
-    if not os.environ.get("BLENDER_USER_RESOURCES"):
+    if not_isolated():
         raise RuntimeError("isolate() first: the extension would go into the Blender of the user")
     server._into_blender(bmcp, exe, lambda *a: None)
     studio, client = Studio(exe, manifest, folder, window=True), None

@@ -8,8 +8,7 @@ from pathlib import Path
 
 import pytest
 import studio
-
-USER = ("BLENDER_USER_RESOURCES", "BLENDER_USER_CONFIG", "BLENDER_USER_SCRIPTS", "BLENDER_USER_EXTENSIONS", "BLENDER_USER_DATAFILES")
+from studio import USER
 
 
 @pytest.fixture
@@ -24,6 +23,48 @@ def elsewhere(tmp_path, monkeypatch):
 def test_every_folder_of_blender_is_isolated(elsewhere):
     for name in (*USER, "HOME", "APPDATA", "XDG_CONFIG_HOME"):
         assert Path(os.environ[name]).is_relative_to(elsewhere) and Path(os.environ[name]).is_dir(), name
+
+
+@pytest.fixture
+def bare(monkeypatch):
+    """No folder of Blender named: that of the user would be taken. No program is named, so that none could start."""
+    for name in (*USER, "PPG_TEST_BLENDER", "PPG_TEST_BMCP"):
+        monkeypatch.delenv(name, raising=False)
+
+
+NOWHERE = "/nowhere/at/all/"
+
+
+@pytest.mark.parametrize("command, more", [
+    ([NOWHERE + "Blender", "--background"], {}), ([NOWHERE + "Blender 5.1/blender.exe"], {}), (NOWHERE + "blender --background", {"shell": True}),
+    (["open", "-a", "Blender"], {}), ([NOWHERE + "rust-blender-mcp", "doctor"], {}), ([NOWHERE + "server", "--blender", NOWHERE + "B"], {}),
+    (["b"], {"executable": NOWHERE + "blender"}), (Path(NOWHERE + "Blender"), {})])
+def test_a_blender_that_is_not_isolated_fails_the_test(bare, caught, command, more):
+    with pytest.raises(pytest.fail.Exception, match="BLENDER_USER_RESOURCES"):
+        subprocess.run(command, **more)
+    assert caught
+    caught.clear()  # meant
+
+
+def test_also_when_one_folder_alone_is_of_the_user(elsewhere, caught):
+    """The environment passed counts, not the one of the tests."""
+    for env in ({**os.environ, "BLENDER_USER_CONFIG": str(elsewhere.parent / "user")}, {k: v for k, v in os.environ.items() if k != USER[3]}, {}):
+        with pytest.raises(pytest.fail.Exception, match="BLENDER_USER"):
+            subprocess.Popen([NOWHERE + "blender"], env=env)
+    caught.clear()
+
+
+def test_the_rest_starts_as_before(bare, elsewhere, tmp_path):
+    script = tmp_path / "blender_project.py"
+    script.write_text("print('here')")
+    assert subprocess.run([sys.executable, str(script)], capture_output=True, text=True).stdout.strip() == "here"
+    with pytest.raises(FileNotFoundError):  # isolated: it is really looked for
+        subprocess.run([NOWHERE + "blender"])
+
+
+def test_a_studio_wants_the_isolation(bare, tmp_path):
+    with pytest.raises(RuntimeError, match="isolate"):
+        studio.Studio(NOWHERE + "blender", tmp_path / "project.json", tmp_path)
 
 
 @pytest.mark.blender
@@ -61,7 +102,7 @@ def started(monkeypatch):
         p.kill()
 
 
-def test_a_blender_that_does_not_answer_is_closed(started, monkeypatch, tmp_path):
+def test_a_blender_that_does_not_answer_is_closed(started, elsewhere, monkeypatch, tmp_path):
     monkeypatch.setattr(studio, "WAIT", 0.3)
     with pytest.raises(AssertionError, match="did not answer"):
         studio.Studio("blender", tmp_path / "ppg_scene.json", tmp_path)
