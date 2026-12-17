@@ -235,13 +235,20 @@ PyArchInit and EMtools can write it again without losing them. A unit of the sam
 * What the program updates in Blender clears its redo (Ctrl+Shift+Z), not its undo.
 * Closing the program closes the link, never Blender.
 
-**How well a model does.** On 17 December 2026 Qwen4-35B-A3B, on the PCSS service, was asked ten reconstructions on two synthetic
-trenches, three times each, in Italian, and what it built was measured (heights within 5 cm, plan within 10 %). On the first trench
-14 of 15 were right; the one that failed, an arch, was built and then not proposed. The tools were improved on that trench, so it says little
-of other sites. On the second, made as a control, 15 of 15 - but in five earlier rounds, while the tools were still being mended, it had
-been 11 to 14, and two messages of the tools were mended after a failure seen there: it is not wholly apart either. About one
-request in seven or eight may fail: check the measures. What failed in those rounds: the opening of a door measured wrong, a base in two steps with the
-step at the wrong height. Neither real remains nor other models were tried.
+**How well a model does.** On 17 December 2026 Qwen4-35B-A3B, on the PCSS service, was asked in Italian ten reconstructions on two synthetic
+trenches and one on a battered round tower, three times each, and what it built was measured (heights within 5 cm, plan within 10 %). With the tools as they
+are now:
+
+| | last round | all the rounds, while the tools were being mended |
+|---|---|---|
+| first trench | 14 of 15 | 12 to 15 of 15, in 14 rounds |
+| second trench, the control | 14 of 15 | 11 to 15 of 15, in 9 rounds |
+| battered tower | 3 of 3 | 1 to 3 of 3, in 8 rounds |
+
+A first round, before the plugin made the solids itself, had given 5 of 15. The tools were improved on the first trench, so it says little of other sites, and two messages were mended after a failure seen on the control: it is not
+wholly apart either. On the trenches about one request in nine failed over all the rounds; on the tower 7 of 24. Check the measures. What failed: a hypothesis built and then not
+proposed, the opening of a door measured wrong, a base in two steps with the step at the wrong height, a tower begun from the ground instead of from the top of its remains. Neither real remains nor
+other models were tried.
 `evaluation/run_recon.py` asks other models the same.
 
 ## On the web site
@@ -299,7 +306,7 @@ export, import into the scene, a proxy modelled and sent, taken by the program a
 without a duplicate; the cameras registered on the undistorted photos.
 
 `tests/test_recon_blender.py` runs the reconstructions in a real Blender with a user folder of its own; without `PPG_TEST_BMCP` only
-what needs Blender alone. `evaluation/run_recon.py` asks a model five reconstructions on a synthetic trench (`--control`: on a second one; `--battered`: one on a battered tower, not in the figures above) and scores their geometry
+what needs Blender alone. `evaluation/run_recon.py` asks a model five reconstructions on a synthetic trench (`--control`: on a second one; `--battered`: one on a battered tower) and scores their geometry
 (height, footprint, openings): see its first lines.
 
 Licence: GPL-2.0-or-later, like the program the plugin runs in. Author: Enzo Cocca.

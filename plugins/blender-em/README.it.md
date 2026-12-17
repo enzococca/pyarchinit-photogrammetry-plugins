@@ -235,13 +235,20 @@ ed EMtools possono riscriverlo senza perderle. Un'unità dello stesso tempo di q
 * Ciò che il programma aggiorna in Blender azzera il suo *ripeti* (Ctrl+Shift+Z), non il suo *annulla*.
 * Chiudere il programma chiude il collegamento, mai Blender.
 
-**Quanto riesce un modello.** Il 17 dicembre 2026 a Qwen4-35B-A3B, sul servizio PCSS, sono state chieste dieci ricostruzioni su due
-trincee sintetiche, tre volte ciascuna, in italiano, misurando ciò che costruiva (altezze entro 5 cm, pianta entro il 10 %). Sulla prima
-trincea 14 su 15 erano giuste; quella fallita, un arco, è stata costruita e poi non proposta. Gli strumenti sono stati migliorati su quella
-trincea, quindi dice poco di altri siti. Sulla seconda, fatta come controllo, 15 su 15; ma in cinque giri precedenti, mentre si correggevano
-ancora gli strumenti, erano state da 11 a 14, e due messaggi degli strumenti sono stati corretti dopo un errore visto lì: nemmeno questa è
-del tutto a parte. Può fallire circa una richiesta su sette o otto: controlla le misure. Che cosa era fallito in quei giri: la luce di una porta
-misurata male, un basamento a due gradini con il gradino alla quota sbagliata. Non sono stati provati né resti veri né altri modelli.
+**Quanto riesce un modello.** Il 17 dicembre 2026 a Qwen4-35B-A3B, sul servizio PCSS, sono state chieste in italiano dieci ricostruzioni su due
+trincee sintetiche e una su una torre circolare a scarpa, tre volte ciascuna, misurando ciò che costruiva (altezze entro 5 cm, pianta entro il 10 %). Con gli strumenti
+come sono ora:
+
+| | ultimo giro | tutti i giri, mentre si correggevano gli strumenti |
+|---|---|---|
+| prima trincea | 14 su 15 | da 12 a 15 su 15, in 14 giri |
+| seconda trincea, il controllo | 14 su 15 | da 11 a 15 su 15, in 9 giri |
+| torre a scarpa | 3 su 3 | da 1 a 3 su 3, in 8 giri |
+
+Un primo giro, quando il plugin non faceva ancora da sé i solidi, ne aveva dati 5 su 15. Gli strumenti sono stati migliorati sulla prima trincea, quindi dice poco di altri siti, e due messaggi sono stati corretti dopo un errore visto sul controllo: nemmeno
+questo è del tutto a parte. Sulle trincee, in tutti i giri, è fallita circa una richiesta su nove; sulla torre 7 su 24. Controlla le misure. Che cosa è fallito: un'ipotesi costruita e poi non
+proposta, la luce di una porta misurata male, un basamento a due gradini con il gradino alla quota sbagliata, una torre cominciata da terra invece che dalla sommità dei resti. Non sono stati provati né
+resti veri né altri modelli.
 `evaluation/run_recon.py` chiede le stesse cose ad altri modelli.
 
 ## Sul sito web
@@ -298,7 +305,7 @@ camere registrate sulle foto raddrizzate. La sincronizzazione gira contro un hos
 protocollo di EMtools, con il `cmd_id` controllato sul valore che dà EMtools 1.6.
 
 `tests/test_recon_blender.py` prova le ricostruzioni in un Blender vero con una cartella utente sua; senza `PPG_TEST_BMCP` solo ciò che
-chiede soltanto Blender. `evaluation/run_recon.py` chiede a un modello cinque ricostruzioni su una trincea sintetica (`--control`: su una seconda; `--battered`: una su una torre a scarpa, fuori dalle cifre qui sopra) e ne valuta la
+chiede soltanto Blender. `evaluation/run_recon.py` chiede a un modello cinque ricostruzioni su una trincea sintetica (`--control`: su una seconda; `--battered`: una su una torre a scarpa) e ne valuta la
 geometria (altezza, pianta, aperture): vedi le sue prime righe.
 
 Licenza: GPL-2.0-or-later, come il programma in cui il plugin gira. Autore: Enzo Cocca.
