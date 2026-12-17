@@ -15,6 +15,7 @@ The tools run in the thread of the assistant: nothing here touches Qt, and every
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import logging
 import math
@@ -28,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import shapely
 
 from . import recon_batter, recon_consent, recon_rooms, recon_shapes
 from .emjson import Epoch, Matrix, Unit, _parsed
@@ -35,7 +37,7 @@ from .inbox import world_of
 from .mcp_client import _without_folders
 from .recon import TYPES, Ledger, live, propose
 from .recon_guard import (AXIS, CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, NUM, OBJECT, RECON, REGULAR, Refused,
-                          a_regularity, absent, an_axis, compass, fields, guard, inspected, judge, marked, matches, meant, read_scene, reserved, said, tidy,
+                          a_regularity, absent, an_axis, fields, guard, inspected, judge, leaning_by, marked, matches, meant, read_scene, reserved, said, tidy,
                           with_shapes)
 from .recon_originals import MARKS, of_another, originals, refuse_unsure
 from .texts import t
@@ -576,13 +578,18 @@ class LiveSession:
             if found is None:
                 raise Refused(t("«{0}» visto dall'alto non copre nulla", "'{0}' covers nothing seen from above").format(name))
             leans = [found.get("batter", {}).get(f"{side}_deg", 0.0) for side in ("outer", "inner")]
+            if not isinstance(leans[0], str) and found.get("batter", {}).get("inner_deg") in (recon_shapes.untold("cells"), recon_shapes.untold("uneven")):
+                leans[1] = 0.0  # upright, for all that is known
             if not any(isinstance(k, str) for k in leans) and max(map(abs, leans)) >= 1:
                 found = {"raise_with": {"outline": name, "batter": leans}, **found}  # ready to use: a model that works the radii out gets them wrong
             if lean := found.get("axis"):
-                batter = leans[0] if not isinstance(leans[0], str) else 0
-                lean["says"] = t("«{0}» pende di circa {1} gradi verso {2}; {3}. Un solido si alza comunque diritto: lean=true, perché segua l'inclinazione, solo se l'utente lo chiede",
-                                 "'{0}' leans by about {1} degrees to the {2}; {3}. A solid is raised upright all the same: lean=true, for it to follow the lean, only when the user asks for it").format(
-                    name, round(lean["lean_deg"]), compass(lean["towards_deg"]), t("scarpa {0} gradi", "batter {0} degrees").format(round(batter)) if batter >= 1 else t("senza scarpa", "no batter"))
+                least, most = lean["lean_deg"] if isinstance(lean["lean_deg"], list) else (None, lean["lean_deg"])
+                batter = t("dal rilievo non si distingue la pendenza dalla scarpa", "the survey does not tell the lean from the batter") if least else \
+                    t("scarpa non misurabile", "batter not measurable") if isinstance(leans[0], str) else \
+                    t("scarpa {0} gradi", "batter {0} degrees").format(round(leans[0])) if leans[0] >= 1 else t("senza scarpa", "no batter")
+                lean["says"] = t("«{0}» pende {1}; {2}. Un solido si alza comunque diritto: {3}, perché segua l'inclinazione, solo se l'utente lo chiede",
+                                 "'{0}' leans {1}; {2}. A solid is raised upright all the same: {3}, for it to follow the lean, only when the user asks for it").format(
+                    name, leaning_by(most, lean["towards_deg"], least), batter, t("lean=[gradi, direzione], coi gradi che dice l'utente", "lean=[degrees, direction], with the degrees the user says") if least else "lean=true")
             rows.append({"object": name, **found})
         return {"plans": rows, **({"left_out": [*names][10:]} if len(names) > 10 else {})}
 
@@ -719,22 +726,44 @@ class LiveSession:
         before = {*scene["objects"]}
         into, steps = self._where(scene, epoch, context)
 
+        lower: dict[str, int] = {}
+
         def outline(name: str, z: float | None):
             shape = self._proxy(name, scene["objects"])
-            found, at = (recon_shapes.footprint(*shape), None) if z is None else recon_shapes.standing(*shape, z)[:2]
+            found, at, *remains = (recon_shapes.footprint(*shape), None) if z is None else recon_shapes.standing(*shape, z)
             if found is None:
                 raise Refused(t("«{0}» visto dall'alto non copre nulla", "'{0}' covers nothing seen from above").format(name[:80]))
+            if at is not None and (count := remains[0].lower(found, at)):
+                lower[name] = count
             return found, at
 
-        leans: dict[str, recon_batter.Lean | None] = {}
+        @functools.cache
+        def remains(name: str):
+            return recon_batter.Remains(*self._proxy(name, scene["objects"]))
 
+        @functools.cache
         def axis(name: str):
-            if name not in leans:
-                remains = recon_batter.Remains(*self._proxy(name, scene["objects"]))
-                leans[name] = recon_batter.measured(remains, recon_shapes.circle).get("axis") if remains.top is not None else None
-            return leans[name]
+            return recon_batter.measured(remains(name), recon_shapes.circle).get("axis") if remains(name).top is not None else None
 
-        plan = judge(arguments["tool"], arguments["arguments"], scene, into, outline, axis, self._allowed)
+        @functools.cache
+        def boxes() -> dict:
+            proxies = [n for n, o in scene["objects"].items() if o["props"].get(LINK + "kind") == "proxy"]
+            return self._boxes(proxies) if proxies else {}
+
+        def below(flat, z: float) -> str | None:
+            """The unit that leans a solid by its measures goes on from: it starts within its height, on the same place."""
+            best = None
+            for name, (low, high) in boxes().items():
+                if low[2] - 0.05 <= z <= high[2] + 0.05 and flat.intersects(shapely.box(*low[:2], *high[:2])):
+                    with contextlib.suppress(Refused):  # changed in Blender: how it leans is not known
+                        if remains(name).top is not None and axis(name):
+                            stands = remains(name).plan(z)[0].convex_hull
+                            share = stands.intersection(flat).area / max(1e-9, min(stands.area, flat.area))
+                            best = max(best or (0.5, ""), (share, name))
+            return best[1] or None if best else None
+
+        plan = judge(arguments["tool"], arguments["arguments"], scene, into, outline, axis, self._allowed, below)
+        plan.notes += [t("Da «{0}»: {1}. Dillo all'utente", "From '{0}': {1}. Tell the user").format(n, recon_shapes.lower(count)) for n, count in lower.items()]
         # the name goes to the mesh too, or to the curve
         taken = {*plan.names} - self._free(("object", "mesh", "curve"), plan.names)
         if taken:
@@ -1074,7 +1103,7 @@ def _offered() -> list[tuple[str, str, dict]]:
          "Measure in Blender, changing nothing. action: plan (the proxies of units in objects: outline as [x, y] corners at outline_z - "
          "the top of what is whole, or the height z when you give it -, "
          "z [bottom, top], area, holes - the rooms inside the walls - and, for a round or curved wall, its circle: centre, inner and outer radius, from "
-         "which to which degree it stands, anticlockwise from x - outline, holes and radii are those at outline_z, so a solid that starts there takes them as they are -; remains in separate stretches come as parts, each with its own; batter: how many degrees the outer faces and the inner ones lean into the wall going up, and their spread from stretch to stretch, or words when one batter does not describe them; axis, when the whole leans as a tower whose ground gave way: how many degrees and where to, the batter being that of the faces about it: tell the user; raise_with, when they lean: outline and batter for a solid that goes on as they do, better than radii worked out: start from this), bounds (boxes of objects), distance (first two objects), raycast (origin, "
+         "which to which degree it stands, anticlockwise from x - outline, holes and radii are those at outline_z, so a solid that starts there takes them as they are -; remains in separate stretches come as parts, each with its own; batter: how many degrees the outer faces and the inner ones lean into the wall going up, and their spread from stretch to stretch, or words when one batter does not describe them; axis, when the whole leans as a tower whose ground gave way: how many degrees - from and to when the survey does not say more - and where to, a bearing from north, clockwise, the batter being that of the faces about it: tell the user; lower, when stretches that end below are not in the outline: tell the user; raise_with, when they lean: outline and batter for a solid that goes on as they do, better than radii worked out: start from this), bounds (boxes of objects), distance (first two objects), raycast (origin, "
          "direction or rays), nearest (points), surface_sample (heights of a surface on a grid), section (cut by the plane through "
          "origin of normal direction), overlaps, islands, placement (objects on ground), check (closed mesh, volume with "
          "profile=print), camera_pick. Measure the remains before you build on them.",
@@ -1106,7 +1135,7 @@ def _offered() -> list[tuple[str, str, dict]]:
          "the plan was left as it is and where a recess or a projection may be: tell the user. regular=true, which may close it, only when the user asks for it; regular=false to keep every bump; batter for walls that lean: how many degrees from the vertical the outer faces go into the wall going up, "
          "or [outer, inner] when those of the rooms lean too (a negative number leans out of the wall: a room closes going up; of a straight wall all the faces are outer); to go on as "
          "the remains do give their name as outline and the outer_deg of plan as batter; on remains that lean as a whole (axis in plan) a solid is raised upright all the "
-         "same, and the answer says so: tell the user, and that it can follow them; lean=true (as the remains; [degrees, direction anticlockwise from x] for another) only when "
+         "same, and the answer says so: tell the user, and that it can follow them; lean=true (as the remains; [degrees, bearing from north, clockwise] for another) only when "
          "the request of the user says that it is to lean; ring {centre [x, y], inner, outer, from, "
          "to} with z, and batter if it leans - radii in metres at the bottom, degrees anticlockwise from x: what is missing of a wall standing from 35 to 250 goes from 250 to 395; "
          "arch {centre [x, y, z], inner, outer, along [x, y], depth}: centre in the middle of the opening and of the depth, at the height of "

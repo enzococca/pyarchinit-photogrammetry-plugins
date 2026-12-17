@@ -29,6 +29,7 @@ _ELSE = r"\b(?:filar\w+|cors[oi]|conc[io]|blocch\w+|pietr\w+|mattoni?|intervall\
 _YES = r"s[iì]|ok|okay|va bene|va benissimo|certo|certamente|d'accordo|esatto|procedi|fall[aoie]|fai pure|yes|sure|go ahead|do it|agreed"
 _MORE = r"grazie|per favore|per piacere|pure|così|please|thanks|thank you|like (?:this|that)"
 _AS = rf"(?:come|segui|segua|seguendo|as|like|follow|following) {_REMAINS}(?: do\b)?"
+_BY = r"(?:(?:di|by) )?(?:(?:circa|about) )?\d+(?:[.,]\d+)? ?(?:gradi|degrees|°)(?: (?:verso|to the|towards|to) (?:nord|sud|est|ovest|north|south|east|west)(?:[- ]?(?:est|ovest|east|west))?)?"
 WORDS = 6  # before what is asked: a "not" farther back is of something else
 
 
@@ -62,9 +63,10 @@ def asks(what: str, request: str) -> bool:
 
 
 def agrees(what: str, request: str) -> bool:
-    """Whether it is a yes to what was said before, with nothing else; "as the remains" is one to ``what`` leans as they do."""
+    """Whether it is a yes to what was said before, with nothing else; to a lean also "as the remains", or by how many degrees."""
     text = _plain(request)
-    return _only(text, _YES, _MORE) and bool(re.search(rf"\b(?:{_YES})(?!\w)", text)) or what == "lean" and asks(what, request)
+    return _only(text, _YES, _MORE) and bool(re.search(rf"\b(?:{_YES})(?!\w)", text)) or \
+        what == "lean" and (asks(what, request) or _only(text, _YES, _MORE, _BY) and bool(re.search(_BY, text)))
 
 
 def allows(what: str, request: str, offered: bool) -> bool:

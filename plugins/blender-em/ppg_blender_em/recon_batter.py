@@ -21,6 +21,7 @@ SECTORS = 12  # of the way round the faces: how differently they lean
 STONE = 0.05  # square metres: less is a missing stone, or a lone one
 SURE, TRUE, NOISE = 1.0, 1.5, 0.3  # degrees: how far off the lean of a whole may be, how far from it the faces, and how far they always are
 UPRIGHT = 0.02  # metres at every metre: what a survey from above gives of a face that overhangs is no more than this
+CUT, STILL = 0.9, 0.001  # of the edge of a plan, and metres: where so much of it does not move from level to level, the sides are those of a cut
 DIFFER, BEYOND = 2.0, 20.0  # degrees between two faces: less is the same batter, more is a face that has come away
 
 
@@ -153,6 +154,24 @@ def _rooms(plan) -> int:
     return sum(Polygon(r).area > STONE for p in shapely.get_parts(plan) for r in p.interiors)
 
 
+def _edge(plan, rooms: bool = False):
+    """The outer edge of ``plan``, or that of its ``rooms``, specks left out."""
+    parts = [p for p in shapely.get_parts(plan) if p.area > STONE]
+    return shapely.union_all([r for p in parts for r in (p.interiors if rooms else [p.exterior])])
+
+
+def _still(foot, edge, by: float) -> float:
+    """How much of an ``edge`` is where that of the ``foot`` is, within ``by``."""
+    return edge.intersection(foot.buffer(by)).length / edge.length if edge.length else 0.0
+
+
+def _cut_on(foot, edge, cell: float) -> bool:
+    """Whether an ``edge`` is the one of the ``foot`` still, so that the sides between them are those of a cut. One drawn just out of the
+    top goes down by a ``cell`` or two of the survey."""
+    upright, within, near = (_still(foot, edge, max(STILL, by * cell)) for by in (0, 1.05, 2.1))
+    return within >= CUT or upright >= CUT / 2 and near >= CUT
+
+
 def _wider(plan, by: float):
     """``plan`` and what is within ``by`` of it, near enough."""
     return plan.simplify(by / 20).buffer(by, quad_segs=4)
@@ -167,6 +186,12 @@ class Remains:
         self.low, self.high = float(heights.min()), float(heights.max())
         self._found: dict = {}
         self.top = self._top()
+        up = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+        steep = up[:, 2] / np.maximum(np.hypot(*up.T[:2]), 1e-12)
+        self.overhangs = bool(((-1 < steep) & (steep < -1e-3) & (np.hypot(*up.T[:2]) > 1e-4)).any())  # a face that looks down: no survey from above has one
+        # a proxy of the program stands on the cells of its survey
+        steps = np.diff(np.unique(np.round(v[:, 0], 3)))
+        self.cell = float(np.median(steps)) if len(steps) > 8 and np.percentile(steps, 90) - steps.min() < 0.002 else 0.0
 
     def at(self, z: float):
         """The plan at ``z``, kept a hair within the remains."""
@@ -203,6 +228,21 @@ class Remains:
             if whole.difference(self.at(k)).area <= 0.02 * whole.area:
                 return self._full(self.at(k)), float(k)
         return self._full(whole), self.top
+
+    def levels(self) -> tuple[np.ndarray, bool]:
+        """The heights the faces are measured at: above the rubble, and not at the very top, where a survey cuts the edge. Also whether
+        the sides are only those of the outline the remains were cut on. Where it is inside their foot the sides are upright, whatever the
+        wall does, up to where the wall comes away from them: what is above counts, when at least half of the levels are there."""
+        levels = np.linspace(self.low + FOOT * (self.top - self.low), self.top, 10)[:-1]
+        foot, *edges = (_edge(self.at(z)) for z in levels)
+        since = max((k for k, edge in enumerate(edges, 1) if _still(foot, edge, STILL) >= CUT), default=0)
+        cut = len(levels) - since < 5 or since > 0 and self.top - levels[since] < LOW or _cut_on(foot, edges[-1], self.cell)
+        return levels if cut else levels[since:], cut
+
+    def lower(self, plan, z: float) -> int:
+        """How many stretches stand beside the ``plan`` at ``z`` without reaching it: it has nothing of them."""
+        foot = self.low + FOOT * (self.high - self.low)
+        return sum(p.area >= max(AWAY**2, 4 * self.cell**2) - 1e-9 and p.distance(plan) > (z - foot) / 4 for p in shapely.get_parts(self.at(foot))) if z > foot else 0
 
     def _full(self, plan):
         below = self.at(self.low + FOOT * (self.high - self.low))
@@ -278,11 +318,6 @@ class Around(NamedTuple):
     rates: np.ndarray
 
 
-def _levels(remains: Remains) -> np.ndarray:
-    """The heights the faces are measured at: above the rubble, and not at the very top, where a survey cuts the edge."""
-    return np.linspace(remains.low + FOOT * (remains.top - remains.low), remains.top, 10)[:-1]
-
-
 def _behind(face: Faces, edge: Faces, shift) -> np.ndarray:
     """How far each point of ``face`` is inside the same face of another level, ``edge``, put back by ``shift``: the one that looks
     the same way. The nearest of all is the one behind, once a thin wall has shifted."""
@@ -295,7 +330,7 @@ def _behind(face: Faces, edge: Faces, shift) -> np.ndarray:
 
 def around(remains: Remains, circle=None) -> Around:
     """How each face of what stands leans. ``circle``: see :func:`_faces`."""
-    levels = _levels(remains)
+    levels, _ = remains.levels()
     face = _faces(remains.plan(levels[-1])[0], circle)
     face, edges = face.of(~face.ends), [_faces(remains.at(z)) for z in levels]
     a, b = np.triu_indices(len(levels), 1)
@@ -313,23 +348,30 @@ def around(remains: Remains, circle=None) -> Around:
 
 
 class Lean(NamedTuple):
-    """The whole leans, as a tower whose ground has given way: so many ``degrees`` from the vertical ``towards`` a direction,
-    anticlockwise from x. ``hidden``: some faces overhang, and a survey from above reads them upright."""
+    """The whole leans, as a tower whose ground has given way: so many ``degrees`` from the vertical ``towards`` a direction, a bearing
+    from north, clockwise. ``hidden``: some faces overhang, and a survey from above reads them upright. ``least``: what is seen may also
+    be so much less of a lean, the rest being batter; None when it may not."""
 
     degrees: float
     towards: float
     hidden: bool
+    least: float | None = None
 
     def way(self) -> np.ndarray:
         """How far the plan goes aside at every metre of height."""
         k = np.radians(self.towards)
-        return np.tan(np.radians(self.degrees)) * np.array([np.cos(k), np.sin(k)])
+        return np.tan(np.radians(self.degrees)) * np.array([np.sin(k), np.cos(k)])
 
 
-def _leaning(found: Around) -> Lean | None:
+def _lean(way: np.ndarray) -> float:
+    """The degrees of a whole that goes aside by ``way`` at every metre."""
+    return float(np.degrees(np.arctan(np.hypot(*way))))
+
+
+def _leaning(found: Around, overhangs: bool = False) -> Lean | None:
     """The lean of the axis, when the faces are those of one batter - another for the rooms - on a whole that leans: the way each
     looks to says how much of its lean is of that. Every direction counts the same, so that the ends of a wall have their say: without
-    them, a wall with one face battered and one upright is the same thing."""
+    them, a wall with one face battered and one upright is the same thing. ``overhangs``: the faces that do are there, and none is hidden."""
     turn = np.round(np.arctan2(*found.looks.T[::-1]) / (2 * np.pi) * SECTORS).astype(int) % SECTORS
     groups = [g for side in (False, True) for k in range(SECTORS)  # not the few points of a corner, which look between two faces
               if len(g := np.flatnonzero((found.inner == side) & (turn == k))) > max(3, 0.03 * (found.inner == side).sum())]
@@ -357,21 +399,36 @@ def _leaning(found: Around) -> Lean | None:
     if best is None:
         return None
     left, ways, hidden = best
-    degrees = float(np.degrees(np.arctan(np.hypot(*ways[-2:]))))
-    if degrees < DIFFER / 2 or left > 0.1 * off or np.degrees(np.sqrt(left / len(rates))) > TRUE:
+    way, degrees, least, rough = ways[-2:], _lean(ways[-2:]), None, np.degrees(np.sqrt(left / len(rates)))
+    if degrees < DIFFER / 2 or left > 0.1 * off or rough > TRUE:
         return None
-    return Lean(degrees, float(np.degrees(np.arctan2(ways[-1], ways[-2]))) % 360, hidden)
+    if not hidden and not overhangs:  # faces that read upright may be so, or may overhang: then all that is seen, or all that the rooms have not, is lean
+        seen = rates > max(UPRIGHT, rates.max() / 4)  # and not the few centimetres of a corner
+        for some in (rows[:, -2:], rows[:, [0, -2, -1]]):
+            if np.linalg.matrix_rank(some[seen]) == some.shape[1]:
+                other = np.linalg.lstsq(some[seen], rates[seen], rcond=None)[0]
+                off = np.degrees(np.sqrt(((rates - np.maximum(some @ other, 0))**2).mean()))
+                if off <= rough + max(NOISE, 0.1 * _lean(other[-2:])) and _lean(other[-2:]) > max(_lean(way), degrees + 1):
+                    way, least = other[-2:], degrees
+    return Lean(_lean(way), float(np.degrees(np.arctan2(*way))) % 360, hidden, least)
 
 
 def measured(remains: Remains, circle=None) -> dict[str, tuple[float, float] | Apart | Lean | str]:
     """The batter of the ``outer`` and of the ``inner`` faces of what stands, in degrees, and how much it changes from stretch
-    to stretch; :class:`Apart` where one does not describe them, "low" or "rough" where there is none to tell. When the whole leans,
-    ``axis`` is its :class:`Lean`, and the batter is that of the faces about it. ``circle``: see :func:`_faces`."""
-    tall = np.ptp(np.append(_levels(remains), remains.top)) >= LOW
+    to stretch; :class:`Apart` where one does not describe them, and a word where there is none to tell: the remains are too "low", the faces
+    too "rough", as "uneven" as they lean, or no farther aside than two "cells" of the survey; it is "either" batter or lean; the sides are
+    those of the "cut". When the whole leans, ``axis`` is its :class:`Lean`, and the batter is that of the faces about it. ``circle``:
+    see :func:`_faces`."""
+    tall, (levels, cut) = (remains.top - remains.low) * (1 - FOOT) >= LOW, remains.levels()
     found = around(remains, circle)
     if not len(found.rates):
         return {"outer": "rough" if tall else "low"}
-    axis = _leaning(found) if tall else None
+    if cut and tall:
+        foot, top = (_edge(remains.at(levels[k]), rooms=True) for k in (0, -1))
+        if not top.length or _cut_on(foot, top, remains.cell):  # its rooms are cut too, or it has none
+            return {"outer": "cut"}
+    axis = _leaning(found, remains.overhangs) if tall and not cut else None
+    cells = np.degrees(np.arctan(2.2 * remains.cell / (remains.top - remains.low)))
     rates, seen = found.rates, np.full(len(found.rates), True)
     if axis:
         rates = rates + found.looks @ axis.way()
@@ -380,8 +437,8 @@ def measured(remains: Remains, circle=None) -> dict[str, tuple[float, float] | A
     for side, inner in (("outer", False), ("inner", True)):
         if not len(own := np.flatnonzero((found.inner == inner) & seen)):
             continue
-        if not tall:
-            out[side] = "low"
+        if not tall or axis and axis.least or cut and not inner:
+            out[side] = "low" if not tall else "cut" if cut else "either"
             continue
         leans, looks = np.degrees(np.arctan(rates[own])), found.looks[own]
         sectors = np.array([np.median(k) for k in np.array_split(leans, SECTORS) if len(k)])
@@ -390,8 +447,8 @@ def measured(remains: Remains, circle=None) -> dict[str, tuple[float, float] | A
             out[side] = apart
             continue
         least, most = np.percentile(sectors, [16, 84])
-        spread = float(most - least) / 2
-        out[side] = "rough" if spread > ROUGH else (float(np.median(sectors)), spread)
+        spread, batter = float(most - least) / 2, float(np.median(sectors))
+        out[side] = "rough" if spread > ROUGH else "cells" if 1 <= batter <= cells else "uneven" if spread >= max(1, abs(batter)) else (batter, spread)
     return out
 
 

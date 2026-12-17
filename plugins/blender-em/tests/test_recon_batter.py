@@ -247,7 +247,8 @@ def test_both_faces_are_measured_whatever_the_first_leans(batter):
     """An upright outer face is not how high the remains are: the inner one after it has its batter too."""
     for plan in (TOWER, oval(4, 4).difference(oval(2.8, 2.8)), rectangle(0, 0, 6, 5).difference(rectangle(1, 1, 5, 4))):
         found = recon_batter.measured(recon_batter.Remains(*mesh(recon_shapes.prism(plan, 0.0, 2.0, batter))))
-        assert found["outer"] == pytest.approx((batter[0], 0), abs=0.3) and found["inner"] == pytest.approx((batter[1], 0), abs=0.4)
+        assert found["outer"] == (pytest.approx((batter[0], 0), abs=0.3) if batter[0] else "cut")  # upright as it is, it may be only cut so
+        assert found["inner"] == pytest.approx((batter[1], 0), abs=0.4) if any(batter) else "inner" not in found
 
 
 ROUND, OVAL = oval(4, 4).difference(oval(2.8, 2.8)), oval(5, 4).difference(oval(3.8, 2.8))  # walls of 1.2 m
@@ -302,7 +303,7 @@ def test_the_ends_of_a_curved_wall_are_of_neither_face():
     for towards in (0, 70, 140):
         found = recon_batter.measured(recon_batter.Remains(*leaned(shape, 7.5, towards)), recon_shapes.circle)
         assert found["outer"] == pytest.approx((6, 0), abs=0.3) and found["inner"] == pytest.approx((0, 0), abs=0.3), towards
-        assert found["axis"].degrees == pytest.approx(7.5, abs=0.3) and (found["axis"].towards - towards + 180) % 360 == pytest.approx(180, abs=2)
+        assert found["axis"].degrees == pytest.approx(7.5, abs=0.3) and (found["axis"].towards + towards) % 360 == pytest.approx(90, abs=2)
     found = recon_batter.measured(recon_batter.Remains(*seen_from_above(shape, 0.0, noise=0.02)), recon_shapes.circle)
     assert found["outer"][0] == pytest.approx(6, abs=1) and not isinstance(found["outer"], recon_batter.Apart) and "axis" not in found
 
@@ -320,7 +321,7 @@ def test_faces_that_lean_differently_have_no_one_batter():
     for lean, low, high in (((0, 0, 8, 0), 0, 8), ((8, 0, 0, 0), 0, 8), ((6, 0, 1, 0), 0, 6)):
         found = recon_batter.measured(recon_batter.Remains(*sides(1.5, *lean)))
         assert isinstance(found["outer"], recon_batter.Apart) and found["outer"] == pytest.approx((low, high), abs=1.1) and "axis" not in found, lean
-    for lean, want in (((8, 8, 8, 8), 8), ((0, 0, 0, 0), 0), ((5.5, 5, 4.5, 5), 5)):
+    for lean, want in (((8, 8, 8, 8), 8), ((1, 1, 1, 1), 1), ((5.5, 5, 4.5, 5), 5)):
         found = recon_batter.measured(recon_batter.Remains(*sides(1.5, *lean)))
         assert found["outer"][0] == pytest.approx(want, abs=0.6) and "axis" not in found
 
@@ -329,7 +330,7 @@ def test_a_wall_that_leans_as_a_whole():
     """Its ends say so: they stay as they are, while one face leans out as much as the other goes in."""
     for lean, batter, axis in (((-3, 0, 3, 0), 0, 3), ((-8, 0, 8, 0), 0, 8), ((-3, 4, 11, 4), 4, 7)):
         found = recon_batter.measured(recon_batter.Remains(*sides(1.5, *lean)))
-        assert found["outer"] == pytest.approx((batter, 0), abs=0.6) and found["axis"][:2] == pytest.approx((axis, 270), abs=0.6), lean
+        assert found["outer"] == pytest.approx((batter, 0), abs=0.6) and found["axis"][:2] == pytest.approx((axis, 180), abs=0.6), lean
 
 
 @pytest.mark.parametrize("plan", [ROUND, OVAL, TOWER, rectangle(0, 0, 6, 5).difference(rectangle(1, 1, 5, 4))], ids=["round", "oval", "two rooms", "room"])
@@ -341,10 +342,11 @@ def test_a_tower_that_leans_has_its_batter_and_the_lean_of_its_axis(plan, high, 
     for clean in (True, False):
         found = recon_batter.measured(recon_batter.Remains(*(leaned(shape, axis) if clean else seen_from_above(shape, axis))))
         near = 0.3 if clean else 1.8
-        if not clean and axis == 2 and high == 3 and not batter:
+        if not clean and axis == 2 and (high == 3 or plan is TOWER) and not batter:
             continue  # ten centimetres, two cells, and only half of the faces to see them on: it may not be told
-        assert found["outer"][0] == pytest.approx(batter, abs=near) and found["inner"][0] == pytest.approx(0, abs=near), clean
-        assert found["axis"].degrees == pytest.approx(axis, abs=near) and found["axis"].towards == pytest.approx(30, abs=1 if clean else 35 / axis), clean
+        for side, want in (("outer", batter), ("inner", 0)):
+            assert not want and not clean and found[side] in ("cells", "uneven") or found[side][0] == pytest.approx(want, abs=near), clean
+        assert found["axis"].degrees == pytest.approx(axis, abs=near) and found["axis"].towards == pytest.approx(60, abs=1 if clean else 35 / axis), clean
         if clean or axis > batter + 2:
             assert found["axis"].hidden is not clean
 
@@ -352,7 +354,7 @@ def test_a_tower_that_leans_has_its_batter_and_the_lean_of_its_axis(plan, high, 
 def test_a_rough_survey_leaves_specks_that_face_nothing():
     """Four centimetres of noise: bits of the top stand apart from it, and at the levels below there is no face of theirs."""
     found = recon_batter.measured(recon_batter.Remains(*seen_from_above(recon_shapes.prism(OVAL, 0.0, 7.0, (2.5, 0)), 7.8, noise=0.04)))
-    assert found["axis"][:2] == pytest.approx((7.8, 30), abs=2) and found["outer"][0] == pytest.approx(2.5, abs=1.5)
+    assert found["axis"][:2] == pytest.approx((7.8, 60), abs=2) and found["outer"][0] == pytest.approx(2.5, abs=1.5)
 
 
 def test_a_tower_that_stands_upright_has_no_lean():
@@ -431,3 +433,111 @@ def test_the_outline_for_a_solid_that_starts_at_the_foot():
     v[(v[:, 2] == 0) & (v[:, 0] > 2), 2] = 0.15
     plan, at = recon_batter.Remains(v, f).plan(0.0)
     assert 0.1 < at < 0.5 and plan.area == pytest.approx((4 - 2 * at * TAN(5)) * (1 - 2 * at * TAN(5)), rel=0.02)
+
+
+# -- what cannot be told of a survey ---------------------------------------------------------------
+
+BLOCK = rectangle
+WALLS = {"U": shapely.union_all([BLOCK(0, 0, 1, 6), BLOCK(0, 0, 6, 1), BLOCK(5, 0, 6, 6)]), "L": shapely.union_all([BLOCK(0, 0, 1, 6), BLOCK(0, 0, 6, 1)]),
+         "narrow rooms": BLOCK(0, 0, 6, 5).difference(shapely.union_all([BLOCK(x, 1, x + 0.8, 4) for x in (1, 2.6, 4.2)])),
+         "four rooms": BLOCK(0, 0, 8, 7).difference(shapely.union_all([BLOCK(x, y, x + 2.5, y + 2) for x in (1, 4.5) for y in (1, 4)]))}
+WALLS = {k: shapely.affinity.translate(p, -p.centroid.x, -p.centroid.y) for k, p in WALLS.items()}
+
+
+@pytest.mark.parametrize("name", WALLS)
+@pytest.mark.parametrize("towards", [30, 45])
+@pytest.mark.parametrize("batter", [0.0, 5.0])
+def test_straight_walls_from_above_do_not_tell_a_lean_from_a_batter(name, towards, batter):
+    """Two faces are seen and two are hidden: half of the lean may be batter. No number is made up."""
+    shape = recon_shapes.prism(WALLS[name], 0.0, 3.0, (batter, 0))
+    axis = 7.5 if not batter else 12.0
+    found = recon_batter.measured(recon_batter.Remains(*seen_from_above(shape, axis, towards=towards)))
+    lean = found.get("axis")
+    if lean is None:
+        assert isinstance(found["outer"], recon_batter.Apart)
+    elif lean.least is None:
+        assert lean.degrees == pytest.approx(axis, abs=1.5) and found["outer"][0] == pytest.approx(batter, abs=1.8)
+    else:
+        assert lean.least - 0.5 <= axis <= lean.degrees + 0.5 and lean.degrees > lean.least + 1 and found["outer"] == "either"
+        assert lean.towards == pytest.approx(90 - towards, abs=12)
+    if not batter and name in "UL":
+        assert (lean.least, lean.degrees) == pytest.approx((4, 7.6), abs=0.3)
+
+
+def test_a_solid_with_its_overhanging_faces_says_how_it_leans():
+    """Nothing is hidden in it, though two faces are nearly upright."""
+    for plan in WALLS.values():
+        found = recon_batter.measured(recon_batter.Remains(*leaned(recon_shapes.prism(plan, 0.0, 3.0, (5, 0)), 7.5, 45)))
+        assert found["axis"][:2] == pytest.approx((7.5, 45), abs=0.3) and found["axis"].least is None and found["outer"][0] == pytest.approx(5, abs=0.3)
+
+
+def proxy(path, shape, degrees, outline, towards=30.0, step=0.05):
+    """The solid the program makes of the survey of ``shape``, cut on ``outline``."""
+    import rasterio
+    from pyarchinit_photogrammetry.archaeo.proxies import unit_proxy
+
+    remains, rng, half = recon_batter.Remains(*leaned(shape, degrees, towards)), np.random.default_rng(4), 8.0
+    k = np.arange(-half, half, step) + step / 2
+    x, y = np.meshgrid(k, -k)
+    x, y = (v + rng.normal(0, 0.01, v.shape) for v in (x, y))
+    heights = np.zeros(x.shape)
+    for z in np.linspace(remains.low, remains.high, 120):
+        heights[shapely.contains_xy(remains.at(z), x, y)] = z
+    with rasterio.open(path, "w", driver="GTiff", height=len(k), width=len(k), count=1, dtype="float32", crs="EPSG:32633",
+                       transform=rasterio.transform.from_origin(-half, half, step, step)) as out:
+        out.write(heights.astype("float32"), 1)
+    made = unit_proxy(path, outline(remains)).mesh
+    return recon_batter.Remains(np.asarray(made.vertices), np.asarray(made.faces))
+
+
+SQUARE = rectangle(-4, -3, 4, 3).difference(rectangle(-2.8, -1.8, 2.8, 1.8))
+
+
+@pytest.mark.parametrize("plan", [ROUND, SQUARE], ids=["round", "square"])
+@pytest.mark.parametrize("batter, axis", [(0.0, 0.0), (5.0, 0.0), (0.0, 7.8), (5.0, 7.8)])
+def test_a_proxy_cut_on_the_outline_of_the_top_tells_neither_batter_nor_lean(tmp_path, plan, batter, axis):
+    """Its sides are those of the cut: upright, whatever the wall does. Drawn at the foot, the outline leaves the faces as the survey has them."""
+    shape = recon_shapes.prism(plan, 0.0, 4.0, (batter, 0))
+    for rooms in (True, False):
+        of = lambda z: lambda r: r.at(z) if rooms else Polygon(r.at(z).exterior)  # noqa: B023, E731
+        found = recon_batter.measured(proxy(tmp_path / "top.tif", shape, axis, of(4.0)), recon_shapes.circle)
+        assert found["outer"] == "cut" and "axis" not in found
+        assert "inner" not in found if rooms else isinstance(found["inner"], recon_batter.Apart) if axis else found["inner"] == "cells"  # a room that is in the survey
+        found = recon_batter.measured(proxy(tmp_path / "foot.tif", shape, axis, of(0.01)), recon_shapes.circle)
+        if not axis:
+            assert found["outer"] == "cut" if not batter else found["outer"][0] == pytest.approx(5, abs=0.5)
+        elif "axis" in found and found["axis"].least is None:
+            assert found["axis"].degrees == pytest.approx(7.8, abs=1.5)
+        elif "axis" in found:
+            assert found["axis"].least <= 7.8 <= found["axis"].degrees + 0.5 and found["outer"] == "either"
+        else:
+            assert isinstance(found["outer"], recon_batter.Apart)
+
+
+def test_an_outline_halfway_up_hides_only_the_foot(tmp_path):
+    """Below it the sides are those of the cut, and are not counted; the less that is left above, the less is told."""
+    shape = recon_shapes.prism(ROUND, 0.0, 6.0, (5, 0))
+    for part, want in ((0.25, 5), (0.5, 5), (0.8, None)):
+        found = recon_batter.measured(proxy(tmp_path / "a.tif", shape, 0.0, lambda r: Polygon(r.at(6.0 * part).exterior)), recon_shapes.circle)["outer"]  # noqa: B023
+        assert found == "cut" if want is None else found[0] == pytest.approx(want, abs=0.5), part
+
+
+def test_upright_walls_in_a_coarse_survey_have_no_batter():
+    """From the top to the ground there are always two cells: of a wall of a metre they made six degrees."""
+    for high in (1.0, 2.0):
+        found = recon_batter.measured(recon_batter.Remains(*relief(lambda x, y: np.where(shapely.contains_xy(ROUND, x, y), high, 0.0), within=oval(4.3, 4.3))))  # noqa: B023
+        assert found == {"outer": "cells", "inner": "cells"}
+    found = recon_batter.measured(recon_batter.Remains(*relief(lambda x, y: wall(x, y, 2.0, 8), within=oval(4.3, 4.3))))
+    assert found["outer"][0] == pytest.approx(8, abs=0.5) and found["inner"] == "cells"
+
+
+def test_a_batter_that_changes_as_much_as_it_is_has_no_number():
+    rng = np.random.default_rng(5)
+    lean = np.repeat(rng.uniform(-1.5, 4.5, 12), 30)
+    k = np.radians(np.arange(360))
+    ring = lambda z, r, rates: np.column_stack([np.cos(k) * (r - z * np.tan(np.radians(rates))), np.sin(k) * (r - z * np.tan(np.radians(rates)))])  # noqa: E731
+    v, f = mesh(recon_shapes.prism(Polygon(ring(0, 4, lean)), 0.0, 2.0))
+    top = v[:, 2] > 1
+    at = np.round(np.degrees(np.arctan2(v[top, 1], v[top, 0]))).astype(int) % 360
+    v[top, :2] = ring(2.0, 4, lean)[at]
+    assert recon_batter.measured(recon_batter.Remains(v, f))["outer"] == "uneven"

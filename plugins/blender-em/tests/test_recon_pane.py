@@ -487,11 +487,11 @@ def test_a_card_says_where_a_plan_is_not_regular(pane):
 def test_a_card_says_how_the_axis_stands(pane):
     """Upright on remains that lean, as they do, or as it was asked; a mark that cannot be read is no proposal of ours."""
     pane.opened()
-    mark = {"degrees": 7.46, "towards": 2.0, "since": 2.0}
-    key = pane.propose("Muro", name="Torre", axis=[{"follows": False, **mark}, {"follows": True, **mark}, {"follows": None, **mark, "towards": 268}])
+    mark = {"degrees": 7.46, "towards": 88.0, "since": 2.0}
+    key = pane.propose("Muro", name="Torre", axis=[{"follows": False, **mark}, {"follows": True, **mark}, {"follows": None, **mark, "towards": 182}, {"follows": False, **mark, "least": 4.1}])
     shown = said(pane.card(key))
     for text in ("Alzato diritto: i resti pendono di circa 7 gradi verso est", "Segue l'inclinazione dei resti, che pendono di circa 7 gradi verso est",
-                 "Inclinato di circa 7 gradi verso sud"):
+                 "Inclinato di circa 7 gradi verso sud", "azimut 88°", "i resti pendono fra 4 e 7 gradi verso est"):
         assert text in shown, text
     for wrong in ({**mark}, {"follows": 1, **mark}, {"follows": True, **mark, "degrees": "7"}, "x"):
         assert not recon_guard.an_axis(wrong)

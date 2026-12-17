@@ -25,7 +25,7 @@ from dataclasses import asdict, dataclass, field
 
 import numpy as np
 import shapely
-from shapely.geometry import MultiPolygon, Polygon
+from shapely.geometry import MultiPoint, MultiPolygon, Polygon
 
 from . import recon_batter, recon_regular, recon_shapes
 from .texts import number as written
@@ -488,8 +488,8 @@ _CURVES = {"ring": {"centre": _FLAT, **_TURN}, "arch": {"centre": VEC3, "along":
 _LEAN = _number(-60, 60)
 _BATTER = said(lambda v: _LEAN(v) or _list(_LEAN, 2, 2)(v), "i gradi dalla verticale delle facce esterne, o [esterne, interne], da -60 a 60",
                "the degrees from the vertical of the outer faces, or [outer, inner], from -60 to 60")
-_TILT = said(lambda v: _bool(v) or _list(NUM, 2, 2)(v) and 0 <= v[0] <= 45, "true (come i resti) o [gradi dalla verticale, da 0 a 45; direzione, in gradi antiorari da x]",
-             "true (as the remains) or [degrees from the vertical, 0 to 45; direction, in degrees anticlockwise from x]")
+_TILT = said(lambda v: _bool(v) or _list(NUM, 2, 2)(v) and 0 <= v[0] <= 45, "true (come i resti) o [gradi dalla verticale, da 0 a 45; direzione, in gradi da nord in senso orario: 90 è est]",
+             "true (as the remains) or [degrees from the vertical, 0 to 45; direction, in degrees from north, clockwise: 90 is east]")
 # the shapes of the plugin, made of an object and its mesh: what takes the model many tries to list corner by corner
 SHAPES = {"solid": {"name": _ANY, "outline": _OUTLINE, "ring": _ANY, "arch": _ANY, "z": said(_list(NUM, 2, 2), "[base, sommità]", "[bottom, top]"), "batter": _BATTER,
                     "lean": _TILT, "regular": said(_bool, "true o false", "true or false")},
@@ -665,23 +665,29 @@ def a_regularity(mark) -> bool:
 
 
 def compass(towards: float) -> str:
-    """The direction in words, from its degrees anticlockwise from x."""
-    return t(*_COMPASS[("e", "ne", "n", "nw", "w", "sw", "s", "se")[round(towards / 45) % 8]])
+    """The direction in words, from its bearing: degrees from north, clockwise."""
+    return t(*_COMPASS[("n", "ne", "e", "se", "s", "sw", "w", "nw")[round(towards / 45) % 8]])
+
+
+def leaning_by(degrees: float, towards: float, least: float | None = None) -> str:
+    """So many degrees to a direction; from ``least`` when the survey says no more."""
+    return t("fra {0} e {1} gradi verso {2}", "by between {0} and {1} degrees to the {2}").format(written(least, 0), written(degrees, 0), compass(towards)) if least else \
+        t("di circa {0} gradi verso {1}", "by about {0} degrees to the {1}").format(written(degrees, 0), compass(towards))
 
 
 def leaning_axis(mark: dict) -> str:
     """In words, how the axis of a solid stands: ``follows`` that of remains that lean or not, or leans as it was asked (None)."""
-    how = t("{0} gradi verso {1}", "{0} degrees to the {1}").format(written(mark["degrees"], 0), compass(mark["towards"]))
+    how = f"{leaning_by(mark['degrees'], mark['towards'], mark.get('least'))} ({t('azimut', 'bearing')} {written(mark['towards'] % 360, 0)}°)"
     if mark["follows"] is None:
-        return t("Inclinato di circa {0}", "Leaning by about {0}").format(how)
-    return t("Segue l'inclinazione dei resti, che pendono di circa {0}", "It follows the remains, which lean by about {0}").format(how) if mark["follows"] else \
-        t("Alzato diritto: i resti pendono di circa {0}", "Raised upright: the remains lean by about {0}").format(how)
+        return t("Inclinato {0}", "Leaning {0}").format(how)
+    return t("Segue l'inclinazione dei resti, che pendono {0}", "It follows the remains, which lean {0}").format(how) if mark["follows"] else \
+        t("Alzato diritto: i resti pendono {0}", "Raised upright: the remains lean {0}").format(how)
 
 
 def an_axis(mark) -> bool:
     """Whether ``mark`` is one that :func:`leaning_axis` reads."""
     return isinstance(mark, dict) and (mark.get("follows") is None or isinstance(mark["follows"], bool)) and "follows" in mark and \
-        all(isinstance(v := mark.get(k), (int, float)) and not isinstance(v, bool) and math.isfinite(v) for k in ("degrees", "towards", "since"))
+        all(isinstance(v := mark.get(k), (int, float)) and not isinstance(v, bool) and math.isfinite(v) for k in ("degrees", "towards", "since", *(["least"] if "least" in mark else [])))
 
 
 def _lower(text: str) -> str:
@@ -690,8 +696,9 @@ def _lower(text: str) -> str:
 
 class _Judge:
     def __init__(self, scene: dict, into: str | None, outline: Callable[[str, float | None], tuple] | None = None,
-                 axis: Callable[[str], recon_batter.Lean | None] | None = None, allowed: Callable[[str, str], bool] | None = None):
-        self.outline, self.axis, self.allowed = outline, axis or (lambda name: None), allowed or (lambda what, unit: True)
+                 axis: Callable[[str], recon_batter.Lean | None] | None = None, allowed: Callable[[str, str], bool] | None = None,
+                 below: Callable[[Polygon, float], str | None] | None = None):
+        self.outline, self.axis, self.allowed, self.stands = outline, axis or (lambda name: None), allowed or (lambda what, unit: True), below or (lambda plan, z: None)
         scene = copy.deepcopy(scene)
         self.objects: dict[str, dict] = scene.get("objects") or {}
         self.collections = {k: v if isinstance(v, dict) else {"writable": v is True, "context": k == CONTEXT}
@@ -1029,8 +1036,12 @@ class _Judge:
 
     def aside(self, args: dict, shape, since: float):
         """``shape`` on the axis its ``args`` ask for: upright unless they say ``lean``, also when the remains it goes on from do lean, and
-        then it is said. The plan stays where it is at the height ``since``, the one it is of."""
+        then it is said. The plan stays where it is at the height ``since``, the one it is of. A solid given by its measures goes on from the
+        unit it stands on."""
         unit, lean, name = args["outline"] if isinstance(args.get("outline"), str) else None, args.get("lean"), args.get("name")
+        if not unit:
+            v = np.asarray(shape[0], float)
+            unit = self.stands(MultiPoint(v[v[:, 2] < v[:, 2].min() + 1e-6, :2]).convex_hull, float(v[:, 2].min()))
         found = self.axis(unit) if unit else None
         if lean is True and not found:
             raise Refused(t("solid: i resti di «{0}» non pendono in modo misurabile: costruisci senza «lean»", "solid: the remains of '{0}' do not lean measurably: build without 'lean'")
@@ -1040,17 +1051,24 @@ class _Judge:
         if lean and not self.allowed("lean", unit or ""):
             raise Refused(t("solid: un solido si alza diritto, e se deve pendere lo decide l'utente: costruisci senza «lean», e digli che si può",
                             "solid: a solid is raised upright, and whether it is to lean is for the user to decide: build without 'lean', and tell them that it can"))
+        if lean is True and found.least:
+            raise Refused(t("solid: i resti di «{0}» pendono {1}, e il rilievo non dice di quanto: lo dice l'utente, e allora lean = [gradi, direzione]; altrimenti costruisci senza «lean»",
+                            "solid: the remains of '{0}' lean {1}, and the survey does not say how much: the user does, and then lean = [degrees, direction]; else build without 'lean'")
+                          .format(unit[:80], leaning_by(*found[:2], found.least)))
         axis = found if lean is True else recon_batter.Lean(lean[0], lean[1] % 360, False) if lean else None
         if not (axis or found) or axis and not axis.degrees:
             return shape
         told = axis or found
-        self.stood = {"follows": None if lean and lean is not True else bool(lean), "degrees": round(told.degrees, 2), "towards": round(told.towards, 1), "since": round(since, 3)}
+        self.stood = {"follows": None if lean and lean is not True else bool(lean), "degrees": round(told.degrees, 2), "towards": round(told.towards, 1) % 360, "since": round(since, 3),
+                      **({"least": round(told.least, 2)} if told.least else {})}
         if axis:
             self.plan.notes.append(t("«{0}»: {1}. Dillo all'utente", "'{0}': {1}. Tell the user").format(name, _lower(leaning_axis(self.stood))))
             return recon_shapes.sheared(shape, axis.way(), since)
         self.plan.undecided.add(("lean", unit))
-        self.plan.notes.append(t("«{0}»: {1}. Dillo all'utente, che decide: lean=true lo fa pendere come i resti, ma non sei tu a sceglierlo",
-                                 "'{0}': {1}. Tell the user, who decides: lean=true makes it lean as the remains do, but that is not for you to choose")
+        self.plan.notes.append((t("«{0}»: {1}. Dillo all'utente, che decide: lean=[gradi, direzione] lo fa pendere, dei gradi che dice l'utente, ma non sei tu a sceglierlo",
+                                  "'{0}': {1}. Tell the user, who decides: lean=[degrees, direction] makes it lean, by the degrees the user says, but that is not for you to choose") if found.least else
+                                t("«{0}»: {1}. Dillo all'utente, che decide: lean=true lo fa pendere come i resti, ma non sei tu a sceglierlo",
+                                  "'{0}': {1}. Tell the user, who decides: lean=true makes it lean as the remains do, but that is not for you to choose"))
                                .format(name, _lower(leaning_axis(self.stood))))
         return shape
 
@@ -1062,6 +1080,10 @@ class _Judge:
             self.plan.notes.append(t("«{0}»: la pianta è quella di «{1}» a z = {2:.2f}, dove i resti sono interi, portata alla base con la stessa inclinazione",
                                      "'{0}': the plan is that of '{1}' at z = {2:.2f}, where the remains are whole, brought to the bottom with the same lean").format(args.get("name"), args["outline"], at))
         since = z[0] if at is None else at
+        if thin := sum(p.area < recon_batter.AWAY**2 for p in shapely.get_parts(flat)) if shapely.area(flat) >= recon_batter.AWAY**2 else 0:
+            self.plan.notes.append(t("«{0}»: {1} della pianta, più sottili di 10 cm, non ci sono: con le facce inclinate si chiuderebbero. Dillo all'utente",
+                                     "'{0}': {1} of the plan, thinner than 10 cm, are left out: with leaning faces they would close. Tell the user").format(
+                args.get("name"), t("1 tratto", "1 stretch") if thin == 1 else t("{0} tratti", "{0} stretches").format(thin)))
         flat, off, rise = recon_batter.fitted(recon_shapes.apart(flat), *(math.tan(math.radians(k)) for k in batter), z[1] - since)
         self.stops(rise, z, since)
         if off > 0.005:
@@ -1456,11 +1478,12 @@ class _Judge:
 
 
 def judge(tool: str, arguments: dict, scene: dict, into: str | None = None, outline: Callable[[str, float | None], tuple] | None = None,
-          axis: Callable[[str], recon_batter.Lean | None] | None = None, allowed: Callable[[str, str], bool] | None = None) -> Plan:
+          axis: Callable[[str], recon_batter.Lean | None] | None = None, allowed: Callable[[str, str], bool] | None = None,
+          below: Callable[[Polygon, float], str | None] | None = None) -> Plan:
     """The steps a build may send, or :class:`Refused`. ``into``: the collection of the objects that name none;
     ``outline`` and ``axis``: give the plan of the unit whose proxy is named, and how it leans; ``allowed``: whether the user wants what is
-    theirs to decide, "regular" or "lean", of a unit."""
-    judge_ = _Judge(scene if isinstance(scene, dict) else {}, into, outline, axis, allowed)
+    theirs to decide, "regular" or "lean", of a unit; ``below``: the unit a solid with that plan at that height stands on."""
+    judge_ = _Judge(scene if isinstance(scene, dict) else {}, into, outline, axis, allowed, below)
     if tool != "batch":
         judge_.step(tool, arguments)
         return judge_.plan
@@ -1493,4 +1516,4 @@ def guard(server_tool: str, arguments: dict, scene: dict) -> str | None:
 
 
 __all__ = ["RECON", "CONTEXT", "LINK", "LOOK", "MEASURE", "MODIFIERS", "Plan", "Refused", "a_regularity", "absent", "an_axis", "compass", "fields", "guard",
-           "inspected", "judge", "leaning_axis", "marked", "regularity", "matches", "meant", "read_scene", "reserved", "said", "tidy", "with_shapes"]
+           "inspected", "judge", "leaning_axis", "leaning_by", "marked", "regularity", "matches", "meant", "read_scene", "reserved", "said", "tidy", "with_shapes"]

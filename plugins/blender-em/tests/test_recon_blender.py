@@ -215,7 +215,7 @@ def test_a_leaning_tower_goes_on_upright_or_along_its_axis(studio, tmp_path):
 
     v, f = relief(height, half=7.0)
     found = recon_batter.measured(recon_batter.Remains(v, f))
-    assert found["axis"][:2] == pytest.approx((7.5, 0), abs=2) and found["outer"][0] == pytest.approx(5, abs=1.5)
+    assert found["axis"][:2] == pytest.approx((7.5, 90), abs=2) and found["outer"][0] == pytest.approx(5, abs=1.5)
     start = round(recon_shapes.standing(v, f)[1], 3)
     shapes = []
     for lean in (False, True):

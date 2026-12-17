@@ -6,9 +6,10 @@ import math
 
 import numpy as np
 import pytest
+import shapely
 from shapely.affinity import translate
 from shapely.geometry import box as rectangle
-from test_recon_batter import OVAL, TAN, leaned, leans, mesh
+from test_recon_batter import OVAL, ROUND, TAN, WALLS, leaned, leans, mesh, oval, relief, seen_from_above, wall
 import test_recon_shapes
 from test_recon_shapes import box, built, recess, run, solid
 
@@ -39,7 +40,7 @@ def middle(points, z):
 def test_a_solid_that_follows_the_axis_is_the_same_put_aside():
     """Level by level: the plan at the start is the one given, every section is that of the upright one, and the volume is the same."""
     upright = recon_shapes.prism(OVAL, 1.0, 4.0, (5, 2))
-    way = recon_batter.Lean(7.5, 30.0, False).way()
+    way = recon_batter.Lean(7.5, 60.0, False).way()
     aside = recon_shapes.sheared(upright, way, 1.0)
     assert np.hypot(*way) == pytest.approx(TAN(7.5)) and way[1] / way[0] == pytest.approx(TAN(30))
     assert solid(aside).is_watertight and solid(aside).volume == pytest.approx(solid(upright).volume, rel=1e-9)
@@ -51,7 +52,7 @@ def test_a_solid_that_follows_the_axis_is_the_same_put_aside():
 def test_the_plan_says_how_it_leans(session, blender):
     tower(blender)
     told, = run(session, "measure", action="plan", objects=["US12"])["plans"]
-    assert told["axis"]["lean_deg"] == pytest.approx(7.5, abs=0.3) and (told["axis"]["towards_deg"] + 180) % 360 == pytest.approx(180, abs=2)
+    assert told["axis"]["lean_deg"] == pytest.approx(7.5, abs=0.3) and told["axis"]["towards_deg"] == pytest.approx(90, abs=2)  # from north, clockwise
     for text in ("pende di circa 8 gradi verso est", "scarpa 5 gradi", "diritto", "lean=true", "l'utente"):
         assert text in told["axis"]["says"], text
     assert told["batter"]["outer_deg"] == pytest.approx(5, abs=0.3) and told["batter"]["inner_deg"] == pytest.approx(0, abs=0.3)
@@ -59,8 +60,49 @@ def test_the_plan_says_how_it_leans(session, blender):
     tower(blender, axis=13, batter=0, towards=90)  # more than twenty degrees between two faces are not a ruin of their own
     told, = run(session, "measure", action="plan", objects=["US12"])["plans"]
     assert "13 gradi verso nord; senza scarpa" in told["axis"]["says"] and "raise_with" not in told
+    assert told["axis"]["towards_deg"] % 360 == pytest.approx(0, abs=2) or told["axis"]["towards_deg"] == pytest.approx(360, abs=2)
     tower(blender, axis=0)
     assert "axis" not in run(session, "measure", action="plan", objects=["US12"])["plans"][0]
+
+
+def put(blender, found, name="US12"):
+    """``name`` becomes the solid the program makes of a survey."""
+    v, f = found
+    v = v - [0, 0, v[:, 2].min()]
+    scene.write_proxy_glb(blender.folders.proxies / f"{name}.glb", name, v, f, (0, 0, 0))
+    blender.shapes[name] = v, f, np.eye(4)
+
+
+def test_a_lean_that_may_be_batter_is_told_as_it_is(session, blender):
+    put(blender, seen_from_above(recon_shapes.prism(WALLS["L"], 0.0, 2.5), 7.5, towards=0.001 + 45))
+    told, = run(session, "measure", action="plan", objects=["US12"])["plans"]
+    assert "pende fra 4 e 8 gradi verso nord-est; dal rilievo non si distingue la pendenza dalla scarpa" in told["axis"]["says"]
+    assert "raise_with" not in told and "non si distingue" in told["batter"]["outer_deg"] and told["axis"]["lean_deg"] == pytest.approx([4, 7.5], abs=0.4)
+    said = run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US12", "z": [2.5, 5.0]}, epoch="Fase II")
+    assert any("diritto: i resti pendono fra 4 e 8 gradi verso nord-est" in n and "[gradi, direzione]" in n for n in said["notes"])
+    mark, = props(blender)
+    assert mark["follows"] is False and mark["least"] == pytest.approx(4, abs=0.4)
+    session.request = ASK
+    error = session.run("build", {"tool": "solid", "arguments": {"name": "Segue", "outline": "US12", "z": [2.5, 5.0], "lean": True}, "epoch": "Fase II"})["error"]
+    assert "fra 4 e 8 gradi" in error and "[gradi, direzione]" in error and "l'utente" in error
+    run(session, "build", tool="solid", arguments={"name": "Segue", "outline": "US12", "z": [2.5, 5.0], "lean": [6, 45]}, epoch="Fase II")
+
+
+def test_the_sides_of_a_cut_are_told_as_such(session, blender):
+    """Drawn on the edge of the top, the outline gives upright sides to a tower that leans by 7.8 degrees."""
+    shape = recon_shapes.prism(OVAL, 0.0, 2.5, (5, 0))
+    crest = recon_batter.Remains(*leaned(shape, 7.8)).at(2.5)
+    put(blender, relief(lambda x, y: np.where(shapely.contains_xy(crest, x, y), 2.5, 0.0), within=crest))
+    told, = run(session, "measure", action="plan", objects=["US12"])["plans"]
+    text = told["batter"]["outer_deg"]
+    assert "i lati di questo proxy sono verticali perché è stato tagliato su un contorno: scarpa e pendenza non si leggono da qui" in text and "utente" in text
+    assert {*told["batter"]} == {"outer_deg"} and "axis" not in told and "raise_with" not in told
+
+
+def test_an_inner_face_that_cannot_be_told_is_raised_upright(session, blender):
+    put(blender, relief(lambda x, y: wall(x, y, 2.0, 8), within=oval(4.3, 4.3)))
+    told, = run(session, "measure", action="plan", objects=["US12"])["plans"]
+    assert "maglie" in told["batter"]["inner_deg"] and told["raise_with"]["batter"] == [pytest.approx(8, abs=0.5), 0]
 
 
 def test_it_is_raised_upright_and_said(session, blender):
@@ -75,7 +117,7 @@ def test_it_is_raised_upright_and_said(session, blender):
     for text in ("«Rialzo»", "pendono di circa 8 gradi verso est", "l'utente", "lean=true"):
         assert text in note, text
     mark, = props(blender)
-    assert mark["follows"] is False and mark["degrees"] == pytest.approx(7.5, abs=0.3)
+    assert mark["follows"] is False and mark["degrees"] == pytest.approx(7.5, abs=0.3) and mark["towards"] == pytest.approx(90, abs=2)
     blender.shapes["Rialzo"] = box(at=(40, 0, 0))
     given = run(session, "recon_propose", name="Torre", completes=["1.US12"], method="prova", epoch="Fase II")
     assert given["axis"] == [mark] == Ledger(blender.folders).all()[-1].axis
@@ -129,12 +171,12 @@ def test_a_lean_by_its_measures(session, blender):
     session.request = ASK
     ring = {"centre": [0, 0], "inner": 2, "outer": 3, "from": 0, "to": 360}
     for name, shape in (("Anello", {"ring": ring}), ("Pianta", {"outline": [[-1, -1], [1, -1], [1, 1], [-1, 1]]})):
-        said = run(session, "build", tool="solid", arguments={"name": name, **shape, "z": [1, 3], "batter": 4, "lean": [10, 90]}, epoch="Fase II")
+        said = run(session, "build", tool="solid", arguments={"name": name, **shape, "z": [1, 3], "batter": 4, "lean": [10, 0]}, epoch="Fase II")
         points, _ = built(blender)
         assert middle(points, 1) == pytest.approx([0, 0], abs=1e-3) and middle(points, 3) == pytest.approx([0, 2 * TAN(10)], abs=1e-3)
         assert "10 gradi verso nord" in said["notes"][0]
     for arguments, word in (({"ring": ring, "z": [1, 3], "lean": True}, "direzione"), ({"outline": "US13", "z": [0.5, 3], "lean": True}, "non pendono"),
-                            ({"arch": {"centre": [0, 0, 2], "inner": 1, "outer": 2, "along": [1, 0], "depth": 1}, "lean": [5, 0]}, "lean"),
+                            ({"arch": {"centre": [0, 0, 2], "inner": 1, "outer": 2, "along": [1, 0], "depth": 1}, "lean": [5, 90]}, "lean"),
                             ({"ring": ring, "z": [1, 3], "lean": 5}, "lean"), ({"ring": ring, "z": [1, 3], "lean": [80, 0]}, "lean")):
         assert word in session.run("build", {"tool": "solid", "arguments": {"name": "No", **arguments}})["error"]
 
@@ -148,7 +190,7 @@ def test_the_rooms_of_a_tower_that_follows_are_open(session, blender):
     blender.shapes["Rialzo"] = mesh((v, f))[0], mesh((v, f))[1], np.eye(4)
     said = run(session, "recon_propose", name="Torre", completes=["1.US12"], method="prova", epoch="Fase II")
     assert not any("iempie" in w for w in said["warnings"])
-    full = mesh(recon_shapes.sheared(recon_shapes.prism(rectangle(-6, -6, 6, 6), 2.0, 6.0), recon_batter.Lean(7.5, 0, False).way(), 2.0))
+    full = mesh(recon_shapes.sheared(recon_shapes.prism(rectangle(-6, -6, 6, 6), 2.0, 6.0), recon_batter.Lean(7.5, 90, False).way(), 2.0))
     blender.shapes["Rialzo"] = *full, np.eye(4)
     session.new_turn()
     assert "iempie 1 vano" in session.run("recon_propose", {"name": "Torre", "completes": ["1.US12"], "method": "prova", "objects": ["Rialzo"], "epoch": "Fase II"})["error"]
@@ -164,6 +206,7 @@ SAID = [  # the request, what it asks for by itself, and what it allows when bot
     ("", "", BOTH),  # a program that does not say what was asked
     ("Sì, come i resti", L, L), ("come i resti", L, L), ("seguendo i resti", L, L), ("Sì, seguendo i resti", L, L), ("Falla come i resti", L, L), ("Ok, segui i resti", L, L),
     ("Yes, as the remains", L, L), ("like the remains", L, L), ("follow the remains", L, L), ("Sure, following the remains", L, L),
+    ("6 gradi verso nord-est", "", L), ("Sì, di 6,5 gradi", "", L), ("Yes, 6 degrees to the north", "", L), ("scarpa di 6 gradi", "", ""), ("6 m", "", ""),  # of how much, when the survey does not say
     # with something else, or against it
     ("Falla più alta", "", ""), ("Ok, ora il tetto", "", ""), ("Sì, diritta", "", ""), ("Sì, dritta", "", ""), ("Yes, upright", "", ""), ("Ok, ora alza il muro est fino a 4 metri", "", ""),
     ("Sì, ma lasciala com'è", "", ""), ("ok, ma non inclinata", "", ""), ("Sì, ma più bassa", "", ""), ("Perfetto", "", ""), ("no", "", ""), ("No, diritta", "", ""), ("quanto è alta?", "", ""),
@@ -226,6 +269,46 @@ def test_a_refusal_is_an_offer(session, blender):
     session.new_turn()
     session.request = "Sì"
     run(session, "build", **call)
+
+
+def test_a_solid_by_its_measures_over_a_unit_that_leans(session, blender):
+    """The same is said as with the name of the unit, and the same marked."""
+    tower(blender, plan=ROUND)
+    middle_ = [2 * TAN(7.5), 0]
+    ring = {"centre": middle_, "inner": 2.8, "outer": 3.8, "from": 0, "to": 360}
+    corners = [[middle_[0] + x, y] for x, y in ((-3, -3), (3, -3), (3, 3), (-3, 3))]
+    for shape in ({"ring": ring}, {"outline": corners}, {"ring": {**ring, "from": 20, "to": 120}}):
+        session.new_turn()
+        said = run(session, "build", tool="solid", arguments={"name": f"Rialzo {len(blender.sent)}", **shape, "z": [2.0, 5.0]}, epoch="Fase II")
+        note = next(n for n in said["notes"] if "diritto" in n)
+        assert "pendono di circa 8 gradi verso est" in note and "lean=true" in note and props(blender)[-1]["follows"] is False
+    for shape, z in (({"ring": {**ring, "centre": [40, 0]}}, [2.0, 5.0]), ({"outline": corners}, [9.0, 12.0])):  # elsewhere, or far above
+        assert not any("pendono" in n for n in run(session, "build", tool="solid", arguments={"name": f"Altro {z[0]}", **shape, "z": z}, epoch="Fase II").get("notes", []))
+    session.request = ASK
+    run(session, "build", tool="solid", arguments={"name": "Segue", "ring": ring, "z": [2.0, 5.0], "lean": True}, epoch="Fase II")
+    assert props(blender)[-1]["follows"] is True
+
+
+def test_the_posts_that_are_not_in_the_plan_are_said(session, blender):
+    """One lower than the wall is not at the height of its top; one of eight centimetres is gone when the faces lean."""
+    def remains(*posts):
+        shapes = [mesh(recon_shapes.prism(p, 0.0, h)) for p, h in ((rectangle(0, 0, 8, 1), 2.0), *posts)]
+        first = np.cumsum([0, *(len(v) for v, _ in shapes)])
+        v, f = np.concatenate([v for v, _ in shapes]), np.concatenate([f + k for (_, f), k in zip(shapes, first)])
+        scene.write_proxy_glb(blender.folders.proxies / "US12.glb", "US12", v, f, (0, 0, 0))
+        blender.shapes["US12"] = v, f, np.eye(4)
+
+    remains((rectangle(2, 3, 2.2, 3.2), 1.5), (rectangle(4, 3, 4.2, 3.2), 1.5))
+    told, = run(session, "measure", action="plan", objects=["US12"])["plans"]
+    assert "2 " in told["lower"] and "più bass" in told["lower"]
+    call = {"tool": "solid", "arguments": {"name": "Rialzo", "outline": "US12", "z": [2.0, 4.0]}, "epoch": "Fase II"}
+    assert any("2 " in n and "più bass" in n and "utente" in n for n in run(session, "build", **call)["notes"])
+    remains((rectangle(2, 3, 2.08, 3.08), 2.0))
+    call["arguments"] |= {"name": "Altro", "batter": 3}
+    assert any("10 cm" in n and "utente" in n for n in run(session, "build", **call)["notes"])
+    remains()
+    call["arguments"] |= {"name": "Terzo"}
+    assert "lower" not in run(session, "measure", action="plan", objects=["US12"])["plans"][0] and "notes" not in run(session, "build", **call)
 
 
 def test_a_regular_plan_far_from_the_remains_is_asked_first(session, blender):
