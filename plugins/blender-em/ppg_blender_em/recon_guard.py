@@ -6,7 +6,10 @@ allow-list of the tools of rust-blender-mcp 0.5.7: :func:`judge` knows each acti
 of it, and refuses everything else - an unknown field, a name that is not in the listing, a pattern that
 reaches one protected object - so that what is not understood is not sent.
 
-:func:`read_scene` lists the scene as the server tells it. What it cannot read is taken as protected.
+:func:`read_scene` lists the scene. What says who may be changed comes from the structured part of the answers
+wherever there is one; the two facts only the text has, the collections and the size of an object, are asked
+without the custom properties, so that no text anybody can write shares the line with them, and a line that is
+not exactly of its form stops everything.
 """
 from __future__ import annotations
 
@@ -14,8 +17,8 @@ import copy
 import math
 import re
 import time
-from collections import Counter
-from collections.abc import Callable
+import unicodedata
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from .texts import t
@@ -23,10 +26,13 @@ from .texts import t
 RECON, CONTEXT = "PPG Ricostruzioni", "PPG Contesto ambientale"
 LIVE = ("PPG Proxy", "PPG Rilievo", "PPG Camere")  # COLLECTIONS of blender_live.py, which only Blender can import
 ILLUSTRATIVE = "illustrative"  # custom property of the objects of the context
-LINK = "ppg_"  # the custom properties by which the live link knows its objects
+LINK = "ppg_"  # the custom properties by which the live link knows its objects, and these tools their own
+MADE = "ppg_made"  # on the materials made here, with their name: a copy made by the user has that of the first
 PAGE = 500  # rows asked at a time
 PAGES, SECONDS = 100, 90.0  # of one listing
 MAX_STEPS = 100  # of one build: the server takes 200 and the tools add their own
+MAX_FACES = 2_000_000  # triangles a build may add, by a generous estimate; copies do not count
+INSPECTS = 150  # names looked up in one call
 NAME_BYTES = 63  # of a name in Blender
 
 
@@ -36,7 +42,10 @@ class Refused(Exception):
 
 # -- the listing -----------------------------------------------------------------------------------
 
-def _unread() -> Refused:
+def _unread(name: str | None = None) -> Refused:
+    if name is not None:
+        return Refused(t("La riga di «{0}» nell'elenco della scena non si legge: nulla è stato modificato. Dagli un nome più semplice",
+                         "The row of '{0}' in the listing of the scene cannot be read: nothing was changed. Give it a simpler name").format(name))
     return Refused(t("L'elenco della scena di Blender non si legge per intero: nulla è stato modificato",
                      "The listing of the Blender scene cannot be read in full: nothing was changed"))
 
@@ -84,86 +93,139 @@ def _pages(ask: Callable[[str, dict], dict], tool: str, arguments: dict, key: st
     raise _unread()
 
 
-_DATA = re.compile(r"data (.+) \((\d+) users\)")
+_TAIL = re.compile(r"(.*)\]  scale \(([^()]*)\)  dims \(([^()]*)\)(?:  \d+t (?:eval|base \(not evaluated: hidden\)))?", re.DOTALL)
 
 
-def _row(line: str | None, row: dict, collections: dict) -> dict:
-    """One object of the listing. ``parent`` is ``"?"`` and ``materials`` None when the line is not understood:
-    such an object is protected, and may depend on any other."""
-    kind, props = row.get("type"), row.get("props")
-    entry = {"type": kind, "writable": False, "context": False, "ppg": False, "own_data": False, "data": None,
-             "users": 0, "parent": "?", "materials": None, "collections": [], "props": props if isinstance(props, dict) else {}}
-    head = f"{row['name']}  {kind}  "
-    if line is None or not line.startswith(head) or not isinstance(props, dict) or "\n" in row["name"]:
-        return entry
-    found: dict[str, str] = {}
-    for part in line[len(head):].split("  "):
-        if part.startswith("props {"):
-            break
-        key = next((k for k in ("in", "parent", "data", "mats") if part.startswith(k + " ") and k not in found), None)
-        if key is None:
-            return entry
-        found[key] = part[len(key) + 1:]
+def _size(scale: str, dims: str) -> list[float] | None:
+    """The size of an object in its own space, None when it has none."""
+    try:
+        out = [float(d) / abs(float(k)) for k, d in zip(scale.split(", "), dims.split(", "), strict=True)]
+    except (ValueError, ZeroDivisionError):
+        return None
+    return out if len(out) == 3 and all(map(math.isfinite, out)) else None
 
-    def names(text: str, known) -> list[str] | None:
-        if not (text.startswith("[") and text.endswith("]")):
-            return None
-        if any(", " in k and k in text for k in known):  # one name or two?
-            return None
-        return text[1:-1].split(", ") if text != "[]" else []
 
-    inside = names(found.get("in", ""), collections)
-    materials = names(found["mats"], ()) if "mats" in found else []
-    data = _DATA.fullmatch("data " + found["data"]) if "data" in found else None
-    if inside is None or materials is None or ("data" in found and data is None):
-        return entry
+def _entry(line: str, row: dict, collections: dict) -> dict:
+    """One object, from its line ``NAME  TYPE  in [A, B]  scale (..)  dims (..)``: nothing else is on it."""
+    head = f"{row['name']}  {row.get('type')}  in ["
+    found = _TAIL.fullmatch(line[len(head):]) if line.startswith(head) else None
+    if found is None:
+        raise _unread(row["name"])
+    inside = found[1].split(", ") if found[1] else []
+    # a name with ", " may be two: whoever may be in such a collection is protected
+    clear = all(c in collections for c in inside) and not any(", " in c and c in found[1] for c in collections)
     kinds = [collections.get(c, {}) for c in inside]
-    entry |= {"collections": inside, "parent": found.get("parent"), "materials": materials,
-              "ppg": any(c.get("ppg") for c in kinds),
-              "context": any(c.get("context") for c in kinds) or bool(props.get(ILLUSTRATIVE)),
-              "writable": bool(kinds) and all(c.get("writable") for c in kinds) and not
-              {LINK + "file", LINK + "kind"} & {*props}}
-    if data:
-        entry["data"], entry["users"] = data[1], int(data[2])
-    return entry
+    tris = row.get("tris", 0)
+    return {"type": row.get("type"), "collections": inside, "ppg": any(c.get("ppg") for c in kinds),
+            "context": any(c.get("context") for c in kinds), "writable": bool(kinds) and clear and all(c.get("writable") for c in kinds),
+            "own_data": False, "data": None, "parent": None, "materials": [], "props": {}, "hung": [], "used_by": [],
+            "faces": tris if isinstance(tris, int) else 0, "size": _size(found[2], found[3])}
 
 
-def read_scene(ask: Callable[[str, dict], dict], made: frozenset | set = frozenset()) -> dict:
-    """The scene :func:`judge` judges on: ``root``, ``revision``, ``collections``, ``objects``, ``materials`` (by
-    name, True when nothing protected uses it). ``ask(tool, arguments)`` calls the server and raises when it
-    fails; ``made``: the materials the assistant created, its own even while nothing uses them."""
+def _listed(ask: Callable, collections: dict, until: float) -> dict[str, dict]:
+    """Every object of the scene, with its collections and custom properties."""
+    objects: dict[str, dict] = {}
+    order, twice = [], set()
+    for text, rows in _pages(ask, "scene", {"fields": ["coll", "scale", "dims", "tris"]}, "objects", until):
+        lines = text.split("\n")  # and not splitlines(): a name may hold U+2028, which is no end of a row here
+        heads = [i for i, line in enumerate(lines) if re.fullmatch(r"objects \d+-\d+ of \d+:", line)]
+        if rows and (len(heads) != 1 or len(lines) < heads[0] + 1 + len(rows)):
+            raise _unread()
+        for line, row in zip(lines[heads[0] + 1:] if rows else [], rows):
+            name = row["name"]
+            if name in objects:  # the one of a linked library has the name of another
+                twice.add(name)
+            objects[name] = _entry(line, row, collections)
+            order.append(name)
+        rest = lines[heads[0] + 1 + len(rows):] if rows else []
+        if any(line and not line.startswith("... ") for line in rest):
+            raise _unread()
+    seen = []
+    for _, rows in _pages(ask, "scene", {"fields": ["props"]}, "objects", until):
+        for row in rows:
+            seen.append(row["name"])
+            o, props = objects.get(row["name"]), row.get("props")
+            if o is None:
+                raise _unread()
+            o["props"] = props if isinstance(props, dict) else {}
+            o["context"] = o["context"] or bool(o["props"].get(ILLUSTRATIVE))
+            if not isinstance(props, dict) or {LINK + "file", LINK + "kind"} & {*props} or row["name"] in twice:
+                o["writable"] = False
+    if seen != order:
+        raise _unread()  # the scene changed meanwhile
+    return objects
+
+
+def _ties(ask: Callable, objects: dict[str, dict]) -> None:
+    """Parents, data and who else refers to the writable objects: what the server says would happen without them.
+    The dry run of a deletion changes nothing."""
+    names = [n for n, o in objects.items() if o["writable"]]
+    if not names:
+        return
+    data = ask("object", {"action": "delete", "objects": names, "dry_run": True}).get("data")
+    try:
+        if data["dry_run"] is not True or sorted(i["name"] for i in data["objects"]) != sorted(names):
+            raise _unread()
+        for item in data["objects"]:
+            o = objects[item["name"]]
+            o["parent"], o["data"] = item["parent"], item["data"]
+            # without the writable objects nobody else would use it
+            o["own_data"] = item["data"] is None or item["data_removed"] is True
+        for ref in data["references"]:
+            objects[ref["object"]]["hung" if ref["kind"] == "child" else "used_by"].append(str(ref["by"]))
+    except (KeyError, TypeError) as exc:
+        raise _unread() from exc
+
+
+def marked(text: str, key: str) -> str | None:
+    """The custom property ``key`` in what ``inspect`` prints of a block; None when it is not there once."""
+    found = [m[1] for m in (re.fullmatch(r' *\["' + key + r'"\]: "([^"]*)"', line) for line in text.split("\n")) if m]
+    return found[0] if len(found) == 1 else None
+
+
+def inspected(ask: Callable, targets: list[str]) -> list[tuple[bool, str]]:
+    """What ``inspect`` answers to each target: whether it is there, and the text."""
+    out = []
+    for i in range(0, len(targets), INSPECTS):
+        part = targets[i:i + INSPECTS]
+        data = ask("batch", {"steps": [{"op": "inspect", "args": {"target": x, "depth": 0}} for x in part], "atomic": False}).get("data")
+        results = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(results, list) or len(results) != len(part) or not all(isinstance(r, dict) for r in results):
+            raise _unread()
+        out += [(r.get("ok") is True, str(r.get("text"))) for r in results]
+    return out
+
+
+def absent(kind: str, name: str, answer: tuple[bool, str]) -> bool:
+    """Whether ``answer`` of :func:`inspected` says that there is no such block."""
+    return not answer[0] and answer[1].startswith(f"Invalid arguments: no {kind} named '{name}'")
+
+
+def read_scene(ask: Callable[[str, dict], dict], mentioned: Iterable[str] = ()) -> dict:
+    """The scene :func:`judge` judges on: ``root``, ``collections``, ``objects``, ``materials`` (by name, True when it
+    was made here and nothing protected uses it). ``ask(tool, arguments)`` calls the server and raises when it fails;
+    ``mentioned``: the texts of the request, as only the materials named there are looked into."""
     until = time.monotonic() + SECONDS
     root, collections = _collections(ask("scene", {"view_layer_action": "list"}))
-    objects: dict[str, dict] = {}
-    twice, revision = set(), None
-    for text, rows in _pages(ask, "scene", {"fields": ["coll", "parent", "data", "mats", "props"]}, "objects", until):
-        lines = text.splitlines()
-        found = re.search(r"\| revision: (\d+)", text)
-        revision = int(found[1]) if found and revision is None else revision
-        start = next((i + 1 for i, line in enumerate(lines) if re.fullmatch(r"objects \d+-\d+ of \d+:", line)), len(lines))
-        for i, row in enumerate(rows):
-            if row["name"] in objects:  # the one of a linked library has the name of another
-                twice.add(row["name"])
-            objects[row["name"]] = _row(lines[start + i] if start + i < len(lines) else None, row, collections)
-    for name in twice:
-        objects[name] |= {"writable": False, "parent": "?", "materials": None}
-    for o in objects.values():
-        if o["parent"] not in (None, "?") and o["parent"] not in objects:
-            o["parent"] = "?"
-    sharing = Counter((o["type"], o["data"]) for o in objects.values() if o["writable"] and o["data"])
-    for o in objects.values():
-        o["own_data"] = o["writable"] and (not o["data"] or o["users"] == sharing[o["type"], o["data"]])
-    protected = [o["materials"] for o in objects.values() if not o["writable"]]
-    readable = None not in protected
-    used = Counter(m for o in objects.values() for m in {*(o["materials"] or ())})
-    held = {m for found in protected for m in found or ()}
-    materials = {}
+    objects = _listed(ask, collections, until)
+    _ties(ask, objects)
+    materials: dict[str, bool] = {}
+    free = []
     for _, rows in _pages(ask, "material", {"action": "list"}, "materials", until):
         for row in rows:
-            name, users = row["name"], row.get("user_count")
-            materials[name] = name not in materials and readable and name not in held and users == used[name] and \
-                (users > 0 or name in made)
-    return {"root": root, "revision": revision, "collections": collections, "objects": objects, "materials": materials}
+            name, users = row["name"], row.get("users")
+            if not isinstance(users, list) or name in materials:
+                raise _unread()
+            materials[name] = False
+            for user in users:
+                if user in objects:
+                    objects[user]["materials"].append(name)
+            if row.get("user_count") == len(users) and all(objects.get(u, {}).get("writable") for u in users) and \
+                    any(name in text for text in mentioned):
+                free.append(name)
+    for name, (there, text) in zip(free, inspected(ask, [f"material:{n}" for n in free])):
+        materials[name] = there and marked(text, MADE) == name
+    return {"root": root, "collections": collections, "objects": objects, "materials": materials}
 
 
 # -- values ----------------------------------------------------------------------------------------
@@ -201,7 +263,7 @@ def _enum(v) -> bool:
 
 NUM, POS, UNIT = _number(), _number(0), _number(0, 1)
 VEC3, VEC2, COLOR = _list(NUM, 3, 3), _list(NUM, 2, 2), _list(UNIT, 3, 4)
-NAMES = _list(lambda v: isinstance(v, str) and bool(v.strip()), 1, 1000)
+NAMES = _list(lambda v: _text(v) and bool(v.strip()), 1, 1000)
 _ANY = object()  # checked by the code of the action
 
 # the options of the add operators that are only numbers and flags
@@ -214,7 +276,7 @@ _SPLINE = {"points": _POINTS, "type": _enum, "closed": _bool, "handles_left": _P
            "radius": lambda v: POS(v) or _list(POS, 1, 5000)(v), "tilt": lambda v: NUM(v) or _list(NUM, 1, 5000)(v)}
 _KINDS = {**{k: _PRIMITIVE for k in ("cube", "plane", "circle", "sphere", "ico_sphere", "cylinder", "cone", "torus", "grid")},
           "empty": {"radius": POS},
-          "text": {"body": lambda v: isinstance(v, str) and len(v) <= 1000, "size": POS, "extrude": POS,
+          "text": {"body": lambda v: _text(v.replace("\n", " "), 1000) if isinstance(v, str) else False, "size": POS, "extrude": POS,
                    "align_x": _enum, "align_y": _enum},
           "curve": {"points": _POINTS, "spline_type": _enum, "closed": _bool, "bevel_depth": POS,
                     "bevel_resolution": _int(0, 32), "extrude": POS, "resolution_u": _int(1, 64), "profile": _ANY,
@@ -227,10 +289,10 @@ _AXES = {"use_x": _bool, "use_y": _bool, "use_z": _bool}
 _FLAGS3 = _list(_bool, 3, 3)
 # the properties of the modifiers that are numbers, flags and enumerations; _ANY names an object, only read
 MODIFIERS = {
-    "ARRAY": {"count": _int(1, 1000), "fit_type": _enum, "fit_length": POS, "use_relative_offset": _bool,
+    "ARRAY": {"count": _int(1, 1000), "use_relative_offset": _bool,
               "relative_offset_displace": VEC3, "use_constant_offset": _bool, "constant_offset_displace": VEC3,
               "use_object_offset": _bool, "use_merge_vertices": _bool, "offset_object": _ANY, "start_cap": _ANY,
-              "end_cap": _ANY, "curve": _ANY, **_MERGE},
+              "end_cap": _ANY, **_MERGE},
     "BEVEL": {"width": POS, "segments": _int(1, 64), "affect": _enum, "limit_method": _enum, "angle_limit": POS,
               "profile": UNIT, "offset_type": _enum, "use_clamp_overlap": _bool},
     "BOOLEAN": {"object": _ANY, "operation": _enum, "solver": _enum, "use_self": _bool, "double_threshold": UNIT},
@@ -265,6 +327,58 @@ MODIFIERS = {
 def _any_modifier(key: str) -> list:
     """The checks of a property on a modifier whose type is not told (the listing does not say it)."""
     return [m[key] for m in MODIFIERS.values() if key in m]
+
+
+def _remeshed(size, cell: float) -> int:
+    """Triangles of a surface of ``size`` rebuilt with cells of ``cell``, twice and a half those of its box."""
+    a, b, c = size
+    return int(10 * (a * b + b * c + c * a) / cell**2)
+
+
+def _modified(kind: str | None, props: dict, faces: int, size) -> int | None:
+    """Triangles after a modifier, rather too many than too few; None when its size would be needed and is not known.
+    ``kind`` None: an existing one of unknown type, judged by the properties given."""
+    def value(of: str, key: str, default):
+        return props.get(key, default if kind == of else 0)
+
+    levels = max(value("SUBSURF", "levels", 1), value("SUBSURF", "render_levels", 2))
+    bevel = value("BEVEL", "segments", 1)
+    steps = max(value("SCREW", "steps", 16), value("SCREW", "render_steps", 16))
+    out = faces * max(1, value("ARRAY", "count", 2)) * 4**levels * (1 + 3 * bevel + bevel**2) * max(1, 3 * steps) * \
+        (props.get("iterations", 1) if kind == "SCREW" or (kind is None and steps) else 1) * \
+        2**sum(value("MIRROR", "use_axis", [True]) or []) * {"SOLIDIFY": 3, "WIREFRAME": 12}.get(kind, 1)
+    if kind == "REMESH" or (kind is None and {"voxel_size", "octree_depth"} & {*props}):
+        if props.get("mode", "VOXEL") != "VOXEL" or "octree_depth" in props:
+            out = max(out, 12 * 4**props.get("octree_depth", 4))
+        if props.get("mode", "VOXEL") == "VOXEL":
+            if size is None:
+                return None
+            out = max(out, _remeshed(size, props.get("voxel_size", 0.1)))
+    return out
+
+
+def _created(kind: str, o: dict) -> tuple[int, list[float] | None]:
+    """Triangles and size of a new object of ``kind`` with the options ``o``."""
+    r, depth, side, n = o.get("radius", 1), o.get("depth", 2), o.get("size", 2), o.get("vertices", 32)
+    if kind == "curve":
+        splines = o.get("splines") or [{"points": o.get("points", [])}]
+        around = 4 * (o.get("bevel_resolution", 4) + 2)
+        return sum(len(x["points"]) for x in splines) * o.get("resolution_u", 12) * around * 2, None
+    if kind in ("empty", "instance", "text"):
+        return (200 * len(o.get("body", "Text")) if kind == "text" else 0), None
+    cone = max(o.get("radius1", 1), o.get("radius2", 0))
+    ring = o.get("major_radius", 1) + o.get("minor_radius", 0.25)
+    return {"cube": (12, [side] * 3), "plane": (2, [side, side, 0]), "circle": (n, [2 * r, 2 * r, 0]),
+            "grid": (2 * o.get("x_subdivisions", 10) * o.get("y_subdivisions", 10), [side, side, 0]),
+            "sphere": (2 * o.get("segments", 32) * o.get("ring_count", 16), [2 * r] * 3),
+            "ico_sphere": (20 * 4**(o.get("subdivisions", 2) - 1), [2 * r] * 3),
+            "cylinder": (4 * n, [2 * r, 2 * r, depth]), "cone": (4 * n, [2 * cone, 2 * cone, depth]),
+            "torus": (2 * o.get("major_segments", 48) * o.get("minor_segments", 12), [2 * ring] * 3)}[kind]
+
+
+# the modifiers and the operations after which an object is not larger than before
+_SAME_SIZE = {"BEVEL", "SUBSURF", "DECIMATE", "TRIANGULATE", "WELD", "SMOOTH", "EDGE_SPLIT", "WEIGHTED_NORMAL", "REMESH"}
+_ENLARGES = {"extrude", "inset", "boolean", "symmetrize"}
 
 
 _PLACE = {"location": VEC3, "rotation": VEC3, "scale": VEC3}
@@ -378,12 +492,15 @@ def matches(pattern: str, name: str) -> bool:
 class Plan:
     """What may be sent: the steps with the names in place of the patterns, and what they leave."""
 
-    steps: list[dict] = field(default_factory=list)  # {"op", "args"}
+    steps: list[dict] = field(default_factory=list)  # {"op", "args"}, and "step" on those of the model
     names: list[str] = field(default_factory=list)  # the new objects: free in the whole file, or they are not these
     renamed: dict[str, str] = field(default_factory=dict)  # new name -> the one in the listing
-    materials: list[str] = field(default_factory=list)  # created
     objects: dict[str, dict] = field(default_factory=dict)  # after the steps
-    fresh: list[str] = field(default_factory=list)  # the objects of these the steps made
+
+
+def reserved(name: str) -> bool:
+    """Whether ``name`` is, or reads as, one of the collections of the plugin."""
+    return unicodedata.normalize("NFKC", name).strip().casefold() in {n.casefold() for n in (RECON, CONTEXT, *LIVE)}
 
 
 class _Judge:
@@ -394,7 +511,9 @@ class _Judge:
                             for k, v in (scene.get("collections") or {}).items()}
         self.materials: dict[str, bool] = scene.get("materials") or {}
         self.into, self.plan = into, Plan(objects=self.objects)
-        self.taken = {o.get("data") for o in self.objects.values()} - {None}
+        self.listed = frozenset(self.objects)
+        self.after: list[dict] = []  # what marks the result of the step, right after it
+        self.added = 0  # triangles
 
     # -- names ---------------------------------------------------------------------------------
 
@@ -438,31 +557,57 @@ class _Judge:
 
     def below(self, names: list[str]) -> list[str]:
         """What hangs from the objects, refused when something protected does."""
-        out, todo = {}, list(names)
+        out, todo = dict.fromkeys(names), list(names)
         while todo:
             parent = todo.pop()
+            hung = self.objects[parent].get("hung") or [n for n, o in self.objects.items() if o.get("parent") == parent and o.get("writable") is not True]
+            if hung:
+                raise Refused(t("«{0}», in sola lettura, dipende dagli oggetti da modificare («{1}»)",
+                                "'{0}', which is read-only, depends on the objects to change ('{1}')").format(hung[0], parent))
             for name, o in self.objects.items():
-                if o.get("parent") == parent and name not in out and name not in names:
+                if o.get("parent") == parent and name not in out:
                     out[name] = None
                     todo.append(name)
-        for name, o in self.objects.items():
-            if o.get("parent") == "?" or (name in out and o.get("writable") is not True):
-                raise Refused(t("«{0}», in sola lettura, dipende (o può dipendere) dagli oggetti da modificare",
-                                "'{0}', which is read-only, depends (or may depend) on the objects to change").format(name))
-        return list(out)
+        return [n for n in out if n not in names]
+
+    def consumed(self, names: list[str]) -> None:
+        """Objects that will not be there any more: nobody else's modifier, constraint or instance may need them."""
+        for name in names:
+            used = self.objects[name].get("used_by")
+            if used:
+                raise Refused(t("«{0}» serve a «{1}», in sola lettura (modificatore, vincolo o istanza): non si toglie",
+                                "'{0}' is needed by '{1}', which is read-only (modifier, constraint or instance): it is not taken away").format(name, used[0]))
+
+    def grow(self, name: str, faces: int | None, times: float = 1) -> None:
+        """``name`` will have ``faces`` triangles; refused when the build adds more than it is reasonable."""
+        o = self.objects[name]
+        if faces is None:
+            raise Refused(t("La misura di «{0}» cambia in questa stessa costruzione: fai il remesh in una costruzione a parte",
+                            "The size of '{0}' changes in this same build: do the remesh in a build of its own").format(name))
+        self.added += int(max(0, faces - o.get("faces", 0)) * times)
+        o["faces"] = faces
+        self.reasonable()
+
+    def reasonable(self) -> None:
+        if self.added > MAX_FACES:
+            raise Refused(t("La costruzione aggiungerebbe circa {0} facce, più di {1}: usa celle più grandi, meno copie o meno suddivisioni",
+                            "The build would add about {0} faces, more than {1}: use larger cells, fewer copies or fewer subdivisions")
+                          .format(f"{self.added:,}", f"{MAX_FACES:,}"))
 
     def new_name(self, name, what: str = "name") -> str:
         if not isinstance(name, str) or not name or name != name.strip() or not name.isprintable() or \
                 re.search(r'[*?"\\\[\]]|, |  ', name) or len(name.encode()) > NAME_BYTES:
             raise Refused(t("«{0}» vuole un nome nuovo di al più {1} byte, senza * ? \" \\ [ ] né virgole",
                             "'{0}' wants a new name of at most {1} bytes, without * ? \" \\ [ ] or commas").format(what, NAME_BYTES))
+        if reserved(name):
+            raise Refused(t("Il nome «{0}» è riservato", "The name '{0}' is reserved").format(name))
         return name
 
     def free_name(self, name) -> str:
         name = self.new_name(name)
-        if name in self.objects or name in self.taken:
-            raise Refused(t("Il nome «{0}» è già in uso nel file: scegline un altro",
-                            "The name '{0}' is already used in the file: choose another").format(name))
+        if name in self.objects or name in self.listed or name in self.plan.names:
+            raise Refused(t("Il nome «{0}» è già in uso, o lo era prima in questa costruzione: scegline un altro",
+                            "The name '{0}' is already used, or was earlier in this build: choose another").format(name))
         return name
 
     def place(self, args: dict) -> str:
@@ -482,16 +627,23 @@ class _Judge:
                 raise Refused(t("«{0}»: quello che sta in {1} è solo illustrativo e non si mescola alle ricostruzioni",
                                 "'{0}': what is in {1} is only illustrative and does not mix with the reconstructions").format(name, CONTEXT))
 
-    def born(self, name: str, context: bool, **more) -> None:
-        self.objects[name] = {"type": "MESH", "writable": True, "own_data": True, "context": context, "parent": None,
-                              "materials": [], "collections": [], "props": {}, "data": name, **more}
+    def born(self, name: str, place: str, **more) -> None:
+        """A new object in ``place``. What it must (illustrative) or must not (the properties of the live link) bear
+        is written right after the step that makes it: the next one may already copy or split it."""
+        context = self.collections[place].get("context") is True
+        self.objects[name] = o = {"type": "MESH", "writable": True, "own_data": True, "context": context, "parent": None,
+                                  "collections": [place], "props": {}, "faces": 0, "size": None, **more}
         self.plan.names.append(name)
-        self.plan.fresh.append(name)
+        links = [k for k in o["props"] if k.startswith(LINK)]
+        marks = {**({"unset": links} if links else {}), **({"props": {ILLUSTRATIVE: True}} if context else {})}
+        if marks:
+            self.after.append({"op": "object", "args": {"action": "custom_props", "objects": [name], **marks}})
+        o["props"] = {k: v for k, v in o["props"].items() if k not in links}
 
     def gone(self, names: list[str]) -> None:
+        self.consumed(names)
         for name in names:
             del self.objects[name]
-            self.plan.fresh = [n for n in self.plan.fresh if n != name]
         for o in self.objects.values():
             if o.get("parent") in names:
                 o["parent"] = None
@@ -503,8 +655,8 @@ class _Judge:
 
     def own_material(self, name) -> str:
         if self.materials[self.material(name)] is not True:
-            raise Refused(t("Il materiale «{0}» non è solo delle ricostruzioni: creane uno nuovo",
-                            "The material '{0}' is not of the reconstructions only: create a new one").format(name))
+            raise Refused(t("Il materiale «{0}» non è stato creato dall'assistente, o lo usa anche altro: creane uno nuovo",
+                            "The material '{0}' was not made by the assistant, or others use it too: create a new one").format(name))
         return name
 
     # -- the tools -----------------------------------------------------------------------------
@@ -515,7 +667,10 @@ class _Judge:
                           .format(str(tool)[:60], ", ".join((*CHANGES, "measure", "batch"))))
         if not isinstance(arguments, dict):
             fields(arguments, {}, tool)
-        self.plan.steps.append({"op": tool, "args": getattr(self, "do_" + tool)(copy.deepcopy(arguments))})
+        self.after = []
+        number = sum("step" in s for s in self.plan.steps) + 1
+        args = getattr(self, "do_" + tool)(copy.deepcopy(arguments))
+        self.plan.steps += [{"op": tool, "args": args, "step": number}, *self.after]
 
     def pick(self, args: dict, tables: dict, tool: str, key: str = "action") -> str:
         """The action of a call, its fields checked."""
@@ -546,7 +701,7 @@ class _Judge:
                             "object create: the kind '{0}' is not among the offered ones ({1})").format(str(kind)[:60], ", ".join(_KINDS)))
         fields(options, _KINDS[kind], f"object create {kind}")
         name = self.free_name(args.get("name"))
-        context = self.collections[self.place(args)].get("context") is True
+        place = self.place(args)
         if kind == "curve" and not {"points", "splines"} & {*options}:
             raise Refused(t("object create curve: servono options.points o options.splines",
                             "object create curve: options.points or options.splines are needed"))
@@ -557,7 +712,7 @@ class _Judge:
             if not isinstance(source, str) or self.collections.get(source, {}).get("writable") is not True:
                 raise Refused(t("object create instance: options.collection vuole una collezione sotto {0} o {1}",
                                 "object create instance: options.collection wants a collection under {0} or {1}").format(RECON, CONTEXT))
-            if (self.collections[source].get("context") is True) != context:
+            if (self.collections[source].get("context") is True) != (self.collections[place].get("context") is True):
                 raise Refused(t("«{0}»: quello che sta in {1} non si mescola alle ricostruzioni",
                                 "'{0}': what is in {1} does not mix with the reconstructions").format(source, CONTEXT))
         if "parent" in args:
@@ -565,8 +720,17 @@ class _Judge:
         if "material" in args:
             self.material(args["material"])
         args.setdefault("location", [0, 0, 0])  # or it goes where the 3D cursor is
-        self.born(name, context, type={"empty": "EMPTY", "instance": "EMPTY", "text": "FONT", "curve": "CURVE"}.get(kind, "MESH"),
-                  parent=args.get("parent"), materials=[args["material"]] if "material" in args else [])
+        faces, size = _created(kind, options)
+        if size and "scale" in args:
+            size = [a * max(1, abs(k)) for a, k in zip(size, args["scale"])]
+        self.born(name, place, type={"empty": "EMPTY", "instance": "EMPTY", "text": "FONT", "curve": "CURVE"}.get(kind, "MESH"),
+                  parent=args.get("parent"), size=size)
+        if kind == "instance":
+            shown = {options["collection"]}
+            for _ in self.collections:  # and what is under it
+                shown |= {c for c, v in self.collections.items() if v.get("parent") in shown}
+            faces = sum(o.get("faces", 0) for o in self.objects.values() if shown & {*o.get("collections", ())})
+        self.grow(name, faces, 0.1 if kind == "instance" else 1)
 
     def object_transform(self, args: dict) -> None:
         args["objects"] = self.own(args["objects"])
@@ -587,9 +751,8 @@ class _Judge:
         place = self.place(args)
         if old.get("context") is True:
             self.same_kind(source, place)
-        more = {k: old.get(k) for k in ("type", "parent", "materials", "props")}
-        self.born(name, self.collections[place].get("context") is True, **copy.deepcopy(more),
-                  **({"data": old.get("data")} if args["linked"] else {}))
+        more = {k: old[k] for k in ("type", "parent", "props", "faces", "size") if k in old}
+        self.born(name, place, **copy.deepcopy(more))
 
     def object_delete(self, args: dict) -> None:
         args["objects"] = names = self.own(args["objects"])
@@ -612,6 +775,7 @@ class _Judge:
             raise Refused(t("object join: servono almeno due oggetti", "object join: at least two objects are needed"))
         self.own_data(names)
         self.below(names)
+        self.objects[names[0]] |= {"size": None, "faces": sum(self.objects[n].get("faces", 0) for n in names)}
         if len({self.objects[n].get("context") is True for n in names}) > 1:
             raise Refused(t("object join: quello che sta in {0} non si mescola alle ricostruzioni",
                             "object join: what is in {0} does not mix with the reconstructions").format(CONTEXT))
@@ -621,6 +785,8 @@ class _Judge:
         args["objects"] = self.own(args["objects"])
         self.own_data(args["objects"])
         self.below(args["objects"])
+        for name in args["objects"]:
+            self.objects[name]["size"] = None
 
     object_origin = object_apply
 
@@ -667,24 +833,22 @@ class _Judge:
         self.own_data(names)  # the name goes to the mesh too
         old, name, plan = names[0], self.free_name(args.get("name")), self.plan
         self.objects[name] = self.objects.pop(old)
-        self.objects[name]["data"] = name
         for o in self.objects.values():
             if o.get("parent") == old:
                 o["parent"] = name
         plan.names.append(name)
-        if old in plan.fresh:
-            plan.fresh = [name if n == old else n for n in plan.fresh]
-        else:
+        if old in self.listed or old in plan.renamed:
             plan.renamed[name] = plan.renamed.pop(old, old)
 
     def prop(self, key, value=None) -> None:
         """A custom property the model may write."""
-        if not _text(key, NAME_BYTES) or re.search(r'["\\\[\]]', key) or key.startswith((LINK, "_", "cycles")) or key == ILLUSTRATIVE:
+        plain = unicodedata.normalize("NFKC", key).strip().casefold() if isinstance(key, str) else ""
+        if not _text(key, NAME_BYTES) or re.search(r'["\\\[\]]', key) or plain.startswith((LINK, "_", "cycles")) or plain == ILLUSTRATIVE:
             raise Refused(t("La proprietà «{0}» non si tocca", "The property '{0}' is not touched").format(str(key)[:80]))
-        if not (value is None or isinstance(value, bool) or NUM(value) or (isinstance(value, str) and len(value) <= 1000) or
+        if not (value is None or isinstance(value, bool) or NUM(value) or value == "" or _text(value, 1000) or
                 _list(NUM, 0, 64)(value)):
-            raise Refused(t("La proprietà «{0}» vuole un numero, un testo breve o un elenco di numeri",
-                            "The property '{0}' wants a number, a short text or a list of numbers").format(key))
+            raise Refused(t("La proprietà «{0}» vuole un numero, un testo breve su una riga o un elenco di numeri",
+                            "The property '{0}' wants a number, a short text on one line or a list of numbers").format(key))
 
     def object_custom_props(self, args: dict) -> None:
         args["objects"] = self.own(args["objects"])
@@ -710,6 +874,9 @@ class _Judge:
         if "exclude" in args:
             args["exclude"] = self.find(args["exclude"], "exclude")
         self.same_kind(args["objects"], self.place(args))
+        each = max(self.objects[n].get("faces", 0) for n in args["objects"])
+        self.added += int(each * args.get("count", 20) * (1 if args.get("linked") is False else 0.1))  # linked copies share the mesh
+        self.reasonable()
 
     # -- modifiers, meshes ---------------------------------------------------------------------
 
@@ -730,6 +897,17 @@ class _Judge:
             out[key] = value
         return out
 
+    def modified(self, names: list[str], kind: str | None, props: dict) -> None:
+        """The triangles after a modifier added (``kind``) or changed."""
+        for name in names:
+            o = self.objects[name]
+            faces = _modified(kind, props, o.get("faces", 0), o.get("size"))
+            if kind == "BOOLEAN" and "object" in props:
+                faces += self.objects[props["object"]].get("faces", 0)
+            self.grow(name, faces)
+            if kind not in _SAME_SIZE:
+                o["size"] = None
+
     def do_modifier(self, args: dict) -> dict:
         action = self.pick(args, MODIFIER, "modifier")
         args["objects"] = self.own(args["objects"])
@@ -742,8 +920,10 @@ class _Judge:
                                 "modifier add: the type '{0}' is not among the offered ones ({1})").format(str(kind)[:60], ", ".join(MODIFIERS)))
             known = MODIFIERS[kind]
             args["props"] = self.modifier_props(args.get("props", {}), lambda k: [known[k]] if k in known else [], kind)
+            self.modified(args["objects"], kind, args["props"])
         elif action == "set":
             args["props"] = self.modifier_props(args.get("props", {}), _any_modifier, args["name"])
+            self.modified(args["objects"], None, args["props"])
         elif action == "apply":
             self.own_data(args["objects"])
         return args
@@ -764,9 +944,21 @@ class _Judge:
             if self.objects[other].get("writable") is not True and not kept:
                 raise Refused(t("«{0}» è in sola lettura: per usarlo in un'operazione booleana serve keep_other=true, senza keep_modifier",
                                 "'{0}' is read-only: to use it in a boolean, keep_other=true is needed, without keep_modifier").format(other))
+            for name in names:
+                self.grow(name, self.objects[name].get("faces", 0) + self.objects[other].get("faces", 0))
             if not args.get("keep_other") and not args.get("keep_modifier"):
                 self.below([other])
                 self.gone([other])
+        if op == "remesh" and "voxel_size" not in args:
+            raise Refused(t("mesh_edit remesh: manca «voxel_size»", "mesh_edit remesh: 'voxel_size' is missing"))
+        segments = args.get("segments", 1)
+        times = {"subdivide": 4**args.get("levels", 1), "bevel": 1 + 3 * segments + segments**2, "extrude": 4, "inset": 4, "symmetrize": 2}
+        for name in names:
+            o = self.objects[name]
+            size = o.get("size")
+            self.grow(name, (_remeshed(size, args["voxel_size"]) if size else None) if op == "remesh" else o.get("faces", 0) * times.get(op, 1))
+            if op in _ENLARGES:
+                o["size"] = None
         return args
 
     def set_geometry(self, args: dict) -> dict:
@@ -783,8 +975,9 @@ class _Judge:
                                 "mesh_edit set_geometry: '{0}' is already there: only its mesh is replaced, without collection or location").format(name))
         else:
             self.free_name(name)
-            self.born(name, self.collections[self.place(args)].get("context") is True,
-                      materials=[args["material"]] if "material" in args else [])
+            self.born(name, self.place(args))
+        self.objects[name]["size"] = [max(v[k] for v in args["verts"]) - min(v[k] for v in args["verts"]) for k in range(3)]
+        self.grow(name, sum(len(f) - 2 for f in args.get("faces", [])))
         return args
 
     # -- materials, set ------------------------------------------------------------------------
@@ -797,7 +990,7 @@ class _Judge:
         name = args.get("name")
         if action == "set" and not (isinstance(name, str) and name in self.materials):
             self.materials[self.new_name(name)] = True
-            self.plan.materials.append(name)
+            self.after.append({"op": "set", "args": {"target": f"material:{name}", "values": {f'["{MADE}"]': name}}})
         elif action == "set":
             self.own_material(name)
         else:
@@ -813,7 +1006,7 @@ class _Judge:
             raise Refused(t("set: «values» vuole almeno una proprietà", "set: 'values' wants at least one property"))
         found = re.fullmatch(r'(?:(?P<kind>object|material):(?P<name>[^"\\]+)|'
                              r'(?:bpy\.data\.)?(?P<many>objects|materials)\["(?P<key>[^"\\]+)"\](?:\.modifiers\["(?P<mod>[^"\\]+)"\])?)',
-                             target.strip()) if isinstance(target, str) else None
+                             target.strip()) if _text(target, 300) else None
         if found is None or (found["mod"] and found["many"] != "objects"):
             raise Refused(t("set: «{0}» non è tra i bersagli offerti: object:Nome, material:Nome, objects[\"Nome\"].modifiers[\"Nome\"]",
                             "set: '{0}' is not among the offered targets: object:Name, material:Name, objects[\"Name\"].modifiers[\"Name\"]")
@@ -827,8 +1020,9 @@ class _Judge:
             raise Refused(t("«{0}» non c'è nella scena", "'{0}' is not in the scene").format(name[:80]))
         self.own([name])
         if found["mod"]:
-            return {"target": f'objects["{name}"].modifiers["{found["mod"]}"]',
-                    "values": self.modifier_props(values, _any_modifier, found["mod"])}
+            values = self.modifier_props(values, _any_modifier, found["mod"])
+            self.modified([name], None, values)
+            return {"target": f'objects["{name}"].modifiers["{found["mod"]}"]', "values": values}
         for key, value in values.items():
             custom = re.fullmatch(r'\["([^"\\]+)"\]', key)
             moves = re.fullmatch(r"(\w+?)(\[[0-2]\])?", key)
@@ -877,5 +1071,5 @@ def guard(server_tool: str, arguments: dict, scene: dict) -> str | None:
     return None
 
 
-__all__ = ["RECON", "CONTEXT", "ILLUSTRATIVE", "LINK", "LOOK", "MEASURE", "MODIFIERS", "Plan", "Refused", "fields", "guard",
-           "judge", "matches", "read_scene"]
+__all__ = ["RECON", "CONTEXT", "LINK", "LOOK", "MEASURE", "MODIFIERS", "Plan", "Refused", "absent", "fields", "guard",
+           "inspected", "judge", "marked", "matches", "read_scene", "reserved"]

@@ -4,15 +4,18 @@ under ``data``), with one history of undo steps shared by the server and by the 
 from __future__ import annotations
 
 import copy
+import json
 import re
 
 ROOT = "Scene Collection"
 COLLECTION_ERROR = "Invalid arguments: no collection named '{0}'; available: PPG Proxy"
 
 
-def thing(collection, kind="MESH", data=None, materials=(), parent=None, **props) -> dict:
+def thing(collection, kind="MESH", data=None, materials=(), parent=None, tris=12, dims=(2, 1, 3), points_at=(), **props) -> dict:
+    """``points_at``: the objects its modifiers and constraints refer to."""
     return {"type": kind, "collections": [collection] if isinstance(collection, str) else list(collection),
-            "data": data, "materials": list(materials), "parent": parent, "props": props}
+            "data": data, "materials": list(materials), "parent": parent, "tris": tris, "dims": list(dims),
+            "points_at": list(points_at), "props": props}
 
 
 class Failed(Exception):
@@ -26,6 +29,7 @@ class FakeBlender:
         self.state = {
             "tree": {ROOT: ["PPG Proxy", "PPG Rilievo", "PPG Camere", "Collection"]},
             "props": {},  # of the collections
+            "material_props": {},
             "materials": ["Mat proxy", "Mat rilievo"],
             "objects": {
                 "US12": thing("PPG Proxy", materials=["Mat proxy"], ppg_file="proxy/US12.glb", ppg_sha1="ab",
@@ -71,7 +75,7 @@ class FakeBlender:
     def changes(self):
         """The calls that may change the scene."""
         return [c for c in self.calls if c[0] in ("object", "set", "modifier", "material", "mesh_edit", "undo") and
-                c[1].get("action") != "list" or c[0] == "batch" and c[1].get("atomic") is not False]
+                c[1].get("action") != "list" and not c[1].get("dry_run") or c[0] == "batch" and c[1].get("atomic") is not False]
 
     # -- the client ------------------------------------------------------------------------------
 
@@ -115,10 +119,20 @@ class FakeBlender:
                     parts.append(f"data {data} ({sum(self._data(n) == data for n in self.objects)} users)")
                 elif f == "mats" and o["materials"]:
                     parts.append(f"mats [{', '.join(o['materials'])}]")
-            if "props" in a.get("fields", []) and o["props"]:
-                parts.append("props {...  in JSON}")
+                elif f == "scale":
+                    parts.append("scale (1, 1, 1)")
+                elif f == "dims":
+                    parts.append(f"dims ({', '.join(map(str, o['dims']))})")
+            row = {"name": name, "type": o["type"]}
+            if "props" in a.get("fields", []):
+                row["props"] = copy.deepcopy(o["props"])
+                if o["props"]:  # as serde_json writes them: U+2028 and the like stay as they are
+                    parts.append("props " + json.dumps(o["props"], ensure_ascii=False, separators=(",", ":")))
+            if "tris" in a.get("fields", []) and o["type"] == "MESH":
+                row["tris"] = o["tris"]
+                parts.append(f"{o['tris']}t eval")
             lines.append("  ".join(parts))
-            rows.append({"name": name, "type": o["type"], "props": copy.deepcopy(o["props"])})
+            rows.append(row)
         head = (f'scene "Scene" | frame 1\nfile /Users/someone/scavo.blend (unsaved changes) | revision: {self.revision}\n'
                 "active none | mode OBJECT | selected 0\n")
         head += f"objects {offset + 1}-{offset + len(page)} of {len(names)}:\n" if names else "objects: none match\n"
@@ -132,13 +146,44 @@ class FakeBlender:
 
     def _material(self, a):
         assert a["action"] == "list"
-        rows = [{"name": m, "user_count": sum(m in o["materials"] for o in self.objects.values()) +
-                 sum(m in found for found in self.elsewhere.values())}
-                for m in self.state["materials"]][a.get("offset", 0):][:a["limit"]]
+        rows = []
+        for m in self.state["materials"][a.get("offset", 0):][:a["limit"]]:
+            users = [n for n, o in self.objects.items() if m in o["materials"]] + [n for n, found in self.elsewhere.items() if m in found]
+            rows.append({"name": m, "users": users[:50], "user_count": len(users)})
         return {"text": "materials", "data": {"materials": rows, "total": len(self.state["materials"])}}
+
+    def _object(self, a):
+        """Only the dry run of delete is called by itself: it tells what hangs together and changes nothing."""
+        assert a["action"] == "delete" and a["dry_run"] is True
+        doomed = a["objects"]
+        for n in doomed:
+            if n not in self.objects:
+                raise Failed(f"Invalid arguments: no object named '{n}'")
+        data = [None if self.objects[n]["type"] == "EMPTY" else self._data(n) for n in doomed]
+        items = [{"name": n, "type": self.objects[n]["type"], "parent": self.objects[n]["parent"], "data": d,
+                  "children": [c for c, o in self.objects.items() if o["parent"] == n],
+                  "data_removed": d is not None and all(m in doomed for m in self.objects if self._data(m) == d)}
+                 for n, d in zip(doomed, data)]
+        references = []
+        for by, o in self.objects.items():
+            if by in doomed:
+                continue
+            if o["parent"] in doomed:
+                references.append({"object": o["parent"], "kind": "child", "by": by, "detail": "its child: unparented and kept in place"})
+            references += [{"object": n, "kind": "modifier", "by": by, "detail": "modifier M.object"} for n in o["points_at"] if n in doomed]
+        return {"text": "Dry run", "data": {"dry_run": True, "objects": items, "references": references}}
 
     def _inspect(self, a):
         kind, _, name = a["target"].partition(":")
+        if kind == "material":
+            if name not in self.state["materials"]:
+                raise Failed(f"Invalid arguments: no material named '{name}'; there are no materials")
+            props = self.state["material_props"].get(name, {})
+            return "\n".join([f'<Material "{name}">', "  roughness: 0.5"] + [f'  ["{k}"]: "{v}"' for k, v in props.items()]) + "\n"
+        if kind in ("mesh", "curve"):
+            if kind == "curve" or name not in [self._data(n) for n, o in self.objects.items() if o["type"] == "MESH"]:
+                raise Failed(f"Invalid arguments: no {kind} named '{name}'; available: US12 mesh")
+            return f'<Mesh "{name}">\n'
         if kind == "object":
             if name not in self.objects and name not in self.elsewhere:
                 raise Failed(f"Invalid arguments: no object named '{name}'; available: US12")
@@ -179,7 +224,7 @@ class FakeBlender:
                     results.append({"index": i, "op": s["op"], "ok": True, "text": getattr(self, "_" + s["op"])(s["args"])})
                 except Failed as exc:
                     results.append({"index": i, "op": s["op"], "ok": False, "text": str(exc)})
-            return {"text": "Batch ran", "data": {"results": results}}
+            return {"text": "Batch ran", "data": {"results": results, "revision_before": self.revision, "revision_after": self.revision}}
         assert a.get("expected_revision") in (None, self.revision)
         before = copy.deepcopy(self.state)
         for i, s in enumerate(a["steps"]):
@@ -214,8 +259,9 @@ class FakeBlender:
                 new["collections"], new["data"] = [a["collection"]], self._data(a["objects"][0])
                 objects[f"{a['objects'][0]}.{k + 1:03d}"] = new
         elif action == "delete":
-            for n in a["objects"]:
-                del objects[n]
+            self._forget(a["objects"])
+        elif action == "join":
+            self._forget(a["objects"][1:])
         elif action == "rename":
             objects[a["name"]] = objects.pop(a["objects"][0])
         elif action == "collection":
@@ -231,11 +277,21 @@ class FakeBlender:
                 for k in a.get("unset") or []:
                     objects[n]["props"].pop(k, None)
 
+    def _forget(self, names):
+        """Objects taken away: who pointed at them points at nothing."""
+        for n in names:
+            del self.objects[n]
+        for o in self.objects.values():
+            o["points_at"] = [n for n in o["points_at"] if n not in names]
+
     def _do_mesh_edit(self, a):
         if a["op"] == "set_geometry" and a["objects"][0] not in self.objects:
             self.objects[a["objects"][0]] = thing(a["collection"])
         elif a["op"] == "boolean" and not a.get("keep_other"):
-            del self.objects[a["other"]]
+            self._forget([a["other"]])
+        elif a["op"] == "separate_loose":
+            for n in a["objects"]:
+                self.objects[n + ".001"] = copy.deepcopy(self.objects[n]) | {"data": None}
 
     def _do_material(self, a):
         if a["name"] not in self.state["materials"]:
@@ -253,6 +309,12 @@ class FakeBlender:
         if found:
             for key, value in a["values"].items():
                 self.state["props"].setdefault(found[1], {})[key[2:-2]] = value
+        found = re.fullmatch(r"material:(.+)", a["target"])
+        if found:
+            assert found[1] in self.state["materials"]
+            for key, value in a["values"].items():
+                if key.startswith("["):
+                    self.state["material_props"].setdefault(found[1], {})[key[2:-2]] = value
 
 
 __all__ = ["FakeBlender", "thing"]

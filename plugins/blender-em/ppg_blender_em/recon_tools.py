@@ -7,7 +7,7 @@ renders. What ``build`` may change is judged by :mod:`.recon_guard` on a listing
 what is refused never reaches Blender.
 
 A build is one batch of the server, all or nothing and one step of undo: the collections that are missing, the
-steps of the model, the marks of what is only illustrative and, last, a number written on ``PPG Ricostruzioni``.
+steps of the model, each followed by the marks of what it made and, last, a number written on ``PPG Ricostruzioni``.
 By that number :meth:`LiveSession` undoes its own builds and never a change of the user.
 
 The tools run in the thread of the assistant: nothing here touches Qt, and every wait has an end.
@@ -25,8 +25,8 @@ from dataclasses import dataclass
 
 from .emjson import Epoch, Matrix, Unit, _parsed
 from .mcp_client import _without_folders
-from .recon_guard import (CONTEXT, ILLUSTRATIVE, LINK, MEASURE, MODIFIERS, NAME_BYTES, RECON, Refused, fields, guard,
-                          judge, matches, read_scene)
+from .recon_guard import (CONTEXT, LINK, MEASURE, MODIFIERS, NAME_BYTES, RECON, Refused, absent, fields, guard,
+                          inspected, judge, marked, matches, read_scene, reserved)
 from .texts import t
 
 log = logging.getLogger(__name__)
@@ -37,7 +37,7 @@ ROUNDS = 40  # tool calls the program grants a request
 TYPES = ("USVs", "USVn", "VSF")  # the virtual units of the Extended Matrix a proposal may be
 STEP = "ppg_step"  # custom property of PPG Ricostruzioni: the last build
 _DEAD = re.compile(r"no (reachable )?Blender|Lost the connection to Blender|no instance with pid", re.IGNORECASE)
-_HIDDEN = re.compile(r"shift|epsg|(^|_)crs(_|$)", re.IGNORECASE)  # where the scene lies on Earth
+_HIDDEN = re.compile(r"shift|epsg|geo_?position|(^|_)crs(_|$)", re.IGNORECASE)  # where the scene lies on Earth
 # the custom properties that serve the live link, not the reader
 _LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id")}
 
@@ -48,6 +48,15 @@ def _dead() -> Refused:
 
 
 # -- answers ---------------------------------------------------------------------------------------
+
+def _texts(value):
+    """Every text in a request, at any depth."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for v in value.values() if isinstance(value, dict) else value:
+            yield from _texts(v)
+
 
 def _size(value) -> int:
     return len(json.dumps(value, ensure_ascii=False, default=str))
@@ -107,7 +116,7 @@ class LiveSession:
     """The Blender a conversation builds in.
 
     ``client`` answers ``call(name, arguments) -> dict`` and ``alive()``, as :class:`.mcp_client.McpClient`;
-    ``pid`` is the Blender it must speak to; ``folders`` the ones of the project (for the caller); ``matrix`` the
+    ``pid`` is the Blender it must speak to (without it nothing is done); ``folders`` the ones of the project (for the caller); ``matrix`` the
     Extended Matrix, None without an em.json. ``propose(dict) -> dict`` takes a proposal and returns its ``id``:
     unless one is given, the proposals stay in ``proposals``. ``turn_objects`` are the objects built since
     :meth:`new_turn`.
@@ -123,7 +132,6 @@ class LiveSession:
         self._token, self._count = uuid.uuid4().hex[:8], 0
         self._builds: list[_Build] = []
         self._late: _Build | None = None  # sent, and not known to have ended
-        self._materials: set[str] = set()  # made here
         self._lock = threading.Lock()
         self._until = 0.0
         self._tools = {"scene": self._scene, "measure": self._measure, "look": self._look, "build": self._build,
@@ -155,9 +163,12 @@ class LiveSession:
         """The answer of the server; raises :class:`Refused` with its error."""
         if self.client is None or not self.client.alive():
             raise _dead()
+        if not isinstance(self.pid, int):  # the server would take whichever Blender is open
+            raise Refused(t("Non si sa quale Blender usare: aprilo dal pannello del plugin",
+                            "Which Blender to use is not known: open it from the pane of the plugin"))
         if time.monotonic() > self._until:
             raise Refused(t("Blender è troppo lento: operazione interrotta", "Blender is too slow: the operation was given up"))
-        answer = self.client.call(tool, {**arguments, **({} if self.pid is None else {"instance": self.pid})})
+        answer = self.client.call(tool, {**arguments, "instance": self.pid})
         if not isinstance(answer, dict):
             raise Refused(t("Risposta non riconosciuta di Blender", "An unknown answer of Blender"))
         if "error" in answer:
@@ -165,8 +176,8 @@ class LiveSession:
             raise _dead() if not self.client.alive() or _DEAD.search(error) else Refused(error)
         return answer
 
-    def _listing(self) -> dict:
-        return read_scene(self._ask, self._materials)
+    def _listing(self, request=None) -> dict:
+        return read_scene(self._ask, [*_texts(request)])
 
     # -- reading -------------------------------------------------------------------------------
 
@@ -259,7 +270,7 @@ class LiveSession:
         name = "".join(c for c in name if c.isprintable())
         while len(name.encode()) > NAME_BYTES - 19:
             name = name[:-1].rstrip()
-        return [name, f"{name} (ricostruzioni)", *(f"{name} (ricostruzioni {k})" for k in range(2, 6))]
+        return [*([] if reserved(name) else [name]), f"{name} (ricostruzioni)", *(f"{name} (ricostruzioni {k})" for k in range(2, 6))]
 
     def _unit_named(self, name) -> dict:
         """The unit of the matrix called ``name``: its name, its id, or the number alone when one unit has it."""
@@ -277,34 +288,30 @@ class LiveSession:
 
     # -- building ------------------------------------------------------------------------------
 
-    def _free(self, kind: str, names: list[str]) -> list[str]:
-        """The names nothing of the whole file has: the listing only knows the scene that is open."""
-        if not names:
-            return []
-        data = self._ask("batch", {"steps": [{"op": "inspect", "args": {"target": f"{kind}:{n}"}} for n in names], "atomic": False}).get("data")
-        results = data.get("results") if isinstance(data, dict) else None
-        if not isinstance(results, list) or len(results) != len(names):
-            raise Refused(t("Non si può verificare se i nomi nuovi sono liberi: nulla è stato modificato",
-                            "Whether the new names are free cannot be checked: nothing was changed"))
-        return [n for n, r in zip(names, results) if r.get("ok") is False and f"no {kind} named" in str(r.get("text"))]
+    def _free(self, kinds: tuple[str, ...], names: list[str]) -> set[str]:
+        """The names no block of these kinds has in the whole file: the listing only knows the scene that is open."""
+        pairs = [(k, n) for n in names for k in kinds]
+        taken = {n for (k, n), a in zip(pairs, inspected(self._ask, [f"{k}:{n}" for k, n in pairs])) if not absent(k, n, a)}
+        return {*names} - taken
 
-    def _mark(self) -> str | None:
-        """The mark of the last build, None without any."""
+    def _mark(self) -> tuple[str | None, int | None]:
+        """The mark of the last build, None without any, and the revision of the scene."""
+        data = self._ask("batch", {"steps": [{"op": "inspect", "args": {"target": f"collection:{RECON}", "depth": 0}}], "atomic": False}).get("data")
         try:
-            answer = self._ask("inspect", {"target": f"collection:{RECON}", "depth": 0})
-        except Refused as exc:
-            if "no collection named" in str(exc):
-                return None
-            raise
-        found = re.search(r'\["' + STEP + r'"\]: "([^"\r\n]*)"', str(answer.get("text", "")))
-        return found[1] if found else None
+            result, revision = data["results"][0], data.get("revision_before")
+            answer = (result["ok"] is True, str(result["text"]))
+        except (KeyError, IndexError, TypeError, AttributeError) as exc:
+            raise Refused(t("Lo stato delle costruzioni non si legge in Blender", "The state of the builds cannot be read in Blender")) from exc
+        if not answer[0] and not absent("collection", RECON, answer):
+            raise Refused(answer[1])
+        return marked(answer[1], STEP) if answer[0] else None, revision if isinstance(revision, int) else None
 
     def _where(self, scene: dict, epoch, context: bool) -> tuple[str, list[dict]]:
         """The collection of the new objects, and the steps that create the missing ones (added to ``scene``)."""
         collections, steps = scene["collections"], []
 
         def make(name: str, parent: str, illustrative: bool) -> None:
-            if not self._free("collection", [name]):
+            if not self._free(("collection",), [name]):
                 raise Refused(t("La collezione «{0}» c'è nel file ma non in questa scena: rimettila nella scena e riprova",
                                 "The collection '{0}' is in the file but not in this scene: put it back and retry").format(name))
             steps.append({"op": "object", "args": {"action": "collection", "collection": name, "parent": parent, "options": {"mode": "create"}}})
@@ -320,7 +327,7 @@ class LiveSession:
             return RECON, steps
         for name in self._folders_of(self._epoch(epoch)):
             there = collections.get(name)
-            if there is None and self._free("collection", [name]):
+            if there is None and self._free(("collection",), [name]):
                 make(name, RECON, False)
                 return name, steps
             if there and there["writable"] and there["parent"] == RECON:
@@ -337,31 +344,26 @@ class LiveSession:
             raise Refused(t("build: o un'epoca o il contesto ambientale, non tutti e due", "build: an epoch or the environment, not both"))
         if epoch:
             self._epoch(epoch)
-        scene = self._listing()
+        mark, revision = self._sync()  # the revision first: what changes through the server from now on stops the build
+        scene = self._listing(arguments["arguments"])
         before = {*scene["objects"]}
-        mark = self._sync()
         into, steps = self._where(scene, epoch, context)
         plan = judge(arguments["tool"], arguments["arguments"], scene, into)
-        names = list(dict.fromkeys(plan.names))
-        taken = {*names} - {*self._free("object", names)}
+        # the name goes to the mesh too, or to the curve
+        taken = {*plan.names} - self._free(("object", "mesh", "curve"), plan.names)
         if taken:
-            raise Refused(t("Il nome «{0}» è già di un oggetto del file: scegline un altro",
-                            "The name '{0}' already belongs to an object of the file: choose another").format(sorted(taken)[0]))
+            raise Refused(t("Il nome «{0}» è già in uso nel file: scegline un altro",
+                            "The name '{0}' is already used in the file: choose another").format(sorted(taken)[0]))
         first = len(steps)
-        steps += [{**s, "id": f"step {n}"} for n, s in enumerate(plan.steps, 1)]
-        for name in plan.fresh:  # a copy of a proxy or of the survey is not one for the live link
-            links = [k for k in plan.objects[name]["props"] if k.startswith(LINK)]
-            if links:
-                steps.append({"op": "object", "args": {"action": "custom_props", "objects": [name], "unset": links}})
-        illustrative = [n for n in plan.fresh if plan.objects[n]["context"]]
-        if illustrative:
-            steps.append({"op": "object", "args": {"action": "custom_props", "objects": illustrative, "props": {ILLUSTRATIVE: True}}})
+        steps += [{"op": s["op"], "args": s["args"], **({"id": f"step {s['step']}"} if "step" in s else {})} for s in plan.steps]
         self._count += 1
         build = _Build(f"{self._token}-{self._count}", mark, self._turn, list(self.turn_objects))
         steps.append({"op": "set", "args": {"target": f"collection:{RECON}", "values": {f'["{STEP}"]': build.mark}}})
+        if len(steps) > 200:
+            raise Refused(t("Troppi passi in una costruzione sola: dividila", "Too many steps in one build: split it"))
         call = {"steps": steps, "atomic": True, "label": "PPG assistant"}
-        if scene["revision"] is not None:
-            call["expected_revision"] = scene["revision"]
+        if revision is not None:
+            call["expected_revision"] = revision
         self._late = build
         results: list = []
         try:
@@ -369,14 +371,13 @@ class LiveSession:
             results = data.get("results") if isinstance(data, dict) and isinstance(data.get("results"), list) else []
         except Refused:
             try:  # it may have ended after the time given to it
-                done = self._mark() == build.mark
+                done = self._mark()[0] == build.mark
             except Refused:
                 done = False
             if not done:
                 raise
         self._builds.append(build)
         self._late = None
-        self._materials |= {*plan.materials}
         try:
             after = {n: o for n, o in self._listing()["objects"].items() if o["writable"]}
         except Refused:
@@ -389,21 +390,21 @@ class LiveSession:
         places = {c for n in created for c in after[n]["collections"]}
         if len(places) == 1:
             answer["collection"] = places.pop()
-        answer["steps"] = [{"step": n, "tool": s["op"], **{k: r[k] for k in ("text", "data") if r.get(k)}}
-                           for n, (s, r) in enumerate(zip(plan.steps, results[first:]), 1) if isinstance(r, dict)]
+        answer["steps"] = [{"step": s["step"], "tool": s["op"], **{k: r[k] for k in ("text", "data") if r.get(k)}}
+                           for s, r in zip(plan.steps, results[first:]) if "step" in s and isinstance(r, dict)]
         return answer
 
     # -- undoing -------------------------------------------------------------------------------
 
-    def _sync(self) -> str | None:
-        """The mark in the scene, after which the builds the user has undone by hand are forgotten."""
-        mark = self._mark()
+    def _sync(self) -> tuple[str | None, int | None]:
+        """:meth:`_mark`, after which the builds the user has undone by hand are forgotten."""
+        mark, revision = self._mark()
         if self._late is not None and mark == self._late.mark:  # it ended, after all
             self._builds.append(self._late)
         self._late = None
         while self._builds and self._builds[-1].mark != mark:
             self._builds.pop()
-        return mark
+        return mark, revision
 
     def _undo(self, arguments: dict) -> dict:
         fields(arguments, {"steps": lambda v: isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 64}, "undo")
@@ -413,12 +414,14 @@ class LiveSession:
             if not self._builds:
                 break
             build = self._builds[-1]
-            said = re.search(r"Undid (\d+)", str(self._ask("undo", {"steps": 1}).get("text", "")))
-            if self._mark() != build.before:
-                if said is None or int(said[1]):  # the last step was of the user: done again
+            said = re.match(r"Undid (\d+)", str(self._ask("undo", {"steps": 1}).get("text", "")))
+            if self._mark()[0] != build.before:
+                if said is None or int(said[1]):  # the last step was not of this session: done again
                     self._ask("undo", {"steps": 1, "redo": True})
-                why = t("Dopo l'ultima costruzione c'è una modifica dell'utente, che non si annulla da qui: usa Ctrl+Z in Blender",
-                        "After the last build there is a change of the user, which is not undone from here: use Ctrl+Z in Blender")
+                why = t("Dopo l'ultima costruzione c'è una modifica dell'utente o del collegamento dal vivo col programma, che non si annulla "
+                        "da qui: togli con build quello che non serve, o usa Ctrl+Z in Blender",
+                        "After the last build there is a change of the user or of the live link with the program, which is not undone "
+                        "from here: remove what is not needed with build, or use Ctrl+Z in Blender")
                 break
             self._builds.pop()
             undone += 1
@@ -492,7 +495,7 @@ class LiveSession:
         """Size, height, footprint of the box and, when every mesh is closed, volume of the objects together."""
         text = str(self._ask("measure", {"action": "bounds", "objects": names, "limit": len(names)}).get("text", ""))
         low, high, boxes = [float("inf")] * 3, [float("-inf")] * 3, {}
-        for line in text.splitlines():
+        for line in text.split("\n"):
             found = re.fullmatch(r"(.+): min \((.+?)\) max \((.+?)\) size \(.+?\)", line)
             if found and found[1] in names:
                 boxes[found[1]] = [[float(x) for x in found[k].split(", ")] for k in (2, 3)]
@@ -503,7 +506,7 @@ class LiveSession:
         size = [round(h - a, 3) for a, h in zip(low, high)]
         out: dict = {"size_m": size, "height_m": size[2], "box_footprint_m2": round(size[0] * size[1], 3)}
         text = str(self._ask("measure", {"action": "check", "profile": "print", "objects": names}).get("text", ""))
-        volumes = re.findall(r"^  info  volume (\d+(?:\.\d+)?) cm3$", text, re.MULTILINE)
+        volumes = [m[1] for m in (re.fullmatch(r"  info  volume (\d+(?:\.\d+)?) cm3", line) for line in text.split("\n")) if m]
         if len(volumes) == len(names):
             out["volume_m3"] = round(sum(map(float, volumes)) / 1e6, 4)
         else:
@@ -571,7 +574,8 @@ def _offered() -> list[tuple[str, str, dict]]:
          '- set: target "object:Name", "material:Name" or objects["Name"].modifiers["Name"]; values\n'
          "- material: action set (name, base_color, roughness, metallic, alpha, objects), assign, replace; no image files\n"
          "- batch: steps [{op, args}] of the tools above and measure, at most 100, all or nothing. Prefer it.\n"
-         "Every new object needs a new name of its own. epoch: the epoch of the matrix the reconstruction belongs to; its objects "
+         "Every new object needs a new name of its own; to delete and create the same name in one batch is refused. Materials: you edit "
+         "only those you made; others you may assign, not change. A build that would add more than about two million faces is refused. epoch: the epoch of the matrix the reconstruction belongs to; its objects "
          f"go into the collection of that epoch. context=true: plants, water, people and other surroundings, which go into '{CONTEXT}' "
          "marked as illustrative and are never proposed as units.\n"
          "For an ancient ground surface do not invent the relief: duplicate the survey mesh (or sample it with measure "
@@ -580,8 +584,8 @@ def _offered() -> list[tuple[str, str, dict]]:
                   "arguments": {"type": "object", "description": "the arguments of the tool; for batch {\"steps\": [{\"op\", \"args\"}]}"},
                   "epoch": text, "context": flag}, "tool", "arguments")),
         ("undo",
-         "Undo your own last builds of this session, one step per build. Never a change of the user: when the user changed something "
-         "after your build, it is refused.",
+         "Undo your own last builds of this session, one step per build. Never a change of the user or of the live link with the "
+         "program: when one came after your build, it is refused.",
          _schema({"steps": {"type": "integer", "minimum": 1, "maximum": 64}})),
         ("recon_propose",
          "Propose what you built in this request as a virtual unit of the Extended Matrix: the user then accepts, retouches or "
