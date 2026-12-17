@@ -28,6 +28,7 @@ import shapely
 from shapely.geometry import MultiPolygon, Polygon
 
 from . import recon_batter, recon_regular, recon_shapes
+from .texts import number as written
 from .texts import t
 
 RECON, CONTEXT = "PPG Ricostruzioni", "PPG Contesto ambientale"
@@ -38,7 +39,7 @@ REGULAR = "ppg_regular"  # on a solid whose plan was made regular, or was not be
 MADE = "ppg_made"  # on the materials made here, with their name: a copy made by the user has that of the first
 PAGE = 500  # rows asked at a time
 PAGES, SECONDS = 100, 90.0  # of one listing
-MAX_STEPS = 100  # of one build: the server takes 200 and the tools add their own - a solid is three, and about 60 of them fit
+MAX_STEPS = 100  # of one build: the server takes 200 and the tools add their own - a solid is three or four, and about 45 of them fit
 MAX_CORNERS = 1000  # of an outline, and of a face
 MAX_FACES = 2_000_000  # triangles a build may add, by a generous estimate; copies do not count
 INSPECTS = 150  # names looked up in one call
@@ -634,9 +635,10 @@ def _where(place: dict) -> str:
     ring = t("della faccia esterna", "of the outer face") if not ring else t("del vano", "of the room") if ring == "." else \
         t("del vano a {0}", "of the room to the {0}").format(ring)
     ring += t(" nel tratto a {0}", " in the stretch to the {0}").format(part) if part else ""
+    along = written(place["along"], 1)
     if end:
-        return t("sul lato {0} {1}, a {2:g} m dal capo {3}", "on the {0} side {1}, {2:g} m from its {3} end").format(side, ring, place["along"], end)
-    return t("sulla curva {1}, a {0}, {2:g} m da est in senso antiorario", "on the curve {1}, to the {0}, {2:g} m anticlockwise from the east").format(side, ring, place["along"])
+        return t("sul lato {0} {1}, a {2} m dal capo {3}", "on the {0} side {1}, {2} m from its {3} end").format(side, ring, along, end)
+    return t("sulla curva {1}, a {0}, {2} m da est in senso antiorario", "on the curve {1}, to the {0}, {2} m anticlockwise from the east").format(side, ring, along)
 
 
 def regularity(mark: dict) -> str:
@@ -651,12 +653,12 @@ def regularity(mark: dict) -> str:
 
 def a_regularity(mark) -> bool:
     """Whether ``mark`` is one that :func:`regularity` reads: it goes through a file of Blender and one of the project."""
-    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)  # noqa: E731
-    if not isinstance(mark, dict) or not isinstance(mark.get("made"), bool) or not number(mark.get("greatest_m")) or mark["made"] and not number(mark.get("mean_m")):
+    measure = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)  # noqa: E731
+    if not isinstance(mark, dict) or not isinstance(mark.get("made"), bool) or not measure(mark.get("greatest_m")) or mark["made"] and not measure(mark.get("mean_m")):
         return False
     place = mark.get("place")
     return mark["made"] if place is None else isinstance(place, dict) and all(isinstance(place.get(k), str) for k in ("side", "end", "ring", "part")) and \
-        number(place.get("along"))
+        measure(place.get("along"))
 
 
 def _lower(text: str) -> str:

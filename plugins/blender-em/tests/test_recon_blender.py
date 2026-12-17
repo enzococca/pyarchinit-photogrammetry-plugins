@@ -616,11 +616,26 @@ def test_a_rough_plan_made_regular_and_the_rooms_that_are_filled(live, site):
     assert "regolarizzata" in built["notes"][0] and live.objects()["Torre"]["props"]["ppg_regular"]
     call = dict(name="Alzato", completes=["1.USM2"], method="pianta dei resti")
     said = live.done("recon_propose", **call)
-    assert said["measures"]["volume_m3"] == pytest.approx(3 * TOWER.area, rel=0.015) and 0.02 < said["regular"]["greatest_m"] < 0.1
+    assert said["measures"]["volume_m3"] == pytest.approx(3 * TOWER.area, rel=0.015) and len(said["regular"]) == 1
+    assert said["regular"][0]["made"] and 0.02 < said["regular"][0]["greatest_m"] < 0.1
     assert not any("iempie" in w for w in said["warnings"])
     live.done("build", tool="solid", arguments={"name": "Blocco", "outline": [list(p) for p in box(-6, -5, 6, 5).exterior.coords[:4]], "z": [1.5, 4.5]}, epoch="Età romana")
     assert "riempie 2 vani della pianta di 1.USM2" in live.run("recon_propose", {**call, "objects": ["Blocco"]})["error"]
     assert any("Riempie 2 vani" in w for w in live.done("recon_propose", **call, objects=["Blocco"])["warnings"])
+
+
+@linked
+def test_a_recess_stays_and_is_said(live, site):
+    """What a regular shape would take away, kept with its mark through the server."""
+    from shapely.geometry import box
+    from test_recon_regular import rough
+
+    _remains(live, site, rough(box(0, 0, 8, 1).difference(box(3, 0.7, 4, 1)), 0.015, seed=0), 1.5)
+    built = live.done("build", tool="solid", arguments={"name": "Muro", "outline": "1.USM2", "z": [1.5, 4.5]}, epoch="Età romana")
+    assert "lato nord" in built["notes"][0] and "rientranza" in built["notes"][0]
+    said = live.done("recon_propose", name="Alzato", completes=["1.USM2"], method="pianta dei resti")
+    assert said["measures"]["volume_m3"] == pytest.approx(3 * 7.7, rel=0.02)
+    assert not said["regular"][0]["made"] and said["regular"][0]["place"]["side"] == "n" and said["regular"][0]["greatest_m"] > 0.25
 
 
 def _remains(live, site, plan, high) -> None:

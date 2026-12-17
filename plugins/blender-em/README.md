@@ -170,21 +170,24 @@ are closed solids, with their volume. The rooms inside the walls stay open and, 
 
 **Regular plans.** The outline a survey gives of a wall is uneven, and raised as it is it would draw flutes up the whole height. Walls are
 regular: the plan taken from a unit becomes, ring by ring, straight sides with sharp corners, a circle or an ellipse, or a smooth curve when none of
-them fits, each room with its own shape; sides nearly parallel or square are made so. A fallen corner or a hollow is closed
-over, as the rest of the face says. The shape keeps within 10 cm of at least three quarters of each outline (less for a small room), and nowhere farther than 50 cm, or
-than half the thickness of the wall; the answer and the card say the greatest and the mean distance from the remains. When no shape is that
-near the plan stays as it is, and that is said; a plan drawn with few corners is left alone. Ask for "the plan as it is in the remains" to keep every unevenness: a
-small recess or projection may otherwise be taken for one.
+them fits and the ring has no straight sides, each room with its own shape; sides nearly parallel or square are made so. This is done without asking only when no
+point of the plan moves by more than 10 cm. The answer and the card say the greatest and the mean distance from the remains. A recess or a
+projection less than 10 cm deep is smoothed with the rest: ask for "the plan as it is in the remains" to keep every unevenness.
+
+When a regular shape would move the plan farther than that, the plan stays as it is, and the answer and the card say by how much and where, as "up to 31 cm on the north
+side of the outer face, 3.2 m from its west end: perhaps a recess or a projection". Look there. If it was built, leave the plan as it is; if it is a fallen corner or a hollow, ask to make the
+plan regular: the model may not do it by itself. Then the shape keeps within 10 cm of at least three quarters of each outline (less for a small room), and nowhere farther than 50 cm, or
+than half the thickness of the wall, and the card says that a recess or a projection may have been closed. A plan drawn with few corners is left alone.
 
 **Rooms filled.** A model sometimes copies the corners of a plan and loses its rooms. When a proposal closes rooms of the unit it completes, the model is told once,
-and if it repeats it the card says "Fills 2 rooms of the plan of 1.USM2". Floors, roofs and fills, by their name or their shape, are not
-counted. You may accept it all the same.
+and if it repeats it the card says "Fills 2 rooms of the plan of 1.USM2". Floors, roofs and vaults, by their name or their shape, are not
+counted; a block built in thin courses is. You may accept it all the same.
 
 **Battered walls.** What rises starts from the plan of the *top* of the remains, the highest level where they are still whole, and not from
 their foot, which a leaning wall has wider. The assistant reads there how many degrees the outer faces and the inner ones lean, from the
 outlines at nine heights over the upper two thirds - the rubble at the foot is left out -, with the spread between one stretch and another;
 on less than 30 cm of height, or when the stretches differ by more than 5 degrees, it says that the batter cannot be measured: give it
-yourself. You may give any batter, for the outer faces and for the inner ones: every face is plane and has that lean. The inner faces are those around
+yourself. When the faces lean differently - one face of a straight wall and not the other, or a wall tilted as a whole - it says from how many degrees to how many, for one batter does not describe them. You may give any batter, for the outer faces and for the inner ones: every face is plane and has that lean. The inner faces are those around
 a room, or on the side of the centre of a circle: of a straight wall on its own all the faces are outer ones, its two ends included, and lean alike. The ends of a stretch of circle stay upright. When the faces would meet below the top you asked for, the solid is not made and the
 height where it stops is told. The outline of a survey, all of sides a few centimetres long, is made simpler for this, by 10 cm at most (less in a
 thin wall), and the answer says by how much.
@@ -226,7 +229,7 @@ PyArchInit and EMtools can write it again without losing them. A unit of the sam
 * A reconstruction is worth what it is based on: check the measures on the card, and the shape in Blender, before accepting. *Approximate*
   measures are those of the box around an object.
 * The models differ a lot, and the same request may come out differently twice: short requests, with numbers, come out best.
-* For one request: at most 40 rounds of tools, 100 steps in a build (about 60 when they are walls, towers and arches), and
+* For one request: at most 40 rounds of tools, 100 steps in a build (about 45 when they are walls, towers and arches), and
   about two million faces added by it.
 * An object with a sheared scale (a turned child of a stretched parent) cannot be exported as it is: apply the scale first.
 * What the program updates in Blender clears its redo (Ctrl+Shift+Z), not its undo.

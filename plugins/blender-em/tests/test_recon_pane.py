@@ -478,9 +478,9 @@ def test_a_card_says_where_a_plan_is_not_regular(pane):
     key = pane.propose("Muro", name="Muro", regular=[
         {"made": False, "greatest_m": 0.305, "place": place}, {"made": True, "greatest_m": 0.24, "mean_m": 0.02, "place": {**place, "side": "ne", "end": "", "ring": "e", "part": "s"}}])
     shown = said(pane.card(key))
-    for text in ("Pianta lasciata com'è nei resti: una forma regolare la sposterebbe fino a 31 cm sul lato nord della faccia esterna, a 3.4 m dal capo ovest: forse una rientranza o una sporgenza",
+    for text in ("Pianta lasciata com'è nei resti: una forma regolare la sposterebbe fino a 31 cm sul lato nord della faccia esterna, a 3,4 m dal capo ovest: forse una rientranza o una sporgenza",
                  "Pianta regolarizzata, scarto massimo 24 cm, medio 2 cm dai resti: può aver chiuso una rientranza o una sporgenza sulla curva del vano a est nel tratto a sud, a nord-est, "
-                 "3.4 m da est in senso antiorario"):
+                 "3,4 m da est in senso antiorario"):
         assert text in shown, text
 
 

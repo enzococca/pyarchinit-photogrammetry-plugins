@@ -169,20 +169,23 @@ loro volume. Le stanze dentro i muri restano vuote e, se i resti sono in più tr
 
 **Piante regolari.** Il contorno che un rilievo dà di un muro è irregolare, e alzato com'è disegnerebbe scanalature per tutta l'altezza. I muri sono
 regolari: la pianta presa da un'unità diventa, contorno per contorno, lati dritti con spigoli vivi, un cerchio o un'ellisse, o una curva liscia se nessuno di
-questi va bene, ogni vano con la sua forma; i lati quasi paralleli o quasi in squadra lo diventano. Uno spigolo caduto o un vuoto si chiude,
-come dice il resto della faccia. La forma sta entro 10 cm da almeno tre quarti di ogni contorno (meno per un vano piccolo), e in nessun punto oltre 50 cm, o
-oltre metà dello spessore del muro; la risposta e la scheda dicono lo scarto massimo e quello medio dai resti. Se nessuna forma è così
-vicina la pianta resta com'è, e viene detto; una pianta disegnata con pochi vertici non si tocca. Chiedi «la pianta com'è nei resti» per tenere ogni irregolarità: una piccola
-rientranza o sporgenza può altrimenti essere presa per tale.
+questi va bene e il contorno non ha lati dritti, ogni vano con la sua forma; i lati quasi paralleli o quasi in squadra lo diventano. Senza che tu lo chieda si fa solo se nessun
+punto della pianta si sposta di più di 10 cm. La risposta e la scheda dicono lo scarto massimo e quello medio dai resti. Una rientranza o una
+sporgenza profonda meno di 10 cm si perde con il resto: chiedi «la pianta com'è nei resti» per tenere ogni irregolarità.
+
+Se una forma regolare sposterebbe la pianta di più, la pianta resta com'è, e la risposta e la scheda dicono di quanto e dove, per esempio «fino a 31 cm sul lato nord
+della faccia esterna, a 3,2 m dal capo ovest: forse una rientranza o una sporgenza». Guarda lì. Se è costruita, lascia la pianta com'è; se è uno spigolo caduto o un vuoto, chiedi di rendere
+regolare la pianta: il modello non può farlo di sua iniziativa. Allora la forma sta entro 10 cm da almeno tre quarti di ogni contorno (meno per un vano piccolo), e in nessun punto oltre 50 cm, o
+oltre metà dello spessore del muro, e la scheda dice che può aver chiuso una rientranza o una sporgenza. Una pianta disegnata con pochi vertici non si tocca.
 
 **Vani riempiti.** A volte un modello copia i vertici di una pianta e ne perde i vani. Se una proposta chiude vani dell'unità che completa, al modello viene detto una volta,
-e se la ripete la scheda dice «Riempie 2 vani della pianta di 1.USM2». Solai, tetti e riempimenti, per il nome o per la forma, non si
-contano. Puoi accettarla lo stesso.
+e se la ripete la scheda dice «Riempie 2 vani della pianta di 1.USM2». Solai, tetti e volte, per il nome o per la forma, non si
+contano; un blocco costruito in filari sottili sì. Puoi accettarla lo stesso.
 
 **Muri a scarpa.** Ciò che si rialza parte dalla pianta della *sommità* dei resti, il livello più alto dove sono ancora interi, e non dal
 loro piede, che in un muro inclinato è più largo. Lì l'assistente legge di quanti gradi sono inclinate le facce esterne e quelle interne, dai
 contorni a nove altezze nei due terzi superiori - il crollo al piede resta fuori -, con la differenza fra un tratto e l'altro; su meno di
-30 cm di altezza, o se i tratti differiscono di più di 5 gradi, dice che la scarpa non si misura: dalla tu. Puoi dare la scarpa che vuoi,
+30 cm di altezza, o se i tratti differiscono di più di 5 gradi, dice che la scarpa non si misura: dalla tu. Se le facce sono inclinate in modo diverso - una sola delle due di un muro dritto, o un muro inclinato tutto intero - dice da quanti gradi a quanti, perché una sola scarpa non le descrive. Puoi dare la scarpa che vuoi,
 per le facce esterne e per quelle interne: ogni faccia è piana e ha quell'inclinazione. Le facce interne sono quelle intorno
 a una stanza, o dal lato del centro di un cerchio: di un muro dritto isolato sono tutte esterne, anche le due testate, e si inclinano allo stesso modo. Le estremità di un tratto di cerchio restano a piombo. Se le facce si incontrassero prima della sommità chiesta, il solido non si fa e
 viene detta l'altezza a cui si ferma. Il contorno di un rilievo, fatto di lati di pochi centimetri, viene per questo semplificato, al più di 10 cm (meno in
@@ -226,7 +229,7 @@ ed EMtools possono riscriverlo senza perderle. Un'unità dello stesso tempo di q
   *approssimate* sono quelle della scatola che racchiude un oggetto.
 * I modelli sono molto diversi tra loro, e la stessa richiesta può riuscire diversamente due volte: riescono meglio le richieste
   brevi, con i numeri.
-* Per una richiesta: al massimo 40 giri di strumenti, 100 passi in una costruzione (circa 60 se sono muri, torri e archi)
+* Per una richiesta: al massimo 40 giri di strumenti, 100 passi in una costruzione (circa 45 se sono muri, torri e archi)
   e circa due milioni di facce aggiunte.
 * Un oggetto con una scala obliqua (figlio ruotato di un oggetto stirato) non si può esportare com'è: applica prima la scala.
 * Ciò che il programma aggiorna in Blender azzera il suo *ripeti* (Ctrl+Shift+Z), non il suo *annulla*.
