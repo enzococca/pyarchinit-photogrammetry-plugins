@@ -602,6 +602,13 @@ class Plan:
     notes: list[str] = field(default_factory=list)  # what is not as it was asked, for the model and the user
 
 
+def with_shapes() -> None:
+    """Refused, in plain words, where the shapes cannot be made nor the plans read."""
+    if found := recon_shapes.older():
+        raise Refused(t("Per le forme e le piante serve shapely 2.1 o successivo, e qui c'è la {0}: aggiorna il programma (con pip: pip install -U shapely)",
+                        "The shapes and the plans need shapely 2.1 or later, and this is {0}: update the program (with pip: pip install -U shapely)").format(found))
+
+
 def reserved(name: str) -> bool:
     """Whether ``name`` is, or reads as, one of the collections of the plugin."""
     return unicodedata.normalize("NFKC", name).strip().casefold() in {n.casefold() for n in (RECON, CONTEXT, *LIVE)}
@@ -777,6 +784,7 @@ class _Judge:
         self.after = []
         number = sum("step" in s for s in self.plan.steps) + 1
         if tool in SHAPES:
+            with_shapes()
             made = getattr(self, "shape_" + tool)(copy.deepcopy(fields(arguments, SHAPES[tool], tool)))
         else:
             made = [(tool, copy.deepcopy(arguments))]
@@ -851,7 +859,7 @@ class _Judge:
         if inner >= outer:
             raise Refused(t("{0}: «outer» deve superare «inner»", "{0}: 'outer' must be more than 'inner'").format(what))
         end += 360 * math.ceil((start - end) / 360) if end < start else 0  # from 300 to 60 goes through 0
-        if not 0 < end - start <= 360:
+        if not 0 < end - start <= 360 + recon_shapes.ROUND:
             raise Refused(t("{0}: da «from» a «to» vanno al più 360 gradi", "{0}: from 'from' to 'to' are at most 360 degrees").format(what))
         if min(outer - inner, math.radians(end - start) * outer) < recon_shapes.MIN - 1e-9:
             raise thin
@@ -1285,4 +1293,4 @@ def guard(server_tool: str, arguments: dict, scene: dict) -> str | None:
 
 
 __all__ = ["RECON", "CONTEXT", "LINK", "LOOK", "MEASURE", "MODIFIERS", "Plan", "Refused", "absent", "fields", "guard",
-           "inspected", "judge", "marked", "matches", "meant", "read_scene", "reserved", "said", "tidy"]
+           "inspected", "judge", "marked", "matches", "meant", "read_scene", "reserved", "said", "tidy", "with_shapes"]

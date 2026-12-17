@@ -274,6 +274,22 @@ def test_a_large_surface_says_its_cells(session, blender):
     assert "0.05" in said["notes"][0] and len(steps(blender)[1]["args"]["faces"]) <= recon_shapes.CELLS
 
 
+@pytest.mark.parametrize("start, end", [(0, 360), (0.1, 360.1), (33.3, 393.3), (90, 449.995), (-180, 180), (200, 560.004), (17, 16.995)])
+def test_a_ring_that_goes_all_round_has_no_cut(session, blender, start, end):
+    """Within a hundredth of a degree, whatever it starts from: else two faces touch in the middle of the wall."""
+    run(session, "build", tool="solid", arguments={"name": "A", "ring": {"centre": [4, 7], "inner": 2, "outer": 2.5, "from": start, "to": end}, "z": [0, 0.6]})
+    mesh = solid((steps(blender)[1]["args"][k] for k in ("verts", "faces")))
+    assert mesh.is_watertight and mesh.euler_number == 0 and mesh.volume == pytest.approx(np.pi * 2.25 * 0.6, rel=2e-3)
+
+
+def test_an_older_shapely_is_said(session, blender, monkeypatch):
+    monkeypatch.delattr(shapely, "constrained_delaunay_triangles")
+    for tool, arguments in (("build", {"tool": "solid", "arguments": {"name": "A", "outline": "US12", "z": [0, 1]}}), ("measure", {"action": "plan", "objects": ["US12"]})):
+        error = session.run(tool, arguments)["error"]
+        assert "shapely 2.1" in error and shapely.__version__ in error
+    assert not blender.sent
+
+
 def test_repeated_corners_are_dropped(session, blender):
     outline = [[0, 0], [0, 0], [2, 0], [2, 0.0004], [2, 1], [0, 1], [0, 0]]
     run(session, "build", tool="solid", arguments={"name": "A", "outline": outline, "z": [0, 1]})

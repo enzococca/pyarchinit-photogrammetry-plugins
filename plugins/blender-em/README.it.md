@@ -212,7 +212,7 @@ trincee sintetiche, tre volte ciascuna, in italiano, misurando ciò che costruiv
 trincea 14 su 15 erano giuste; quella fallita, un arco, è stata costruita e poi non proposta. Gli strumenti sono stati migliorati su quella
 trincea, quindi dice poco di altri siti. Sulla seconda, fatta come controllo, 15 su 15; ma in cinque giri precedenti, mentre si correggevano
 ancora gli strumenti, erano state da 11 a 14, e due messaggi degli strumenti sono stati corretti dopo un errore visto lì: nemmeno questa è
-del tutto a parte. La stessa richiesta può fallire una volta su dieci: controlla le misure. Che cosa era fallito in quei giri: la luce di una porta
+del tutto a parte. Può fallire circa una richiesta su sette o otto: controlla le misure. Che cosa era fallito in quei giri: la luce di una porta
 misurata male, un basamento a due gradini con il gradino alla quota sbagliata. Non sono stati provati né resti veri né altri modelli.
 `evaluation/run_recon.py` chiede le stesse cose ad altri modelli.
 

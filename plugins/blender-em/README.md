@@ -211,8 +211,8 @@ PyArchInit and EMtools can write it again without losing them. A unit of the sam
 trenches, three times each, in Italian, and what it built was measured (heights within 5 cm, plan within 10 %). On the first trench
 14 of 15 were right; the one that failed, an arch, was built and then not proposed. The tools were improved on that trench, so it says little
 of other sites. On the second, made as a control, 15 of 15 - but in five earlier rounds, while the tools were still being mended, it had
-been 11 to 14, and two messages of the tools were mended after a failure seen there: it is not wholly apart either. The same request
-may well fail one time in ten: check the measures. What failed in those rounds: the opening of a door measured wrong, a base in two steps with the
+been 11 to 14, and two messages of the tools were mended after a failure seen there: it is not wholly apart either. About one
+request in seven or eight may fail: check the measures. What failed in those rounds: the opening of a door measured wrong, a base in two steps with the
 step at the wrong height. Neither real remains nor other models were tried.
 `evaluation/run_recon.py` asks other models the same.
 

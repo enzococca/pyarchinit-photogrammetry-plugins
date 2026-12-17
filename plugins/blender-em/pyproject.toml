@@ -11,8 +11,9 @@ license = "GPL-2.0-or-later"
 authors = [{ name = "Enzo Cocca", email = "enzo.ccc@gmail.com" }]
 requires-python = ">=3.10"
 # nothing the program does not already carry: the em.json is read as JSON, the WebSocket of EMtools
-# is spoken with the standard library, Blender runs blender_live.py in its own Python
-dependencies = []
+# is spoken with the standard library, Blender runs blender_live.py in its own Python; shapely is the
+# program's too, but a program installed with pip may have an older one
+dependencies = ["shapely>=2.1"]
 
 [project.urls]
 Homepage = "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/tree/main/plugins/blender-em"

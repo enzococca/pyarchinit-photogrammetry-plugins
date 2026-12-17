@@ -16,9 +16,15 @@ CELLS = 10_000  # of a surface, at most
 CORNERS = 60  # of an outline told to the model
 PIECES = 8  # holes, and stretches, told to the model
 MIN = 0.001  # metres: what is thinner is no wall, what is shorter no side
+ROUND = 0.01  # degrees: a ring that stops so near its start goes all round
 SPECK = 1e-4  # square metres: what is smaller in a plan is of how it was made
 
 Shape = tuple[list[list[float]], list[list[int]]]
+
+
+def older() -> str:
+    """The version of shapely when it is older than the 2.1 these shapes need, else ""."""
+    return "" if hasattr(shapely, "constrained_delaunay_triangles") and hasattr(shapely, "orient_polygons") else shapely.__version__
 
 
 def _loops(lower: np.ndarray, upper: np.ndarray) -> Shape:
@@ -86,7 +92,8 @@ def prism(plan, low: float, high: float) -> Shape:
 
 def _band(inner: float, outer: float, start: float, end: float) -> tuple[np.ndarray, np.ndarray, bool]:
     """The corners (u, v) of the two edges of a ring about the origin, and whether it goes all round."""
-    whole = end - start >= 360
+    whole = end - start >= 360 - ROUND
+    end = start + 360 if whole else end
     n = max(2, math.ceil((end - start) / STEP))
     a = np.radians(np.linspace(start, end, n + 1)[: n if whole else None])
     unit = np.column_stack([np.cos(a), np.sin(a)])
@@ -289,4 +296,4 @@ def plan(vertices, faces) -> dict | None:
             **({"parts_left_out": len(parts) - PIECES} if len(parts) > PIECES else {})}
 
 
-__all__ = ["arch", "cell", "circle", "corners", "footprint", "plan", "prism", "ring", "sheet", "simple", "thick", "tidy"]
+__all__ = ["arch", "cell", "circle", "corners", "footprint", "older", "plan", "prism", "ring", "sheet", "simple", "thick", "tidy"]

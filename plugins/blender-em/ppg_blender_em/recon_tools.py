@@ -35,7 +35,7 @@ from .inbox import world_of
 from .mcp_client import _without_folders
 from .recon import TYPES, Ledger, live, propose
 from .recon_guard import (CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, OBJECT, RECON, Refused, absent,
-                          fields, guard, inspected, judge, marked, matches, meant, read_scene, reserved, said, tidy)
+                          fields, guard, inspected, judge, marked, matches, meant, read_scene, reserved, said, tidy, with_shapes)
 from .recon_originals import MARKS, of_another, originals, refuse_unsure
 from .texts import t
 
@@ -554,6 +554,7 @@ class LiveSession:
 
     def _plans(self, arguments: dict) -> dict:
         arguments = fields({k: v for k, v in arguments.items() if k != "action"}, {"objects": MEASURE["objects"]}, "measure plan")
+        with_shapes()
         objects = self._listing(arguments)["objects"]
         patterns = arguments.get("objects")
         if patterns is None:
