@@ -951,6 +951,38 @@ def test_what_the_user_chose_stays_when_the_model_proposes_again(blender, built)
     assert (answer["type"], answer["epoch"]) == ("USVs", "Fase II")
 
 
+def test_the_material_is_proposed_by_name_and_decided_by_the_user(blender, built):
+    from ppg_blender_em import recon_aspect
+
+    answer = propose(built, look="Terra cruda")
+    kept = Ledger(built.folders).get(answer["proposal"])
+    assert kept.look == "earth" and answer["look"] == "Terra cruda"
+    assert "look" not in propose(built, objects=["Muro"], name="x").get("kept", {})
+    assert Ledger(built.folders).get(propose(built, look="1.US12")["proposal"]).look == "unit:n12"
+    recon_aspect.set_look(built.folders, [p for p in Ledger(built.folders).all() if p.state == "proposed"][0].id, "wood")
+    assert propose(built, look="plaster")["look"] == "Legno"  # what it is told is what holds
+    for wrong in ("gold", "1.US13", "/Users/x/stone.jpg", 7):
+        error = propose(built, look=wrong)["error"]
+        assert ("look" in error and "1.US12" in error and "plaster" in error) or wrong == 7
+
+
+def test_the_surroundings_take_a_material_by_name(blender, session):
+    from ppg_blender_em import recon_aspect
+
+    told = []
+    session.dressed = lambda: told.append(1)
+    call = {"tool": "object", "arguments": {"action": "create", "kind": "cone", "name": "Palma 1"}, "context": True, "look": "palm"}
+    assert session.run("build", call)["created"] == ["Palma 1"] and told == [1]
+    assert recon_aspect._said(session.folders)["context"] == {"Palma 1": "palm"}
+    inside = {"tool": "object", "arguments": {"action": "create", "kind": "cone", "name": "Palma 2", "look": "Foglie di palma"}, "context": True}
+    assert "error" not in session.run("build", inside)
+    assert recon_aspect._said(session.folders)["context"] == {"Palma 1": "palm", "Palma 2": "palm"}
+    count = len(blender.sent)
+    for more in ({"context": True, "look": "1.US12"}, {"context": True, "look": "gold"}, {"epoch": "Fase I", "look": "palm"}):
+        call = {"tool": "object", "arguments": {"action": "create", "kind": "cone", "name": "Altro"}, **more}
+        assert "look" in session.run("build", call)["error"] and len(blender.sent) == count
+
+
 def test_the_measures_are_those_of_the_surface(blender, built):
     """As Blender 5.1 gives them: the bound_box of a subdivided mesh is its cage, with the loose vertices."""
     blender.cages["Muro"] = ((-4, -4, -4), (4, 4, 4))

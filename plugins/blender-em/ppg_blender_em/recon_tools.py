@@ -29,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import recon_shapes
+from . import recon_aspect, recon_shapes
 from .emjson import Epoch, Matrix, Unit, _parsed
 from .inbox import world_of
 from .mcp_client import _without_folders
@@ -221,6 +221,7 @@ class LiveSession:
         self.client, self.pid, self.folders, self.matrix = client, pid, folders, matrix
         self.propose = propose or self._record
         self.request = self.provider = self.model = ""
+        self.dressed: Callable[[], None] = lambda: None  # told when something of the environment was given a material
         self.turn_objects: list[str] = []
         self._turn = 0
         self._token, self._count = uuid.uuid4().hex[:8], 0
@@ -670,7 +671,7 @@ class LiveSession:
             return arguments
         tool, inner = meant(arguments["tool"], arguments["arguments"])
         out = {**arguments, "tool": tool, "arguments": inner}
-        for key in ("epoch", "context") if isinstance(inner, dict) else ():
+        for key in ("epoch", "context", "look") if isinstance(inner, dict) else ():
             if key in inner and inner[key] == out.setdefault(key, inner[key]):
                 out["arguments"] = {k: v for k, v in out["arguments"].items() if k != key}
         return out
@@ -680,12 +681,16 @@ class LiveSession:
         words = said(lambda v: isinstance(v, str), "un testo", "a text")
         fields(arguments, {"tool": words, "arguments": said(lambda v: isinstance(v, dict), "un oggetto JSON (il testo dato non è un JSON valido)",
                                                             "a JSON object (the text given is not valid JSON)"),
-                           "epoch": words, "context": said(lambda v: isinstance(v, bool), "true o false", "true or false")}, "build")
+                           "epoch": words, "look": words, "context": said(lambda v: isinstance(v, bool), "true o false", "true or false")}, "build")
         if not {"tool", "arguments"} <= {*arguments}:
             raise Refused(t("build: servono «tool» e «arguments»", "build: 'tool' and 'arguments' are needed"))
         epoch, context = arguments.get("epoch") or None, arguments.get("context", False)
         if epoch and context:
             raise Refused(t("build: o un'epoca o il contesto ambientale, non tutti e due", "build: an epoch or the environment, not both"))
+        look = self._look_named(arguments["look"], [], "build") if arguments.get("look") else None
+        if look and not context:
+            raise Refused(t("build: look è per l'ambiente (context=true); quello di un'ipotesi si dice in recon_propose",
+                            "build: look is for the environment (context=true); that of a hypothesis is said in recon_propose"))
         if epoch:
             self._epoch(epoch)
         mark, revision = self._sync()  # the revision first: what changes through the server from now on stops the build
@@ -739,6 +744,9 @@ class LiveSession:
         kept = [back.get(n, n) for n in self.turn_objects]
         self.turn_objects = [n for n in dict.fromkeys(kept + created) if n in after]
         answer: dict = {"done": True, "created": created}
+        if look and created and self.folders is not None:
+            recon_aspect.set_context(self.folders, dict.fromkeys(created, look))
+            self.dressed()
         places = {c for n in created for c in after[n]["collections"]}
         if len(places) == 1:
             answer["collection"] = places.pop()
@@ -808,7 +816,7 @@ class LiveSession:
         refs = lambda v: isinstance(v, list) and len(v) <= 50 and all(map(words, v))  # noqa: E731
         fields(arguments, {"name": words, "type": lambda v: isinstance(v, str), "completes": refs, "rests_on": refs,
                            "epoch": lambda v: v is None or isinstance(v, str), "part": lambda v: v in ("missing", "whole"),
-                           "later": lambda v: isinstance(v, bool), "method": words, "objects": MEASURE["objects"]}, "recon_propose")
+                           "later": lambda v: isinstance(v, bool), "method": words, "look": words, "objects": MEASURE["objects"]}, "recon_propose")
         for key in ("name", "method"):
             if key not in arguments:
                 raise Refused(t("recon_propose: manca «{0}»", "recon_propose: '{0}' is missing").format(key))
@@ -823,6 +831,7 @@ class LiveSession:
         if not completes and not rests_on:
             raise Refused(t("recon_propose: di' quali unità completa (completes) o su quali poggia (rests_on)",
                             "recon_propose: say which units it completes (completes) or rests on (rests_on)"))
+        look = self._look_named(arguments["look"], completes, "recon_propose") if "look" in arguments else ""
         known = self._listing()["objects"]
         names = self.turn_objects if "objects" not in arguments else \
             [n for p in arguments["objects"] for n in ([p] if p in known else [n for n in known if matches(p, n)] or [p])]
@@ -854,7 +863,7 @@ class LiveSession:
         built = next(iter(built_in.values())) if len(built_in) == 1 else None  # they were built for that epoch
         proposal = {"name": arguments["name"].strip(), "type": kind, "part": part, "later": arguments.get("later"), "epoch": ref(epoch),
                     "completes": completes, "rests_on": rests_on, "method": arguments["method"].strip(), "objects": names,
-                    "measures": self._measures(names)}
+                    "measures": self._measures(names), **({"look": look} if look else {})}
         taken = self.propose({**proposal, "deleted": sorted(self._deleted - {*known}), "built_in": ref(built), "collections": sorted({c for n in names for c in known[n]["collections"]})})
         if "error" in taken:
             return {"error": taken["error"]}
@@ -863,11 +872,21 @@ class LiveSession:
             taken["areas"] = sorted(areas)
         answer = {**proposal, **{k: v for k, v in taken.items() if k != "id"}, "proposal": taken.get("id"),
                   "completes": [u["name"] for u in completes], "rests_on": [u["name"] for u in rests_on]}
+        if answer.get("look"):
+            answer["look"] = recon_aspect.name_of(answer["look"], self.matrix)
         if doubt:
             answer["warnings"] = [*answer.get("warnings", []), doubt]
         if context:
             answer["left_out"] = context
         return answer
+
+    @staticmethod
+    def _look_named(name: str, completes: list[dict], tool: str) -> str:
+        """The material called so; of the units only those the proposal ``completes``."""
+        key = recon_aspect.key_of(name, completes)
+        if key is None:
+            raise Refused(t("{0}: look è uno tra {1}", "{0}: look is one of {1}").format(tool, ", ".join([*recon_aspect.PALETTE, *(u["name"] for u in completes)])))
+        return key
 
     def _holding(self, names: list[str], units: set[str], known: dict) -> str:
         """The doubt on a missing part that seems to be the whole: the proxies of the ``units`` inside the box of the objects. "" without any."""
@@ -1022,12 +1041,13 @@ def _offered() -> list[tuple[str, str, dict]]:
          "object is heavy, decimate a copy in a build of its own, then use that copy. epoch: the epoch of the matrix the reconstruction belongs to; its objects "
          f"go into the collection of that epoch. context=true: plants, water, people and other surroundings, which go into '{CONTEXT}' "
          "marked as illustrative and are never proposed as units: every tree, field, canal or ground that only sets the scene goes there, "
-         "never in the collection of an epoch.\n"
+         f"never in the collection of an epoch. With it, look: what the objects made are shown as, one of {', '.join(recon_aspect.PALETTE)}; "
+         "make what is of another material in another build.\n"
          "An object you change keeps its name: built again under a new name, it leaves the old one, and its proposal, behind.\n"
          "For an ancient ground do not invent the relief: surface lays it on the survey, within the outline.",
          _schema({"tool": {"type": "string", "enum": ["batch", "solid", "surface", "object", "mesh_edit", "modifier", "set", "material"]},
                   "arguments": {"type": "object", "description": "the arguments of the tool; for batch {\"steps\": [{\"op\", \"args\"}]}"},
-                  "epoch": text, "context": flag}, "tool", "arguments")),
+                  "epoch": text, "context": flag, "look": {"type": "string", "enum": [*recon_aspect.PALETTE]}}, "tool", "arguments")),
         ("undo",
          "Undo your own last builds of this session, one step per build. Never a change of the user or of the live link with the "
          "program: when one came after your build, it is refused.",
@@ -1039,14 +1059,16 @@ def _offered() -> list[tuple[str, str, dict]]:
          "special find). completes: the units it completes; rests_on: the units it rests on; at least one of the two. "
          "part: missing (default, only the lost part) or whole (remains included). method: in one or two sentences what the shape is "
          "based on - measures, symmetry, comparisons - and what is guessed. epoch: the one the request is about; leave it out only when "
-         "the request does not say it. later=true only when the request says that the hypothesis is a later addition to those units, not "
+         "the request does not say it. look: what it was made of, to show it so beside the plain hypothesis: the name of a unit it "
+         f"completes (the masonry of its photographs, the default when they are good enough) or one of {', '.join(recon_aspect.PALETTE)}; say it only "
+         "when the request or the comparisons do. It is a suggestion: the user decides. later=true only when the request says that the hypothesis is a later addition to those units, not "
          "of their time. Objects of a proposal the user has not accepted yet: the new one replaces that, and what you do "
          "not say of type, epoch and later stays as the user chose (kept); those of an accepted one are refused. "
          "The answer says in to_choose what the user still has to choose: ask; and in warnings what to tell the user. "
          f"Objects of '{CONTEXT}' are never proposed.",
          _schema({"name": text, "type": {"type": "string", "enum": list(TYPES)}, "completes": {"type": "array", "items": text},
                   "rests_on": {"type": "array", "items": text}, "epoch": text, "part": {"type": "string", "enum": ["missing", "whole"]},
-                  "later": flag, "method": text, "objects": {**_NAMES, "description": "default: what you built in this request"}},
+                  "later": flag, "method": text, "look": text, "objects": {**_NAMES, "description": "default: what you built in this request"}},
                  "name", "method")),
     ]
 
