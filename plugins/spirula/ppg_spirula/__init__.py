@@ -13,7 +13,7 @@ AMD, Intel and Apple GPUs, one executable, no Python or CUDA).
   by itself the first time Spirula is needed and missing;
 * *Plugin > Spirula > Dove sta Spirula Studio...* - the executable (found by itself on the PATH
   and in the usual folders);
-* *File > Esporta > Splat (PLY 3D Gaussian Splatting)* - the splat in the survey coordinates of
+* *File > Esporta > Dai plugin > Splat (PLY 3D Gaussian Splatting)* - the splat in the survey coordinates of
   the chunk (positions, rotations, scales and spherical harmonics moved from the frame Spirula
   trained it in); *Splat (PLY, sistema dell'addestramento)* - the splat as Spirula wrote it;
 * ``ppg plugin spirula train|mesh|open|export|install|where ...`` - the same from the command line.
@@ -224,9 +224,9 @@ class SpirulaPlugin(Plugin):
                   bool(s.get("viewer", False))),
             Field("port", t("Porta del visualizzatore", "Viewer port"), int(s.get("port", 7007)), minimum=1024, maximum=65535),
         ], intro=t("Spirula Studio addestra gli splat dal modello COLMAP e dalle foto del chunk, sulla GPU (Vulkan). "
-                   "Lo splat (splat.ply) diventa un prodotto del chunk: File > Esporta > Splat, o Apri in Spirula Studio.",
+                   "Lo splat (splat.ply) diventa un prodotto del chunk: Splat in File > Esporta, o Apri in Spirula Studio.",
                    "Spirula Studio trains the splats from the COLMAP model and the photos of the chunk, on the GPU "
-                   "(Vulkan). The splat (splat.ply) becomes a product of the chunk: File > Export > Splat, or Open in "
+                   "(Vulkan). The splat (splat.ply) becomes a product of the chunk: Splat in File > Export, or Open in "
                    "Spirula Studio."))
         if v is None:
             return

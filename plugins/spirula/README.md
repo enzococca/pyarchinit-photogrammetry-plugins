@@ -14,8 +14,8 @@ compute on NVIDIA, AMD, Intel and Apple GPUs, no Python, CUDA or COLMAP to insta
 | *Plugin > Spirula > Apri lo splat in Spirula Studio* | the splat in the viewer of Spirula Studio |
 | *Plugin > Spirula > Installa Spirula Studio...* | the latest release of GitHub for this computer (macOS on Apple Silicon: the dmg, into `/Applications`; Windows and Linux x86_64: the zip with the executable, into `%LOCALAPPDATA%\Programs\Spirula Studio` or `~/.local/share/spirula-studio`), downloaded, checked with the SHA-256 GitHub publishes and installed. Offered by itself the first time a step needs Spirula and it is missing. |
 | *Plugin > Spirula > Dove sta Spirula Studio...* | the executable: found by itself on the PATH, in `/Applications/Spirula Studio.app`, in the usual folders, or given here (also `PPG_SPIRULA`) |
-| *File > Esporta > Splat (PLY 3D Gaussian Splatting)* | the splat in the survey coordinates of the chunk (its CRS, or its local frame): positions, rotations, scales and spherical harmonics moved from the frame Spirula trained it in; positions as doubles when the coordinates are large (projected systems) |
-| *File > Esporta > Splat (PLY, sistema dell'addestramento)* | the splat as Spirula wrote it, in the frame of its training |
+| *File > Esporta > Dai plugin > Splat (PLY 3D Gaussian Splatting)* | the splat in the survey coordinates of the chunk (its CRS, or its local frame): positions, rotations, scales and spherical harmonics moved from the frame Spirula trained it in; positions as doubles when the coordinates are large (projected systems) |
+| *File > Esporta > Dai plugin > Splat (PLY, sistema dell'addestramento)* | the splat as Spirula wrote it, in the frame of its training |
 
 From the command line:
 
