@@ -491,6 +491,81 @@ def test_the_shapes_of_the_plugin(live):
 
 
 @linked
+def test_a_tower_raised_on_its_own_plan(live, site):
+    """Round and hollow, with a wall across it and one more stretch of wall outside, built from the proxy alone: as the remains of a
+    tower come from a survey. In Blender: open rooms, closed bodies, exact volume, level tops; and the glTF of *Accetta* keeps them."""
+    import shapely
+    from shapely.geometry import MultiPolygon, Polygon, box
+
+    from ppg_blender_em import recon_shapes
+
+    k = np.radians(np.arange(72) * 5)
+    outer, inner = (Polygon(np.column_stack([1.3 * np.cos(k), np.sin(k)]) * r + (6, 4)) for r in (3.0, 2.3))  # oval
+    tower = outer.difference(inner).union(box(5.8, 1.5, 6.2, 6.5))
+    plan = MultiPolygon([tower, box(12, 1, 12.6, 4)])
+    v, f = recon_shapes.prism(plan, 0.0, 0.9)
+    live.user("""
+        o = bpy.data.objects["1.USM2"]
+        mesh = bpy.data.meshes.new("torre")
+        mesh.from_pydata(verts, [], faces)
+        o.data = mesh
+        o.matrix_world = __import__("mathutils").Matrix()
+    """, verts=v, faces=f)
+    scene_file = live.user("out = bpy.data.objects['1.USM2']['ppg_file']")
+    triangles = [[a, b, c] for face in f for a, b, c in _fan(np.asarray(v), face)]
+    scene.write_proxy_glb(site.folders.base / scene_file, "1.USM2", np.asarray(v), np.asarray(triangles), (0, 0, 0))
+
+    told, = live.done("measure", action="plan", objects=["1.USM2"])["plans"]
+    assert [len(p.get("holes", ())) for p in told["parts"]] == [2, 0] and told["area_m2"] == pytest.approx(plan.area, abs=2e-3)
+    live.done("build", tool="solid", arguments={"name": "Torre", "outline": "1.USM2", "z": [0.9, 5.4]}, epoch="Età romana")
+    volume, closed, bodies, tops, sharp = live.user("""
+        import bmesh
+        from mathutils import Vector
+        o, m = bpy.data.objects["Torre"], bmesh.new()
+        m.from_mesh(o.data)
+        left, bodies = {*m.verts}, 0
+        while left:
+            todo, bodies = [left.pop()], bodies + 1
+            while todo:
+                for e in todo.pop().link_edges:
+                    for w in e.verts:
+                        if w in left:
+                            left.discard(w)
+                            todo.append(w)
+        tops = sorted({round((o.matrix_world @ v.co).z, 4) for v in m.verts})
+        level = [p for p in o.data.polygons if abs(p.normal.z) > 0.5]
+        sharp = max(Vector(o.data.corner_normals[k].vector).angle(Vector((0, 0, 1 if p.normal.z > 0 else -1))) for p in level for k in p.loop_indices)
+        out = [m.calc_volume(signed=True), all(e.is_contiguous for e in m.edges), bodies, tops, sharp]
+    """)
+    assert volume == pytest.approx(4.5 * plan.area, rel=2e-3) and closed and bodies == 2 and tops == [0.9, 5.4] and sharp < 0.01
+    inside = live.user("""
+        from mathutils import Vector
+        o = bpy.data.objects["Torre"]
+        out = [o.ray_cast(o.matrix_world.inverted() @ Vector((x, y, 9)), Vector((0, 0, -1)))[0] for x, y in points]
+    """, points=[[4.5, 4], [7.5, 4], [6, 4], [6, 1.2], [10.5, 4], [12.3, 2]])
+    assert inside == [False, False, True, True, False, True]  # two rooms, the wall across, the ring, nothing between, the stretch outside
+
+    path = site.folders.base / "torre.glb"
+    vertices, faces = inbox.world_of(path, live.export(["Torre"], path))
+    measured = inbox.measure(vertices, faces)
+    assert measured["volume_m3"] == pytest.approx(4.5 * plan.area, rel=2e-3)
+    assert shapely.area(recon_shapes.footprint(vertices - vertices.min(0), faces)) == pytest.approx(plan.area, rel=2e-3)
+
+
+def _fan(v, face):
+    """The triangles of a face: of a convex one, or of the caps the plugin makes."""
+    from shapely import constrained_delaunay_triangles, get_coordinates, get_parts
+    from shapely.geometry import Polygon
+
+    if len(face) == 3:
+        return [face]
+    if len(face) == 4 and len({*v[face][:, 2]}) > 1:
+        return [[face[0], face[1], face[2]], [face[0], face[2], face[3]]]
+    at = {tuple(v[k][:2]): k for k in face}
+    return [[at[tuple(p)] for p in get_coordinates(t)[:3]] for t in get_parts(constrained_delaunay_triangles(Polygon(v[face][:, :2])))]
+
+
+@linked
 def test_given_up_while_blender_is_busy(live, site):
     """*Annulla* does not wait for a Blender that does not answer, and the link goes on after it."""
     from ppg_blender_em.recon_guard import Refused
