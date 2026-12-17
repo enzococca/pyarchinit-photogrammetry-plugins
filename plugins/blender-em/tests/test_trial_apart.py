@@ -62,6 +62,7 @@ up = lambda z: int(260 - (z - 1.25) * 200)  # noqa: E731 - the row of a height
 
 @pytest.mark.parametrize("apart", ["", "a", "b", "ab"])
 def test_what_the_manifest_says(dig, monkeypatch, apart):  # noqa: F811
+    dig.show(True)  # the tile is there already when the trial is put on
     monkeypatch.setattr(recon_aspect, "APART", apart)
     times, was = [], recon_look.lightness
     monkeypatch.setattr(recon_look, "lightness", lambda *a: times.append(1) or was(*a))
