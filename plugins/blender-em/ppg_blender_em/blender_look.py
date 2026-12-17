@@ -31,6 +31,7 @@ LOOK = "ppg_look"  # on a material: it is one of these, and which
 MAP, SEAM, NORMAL, WIDE = "ppg_look_map", "ppg_look_seam", "ppg_look_normal", "ppg_look_wide"  # attributes of the corners
 KEY, ADDED = "ppg_look_key", "ppg_look_slot"  # on a mesh: what the map was made of; the slot was added here
 WAS = "ppg_look_was_"  # on an object: the material a slot of its own had
+SLOTS = "ppg_look_slots"  # on an object: the materials its mesh had in the slots when that was written
 TINT = "ppg_tint"  # on an object: the colour of the hypothesis, linear
 ASPECT = "ppg_aspect"  # on the scene: what was put on last
 REALISTIC = "realistic"
@@ -328,8 +329,22 @@ PALETTE = {"plaster": _plaster, "earth": _earth, "wood": _wood, "palm": _palm, "
 SHOWN = {"plaster": "#d8cbb0", "earth": "#a5835a", "wood": "#7a5a38", "palm": "#9a8550", "ground": "#a98e69", "water": "#2d544c", MASONRY: "#a08a6c"}
 
 
+def _from_here(image) -> None:
+    """The picture named from the folder of the .blend, once that is saved: where the project is stays out of it."""
+    if bpy.data.filepath and not image.filepath.startswith("//") and image.library is None:
+        try:
+            image.filepath = bpy.path.relpath(image.filepath)
+        except ValueError:  # another disk, on Windows
+            pass
+
+
 def _image(path: str, data: bool = False):
     image = bpy.data.images.load(path, check_existing=True)
+    if not min(image.size):  # what opens is not always a picture
+        if not image.users:
+            bpy.data.images.remove(image)
+        raise ValueError(f"{os.path.basename(path)} is no picture")
+    _from_here(image)
     if data and image.colorspace_settings.name != "Non-Color":
         image.colorspace_settings.name = "Non-Color"
     image["ppg"] = True
@@ -465,13 +480,43 @@ def _editable(obj) -> bool:
         data.library is None and obj.mode != "EDIT"
 
 
+def _follow(obj) -> list:
+    """The materials kept for the slots of ``obj`` (:data:`WAS`) with the slots they are of, when the user took one away, added one or
+    moved them meanwhile: a slot has no name, it is known by the material its mesh has in it. What :data:`SLOTS` says of them now:
+    of each that material, and whether it was lent by :func:`dress` to an empty one."""
+    now = [m.name_full if m is not None else "" for m in obj.data.materials]
+    try:
+        had = json.loads(obj[SLOTS])
+    except (KeyError, TypeError, ValueError):
+        return [[name, False] for name in now]
+    names = [name for name, _ in had]
+    if names == now:
+        return had
+    where = {}  # of each slot, which it was
+    for k, name in enumerate(now):
+        before = [i for i, other in enumerate(names) if other == name]
+        nth = now[:k].count(name)
+        if nth < len(before):
+            where[k] = before[nth]
+    if len(names) == len(now) and len(where) < len(now):  # only another material in the mesh
+        where = {k: k for k in range(len(now))}
+    kept = {k: obj[WAS + str(k)] for k in range(len(had)) if WAS + str(k) in obj}
+    for k in kept:
+        del obj[WAS + str(k)]
+    for k, i in where.items():
+        if i in kept:
+            obj[WAS + str(k)] = kept[i]
+    obj[SLOTS] = json.dumps(out := [[name, k in where and had[where[k]][1]] for k, name in enumerate(now)])
+    return out
+
+
 def dress(obj, mat, tint) -> bool | None:
     """``mat`` on the slots of ``obj`` that are not of the user. Whether anything changed; None when all its materials are the user's."""
-    changed = False
+    changed, slots = False, _follow(obj)
     if not len(obj.material_slots):
         obj.data.materials.append(None)
         obj.data[ADDED] = True
-        changed = True
+        slots, changed = [["", False]], True
     worn, dressed = False, obj.get(TINT) is not None or any(is_look(s.material) for s in obj.material_slots)
     for k, slot in enumerate(obj.material_slots):
         now = slot.material
@@ -486,9 +531,14 @@ def dress(obj, mat, tint) -> bool | None:
                     obj.data.materials[k] = now  # the assistant gave it while the look was on
             else:
                 obj[WAS + str(k)] = now if now is not None else ""
+                if now is not None and obj.data.materials[k] is None and obj.data.users == 1:
+                    obj.data.materials[k] = now  # the slot is known by it
+                    slots[k] = [now.name_full, True]
         slot.link = "OBJECT"
         slot.material = mat
         changed = True
+    if any(k.startswith(WAS) for k in obj.keys()) and obj.get(SLOTS) != (said := json.dumps(slots)):
+        obj[SLOTS] = said
     if worn and [round(v, 4) for v in obj.get(TINT) or ()] != [round(v, 4) for v in tint]:
         obj[TINT] = list(tint)
         changed = True
@@ -497,8 +547,10 @@ def dress(obj, mat, tint) -> bool | None:
 
 def undress(obj) -> bool:
     """The slots of ``obj`` as they were before the look. What was put there since by the user stays."""
-    changed = False
+    changed, slots = False, _follow(obj)
     for k, slot in enumerate(obj.material_slots):
+        if slots[k][1]:
+            obj.data.materials[k] = None
         if slot.link != "OBJECT" or not is_look(slot.material):
             continue
         was = obj.get(WAS + str(k))
@@ -508,7 +560,7 @@ def undress(obj) -> bool:
         changed = True
     if not changed and obj.get(TINT) is None:
         return False
-    for key in [k for k in obj.keys() if k == TINT or k.startswith(WAS)]:
+    for key in [k for k in obj.keys() if k in (TINT, SLOTS) or k.startswith(WAS)]:
         del obj[key]
     data = obj.data
     if data.users == 1 or not any(is_look(s.material) for o in bpy.data.objects if o.data == data for s in o.material_slots):
@@ -572,20 +624,21 @@ def put(scene, looks: dict, base: str, found, signature, say) -> bool:
             continue
         look, muted, tint, seed = want[o]
         try:
-            mat = material(look, base, muted)
-        except Exception as exc:  # noqa: BLE001 - a picture that does not open: the others go on
+            did = dress(o, material(look, base, muted), tint)
+            if did is None:
+                say(f"{o.name} keeps its own material")
+                continue
+            changed = did or changed
+            if o.type == "MESH" and masters.setdefault(o.data.name_full, o.name) == o.name:  # of those that share a mesh, the first
+                lay(o, look, signature(o), seed)
+        except Exception as exc:  # noqa: BLE001 - a picture that does not open, a mesh of a kind never seen: the others go on
             say(f"{o.name} stays as it is: {exc}")
             changed = undress(o) or changed
-            continue
-        did = dress(o, mat, tint)
-        if did is None:
-            say(f"{o.name} keeps its own material")
-            continue
-        changed = did or changed
-        if o.type == "MESH" and masters.setdefault(o.data.name_full, o.name) == o.name:  # of those that share a mesh, the first
-            lay(o, look, signature(o), seed)
     if changed:
         _drop_unused()
+    for image in bpy.data.images:
+        if image.get("ppg") and bpy.data.filepath:
+            _from_here(image)
     return changed
 
 

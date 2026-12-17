@@ -772,6 +772,7 @@ def test_undo_takes_a_number_of_steps_only(blender, built, arguments):
 
 def test_scene_lists_units_with_epoch_and_relations_and_no_shift(blender, built):
     blender.selected = ["US12", "Cubo utente"]
+    blender.user(lambda s: s["objects"]["Palma"]["props"].update({f"ppg_look_{k}": "x" for k in ("was_0", "was_12", "slots", "of_tomorrow")}))
     answer = built.run("scene", {})
     units = {u["name"]: u for u in answer["units"]}
     assert units["1.US13"]["epoch"] == "Fase II" and units["1.US13"]["relations"]["overlies"] == ["1.US12"]

@@ -395,6 +395,14 @@ def test_a_chunk_without_texture_says_so(tmp_path):
     assert "texture" in reason_of(walls.flat(tmp_path, masonry(2, 2, TEXEL), 2, 2, texture=False))
 
 
+def test_without_a_model_it_says_so(tmp_path):
+    chunk = walls.flat(tmp_path, masonry(2, 2, TEXEL), 2, 2)
+    (chunk.data_dir / "model.ply").unlink()
+    assert "non ha un modello" in reason_of(chunk) and "Costruisci modello" in reason_of(chunk)
+    chunk.products.pop("model")
+    assert "non ha un modello" in reason_of(chunk)
+
+
 def test_a_texture_whose_file_is_gone_says_so(tmp_path):
     chunk = walls.flat(tmp_path, masonry(2, 2, TEXEL), 2, 2)
     (chunk.data_dir / "model_texture.jpg").unlink()

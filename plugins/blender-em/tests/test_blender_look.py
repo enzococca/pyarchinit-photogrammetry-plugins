@@ -24,7 +24,7 @@ pytestmark = [pytest.mark.blender, pytest.mark.skipif(EXE is None, reason=NO_BLE
 TEXEL = 0.005
 
 # what there is to find again as it was: of each object its slots, its properties and attributes, its signature; the materials, the images
-STATE = """
+STATE = """import os
 def state():
     look = live["LOOKS"]
     out = {o.name: [[(s.link, s.material and s.material.name) for s in o.material_slots], [m and m.name for m in o.data.materials],
@@ -191,6 +191,105 @@ def test_a_material_the_assistant_gives_meanwhile_is_there_after(dig):
     assert dig.run("out = worn('Muro') + worn('Dipinto')") == ["PPG aspetto Come 1.USM2"] * 2
     dig.show(False)
     assert dig.run("out = [worn('Muro'), worn('Dipinto'), [s.link for s in bpy.data.objects['Muro'].material_slots]]") == [["Calce"], ["Calce"], ["DATA"]]
+
+
+SLOTS = """make('Muro', (4, .6, 1)); o = bpy.data.objects['Muro']
+for k in range(4):
+    o.data.materials.append(material('m%d' % k, True))
+for k, s in enumerate(o.material_slots):
+    s.link = 'OBJECT' if k else 'DATA'
+    s.material = material('o%d' % k, True) if k else s.material"""
+WORN = "out = [(s.link, s.material and s.material.name) for s in bpy.data.objects['Muro'].material_slots]"
+
+
+@pytest.mark.parametrize("empty", [False, True], ids=["in the mesh too", "empty in the mesh"])
+@pytest.mark.parametrize("gone", [0, 1, 3])
+def test_a_slot_the_user_removes_meanwhile_takes_only_its_own_material(dig, gone, empty):
+    dig.run(SLOTS)
+    if empty:
+        dig.run("for k in (1, 2, 3): bpy.data.objects['Muro'].data.materials[k] = None")
+    before = dig.run(WORN)
+    dig.propose("Muro")
+    dig.show(True)
+    assert {name for _, name in dig.run(WORN)} == {"PPG aspetto Come 1.USM2"}
+    dig.run(f"o = bpy.data.objects['Muro']; bpy.context.view_layer.objects.active = o; o.active_material_index = {gone}; bpy.ops.object.material_slot_remove()")
+    dig.show(False)
+    assert dig.run(WORN) == before[:gone] + before[gone + 1:]
+    mesh = [None if empty and k else f"m{k}" for k in range(4)]
+    assert dig.run("out = [m and m.name for m in bpy.data.objects['Muro'].data.materials]") == mesh[:gone] + mesh[gone + 1:]
+    assert not [k for k in dig.run("out = list(bpy.data.objects['Muro'].keys())") if "look" in k]
+
+
+def test_a_slot_added_or_moved_meanwhile(dig):
+    dig.run(SLOTS)
+    before = dig.run(WORN)
+    dig.propose("Muro")
+    dig.show(True)
+    ops = "o = bpy.data.objects['Muro']; bpy.context.view_layer.objects.active = o; "
+    dig.run(ops + "o.active_material_index = 3; bpy.ops.object.material_slot_add(); o.data.materials[4] = material('nuovo')")
+    dig.run(ops + "o.active_material_index = 2; bpy.ops.object.material_slot_move(direction='UP')")
+    dig.show(False)
+    said = dig.run(WORN)
+    assert said[:4] == [before[0], before[2], before[1], before[3]] and said[4][1] == "nuovo"
+
+
+def test_one_that_fails_does_not_stop_the_others(dig):
+    """Whatever goes wrong with an object - its materials or its map - is said once, and it stays a hypothesis."""
+    dig.run("make('Muro', (4, .6, 1)); make('Altro', (4, .6, 1))")
+    dig.propose("Muro", "Altro")
+    for what in ("lay", "dress"):
+        dig.run(f"""plain = live["PLAIN"] = live["LOOKS"].{what}
+def broken(obj, *a):
+    if obj.name == 'Altro':
+        raise RuntimeError('rotto {what}')
+    return plain(obj, *a)
+live["LOOKS"].{what} = broken""")
+        dig.show(True)
+        dig.run("pass")
+        assert dig.run("out = [worn('Muro'), worn('Altro')]") == [["PPG aspetto Come 1.USM2"], []]
+        assert dig.run(f"out = sum('rotto {what}' in x for x in live['STATE']['log'])") == 1
+        dig.run(f"live['LOOKS'].{what} = live['PLAIN']")
+        dig.show(False)
+
+
+def test_modules_that_do_not_load_do_not_stop_the_link(dig):
+    folder = dig.tmp / "rotto"
+    folder.mkdir()
+    (folder / "look_map.py").write_text("")
+    (folder / "blender_look.py").write_text("import modulo_che_non_esiste")
+    out = dig.run("live['__file__'], was = F, live.get('__file__'); out = [live['_beside']() is None, live['STATE']['log'][-1]]; live['__file__'] = was", F=str(folder / "blender_live.py"))
+    assert out[0] and "modulo_che_non_esiste" in out[1]
+
+
+def test_a_tile_that_is_no_picture_is_said(dig):
+    dig.run("make('Muro', (4, .6, 1))")
+    dig.propose("Muro")
+    dig.show(True)
+    tile = dig.folders.base / scene.read_manifest(dig.folders.base)["looks"]["materials"]["unit:n2"]["file"]
+    dig.show(False)
+    assert dig.run("out = worn('Muro')") == []
+    tile.write_bytes(b"not a picture")
+    dig.show(True)
+    assert dig.run("out = worn('Muro')") == [] and any(tile.name in x for x in dig.run("out = live['STATE']['log']"))
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_in_a_saved_scene_the_tile_is_named_from_the_folder_of_the_scene(dig, first):
+    """Where the project is on the computer of who made the scene stays out of the file: the look put on before the first time it is
+    saved, or after."""
+    dig.run("make('Muro', (4, .6, 1))")
+    dig.propose("Muro")
+    dig.show(first)
+    blend = dig.tmp / "Prova scena.blend"
+    dig.run("bpy.ops.wm.save_as_mainfile(filepath=F, compress=False)", F=str(blend))
+    dig.show(True)
+    paths = dig.run("out = [[i.filepath, os.path.isfile(bpy.path.abspath(i.filepath)), i.size[0]] for i in bpy.data.images if i.get('ppg')]")
+    assert len(paths) == 2 and all(p.startswith("//") and there and wide for p, there, wide in paths)
+    dig.run("bpy.ops.wm.save_mainfile(compress=False)")
+    written = blend.read_bytes()
+    assert b"looks" in written and str(dig.folders.base / "looks").encode() not in written
+    dig.run("pass")
+    assert dig.run("out = len([m for m in bpy.data.materials if 'aspetto' in m.name])") == 1
 
 
 def test_saved_opened_again_and_taken_off(dig):

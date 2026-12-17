@@ -29,8 +29,8 @@ import cv2
 import numpy as np
 
 from .emjson import _same
-from .scene import drawn_unit, elevation_unit
 from .scene import _proxy_meshes as _every_proxy
+from .scene import drawn_unit, elevation_unit
 from .texts import number, t
 
 log = logging.getLogger(__name__)
@@ -298,7 +298,9 @@ def _faces(chunk, where, check) -> _Faces:
     none = t("il modello del chunk non ha una texture: costruiscila con «Costruisci texture»",
              "the model of the chunk has no texture: build it with 'Build texture'")
     model, first = chunk.product_path("model"), chunk.product_path("model_textured")
-    if model is None or not model.exists() or first is None or first.suffix.lower() == ".obj":
+    if model is None or not model.exists():
+        raise _No(t("il chunk non ha un modello: costruiscilo con «Costruisci modello»", "the chunk has no model: build it with 'Build model'"))
+    if first is None or first.suffix.lower() == ".obj":
         raise _No(none)
     broken = t("il modello {0} non si legge (il file è incompleto?): costruiscilo di nuovo",
                "the model {0} cannot be read (is the file cut short?): build it again").format(model.name)

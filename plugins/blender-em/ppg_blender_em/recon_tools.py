@@ -50,7 +50,12 @@ STEP = "ppg_step"  # custom property of PPG Ricostruzioni: the last build
 _DEAD = re.compile(r"no (reachable )?Blender|Lost the connection to Blender|no instance with pid", re.IGNORECASE)
 _HIDDEN = re.compile(r"shift|epsg|geo_?position|(^|_)crs(_|$)", re.IGNORECASE)  # where the scene lies on Earth
 # the custom properties that serve the live link, not the reader
-_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original", "called", "number", "tint", "look_was_0")}
+_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original", "called", "number", "tint")}
+
+
+def _ours(prop: str) -> bool:
+    """Whether a custom property is of the live link, or of the looks."""
+    return prop in _LINKS or prop.startswith(LINK + "look")
 
 
 def _dead() -> Refused:
@@ -520,7 +525,7 @@ class LiveSession:
 
     @staticmethod
     def _object(name: str, o: dict) -> dict:
-        props = {k: v for k, v in o["props"].items() if k not in _LINKS and isinstance(v, (bool, int, float, str))}
+        props = {k: v for k, v in o["props"].items() if not _ours(k) and isinstance(v, (bool, int, float, str))}
         out = {"name": name, "type": o["type"], "collection": ", ".join(o["collections"]), "writable": o["writable"],
                "parent": o["parent"], "materials": o["materials"], "properties": props}
         return {k: v for k, v in out.items() if v or k == "writable"}

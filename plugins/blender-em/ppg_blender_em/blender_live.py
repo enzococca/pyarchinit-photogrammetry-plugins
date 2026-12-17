@@ -70,6 +70,9 @@ def _beside():
     sys.path.insert(0, folder)
     try:
         return importlib.import_module("blender_look")
+    except Exception as exc:  # noqa: BLE001 - another version of Blender: the rest of the link goes on
+        log(f"blender_look.py does not load: {exc}. The reconstructions keep the look they have")
+        return None
     finally:
         sys.path.remove(folder)
 
