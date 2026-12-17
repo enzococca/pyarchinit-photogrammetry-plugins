@@ -168,6 +168,18 @@ Asking again about a hypothesis not accepted yet ("make it higher") replaces it,
 Walls, towers, stretches of a circle and arches are made by the plugin from the measures the model gives, on the plan of the remains: they
 are closed solids, with their volume. The rooms inside the walls stay open and, when the remains are in several stretches, all of them rise.
 
+**Regular plans.** The outline a survey gives of a wall is uneven, and raised as it is it would draw flutes up the whole height. Walls are
+regular: the plan taken from a unit becomes, ring by ring, straight sides with sharp corners, a circle or an ellipse, or a smooth curve when none of
+them fits, each room with its own shape; sides nearly parallel or square are made so. A fallen corner or a hollow is closed
+over, as the rest of the face says. The shape keeps within 10 cm of at least three quarters of each outline (less for a small room), and nowhere farther than 50 cm, or
+than half the thickness of the wall; the answer and the card say the greatest and the mean distance from the remains. When no shape is that
+near the plan stays as it is, and that is said; a plan drawn with few corners is left alone. Ask for "the plan as it is in the remains" to keep every unevenness: a
+small recess or projection may otherwise be taken for one.
+
+**Rooms filled.** A model sometimes copies the corners of a plan and loses its rooms. When a proposal closes rooms of the unit it completes, the model is told once,
+and if it repeats it the card says "Fills 2 rooms of the plan of 1.USM2". Floors, roofs and fills, by their name or their shape, are not
+counted. You may accept it all the same.
+
 **Battered walls.** What rises starts from the plan of the *top* of the remains, the highest level where they are still whole, and not from
 their foot, which a leaning wall has wider. The assistant reads there how many degrees the outer faces and the inner ones lean, from the
 outlines at nine heights over the upper two thirds - the rubble at the foot is left out -, with the spread between one stretch and another;

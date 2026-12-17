@@ -167,6 +167,18 @@ Chiedere di nuovo di un'ipotesi non ancora accettata («falla più alta») la so
 Muri, torri, tratti di cerchio e archi li fa il plugin con le misure che dà il modello, sulla pianta dei resti: sono solidi chiusi, con il
 loro volume. Le stanze dentro i muri restano vuote e, se i resti sono in più tratti, si alzano tutti.
 
+**Piante regolari.** Il contorno che un rilievo dà di un muro è irregolare, e alzato com'è disegnerebbe scanalature per tutta l'altezza. I muri sono
+regolari: la pianta presa da un'unità diventa, contorno per contorno, lati dritti con spigoli vivi, un cerchio o un'ellisse, o una curva liscia se nessuno di
+questi va bene, ogni vano con la sua forma; i lati quasi paralleli o quasi in squadra lo diventano. Uno spigolo caduto o un vuoto si chiude,
+come dice il resto della faccia. La forma sta entro 10 cm da almeno tre quarti di ogni contorno (meno per un vano piccolo), e in nessun punto oltre 50 cm, o
+oltre metà dello spessore del muro; la risposta e la scheda dicono lo scarto massimo e quello medio dai resti. Se nessuna forma è così
+vicina la pianta resta com'è, e viene detto; una pianta disegnata con pochi vertici non si tocca. Chiedi «la pianta com'è nei resti» per tenere ogni irregolarità: una piccola
+rientranza o sporgenza può altrimenti essere presa per tale.
+
+**Vani riempiti.** A volte un modello copia i vertici di una pianta e ne perde i vani. Se una proposta chiude vani dell'unità che completa, al modello viene detto una volta,
+e se la ripete la scheda dice «Riempie 2 vani della pianta di 1.USM2». Solai, tetti e riempimenti, per il nome o per la forma, non si
+contano. Puoi accettarla lo stesso.
+
 **Muri a scarpa.** Ciò che si rialza parte dalla pianta della *sommità* dei resti, il livello più alto dove sono ancora interi, e non dal
 loro piede, che in un muro inclinato è più largo. Lì l'assistente legge di quanti gradi sono inclinate le facce esterne e quelle interne, dai
 contorni a nove altezze nei due terzi superiori - il crollo al piede resta fuori -, con la differenza fra un tratto e l'altro; su meno di
