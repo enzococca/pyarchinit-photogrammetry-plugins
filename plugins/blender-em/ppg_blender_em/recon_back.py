@@ -32,7 +32,7 @@ from .build import _key, _name
 from .emjson import Epoch, Matrix, Unit
 from .inbox import inbox, measure, world_of
 from .recon import _LOCK, ACCEPTED, SAME_TIME, Ledger, Proposal, ReconError, _find
-from .recon_private import plain_words
+from .recon_private import plain_name, plain_words
 from .scene import _UNSAFE, Folders, _replace, read_manifest
 from .texts import t
 
@@ -63,7 +63,7 @@ def deliver(proposal: Proposal, session, check=None) -> Path:
     part, said = folder / f".{stem}.{token}.part.glb", folder / f".{stem}.{token}.part"
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        shift = session.export(p.objects, part, check)
+        shift = session.export(p.objects, part, check, proposal=p.id)
         exact = (read_manifest(session.folders.base) or {}).get("shift")  # Blender says it to the millimetre
         if isinstance(exact, list) and len(exact) == 3 and all(abs(a - b) <= 0.00051 for a, b in zip(exact, shift)):
             shift = [float(v) for v in exact]
@@ -109,7 +109,7 @@ def _measured(glb: Path) -> dict:
 @dataclass
 class Form:
     """What :func:`to_pyarchinit` did: the form and its name, whether it was ``created`` now (else it was there and is as
-    it was), the ``relations`` written - on the form, or now on those of the other units - what was ``left_out`` and the
+    it was), whether it is of this hypothesis (``mine``) and not of another unit with its number, the ``relations`` written - on the form, or now on those of the other units - what was ``left_out`` and the
     ``warnings``, in words for the user."""
 
     name: str
@@ -118,6 +118,7 @@ class Form:
     relations: list[str] = field(default_factory=list)
     left_out: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    mine: bool = True
 
     def text(self) -> str:
         first = t("Scheda {0} creata in PyArchInit", "Form {0} created in PyArchInit") if self.created else \
@@ -255,8 +256,8 @@ def to_pyarchinit(proposal: Proposal, bridge, sito: str, matrix: Matrix, folders
              (t("Contemporanea di", "Contemporary with"), contemporary)]
     # the words of the overlay: the privacy rules of the program went over them when it was accepted
     method = ((matrix.documents.get(unit.id) or matrix.documents.get(p.node_id) or {}).get("data") or {}).get("parameters", {}).get("method")
-    said = [plain_words(p.method) if method is None else str(method), *(f"{what}: {', '.join(names)}" for what, names in about if names)]
-    values = {"node_uuid": unit.node_uuid, "descrizione": unit.description, "d_interpretativa": str(unit.data.get("d_interpretativa") or plain_words(p.name))[:255],
+    said = [plain_words(p.method, sites=(sito,)) if method is None else str(method), *(f"{what}: {', '.join(names)}" for what, names in about if names)]
+    values = {"node_uuid": unit.node_uuid, "descrizione": unit.description, "d_interpretativa": str(unit.data.get("d_interpretativa") or plain_name(p.name))[:255],
               "interpretazione": ". ".join(x.strip().rstrip(".") for x in said if x.strip()), "rapporti": [row for row, _ in mine]}
     if period is not None:
         values |= {"periodo_iniziale": period[0], "fase_iniziale": period[1] or None}
@@ -277,6 +278,7 @@ def _as_it_is(form: dict, unit: Unit, matrix: Matrix, bridge, sito: str, rows: l
     lack them, as when a writing before stopped half way."""
     out = Form(_called(form), int(form["id_us"]), False)
     if _text(form.get("node_uuid")) != unit.node_uuid:
+        out.mine = False
         out.left_out += [t("quella scheda è di un'altra unità della matrice (node_uuid diverso): controlla se è davvero questa ipotesi",
                            "that form is of another unit of the matrix (another node_uuid): check whether it is this hypothesis"),
                          t("i rapporti dell'ipotesi: in una scheda che c'è già non si aggiunge nulla",

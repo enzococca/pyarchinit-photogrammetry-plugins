@@ -3,11 +3,12 @@ sync with EMtools, and the units of the matrix with the proxies of the chunk pai
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QHeaderView, QLabel, QPushButton, QTableWidget,
+from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QLabel, QPushButton, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 from pyarchinit_photogrammetry.gui.flow_layout import FlowLayout
 
+from .checks import Check
 from .texts import t
 
 COLUMNS = (("Unità", "Unit"), ("Tipo", "Type"), ("Epoca", "Epoch"), ("Proxy", "Proxy"))
@@ -79,17 +80,17 @@ class BlenderEmPane(QWidget):
         lay.addWidget(holder)
         holder2 = QWidget()
         checks = FlowLayout(holder2)
-        self.c_live = QCheckBox(t("Aggiornamento dal vivo", "Live update"))
+        self.c_live = Check(t("Aggiornamento dal vivo", "Live update"))
         self.c_live.setToolTip(t("I proxy ricostruiti e il modello cambiato riscritti nel progetto EM: Blender li "
                                  "ricarica entro un secondo",
                                  "The proxies built again and the model changed written into the EM project: Blender "
                                  "reloads them within a second"))
-        self.c_sync = QCheckBox(t("Sincronizza con EMtools", "Sync with EMtools"))
+        self.c_sync = Check(t("Sincronizza con EMtools", "Sync with EMtools"))
         self.c_sync.setToolTip(t("La selezione condivisa con EMtools 1.6 (Sync in Blender, porta 8788): un proxy scelto "
                                  "in Blender seleziona la sua unità qui, e viceversa",
                                  "The selection shared with EMtools 1.6 (Sync in Blender, port 8788): a proxy picked in "
                                  "Blender selects its unit here, and back"))
-        self.c_cameras = QCheckBox(t("Camere e foto", "Cameras and photos"))
+        self.c_cameras = Check(t("Camere e foto", "Cameras and photos"))
         self.c_cameras.setToolTip(t("Le camere allineate in Blender, ciascuna con la sua foto raddrizzata dietro: "
                                     "guardando da una camera, proxy e rilievo stanno sulla foto",
                                     "The aligned cameras in Blender, each with its photo undistorted behind it: looking "

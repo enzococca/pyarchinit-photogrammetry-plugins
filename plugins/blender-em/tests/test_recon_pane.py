@@ -550,7 +550,7 @@ def test_what_waits_is_taken_before_blender_is_asked(pane, monkeypatch):
     pane.opened()
     key = pane.propose("Muro")
     with monkeypatch.context() as m:
-        m.setattr(pane.plugin, "take_from_blender", lambda quiet=False: None)
+        m.setattr(pane.plugin, "take_from_blender", lambda **k: None)
         pane.card(key).b_accept.click()
         pane.settle()
         assert "geometria" in said(pane.card(key))
@@ -770,6 +770,176 @@ def test_withdraw_takes_the_unit_and_its_proxy_away(pane):
     assert pane.steps.link.session.matrix.unit(entry["node_id"]) is None
 
 
+def test_a_renamed_original_is_found_by_its_mark(pane):
+    """Blender marks the objects of an accepted hypothesis: renamed there, they are the same for the pane."""
+    pane.opened()
+    key = pane.propose("Muro", "Merlo")
+    pane.card(key).b_accept.click()
+    pane.settle()
+
+    def renamed(state):
+        state["objects"]["Muro"]["props"] = {"ppg_proposal": key, "ppg_original": "Muro"}
+        state["objects"]["Muro nord, rivisto"] = state["objects"].pop("Muro")
+
+    pane.blender.shapes["Muro nord, rivisto"] = box((2, 1, 5))
+    pane.blender.user(renamed)
+    pane.blender.hidden = {"Muro nord, rivisto"}
+    pane.section.look()
+    pane.settle()
+    assert "Non più in Blender" not in said(pane.card(key)) and "Nascosto in Blender: Muro nord, rivisto" in said(pane.card(key))
+    pane.blender.hidden = set()
+    pane.card(key).b_retouch.click()
+    pane.settle()
+    assert pane.blender.selected == ["Muro nord, rivisto", "Merlo"] and not pane.messages
+    before = pane.proxies()["USVs1"]["volume_m3"]
+    pane.card(key).b_deliver.click()
+    pane.settle()
+    assert not pane.messages and pane.proxies()["USVs1"]["volume_m3"] > before
+
+
+def test_the_copy_that_took_the_place_of_the_original_is_said(pane):
+    pane.opened()
+    key = pane.propose("Muro", "Merlo")
+    pane.card(key).b_accept.click()
+    pane.settle()
+    node = pane.proposal(key).node_id
+    pane.blender.user(lambda s: s["objects"].pop("Merlo"))
+    pane.blender.add("1.USVs1", "PPG Proxy", ppg_kind="proxy", ppg_node_id=node, ppg_file="proxy/1.USVs1.glb")
+    pane.section.look()
+    pane.settle()
+    text = said(pane.card(key))
+    assert "Non più in Blender: Merlo" in text and "Muro" in text and "copia del programma" in text and "intera" in text
+    pane.blender.user(lambda s: s["objects"].pop("Muro"))
+    pane.section.look()
+    pane.settle()
+    text = said(pane.card(key))
+    assert "al posto degli originali" in text.lower() and "copia del programma" in text and "intera" not in text
+    assert not pane.card(key).b_retouch.isEnabled()
+
+
+def test_while_blender_is_waited_for_the_buttons_are_off(pane):
+    pane.opened()
+    key = pane.propose("Muro")
+    pane.blender.hang = {"object"}
+    pane.card(key).b_retouch.click()
+    card = pane.card(key)
+    assert "Aspetto Blender" in pane.section.l_state.text()
+    assert not any(b.isEnabled() for b in (card.b_retouch, card.b_accept, card.b_discard, card.c_form, card.c_type, pane.section.b_refresh))
+    pane.section.refresh()  # the timer, meanwhile
+    assert not pane.card(key).b_accept.isEnabled() and pane.card(key).b_accept.objectName() != "primary"  # the theme would show it as on
+    pane.blender.hang = set()
+    pane.settle()
+    card = pane.card(key)
+    assert card.b_accept.objectName() == "primary"
+    assert card.b_retouch.isEnabled() and card.b_accept.isEnabled() and pane.section.b_refresh.isEnabled()
+    assert "collegato" in pane.section.l_state.text()
+
+
+def _elsewhere(tmp_path, pane):
+    """Another chunk, of another EM project, is opened."""
+    other = tmp_path / "Altro" / "EM" / "Altro.em.json"
+    emjson(other, units=UNITS)
+    chunk = pane.w.doc.add_chunk("Altrove")
+    pane.plugin._store(chunk, emjson=other, root=None)
+    pane.context.activate_chunk(chunk)
+    pane.plugin.refresh_pane()
+    return chunk
+
+
+def test_the_project_is_the_one_of_when_the_button_was_pressed(tmp_path, pane):
+    """The chunk changes while Blender writes: the proxy goes where it was accepted, and the other project hears nothing."""
+    pane.opened()
+    key = pane.propose("Muro")
+    pane.blender.hang = {"file"}
+    pane.card(key).b_accept.click()
+    assert _wait(pane.qapp, lambda: any(c[0] == "file" for c in pane.blender.calls))
+    other = _elsewhere(tmp_path, pane)
+    pane.blender.hang = set()
+    pane.settle()
+    assert "USVs1" in pane.proxies() and not other.meta.get("proxies") and not pane.messages
+    pane.context.activate_chunk(pane.chunk)
+    pane.plugin.refresh_pane()
+    assert "Aggiorna" in pane.card(key).b_deliver.text()
+
+
+@pytest.mark.parametrize("button", ["b_accept", "b_retouch"])
+def test_no_message_over_another_project(tmp_path, pane, button):
+    pane.opened()
+    key = pane.propose("Muro")
+    pane.blender.hidden = {"Muro"}  # it fails, whatever is asked
+    tool = {"b_accept": "file", "b_retouch": "object"}[button]
+    pane.blender.hang = {tool}
+    getattr(pane.card(key), button).click()
+    assert _wait(pane.qapp, lambda: any(c[0] == tool for c in pane.blender.calls))
+    _elsewhere(tmp_path, pane)
+    pane.blender.hang = set()
+    pane.settle()
+    assert not pane.messages
+
+
+def test_a_form_for_another_project_waits_for_it(tmp_path, pane, database):
+    pane.opened()
+    key = pane.propose("Muro")
+    pane.card(key).c_form.click()
+    pane.blender.hang = {"file"}
+    pane.card(key).b_accept.click()
+    assert _wait(pane.qapp, lambda: any(c[0] == "file" for c in pane.blender.calls))
+    _elsewhere(tmp_path, pane)
+    pane.blender.hang = set()
+    pane.settle()
+    assert pane.steps._due() == [key] and database.us_record("Scavo", "1", "1", "USVs") is None and not pane.messages
+    pane.context.activate_chunk(pane.chunk)
+    pane.plugin.refresh_pane()
+    assert pane.card(key).row.due == ["form"]
+
+
+def test_a_written_form_is_on_the_card_and_said_at_the_withdrawal(pane, database):
+    from datetime import date
+
+    pane.opened()
+    key = pane.propose("Muro")
+    pane.card(key).c_form.click()
+    pane.card(key).b_accept.click()
+    pane.settle()
+    card = pane.card(key)
+    assert card.c_form is None and f"Scheda 1.USVs1 in PyArchInit: scritta il {date.today():%d/%m/%Y}" in said(card)
+    form = pane.proposal(key).form
+    assert (form["site"], form["name"]) == ("Scavo", "1.USVs1")
+    card.b_withdraw.click()
+    pane.settle()
+    assert "1.USVs1" in pane.asked[-1] and "resta in PyArchInit" in pane.asked[-1]
+    assert "La scheda 1.USVs1 resta in PyArchInit" in pane.messages[-1][1] and database.us_record("Scavo", "1", "1", "USVs")
+
+
+def test_a_form_found_there_is_on_the_card_only_if_it_is_its_own(pane, database):
+    pane.opened()
+    first, second = pane.propose("Muro"), pane.propose("Merlo", name="Merlo")
+    for key in (first, second):
+        pane.card(key).b_accept.click()
+        pane.settle()
+    database.create_us("Scavo", "1", "1", "USVs", node_uuid=pane.proposal(first).node_id)
+    database.create_us("Scavo", "1", "2", "USVs", d_interpretativa="Dell'utente")
+    for key in (first, second):
+        pane.card(key).c_form.click()
+        pane.card(key).b_deliver.click()
+        pane.settle()
+    assert pane.card(first).c_form is None and "Scheda 1.USVs1 in PyArchInit" in said(pane.card(first))
+    assert pane.card(second).c_form is not None and not pane.proposal(second).form
+    pane.card(second).b_withdraw.click()
+    pane.settle()
+    assert "PyArchInit" not in pane.asked[-1]
+
+
+def test_every_tick_of_the_pane_has_its_box(pane):
+    from PySide6.QtWidgets import QCheckBox
+
+    from ppg_blender_em.checks import Check
+
+    pane.propose("Muro")
+    ticks = pane.plugin.pane.findChildren(QCheckBox)
+    assert len(ticks) >= 5 and all(isinstance(c, Check) for c in ticks)
+
+
 def test_withdraw_says_that_the_form_remains(pane, monkeypatch):
     pane.opened()
     key = pane.propose("Muro")
@@ -784,7 +954,7 @@ def test_withdraw_says_that_the_form_remains(pane, monkeypatch):
 def test_what_waits_in_the_inbox_goes_with_the_withdrawn(pane, monkeypatch):
     pane.opened()
     key = pane.propose("Muro")
-    monkeypatch.setattr(pane.plugin, "take_from_blender", lambda quiet=False: None)
+    monkeypatch.setattr(pane.plugin, "take_from_blender", lambda **k: None)
     pane.card(key).b_accept.click()
     pane.settle()
     folders = pane.plugin.folders(pane.chunk)
@@ -849,7 +1019,7 @@ def test_the_form_is_written_only_when_asked(tmp_path, pane, monkeypatch):
 # -- the environment -------------------------------------------------------------------------------
 
 @pytest.fixture
-def database(tmp_path, pane):
+def database(tmp_path, pane):  # the forms of an excavation
     from test_recon_back import UNITS as FORMS
     from test_recon_back import Excavation
 
@@ -919,7 +1089,7 @@ def test_the_form_asked_for_is_remembered_with_the_accept(pane, database, monkey
     pane.opened()
     key = pane.propose("Muro")
     due = []
-    monkeypatch.setattr(pane.steps, "deliver", lambda k, check=None: due.append(pane.steps._due()))
+    monkeypatch.setattr(pane.steps, "deliver", lambda k, **more: due.append(pane.steps._due()))
     pane.card(key).c_form.click()
     pane.card(key).b_accept.click()
     pane.settle()
@@ -949,6 +1119,18 @@ def test_the_overlay_has_no_name_of_the_project(pane):
     pane.card(key).b_accept.click()
     pane.settle()
     assert "Segreto" not in pane.overlay().read_text(encoding="utf-8") and "Tell Segreto" in pane.proposal(key).method
+
+
+def test_a_chunk_called_like_the_proposal(pane, database):
+    pane.chunk.label = "Muro"
+    pane.opened()
+    key = pane.propose("Muro", method="Come il Muro a est, nello scavo di Scavo")
+    pane.card(key).c_form.click()
+    pane.card(key).b_accept.click()
+    pane.settle()
+    form = database.us_record("Scavo", "1", "1", "USVs")
+    assert form["d_interpretativa"] == "Muro nord" and "Come il Muro a est, nello scavo di Scavo" in form["interpretazione"]
+    assert "chunk 1" not in pane.overlay().read_text(encoding="utf-8") and "chunk 1" not in str(form)
 
 
 def test_the_environment_is_apart(pane):

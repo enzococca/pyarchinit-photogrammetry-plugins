@@ -42,7 +42,7 @@ from .build import SAME_TIME as SAME  # equals, bonded_to
 from .emjson import (FIRST_EPOCH, OVERLAY, EmJsonError, Epoch, Matrix, Unit, check_overlay, graph_sections, load, overlay_path,
                      read_or_set_aside)
 from .recon_guard import CONTEXT, Refused
-from .recon_private import model_name, plain_words
+from .recon_private import model_name, plain_name, plain_words
 from .scene import Folders
 from .texts import number, t
 
@@ -80,6 +80,7 @@ class Proposal:
     has or would have in the matrix; ``node_id``: its unit once accepted, kept when it is withdrawn (then it is
     ``discarded``). Volume in m3, height in m, footprint of the box in m2; None: not measured; ``approximate``: not all
     of them are exact. ``chosen``: what the user chose (``type``, ``epoch``, ``later``, ``area`` with ``graph_id``);
+    ``form``: the ``site``, the ``name`` and the ``date`` of its form in PyArchInit, once it is there;
     ``replaced_by``: the id of the proposal that took its place; ``left``: the objects of those it replaced that are not
     its own."""
 
@@ -114,6 +115,7 @@ class Proposal:
     chosen: dict = field(default_factory=dict)
     replaced_by: str = ""
     left: list[str] = field(default_factory=list)
+    form: dict = field(default_factory=dict)
 
     @property
     def to_choose(self) -> list[str]:
@@ -182,7 +184,8 @@ def _proposal(row) -> Proposal:
                   p.model, p.created, p.replaced_by]) or not all(map(texts, (p.objects, p.collections, p.warnings, p.left))) or \
             not all(isinstance(x, list) and all(map(named, x)) for x in (p.completes, p.rests_on)) or \
             not (p.epoch is None or named(p.epoch)) or not (p.area is None or isinstance(p.area, str)) or not isinstance(p.chosen, dict) or \
-            not (p.chosen.get("epoch") is None or named(p.chosen["epoch"])):
+            not (p.chosen.get("epoch") is None or named(p.chosen["epoch"])) or \
+            not isinstance(p.form, dict) or (p.form and not all(isinstance(p.form.get(k), str) for k in ("site", "name", "date"))):
         raise TypeError("a field of an unexpected type")
     return p
 
@@ -754,7 +757,7 @@ def accept(proposal: Proposal, matrix: Matrix, folders: Folders, document=None) 
     """The proposal as a virtual unit in the overlay beside the em.json of ``matrix``, which is read again and never
     written. The proposal is the one of the ledger, whatever changed in ``proposal`` since, which is brought up to it.
     Returns the id of the node; of an accepted one, the one it has. Whoever holds a matrix reads it again. ``document``: that of
-    the program, whose names do not go into the overlay."""
+    the program, whose people and places do not go into the overlay."""
     if matrix is None or matrix.path is None:
         raise ReconError(t("Per accettare serve l'em.json del sito: collegalo al chunk",
                            "The em.json of the site is needed to accept: link it to the chunk"))
@@ -784,6 +787,16 @@ def accept(proposal: Proposal, matrix: Matrix, folders: Folders, document=None) 
         return p.node_id
 
 
+def form_written(key: str, folders: Folders, site: str, name: str) -> None:
+    """The form of the proposal ``key`` is in PyArchInit: kept in the ledger, with the day it was first known to be there."""
+    ledger = Ledger(folders)
+    with _LOCK:
+        p = ledger.get(key)
+        if p is not None and (p.form.get("site"), p.form.get("name")) != (site, name):
+            p.form = {"site": site, "name": name, "date": datetime.now().astimezone().isoformat(timespec="seconds")}
+            ledger._put(p)
+
+
 def _about(p: Proposal, name: str, method: str) -> str:
     """What the unit is, for who reads the matrix or the form: never what was asked."""
     sizes = [text.format(number(value)) for value, text in (
@@ -810,11 +823,12 @@ def _unit(p: Proposal, matrix: Matrix, ledger: Ledger, doc: dict | None, documen
     data = {"us": p.unit[len(_name(p.area, p.node_type, "")):], "area": p.area, "unita_tipo": p.node_type, "node_uuid": nid,
             "proposal": p.id, "part": p.part, "completes": [{"id": u.id, "name": u.name} for u in _linked(p, matrix, p.completes)],
             "rests_on": [{"id": u.id, "name": u.name} for u in _linked(p, matrix, p.rests_on)], "epoch": dict(p.epoch)}
-    site = next((u.data["sito"] for u in units if u.data.get("sito")), None)
+    site = next((str(u.data["sito"]) for u in units if u.data.get("sito")), "")
     if site:
         data["sito"] = site
-    said = replace(p, **{k: plain_words(getattr(p, k), document) for k in ("name", "request", "method")},  # the overlay travels
-                   objects=[plain_words(n, document) for n in p.objects])
+    # the overlay travels; the site is said in it already
+    said = replace(p, name=plain_name(p.name) or p.unit, objects=[n for x in p.objects if (n := plain_name(x))],
+                   **{k: plain_words(getattr(p, k), document, sites=(site, p.site)) for k in ("request", "method")})
     data["d_interpretativa"] = said.name
     node = {"id": nid, "node_type": p.node_type, "name": p.unit, "data": data,
             "description": _about(p, said.name, said.method)}
@@ -885,5 +899,5 @@ def withdraw(node_id: str, folders: Folders, matrix: Matrix | None = None) -> Un
     return remains
 
 
-__all__ = ["Proposal", "Ledger", "ReconError", "AmbiguousArea", "TYPES", "live", "propose", "choose", "discard", "places", "next_name", "accept",
+__all__ = ["Proposal", "Ledger", "ReconError", "AmbiguousArea", "TYPES", "live", "propose", "choose", "discard", "places", "next_name", "accept", "form_written",
            "withdraw", "overlay_path"]

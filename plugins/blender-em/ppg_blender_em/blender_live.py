@@ -212,14 +212,14 @@ def sync(path: str, scene=None) -> dict:
     base = os.path.dirname(os.path.abspath(path))
     have = managed(scene)
     done = {"imported": [], "updated": [], "kept": [], "removed": [], "detached": [], "adopted": [], "spared": []}
-    wanted, left = set(), 0  # left: the objects detached now, and not by a sync before
+    wanted, left, marked = set(), 0, False  # left: the objects detached now, and not by a sync before
     for record in manifest.get("objects") or []:
         rel, sha1 = record.get("file"), record.get("sha1") or ""
         if not rel:
             continue
         objs = have.get(rel, [])
         if record.get("virtual") and _standing(record):
-            _mark(record)
+            marked = _mark(record) or marked
             done["spared"].append(record.get("name") or rel)
             continue  # not wanted: a copy that came before goes away below
         wanted.add(rel)
@@ -283,7 +283,7 @@ def sync(path: str, scene=None) -> dict:
     changed = {k: v for k, v in done.items() if v and k not in ("kept", "cameras", "spared")}
     if changed:
         log(f"revision {manifest.get('revision')}: " + "; ".join(f"{k} {', '.join(v)}" for k, v in changed.items()))
-    if left or {*changed} - {"detached"} or any(done["cameras"].values()):
+    if left or marked or {*changed} - {"detached"} or any(done["cameras"].values()):
         _undo_step("PPG: update from the program")
     return done
 
@@ -314,11 +314,14 @@ def _standing(record: dict) -> bool:
     return bool(there) and there.issuperset(record["objects"])
 
 
-def _mark(record: dict) -> None:
-    """The originals of a hypothesis marked as such, to be known under another name too."""
+def _mark(record: dict) -> bool:
+    """The originals of a hypothesis marked as such, to be known under another name too. Whether a mark was written."""
+    written = False
     for o in _originals() if record.get("proposal") else ():
         if o.name in record["objects"] and o.get(PROPOSAL) != record["proposal"]:
             o[PROPOSAL], o[ORIGINAL] = record["proposal"], o.name
+            written = True
+    return written
 
 
 def send(objects, path: str, scene=None) -> list[str]:

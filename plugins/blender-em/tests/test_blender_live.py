@@ -232,14 +232,14 @@ def test_one_copy_of_a_hypothesis_in_blender(live, tmp_path, monkeypatch):
 
     muro, merlo = _Original("Muro"), _Original("Merlo")
     done = _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo), [muro, merlo])
-    assert not done["imported"] and done["spared"] == ["1.USVs1"] and not live.bpy.ops.ed.undo_push.called  # no empty undo step
+    assert not done["imported"] and done["spared"] == ["1.USVs1"] and live.bpy.ops.ed.undo_push.call_count == 1  # of the marks
     assert _imports(live, monkeypatch, tmp_path, _Scene())["imported"] == ["1.USVs1"]
     # a copy that came before the original was back (undo) goes away
     copy = MagicMock(type="MESH")
     copy.name = "1.USVs1"
     copy.get = {"ppg_file": "p.glb", "ppg_sha1": "a", "ppg_sig": "x"}.get
     done = _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo, copy), [muro, merlo])
-    assert done["removed"] == ["1.USVs1"] and live.bpy.ops.ed.undo_push.call_count == 2
+    assert done["removed"] == ["1.USVs1"] and live.bpy.ops.ed.undo_push.call_count == 3
     # a part of it is not the hypothesis: the whole one comes
     assert _imports(live, monkeypatch, tmp_path, _Scene(muro), [muro])["imported"] == ["1.USVs1"]
 
@@ -252,6 +252,15 @@ def test_an_original_renamed_makes_no_second_copy(live, tmp_path, monkeypatch):
     assert _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo), [muro, merlo])["spared"] == ["1.USVs1"]
     other = _Original("Muro nord, rivisto")  # without the mark it is another object
     assert _imports(live, monkeypatch, tmp_path, _Scene(other, merlo), [other, merlo])["imported"] == ["1.USVs1"]
+
+
+def test_the_marks_are_one_undo_step(live, tmp_path, monkeypatch):
+    """A property written by a timer outside any step would go with the next undo of the user."""
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo), [muro, merlo])
+    assert muro["ppg_original"] == "Muro" and live.bpy.ops.ed.undo_push.call_count == 1
+    _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo), [muro, merlo])
+    assert live.bpy.ops.ed.undo_push.call_count == 1  # nothing written, no step
 
 
 def test_the_hypothesis_comes_when_its_original_goes(live, tmp_path, monkeypatch):

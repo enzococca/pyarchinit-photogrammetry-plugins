@@ -3,7 +3,8 @@
 :class:`Steps` holds the link with Blender (:mod:`.recon_link`), gives the assistant its tools, says what to show of each
 proposal (:class:`Row`) and carries out what is chosen. The proposals are in the ledger (:mod:`.recon`), read at each step;
 kept here are what was last seen in Blender and what the matrix of now refuses; in the settings of the plugin the forms still
-to be written and the discarded ones whose objects are still in Blender. Every step raises
+to be written and the discarded ones whose objects are still in Blender. What is pressed is done on the project of that moment
+(``now``), whatever chunk is open when its turn comes. Every step raises
 :class:`.recon_guard.Refused` with a text for the user, and can be asked again. Those said to wait for Blender are not to be
 called in the thread of the interface; their ``check()``, called while they wait, raises to give up.
 """
@@ -11,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import recon
@@ -39,17 +40,28 @@ class Project:
     folders: object
     matrix: object
     document: object = None
+    read: Callable[[object], object] | None = None  # the matrix of a chunk, as its files are now
+
+    def fresh(self) -> Project:
+        """The same project with the matrix read again: the steps before may have written it."""
+        return replace(self, matrix=self.read(self.chunk)) if self.read is not None else self
 
     @property
     def chunks(self) -> list:
         return [self.chunk, *(c for c in getattr(self.document, "chunks", None) or [] if c is not self.chunk)]
+
+    def same(self, other: Project | None) -> bool:
+        """Whether ``other`` is the same EM project, also seen from another chunk."""
+        return other is not None and other.document is self.document and Path(other.folders.base) == Path(self.folders.base) and \
+            getattr(other.matrix, "path", None) == getattr(self.matrix, "path", None)
 
 
 @dataclass
 class Row:
     """A proposal as it is shown. ``lines``: what it is, one thing a line; ``text``: how it was made; ``missing``: what stops
     *Accetta*, in words, ``refused`` why the matrix does, ``where`` the chunk the proxy of an accepted one is in, ``retouch``
-    whether something of it can be selected in Blender; ``due``: what an accepted one still lacks (``geometry``, ``form``). The choices are
+    whether something of it can be selected in Blender; ``due``: what an accepted one still lacks (``geometry``, ``form``); ``form``: its form
+    in PyArchInit, when it is there. The choices are
     ``(value, label)``, the value chosen beside them, None when there is none yet."""
 
     id: str
@@ -63,6 +75,7 @@ class Row:
     where: str = ""
     retouch: bool = False
     due: list[str] = field(default_factory=list)
+    form: dict = field(default_factory=dict)
     kinds: list[tuple] = field(default_factory=list)
     kind: str = ""
     epochs: list[tuple] = field(default_factory=list)
@@ -95,9 +108,9 @@ class Steps:
 
     # -- Blender --------------------------------------------------------------------------------
 
-    def elsewhere(self) -> bool:
-        """Whether the Blender opened here is on another project than the one of the chunk."""
-        now = self.project()
+    def elsewhere(self, now: Project | None = None) -> bool:
+        """Whether the Blender opened here is on another project than ``now``, the one of the chunk."""
+        now = now or self.project()
         return self.link.base is not None and self.link.process is not None and (now is None or Path(now.folders.base) != self.link.base)
 
     def session(self, project: Project | None = None):
@@ -105,7 +118,7 @@ class Steps:
         session, now = self.link.session, project or self.project()
         if session is None or self.link.state != READY:
             raise Refused(t("Blender non è collegato: aprilo da questo pannello", "Blender is not connected: open it from this pane"))
-        if now is None or self.elsewhere():
+        if now is None or self.elsewhere(now):
             raise Refused(t("Blender è aperto su un altro progetto EM: aprilo di nuovo da qui",
                             "Blender is open on another EM project: open it again from here"))
         session.matrix = now.matrix
@@ -189,16 +202,21 @@ class Steps:
                  t("aggiunta posteriore", "later addition") if p.later and accepted else ""]
         row.lines = [x for x in ((" · ".join(w for w in what if w) if accepted else ""), " · ".join(a for a in about if a), self._size(p, entry),
                                  t("Richiesta: «{0}»", "Request: '{0}'").format(" ".join(p.request.split())[:300]) if p.request else "") if x]
-        gone = [n for n in p.objects if n not in seen["there"]] if seen is not None else []
-        unseen = [n for n in p.objects if n in seen["unseen"]] if seen is not None else []
+        called = {n: n for n in p.objects if seen is None or n in seen["there"]}
+        if seen is not None and accepted:  # one renamed in Blender is known by its mark
+            called |= seen["marked"].get(p.id) or {}
+        gone = [n for n in p.objects if n not in called]
+        unseen = [n for n in called.values() if seen is not None and n in seen["unseen"]]
         row.retouch = linked and len(gone) < len(p.objects)
         if unseen:
             row.warnings.insert(0, t("Nascosto in Blender: {0}. Finché resta nascosto l'ipotesi non si vede, e la sua geometria non si può portare nel chunk",
                                      "Hidden in Blender: {0}. As long as it is hidden the hypothesis is not seen, and its geometry cannot be brought into "
                                      "the chunk").format(", ".join(unseen)))
         if gone:
-            row.warnings.insert(0, t("Non più in Blender: {0}", "No longer in Blender: {0}").format(", ".join(gone)))
+            row.warnings.insert(0, t("Non più in Blender: {0}", "No longer in Blender: {0}").format(", ".join(gone)) +
+                                self._replaced([n for k, n in called.items() if k in p.objects], self._nodes(p, now) & {*seen["copies"]}))
         if accepted:
+            row.form = dict(p.form)
             row.where = getattr(held[0][0], "label", "") if held else ""
             row.due = [*([] if entry else ["geometry"]), *(["form"] if p.id in self._due() else [])]
             return row
@@ -226,6 +244,18 @@ class Steps:
         return row
 
     @staticmethod
+    def _replaced(left: list[str], copy: set[str]) -> str:
+        """What stands in Blender for the objects that are gone: the proxy of the program, when the live link brought it."""
+        if not copy:
+            return ""
+        if not left:
+            return t(". Al posto degli originali c'è la copia del programma, in «PPG Proxy»: Ctrl+Z in Blender li rimette",
+                     ". In the place of the originals there is the copy of the program, in 'PPG Proxy': Ctrl+Z in Blender brings them back")
+        text = t(". Resta {0}", ". {0} is left") if len(left) == 1 else t(". Restano {0}", ". {0} are left")
+        return text.format(", ".join(left)) + t(", insieme alla copia del programma, che è intera («PPG Proxy»): si sovrappongono",
+                                                ", together with the copy of the program, which is whole ('PPG Proxy'): they overlap")
+
+    @staticmethod
     def _size(p: Proposal, entry: dict) -> str:
         """Height, footprint and volume, each said to be rough when it is."""
         about = t("circa {0}", "about {0}") if p.approximate else "{0}"
@@ -244,15 +274,21 @@ class Steps:
                           [t("ingombro {0}", "footprint {0}").format(said(p.footprint, "m²"))] * (p.footprint is not None) + [last])
 
     @staticmethod
-    def _entries(p: Proposal, now: Project) -> list[tuple]:
+    def _nodes(p: Proposal, now: Project) -> set[str]:
+        """The ids the unit of an accepted reconstruction has, in the overlay and in the em.json."""
+        return {p.node_id, now.matrix.aliases.get(p.node_id) if now.matrix is not None else None} - {None, ""}
+
+    @classmethod
+    def _entries(cls, p: Proposal, now: Project) -> list[tuple]:
         """The proxy of an accepted reconstruction, as ``(chunk, entry)``: in the chunk of now first, else in another of the
         document."""
-        return holders(now.chunks, {p.node_id, now.matrix.aliases.get(p.node_id) if now.matrix is not None else None} - {None, ""})
+        return holders(now.chunks, cls._nodes(p, now))
 
     # -- what is chosen -------------------------------------------------------------------------
 
-    def _now(self) -> Project:
-        now = self.project()
+    def _now(self, now: Project | None = None) -> Project:
+        """``now``, the project of when a button was pressed, else the one open; with its matrix of this moment."""
+        now = now.fresh() if now is not None else self.project()
         if now is None:
             raise Refused(t("Il chunk non ha un progetto EM: collega l'em.json del sito", "The chunk has no EM project: link the em.json of the site"))
         return now
@@ -268,57 +304,59 @@ class Steps:
         recon.choose(self.proposal(key, now), now.matrix, now.folders, **what)
         self.recompute()
 
-    def recompute(self) -> None:
-        """The relations of the pending proposals worked out again on the matrix of now, which writes their warnings. One that the matrix refuses has the reason on its row."""
-        now = self.project()
-        self._refused = {}
+    def recompute(self, now: Project | None = None) -> None:
+        """The relations of the pending proposals worked out again on the matrix of now, which writes their warnings. One that
+        the matrix refuses has the reason on its row."""
+        now = now.fresh() if now is not None else self.project()
         if now is None or now.matrix is None:
             return
         for p in Ledger(now.folders).all():
             if p.state == PROPOSED and self._here(p, now.matrix):
                 try:
                     recon.choose(p, now.matrix, now.folders)
+                    self._refused.pop(p.id, None)
                 except Refused as exc:
                     self._refused[p.id] = str(exc)
 
-    def accept(self, key: str, form: bool = False, check=None) -> str:
+    def accept(self, key: str, form: bool = False, check=None, now: Project | None = None) -> str:
         """The proposal into the matrix, then its objects into the inbox of the project, from where the chunk takes them;
         ``form``: its form is to be written too, which is remembered before Blender is asked. Returns
         why the objects did not come, "" when they did: the reconstruction is accepted all the same. It waits for Blender."""
-        now = self._now()
+        now = self._now(now)
         recon.accept(self.proposal(key, now), now.matrix, now.folders, document=now.document)
         if form:
             self.ask_form(key)
-        self.recompute()
-        why = self.renew(key, check)
+        self.recompute(now)
+        why = self.renew(key, check, now)
         return t("La ricostruzione è accettata. {0}", "The reconstruction is accepted. {0}").format(why) if why else ""
 
-    def renew(self, key: str, check=None) -> str:
+    def renew(self, key: str, check=None, now: Project | None = None) -> str:
         """:meth:`deliver`, with the reason why it did not arrive returned, "" when it did."""
         try:
-            self.deliver(key, check)
+            self.deliver(key, check=check, now=now)
         except Refused as exc:
             return t("La geometria non è arrivata: {0}\nRimedia, poi premi Riprova.",
                      "The geometry did not arrive: {0}\nMend it, then press Retry.").format(exc)
         return ""
 
-    def deliver(self, key: str, check=None) -> None:
+    def deliver(self, key: str, check=None, now: Project | None = None) -> None:
         """The objects of an accepted reconstruction, as they are now in Blender, into the inbox. It waits for Blender."""
-        now = self._now()
+        now = self._now(now)
         deliver(self.proposal(key, now), self.session(now), check)
 
-    def retouch(self, key: str) -> None:
+    def retouch(self, key: str, now: Project | None = None) -> None:
         """Its objects selected and framed in Blender, for which it waits."""
-        now = self._now()
-        self.session(now).select(self.proposal(key, now).objects)
+        now = self._now(now)
+        p = self.proposal(key, now)
+        self.session(now).select(p.objects, proposal=p.id if p.state == ACCEPTED else "")
 
-    def discard(self, key: str) -> list[str]:
+    def discard(self, key: str, now: Project | None = None) -> list[str]:
         """The proposal is not wanted: the objects that may go from Blender, remembered until they do (:meth:`remove`)."""
-        now = self._now()
+        now = self._now(now)
         objects = recon.discard(self.proposal(key, now), now.folders)
         if objects:
             self._keep(LEFT, key)
-        self.recompute()
+        self.recompute(now)
         return objects
 
     def left(self) -> dict[str, list[str]]:
@@ -333,10 +371,10 @@ class Steps:
         out = {p.id: [n for n in p.objects if n in seen["there"] and n not in taken] for p in rows if p.id in kept and p.state == DISCARDED}
         return {k: v for k, v in out.items() if v}
 
-    def remove(self, keys: list[str], check=None) -> str:
+    def remove(self, keys: list[str], check=None, now: Project | None = None) -> str:
         """The objects of discarded proposals out of Blender, in one step of undo. Returns what to say of those that stay. It
         waits for Blender."""
-        now = self._now()
+        now = self._now(now)
         rows = Ledger(now.folders).all()
         taken = {n for p in rows if live(p) for n in p.objects}
         _, stay = self.session(now).remove([n for p in rows if p.id in keys and p.state == DISCARDED for n in p.objects if n not in taken], check)
@@ -345,9 +383,10 @@ class Steps:
         return t("Restano in Blender, perché non sono più soltanto in «PPG Ricostruzioni»: {0}",
                  "These stay in Blender, as they are no longer only in 'PPG Ricostruzioni': {0}").format(", ".join(stay)) if stay else ""
 
-    def withdraw(self, key: str) -> str:
-        """An accepted reconstruction out of the matrix and its proxy out of the chunk that has it, whichever it is. Returns what remains, in words."""
-        now = self._now()
+    def withdraw(self, key: str, now: Project | None = None) -> str:
+        """An accepted reconstruction out of the matrix and its proxy out of the chunk that has it, whichever it is. Returns what
+        remains, in words."""
+        now = self._now(now)
         p = self.proposal(key, now)
         held = self._entries(p, now)
         unit = recon.withdraw(p.node_id, now.folders, matrix=now.matrix)
@@ -362,10 +401,11 @@ class Steps:
                 log.warning("the file of %s was not deleted: %s", p.unit, exc)
             if entry.get("id_media"):
                 said.append(t("Il suo modello pubblicato in PyArchInit resta lì.", "Its model published in PyArchInit stays there."))
-        if unit is not None:
+        if unit is not None or p.form:
             said.insert(0, t("La scheda {0} resta in PyArchInit: da qui non si cancella mai. Se non serve più, eliminala lì.",
-                             "The form {0} stays in PyArchInit: it is never deleted from here. If it is no longer needed, delete it there.").format(unit.name))
-        self.recompute()
+                             "The form {0} stays in PyArchInit: it is never deleted from here. If it is no longer needed, delete it there.")
+                        .format(p.form.get("name") or unit.name))
+        self.recompute(now)
         return "\n".join(said)
 
     @staticmethod
@@ -406,15 +446,18 @@ class Steps:
     def give_up_form(self, key: str) -> None:
         self._drop(FORMS, key)
 
-    def site(self, key: str) -> str:
+    def site(self, key: str, now: Project | None = None) -> str:
         """The site of the proposal, when the forms of its units say it."""
-        p = self.proposal(key, self._now())
+        p = self.proposal(key, self._now(now))
         return p.site if p.site_said else ""
 
-    def form(self, key: str, bridge, site: str) -> str:
-        """The form of an accepted reconstruction in PyArchInit: what was written, in words. It waits for the database."""
-        now = self._now()
+    def form(self, key: str, bridge, site: str, now: Project | None = None) -> str:
+        """The form of an accepted reconstruction in PyArchInit: what was written, in words. When it is there, the ledger
+        knows it. It waits for the database."""
+        now = self._now(now)
         done = to_pyarchinit(self.proposal(key, now), bridge, site, now.matrix, now.folders)
+        if done.mine:
+            recon.form_written(key, now.folders, site=site, name=done.name)
         self.give_up_form(key)
         return done.text()
 

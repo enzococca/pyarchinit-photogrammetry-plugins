@@ -302,13 +302,13 @@ def test_no_private_text_in_the_overlay(em, folders):
     doc = SimpleNamespace(meta={"sito": "Tell Segreto"}, chunks=[], path=None)
     said = ("Chiedi a Tell Segreto: alza il muro a (486298.25, 2577982.5), quota 197,4 m s.l.m., 23°17'42.1\" N, 57.123456, "
             "EPSG:32640, scrivi a mario@esempio.it")
-    answer = recon.propose(given(method="Altezza 3,20 m come a 486.298,25 di Tell Segreto"), emjson.load(em), folders, request=said,
+    answer = recon.propose(given(method="Altezza 3,20 m come a E 486.298,25 di Tell Segreto"), emjson.load(em), folders, request=said,
                            provider="local", model="/Users/qualcuno/modelli/qwen-35b.gguf")
     p = Ledger(folders).get(answer["id"])
     assert p.request == said and p.model == "qwen-35b.gguf"
     node = accept(p, emjson.load(em), folders, document=doc)
     text = overlay_path(em).read_text(encoding="utf-8")
-    for private in ("Segreto", "486298", "2577982", "486.298", "197,4", "23°17", "57.123456", "32640", "mario@", "qualcuno", "modelli"):
+    for private in ("Segreto", "486298", "2577982", "486.298", "32640", "mario@", "qualcuno", "modelli"):
         assert private not in text, private
     matrix = emjson.load(em)
     data = matrix.documents[node]["data"]
@@ -319,21 +319,70 @@ def test_no_private_text_in_the_overlay(em, folders):
 
 
 @pytest.mark.parametrize("text", [
-    "Alto 2,5 e largo 0.62 o poco più", "a wall 3 m long 2.5 m wide", "Come US 120 125 130 e USM 1204", "Altezza 3,20 m, lato 12 m, 1.320 m³", "volume 486.320 m³, area 125.500,5 m²",
-    "spessore 0.625 m, passo 1,405 m", "inclinato di 12° a N, datato 1250-1300"])
-def test_measures_and_numbers_of_units_are_no_coordinates(text):
-    from ppg_blender_em.recon_private import plain_words
+    "Alto 2,5 e largo 0.62 o poco più", "a wall 3 m long 2.5 m wide", "Come US 120 125 130 e USM 1204", "Altezza 3,20 m, lato 12 m, 1.320 m³",
+    "volume 486.320 m³, area 125.500,5 m²", "spessore 0.625 m, passo 1,405 m", "inclinato di 12° a N, datato 1250-1300",
+    "muro lungo 4,50 N-S", "486.320 mc", "125.500 m", "US 100234", "120.000 mattoni", "100000 a.C.", "1:100000", "12° 30' a N", "azimut 45° 30'", "1.6180",
+    "muro lungo 4,50 E-W", "US 100234, 100235 e 100236", "US 100234 E 100235", "reperti 100234, 100235", "inv. 100234 N", "N 120000 mattoni", "E 100000 a.C.",
+    "da 100000 a 120000 a.C.", "tra 100000 e 120000 anni fa", "1:100000 e 1:200000", "pianta 486.320 x 125.500 m", "125.500 m, 486.320 m", "N. 100234",
+    "120000, 130000 mattoni", "E 120.500 m", "41.9 N", "12,48° E", "57.123456", "lat 41.9", "quota 197,4 m s.l.m.", "1012 m a.s.l.", "2577982", "486298.25",
+    "23°17'42.1\" N", "direzione N 45° 30' E", "20241217 1250", "tel. 1234567890", "rapporto 1.6180 e 2", "0.6250, 0.3125, 0.1250", "lungo 1234567 mm", "tra 125000 e 130000 kg", "1.US100234 e 1.US100235"])
+def test_the_text_of_the_excavation_stays_whole(text):
+    from ppg_blender_em.recon_private import plain_name, plain_words
 
-    assert plain_words(text) == text
+    assert plain_words(text) == text and plain_name(text) == text
 
 
 @pytest.mark.parametrize("private", [
-    "486298.25", "2577982", "486.298,25", "2.577.982", "2 577 982", "41.9 N", "12,48° E", "23°17'42.1\" N", "23° 17.5' E", "57.123456", "lat 41.9",
-    "longitudine: 12,5", "POINT (486298 2577982)", "197,4 m s.l.m.", "1012 m a.s.l."])
-def test_absolute_coordinates_do_not_travel(private):
-    from ppg_blender_em.recon_private import plain_words
+    "486298.25, 2577982.5", "486298 2577982", "486298,2577982", "486.298,25 2.577.982,50", "486 298 2 577 982", "E 486298 N 2577982", "486298.25 E, 2577982.5 N",
+    "486298E 2577982N", "486298 mE 2577982 mN", "X=486298 Y=2577982", "x: 486298, y: 2577982", "Est 486298 Nord 2577982", "est 486298 e nord 2577982",
+    "Easting: 486298, Northing: 2577982", "2577982 486298", "1786298.25; 4641234.5", "486298.25 m, 2577982.5 m", "486298 2577982, 486300 2577985",
+    "E 486298", "486298 E", "N 2577982.5", "2577982 m N", "Y=2577982", "easting 486298", "northing: 2577982.5", "Nord 2.577.982", "Est 486298,25",
+    "41.90281, 12.49637", "41,90281 12,49637", "41.90281° N, 12.49637° E", "N 41.90281 E 12.49637", "lat 41.90281 lon 12.49637", "latitudine: 41.90281, longitudine: 12.49637",
+    "-33.85678 151.21529", "23°17'42.1\" N 57°30'10\" E", "23° 17' 42\" N, 57° 30' 10\" E", "23°17'42.1''N, 57°30'10''E", "N 41°54'10\" E 12°29'00\"", "486298.25;2577982.5"])
+def test_a_position_does_not_travel(private):
+    from ppg_blender_em.recon_private import plain_name, plain_words
 
-    assert plain_words(f"Muro a {private}, alto 3 m") in ("Muro a [coordinate omesse], alto 3 m", "Muro a [coordinates left out], alto 3 m")
+    for text in (f"Muro a {private}, alto 3 m", f"Muro a ({private}) alto 3 m"):
+        said = plain_words(text)
+        assert not {c for c in said if c.isdigit()} - {"3"} and ("coordinate omesse" in said or "coordinates left out" in said) and said.endswith("alto 3 m"), said
+        named = plain_name(text)
+        assert not {c for c in named if c.isdigit()} - {"3"} and "[" not in named and named.startswith("Muro a") and named.endswith("alto 3 m"), named
+
+
+def test_names_have_no_placeholders(em, folders):
+    """A chunk, the site or a person called like a unit: its name stays. The method and the request keep the chunks and the site, not the people."""
+    from types import SimpleNamespace
+
+    drawings = {"units": [{"sito": "Prova", "comune": "Luogo Nascosto", "schedatore": "Mario Rossi"}]}
+    doc = SimpleNamespace(meta={"sito": "Prova"}, path=None, files_dir=None, chunks=[SimpleNamespace(label="Muro", meta={"drawings": drawings}, cameras=[])])
+    p = proposed(em, folders, name="Muro nord", objects=["Muro nord", "Muro di Mario Rossi"], request="Alza il Muro di Prova, dice Mario Rossi",
+                 method="Come il Muro a est di Prova, visto da Mario Rossi a Luogo Nascosto; scrivi a mario@esempio.it")
+    node = accept(p, emjson.load(em), folders, document=doc)
+    matrix = emjson.load(em)
+    data = matrix.documents[node]["data"]
+    assert matrix.unit(node).data["d_interpretativa"] == "Muro nord" and matrix.unit(node).description.startswith("Muro nord: ")
+    assert data["parameters"]["objects"] == ["Muro nord", "Muro di Mario Rossi"]
+    assert data["request"].startswith("Alza il Muro di Prova, dice ") and "Rossi" not in data["request"]
+    method = data["parameters"]["method"]
+    assert method.startswith("Come il Muro a est di Prova") and not any(x in method for x in ("Rossi", "Nascosto", "mario@"))
+
+
+def test_a_name_loses_folders_addresses_and_positions_only(em, folders):
+    p = proposed(em, folders, name="Muro /Users/qualcuno/torre a 486298.25 2577982.5 (mario@esempio.it)")
+    node = accept(p, emjson.load(em), folders)
+    name = emjson.load(em).unit(node).data["d_interpretativa"]
+    assert name == "Muro torre a"
+
+
+def test_a_written_form_is_in_the_ledger(em, folders):
+    p = proposed(em, folders)
+    accept(p, emjson.load(em), folders)
+    assert Ledger(folders).get(p.id).form == {}
+    recon.form_written(p.id, folders, site="Prova", name="1.USVs1")
+    form = Ledger(folders).get(p.id).form
+    assert (form["site"], form["name"]) == ("Prova", "1.USVs1") and len(form["date"]) >= 10
+    recon.form_written(p.id, folders, site="Prova", name="1.USVs1")
+    assert Ledger(folders).get(p.id).form == form  # the date is of the first time
 
 
 def test_what_is_asked_next_is_recorded_with_what_it_changes(em, folders):

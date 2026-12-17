@@ -213,6 +213,32 @@ def test_take_the_proxies_sent_from_blender(tmp_path):
     assert "1.USVs101" in out["written"] and "1.USM2" in out["written"]
 
 
+@pytest.mark.parametrize("name, area", [("2.US1", "2"), ("2.US1", None), ("2.US1-2", "2")])
+def test_the_proxy_the_program_named_with_its_area_is_replaced(tmp_path, name, area):
+    """US 1 of two areas in one chunk: the program calls the second with its area, and gives it no node."""
+    doc = project(tmp_path, model=False)
+    entries = doc.chunk.meta["proxies"]
+    assert (entries[0]["name"], entries[0]["area"]) == ("US1", "1")
+    entries.append({**entries[0], "name": name, "area": area, "file": f"proxies/{name}.ply", "ppg_id": "poly-7"})
+    entries[-1].pop("node_id", None)
+    first = dict(entries[0])
+    em_path = tmp_path / "Scavo" / "EM" / "Scavo.em.json"
+    ids = emjson(em_path, units=[("1", "US", "1"), ("2", "US", "1")])
+    folders = scene.project_folders(emjson=em_path)
+    x0, y0, z0 = ORIGIN
+    _send(folders, "2.US1", _box(x0, y0, z0, x0 + 1, y0 + 1, z0 + 1), [x0, y0, z0])
+    report = inbox.take(doc.chunk, folders, em.load(em_path))
+    entries = doc.chunk.meta["proxies"]
+    assert report["taken"] == report["replaced"] == [name] and len(entries) == 4 and len({e["file"] for e in entries}) == 4
+    second = entries[-1]
+    assert (second["name"], second["area"], second["file"], second["ppg_id"]) == (name, "2", f"proxies/{name}.ply", "poly-7")
+    assert ids[second["node_id"]][0] == "2" and second["volume_m3"] == pytest.approx(1.0)
+    assert entries[0] == first
+    # and that of area 1 finds its own
+    _send(folders, "1.US1", _box(x0, y0, z0, x0 + 1, y0 + 1, z0 + 2), [x0, y0, z0])
+    assert inbox.take(doc.chunk, folders, em.load(em_path))["taken"] == ["US1"] and len(doc.chunk.meta["proxies"]) == 4
+
+
 def test_without_a_matrix_the_name_says_the_unit(tmp_path):
     doc = project(tmp_path, model=False)
     folders = scene.project_folders(root=tmp_path / "Scavo")

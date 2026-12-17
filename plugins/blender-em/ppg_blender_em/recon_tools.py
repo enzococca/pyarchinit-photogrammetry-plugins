@@ -283,6 +283,21 @@ class LiveSession:
     def _listing(self, request=None) -> dict:
         return read_scene(self._ask, [*_texts(request)])
 
+    @staticmethod
+    def _now_called(objects: list[str], proposal: str, there: dict) -> dict[str, str]:
+        """What each of the ``objects`` of an accepted hypothesis is called now in the scene ``there``: the live link marks them with
+        the ``proposal`` and the name they had then, so that one renamed in Blender is known. Those not found are left out."""
+        marks: dict[str, list[str]] = {}
+        for name, o in there.items():
+            if proposal and o["props"].get(LINK + "proposal") == proposal:
+                marks.setdefault(str(o["props"].get(LINK + "original")), []).append(name)
+        out = {}
+        for n in objects:
+            mine = marks.get(n) or []  # several: one was copied
+            if found := (n if n in mine or (not mine and n in there) else next(iter(mine), None)):
+                out[n] = found
+        return out
+
     # -- of the user, not offered to the model ---------------------------------------------------
 
     @contextlib.contextmanager
@@ -316,15 +331,24 @@ class LiveSession:
 
     def state(self) -> dict:
         """What the pane shows of the scene: the objects that are in PPG Ricostruzioni (``there``) and which of them are not
-        seen in the view (``unseen``), those that illustrate the environment (``context``), and whether these are ``hidden``.
-        It waits for the assistant to finish."""
+        seen in the view (``unseen``), those that illustrate the environment (``context``), and whether these are ``hidden``;
+        ``marked``, the originals the live link marked: ``{proposal: {name then: name now}}``; ``copies``, the nodes of the proxies of
+        the program that are there. It waits for the assistant to finish."""
         with self._held(patient=True):
             scene = self._listing()
             context = [n for n, o in scene["objects"].items() if o["context"]]
             text = inspected(self._ask, [f"collection:{CONTEXT}"])[0][1] if CONTEXT in scene["collections"] else ""
             there = [n for n, o in scene["objects"].items()
                      if n not in context and any(_inside(c, scene["collections"]) for c in o["collections"])]
-            return {"there": there, "unseen": [n for n in there if scene["objects"][n]["hidden"]],
+            marks: dict[str, dict] = {}
+            for n in there:
+                props = scene["objects"][n]["props"]
+                if props.get(LINK + "proposal") and props.get(LINK + "original"):
+                    marks.setdefault(str(props[LINK + "proposal"]), {})[str(props[LINK + "original"])] = n
+            marked = {key: self._now_called([*names], key, {n: scene["objects"][n] for n in there}) for key, names in marks.items()}
+            copies = {str(o["props"][LINK + "node_id"]) for o in scene["objects"].values()
+                      if o["props"].get(LINK + "kind") == "proxy" and o["props"].get(LINK + "node_id")}
+            return {"marked": marked, "copies": sorted(copies), "there": there, "unseen": [n for n in there if scene["objects"][n]["hidden"]],
                     "context": context, "hidden": re.search(r"^ *hide_viewport: True$", text, re.M) is not None}
 
     def _delete(self, names: list[str], label: str) -> None:
@@ -358,13 +382,15 @@ class LiveSession:
                 "action": "collection", "collection": CONTEXT, "options": {"mode": "flags", "hide_viewport": not shown, "hide_render": not shown}}}],
                 "atomic": True, "label": "PPG context"})
 
-    def select(self, objects: list[str]) -> None:
-        """The ``objects`` selected in Blender, and framed in its largest 3D view."""
+    def select(self, objects: list[str], proposal: str = "") -> None:
+        """The ``objects`` selected in Blender, and framed in its largest 3D view; those of an accepted ``proposal`` also when they
+        were renamed, and then those that are left."""
         with self._held(seconds=BRIEF):
-            found = self._listing()["objects"]
-            gone = [n for n in objects if n not in found]
-            if gone:
+            called = self._now_called(objects, proposal, self._listing()["objects"])
+            gone = [n for n in objects if n not in called]
+            if gone and not (proposal and called):
                 raise Refused(_gone().format(", ".join(gone)))
+            objects = [*called.values()]
             try:
                 self._ask("object", {"action": "select", "objects": [*objects]})
             except Refused as exc:
@@ -372,13 +398,16 @@ class LiveSession:
             # the server has no tool that moves the view of the user; nothing of the scene or of the user is in the script
             self._ask("exec", {"code": "bpy.ops.view3d.view_selected()", "read_only": True, "timeout_s": 5})
 
-    def export(self, objects: list[str], path: Path, check: Callable[[], None] | None = None) -> list[float]:
+    def export(self, objects: list[str], path: Path, check: Callable[[], None] | None = None, proposal: str = "") -> list[float]:
         """The ``objects`` of a reconstruction, and nothing else, into the glTF file ``path``. Returns the shift of the
-        scene. It changes nothing in Blender, and is not offered to the model. Raises :class:`Refused` when one of them
+        scene. It changes nothing in Blender, and is not offered to the model. ``proposal``: the accepted one they are of, to find
+        those renamed in Blender. Raises :class:`Refused` when one of them
         is not there, is not of PPG Ricostruzioni, is of the context, is hidden or has no faces, when something else came
         along, and when a shape in the file is not the one in Blender."""
         with self._held(check):
             scene = self._listing()
+            called = self._now_called(objects, proposal, scene["objects"])
+            objects = [called.get(n, n) for n in objects]
             found = {n: scene["objects"].get(n) for n in objects}
             for wrong, text in (
                     ([n for n, o in found.items() if o is None], _gone()),

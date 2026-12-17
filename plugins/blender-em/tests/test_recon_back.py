@@ -398,12 +398,12 @@ class Excavation:
         with self.pa.db.begin() as con:
             con.execute(text(args[0]), args[1] if len(args) > 1 else {})
 
-    def accepted(self, completes=("1.US12",), fase="1", **more):
+    def accepted(self, completes=("1.US12",), fase="1", document=None, **more):
         matrix = self.matrix
         given = {"name": "Muro nord", "type": "USVs", "epoch": {"id": f"epoch_1_{fase}", "name": f"Fase {fase}"}, "method": "per simmetria",
                  "completes": [{"id": matrix.named(n).id, "name": n} for n in completes], "objects": [f"Muro {len(Ledger(self.folders).all())}"], **more}
         p = Ledger(self.folders).get(recon.propose(given, matrix, self.folders, request="Alza il muro fino a 3 m")["id"])
-        recon.accept(p, matrix, self.folders)
+        recon.accept(p, matrix, self.folders, document=document)
         return p
 
     def form(self, us, tipo="US", area="1"):
@@ -440,6 +440,23 @@ def test_the_pyarchinit_form_of_a_usv(dig, kind):
     assert ("is_after", p.node_id, matrix.named("1.US12").id) in {(e.edge_type, e.source, e.target) for e in matrix.edges}
     [unit] = [u for u in matrix.units if u.node_uuid == p.node_id]
     assert unit.node_type == kind and unit.epoch.name == "Fase 2" and matrix.aliases == {p.node_id: p.node_id}
+
+
+def test_the_name_in_the_form_is_the_one_of_the_proposal(dig):
+    from types import SimpleNamespace
+
+    p = dig.accepted(document=SimpleNamespace(meta={}, path=None, chunks=[SimpleNamespace(label="Muro", meta={}, cameras=[])]))
+    dig.write(p)
+    form = dig.form("1", "USVs")
+    assert form["d_interpretativa"] == "Muro nord" and form["descrizione"].startswith("Muro nord: ") and "chunk" not in str(form)
+
+
+def test_a_form_says_whether_it_is_of_the_hypothesis(dig):
+    p = dig.accepted()
+    assert dig.write(p).mine and dig.write(p).mine  # written now, and found there
+    q = dig.accepted()
+    dig.pa.create_us("Scavo", "1", "2", "USVs", d_interpretativa="Dell'utente")
+    assert not dig.write(q).mine
 
 
 def test_of_the_same_time_is_no_physical_relation(dig):

@@ -239,7 +239,7 @@ class BlenderEmPlugin(Plugin):
         def project():
             chunk = self._chunk()
             folders = self.folders(chunk) if chunk is not None else None
-            return Project(chunk, folders, self.matrix(chunk), self.context.app.document) if folders is not None else None
+            return Project(chunk, folders, self.matrix(chunk), self.context.app.document, self.matrix) if folders is not None else None
 
         link = Link(lambda: self.context.data_dir)  # one Blender for each EM project, and one server
         steps = Steps(project, link, self.context.settings, self.context.save_settings, self._asked, lambda: section.proposed())
@@ -775,12 +775,13 @@ class BlenderEmPlugin(Plugin):
         self.context.mark_modified()
         self.refresh_pane()
 
-    def take_from_blender(self, quiet: bool = False) -> dict | None:
-        """The proxies sent from Blender (*Invia al programma*) into the chunk, with their measures."""
+    def take_from_blender(self, quiet: bool = False, project=None) -> dict | None:
+        """The proxies sent from Blender (*Invia al programma*) into the chunk, with their measures. ``project``: the one
+        (:class:`.recon_steps.Project`) they are of, when another may be open by now: then nothing is shown."""
         from . import inbox
 
-        chunk = self._chunk()
-        folders = self.folders(chunk) if chunk is not None else None
+        chunk = project.chunk if project is not None else self._chunk()
+        folders = project.folders if project is not None else self.folders(chunk) if chunk is not None else None
         if folders is None:
             if not quiet:
                 self._message("warning", t("Il chunk non ha un progetto EM: esportalo prima.",
@@ -791,10 +792,14 @@ class BlenderEmPlugin(Plugin):
                 self._message("info", t("Nessun proxy mandato da Blender (in Blender: pannello PPG, Invia al programma).",
                                         "No proxy sent from Blender (in Blender: PPG panel, Invia al programma)."))
             return None
-        report = inbox.take(chunk, folders, self.matrix(chunk), chunks=list(self.context.app.document.chunks))
+        document = project.document if project is not None else self.context.app.document
+        report = inbox.take(chunk, folders, self.matrix(chunk), chunks=list(document.chunks))
         if report["taken"]:
             self._proxies_changed(chunk)
         text = self._take_text(report)
+        if project is not None and not self.pane.recon.open_on(project):
+            self.context.log.info("%s", text)
+            return report
         self._show_status(text)
         if not quiet or report["errors"]:
             self._message("info" if not report["errors"] else "warning", t("Proxy da Blender", "Proxies from Blender"),

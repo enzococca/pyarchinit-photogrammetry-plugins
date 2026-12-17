@@ -299,12 +299,23 @@ def _virtual(unit, entry: dict) -> bool:
 
 
 def _same_unit(entries: list[dict], label: str, area: str, unit) -> dict | None:
-    """The entry of the chunk of the same unit: by its node, else by its name - unless it is of another area."""
+    """The entry of the chunk of the same unit: by its node, else by its number and area, the area also before the name as the
+    program writes it (``2.US1``), else by its number alone when either has no area."""
     if unit is not None:
         found = next((e for e in entries if e.get("node_id") and e["node_id"] in (unit.id, unit.node_uuid)), None)
         if found is not None:
             return found
-    return next((e for e in entries if e.get("name") == label and (not area or not e.get("area") or str(e["area"]) == area)), None)
+    numbered = [e for e in entries if _called(str(e.get("name") or ""), label, area)]
+
+    def said(e) -> str:
+        return str(e.get("area") or "") or (area if area and str(e["name"]).startswith(area + ".") else "")
+
+    return next((e for e in numbered if said(e) == area), None) or next((e for e in numbered if not area or not said(e)), None)
+
+
+def _called(name: str, label: str, area: str) -> bool:
+    """Whether ``name`` is one the program, or :func:`take`, gives to the unit ``label`` of ``area``: ``US1``, ``2.US1``, ``2.US1-2``."""
+    return name == label or bool(area) and re.fullmatch(re.escape(f"{area}.{label}") + r"(?:-\d+)?", name) is not None
 
 
 def _done(glb: Path, desc: Path, raw: bytes) -> None:
@@ -380,7 +391,7 @@ def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None, c
         area = unit.area if unit is not None else (fields.get("area") or "")
         label = f"{tipo}{us}" if us else _file(name) or "proxy"
         old = _same_unit(entries, label, area, unit)
-        if old is not None and old["name"] in (label, f"{area}.{label}"):
+        if old is not None and _called(str(old["name"]), label, area):
             label = old["name"]
         elif any(e.get("name") == label and e is not old for e in entries):
             label = f"{area}.{label}"  # the number is of a unit of another area too
