@@ -2,7 +2,8 @@
 
 Every request starts from the same small trench, made here, in a Blender of its own with a window, through the tools the assistant of
 the program gives the model. A JSON for each model is written after every request: run again, it asks only what is not in it yet
-(or what failed for the service or for Blender, not for the model). ::
+(or what failed for the service or for Blender, not for the model). With ``--control`` the trench and the requests are those of
+``recon_control.json``, which are not looked at to improve the tools: a tool that only suits the first trench fails there. ::
 
     export PPG_TEST_BLENDER=/path/to/blender PPG_TEST_BMCP=/path/to/rust-blender-mcp     # the program, with its bridge beside it
     PCSS_API_KEY=... python evaluation/run_recon.py --provider pcss --model Qwen4-35B-A3B --times 3
@@ -293,13 +294,18 @@ def main(arguments=None) -> int:
     parser.add_argument("--model", default="", help="the default of the program when it has one")
     parser.add_argument("--base-url", default="", help="of a local or an OpenAI compatible service")
     parser.add_argument("--key-env", default="", help="the environment variable that holds the key, when it is not the usual one")
-    parser.add_argument("--only", nargs="+", choices=[r["id"] for r in _requests()["requests"]])
+    parser.add_argument("--only", nargs="+", help="the ids of the requests to ask")
+    parser.add_argument("--control", action="store_true", help="the second trench, recon_control.json, never used to improve the tools")
     parser.add_argument("--times", type=int, default=1)
     parser.add_argument("--again", action="store_true", help="also what is already in the results")
     parser.add_argument("--language", choices=("it", "en"), default="it")
     parser.add_argument("--keep", action="store_true", help="keep the calls, the models and a picture of each")
     parser.add_argument("--out", type=Path, default=Path("recon-results"))
     said = parser.parse_args(arguments)
+    data = _requests("recon_control" if said.control else "recon_requests")
+    unknown = {*(said.only or ())} - {r["id"] for r in data["requests"]}
+    if unknown:
+        parser.error("no request " + ", ".join(sorted(unknown)))
     if said.base_url and said.provider in ("claude", "pcss"):
         parser.error("--base-url is for a local or an OpenAI compatible service")  # the key goes to the service it is of
     variable = said.key_env or KEYS[said.provider]
@@ -319,15 +325,15 @@ def main(arguments=None) -> int:
     provider = make_provider(said.provider, said.model, said.base_url, key or None)
     with tempfile.TemporaryDirectory(prefix="recon-home-", ignore_cleanup_errors=True) as home:
         isolate(Path(home))
-        path = evaluate(provider, _requests(), lambda trench, folder: real(exe, server, trench, folder), said.out, said.only, said.times, said.again,
+        path = evaluate(provider, data, lambda trench, folder: real(exe, server, trench, folder), said.out, said.only, said.times, said.again,
                         (key,), said.language, default_index(said.language), said.keep, print)
     doc = json.loads(path.read_text(encoding="utf-8"))
     print(f"{doc['passed']} of {doc['of']}: {path}")
     return 0
 
 
-def _requests() -> dict:
-    return json.loads((HERE / "recon_requests.json").read_text(encoding="utf-8"))
+def _requests(name: str) -> dict:
+    return json.loads((HERE / f"{name}.json").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

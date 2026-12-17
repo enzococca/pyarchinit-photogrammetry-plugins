@@ -984,7 +984,7 @@ def _offered() -> list[tuple[str, str, dict]]:
          "tool and its arguments (objects is always a list of names; prefer solid to a list of faces):\n"
          "- solid: a closed solid by its measures, the way to make walls, towers, curved walls and arches. name and one of: outline (the name "
          "of the proxy of a unit, for the plan it has, or a list of [x, y]) with z [bottom, top]; ring {centre [x, y], inner, outer, from, "
-         "to} with z - radii in metres, degrees anticlockwise from x: what is missing of a wall standing from 20 to 140 goes from 140 to 380; "
+         "to} with z - radii in metres, degrees anticlockwise from x: what is missing of a wall standing from 30 to 250 goes from 250 to 390; "
          "arch {centre [x, y, z], inner, outer, along [x, y], depth}: centre in the middle of the opening and of the depth, at the height of "
          "the springers; inner half the opening; along the direction from one springer to the other\n"
          "- surface: an ancient ground. name, outline as above, offset (metres from the survey, negative is lower), over (default the survey)\n"

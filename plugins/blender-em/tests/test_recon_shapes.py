@@ -156,7 +156,9 @@ def test_the_plan_is_of_proxies(session, blender):
     assert "US12" in session.run("measure", {"action": "plan", "objects": ["Rilievo"]})["error"]
     blender.state["objects"]["US12"]["props"]["ppg_detached"] = True
     assert "Blender" in session.run("measure", {"action": "plan", "objects": ["US12"]})["error"]  # its file is not its shape any more
-    blender.state["objects"]["US12"]["props"] |= {"ppg_detached": False, "ppg_file": "../../x.glb"}
+    outside = blender.folders.base.parent / f"{blender.folders.base.name}-x.glb"  # the same shape, but not a file of the project
+    outside.write_bytes((blender.folders.proxies / "US12.glb").read_bytes())
+    blender.state["objects"]["US12"]["props"] |= {"ppg_detached": False, "ppg_file": f"../{outside.name}"}
     assert "error" in session.run("measure", {"action": "plan", "objects": ["US12"]})
 
 
@@ -260,7 +262,8 @@ def test_what_is_read_for_its_meaning_is_judged_all_the_same(session, blender):
                  {"tool": "object", "arguments": '{"action": "delete", "objects": ["US*"]}'}):
         assert "sola lettura" in session.run("build", call)["error"]
     assert not blender.sent
-    assert "error" in session.run("build", {"tool": "batch", "epoch": "Fase I", "arguments": {"epoch": "Fase II", "steps": [{"op": "object", "args": {}}]}})
+    assert "error" in session.run("build", {"tool": "batch", "epoch": "Fase I", "arguments": {"epoch": "Fase II", "steps": [
+        {"op": "object", "args": {"action": "create", "kind": "cube", "name": "A"}}]}})
 
 
 def test_the_fields_are_in_the_description():

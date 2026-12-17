@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ import numpy as np
 import pytest
 import trimesh
 from fake_blender import FakeBlender
+from shapely.geometry import Polygon
 
 from ppg_blender_em import recon_tools, scene
 
@@ -20,6 +22,7 @@ import recon_score as score  # noqa: E402
 import run_recon as run  # noqa: E402
 
 DATA = json.loads((Path(run.__file__).parent / "recon_requests.json").read_text(encoding="utf-8"))
+CONTROL = json.loads((Path(run.__file__).parent / "recon_control.json").read_text(encoding="utf-8"))
 CASES = {c["id"]: c for c in DATA["requests"]}
 
 
@@ -251,6 +254,39 @@ def test_the_key_comes_from_the_environment_only(monkeypatch, capsys, arguments,
         run.main(arguments)
     said = capsys.readouterr()
     assert says in said.err and "sk-1" not in said.out + said.err
+
+
+def control_answers():
+    """What is right for each request of the control trench."""
+    from ppg_blender_em import recon_shapes
+
+    wall, step = CONTROL["scene"]["units"][0]["plan"]["polygon"], together(block(2, 9, 6, 13, 1.0, 1.5), block(2.5, 9.5, 5.5, 12.5, 1.5, 3.0))
+    flat = run.prism(Polygon(wall), 0.55, 1.95)
+    sheet = recon_shapes.sheet(Polygon(CONTROL["scene"]["units"][4]["plan"]["polygon"]), 0.1)
+    v = np.array(sheet[0])
+    v[:, 2] = run.ground(*v[:, :2].T) - 0.15
+    floor = v, np.array([[f[0], f[k], f[k + 1]] for f in sheet[1] for k in range(1, len(f) - 1)])
+    door = sector(0.6, 0.85, 0, 180, lambda u, z, w: (w, 1.7 + u, 1.6 + z), (8.0, 8.7))
+    return {"oblique_wall": flat, "door_arch": door, "round_oven": ring(330, 560, 1.4, 1.8, (13, 12), 0.9), "lower_floor": floor, "stepped_base": step}
+
+
+def test_the_control_has_right_answers():
+    """Each passes its own request and no other."""
+    built = control_answers()
+    assert {*built} == {r["id"] for r in CONTROL["requests"]} and not {*built} & {*CASES}
+    for request in CONTROL["requests"]:
+        for name, shape in built.items():
+            result = score.score(request, [given(shape)], CONTROL["tolerance"], run.ground)
+            assert result["passed"] is (name == request["id"]), (request["id"], name, result)
+
+
+def test_the_tools_do_not_tell_the_answers():
+    """The examples given to the model are not the measures of a request."""
+    said = " ".join(d + json.dumps(s) for _, d, s in recon_tools._offered())
+    numbers = {float(n) for n in re.findall(r"(?<![\w.])\d+(?:\.\d+)?", said)}
+    for data in (DATA, CONTROL):
+        rings = [e["footprint"]["ring"] for r in data["requests"] for e in r["expected"] if "ring" in e["footprint"]]
+        assert rings and not numbers & {a % 360 + k for g in rings for a in (g["from"], g["to"]) for k in (0, 360)}
 
 
 def test_the_trench_is_the_one_of_the_requests(tmp_path):
