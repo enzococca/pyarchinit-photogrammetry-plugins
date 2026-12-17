@@ -97,6 +97,27 @@ def test_without_a_matrix_the_name_says_the_unit(tmp_path):
     assert entry["volume_m3"] == pytest.approx(1.0)
 
 
+def test_what_is_virtual_stays_virtual(tmp_path):
+    """The flag of an entry, the attribute of a unit and the type each make a hypothesis."""
+    doc = project(tmp_path, model=False)
+    entries = doc.chunk.meta["proxies"]
+    entries[2]["virtual"] = True  # US 3
+    em_path = tmp_path / "Scavo" / "EM" / "Scavo.em.json"
+    emjson(em_path, units=[("1", "US", "1"), ("1", "USM", "2"), ("1", "US", "3"), ("1", "US", "8"), ("1", "USVs", "9")])
+    raw = json.loads(em_path.read_text(encoding="utf-8"))
+    for n in raw["graphs"]["Scavo"]["nodes"]:
+        if n["name"] == "1.US8":
+            n["data"]["virtual"] = True
+    em_path.write_text(json.dumps(raw), encoding="utf-8")
+    folders = scene.project_folders(emjson=em_path)
+    x0, y0, z0 = ORIGIN
+    for name in ("1.US1", "1.US3", "1.US8", "1.USVs9"):
+        _send(folders, name, _box(x0, y0, z0, x0 + 1, y0 + 1, z0 + 1), [x0, y0, z0])
+    inbox.take(doc.chunk, folders, em.load(em_path))
+    assert {e["name"]: e.get("virtual") for e in doc.chunk.meta["proxies"]} == {
+        "US1": None, "USM2": None, "US3": True, "US8": True, "USVs9": True}
+
+
 def test_measured_without_networkx():
     """The program carries no networkx (trimesh's own repair needs it): the measures do without."""
     import subprocess

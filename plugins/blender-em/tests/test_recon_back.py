@@ -1,0 +1,425 @@
+"""What becomes of an accepted reconstruction: a virtual proxy of the chunk and, when asked, a US form of PyArchInit.
+The site is invented, the database is the demo one of the program in a temporary folder."""
+from __future__ import annotations
+
+import ast
+import json
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from fake_blender import FakeBlender, box, thing
+from samples import ORIGIN, emjson, project
+
+from ppg_blender_em import build, inbox, recon, recon_back, scene
+from ppg_blender_em import emjson as em
+from ppg_blender_em.recon import Ledger, ReconError
+from ppg_blender_em.recon_back import deliver, to_pyarchinit
+from ppg_blender_em.recon_tools import LiveSession
+
+RECON, CONTEXT = "PPG Ricostruzioni", "PPG Contesto ambientale"
+SHIFT = [ORIGIN[0] - 7, ORIGIN[1] - 11, ORIGIN[2] - 1]
+
+
+# -- into the chunk --------------------------------------------------------------------------------
+
+@pytest.fixture
+def work(tmp_path):
+    """A chunk with its proxies, its em.json, and a Blender where ``Muro`` was built and accepted."""
+    doc = project(tmp_path, model=False)
+    path = tmp_path / "Scavo" / "EM" / "Scavo.em.json"
+    ids = emjson(path, units=[("1", "US", "1"), ("1", "USM", "2"), ("1", "US", "3"), ("2", "US", "4")])
+    blender = FakeBlender()
+    blender.shift = list(SHIFT)
+    blender.collection(RECON)
+    blender.collection("Età romana", RECON)
+    blender.collection(CONTEXT)
+    folders = scene.project_folders(emjson=path)
+    session = LiveSession(blender, pid=4242, folders=folders, matrix=em.load(path))
+
+    def accepted(*names, unit="2", **more):
+        for n in names:
+            if n not in blender.objects:
+                blender.add(n, "Età romana")
+        nid = next(k for k, v in ids.items() if v[2] == unit)
+        given = {"name": "Muro nord", "type": "USVs", "epoch": {"id": "ep-roman", "name": "Età romana"}, "method": "per simmetria",
+                 "completes": [{"id": nid, "name": "{0}.{1}{2}".format(*ids[nid])}], "objects": list(names), **more}
+        p = Ledger(folders).get(recon.propose(given, em.load(path), folders, request="Alza il muro")["id"])
+        recon.accept(p, em.load(path), folders)
+        return p
+
+    return SimpleNamespace(chunk=doc.chunk, path=path, folders=folders, blender=blender, session=session, accepted=accepted,
+                           take=lambda: inbox.take(doc.chunk, folders, em.load(path)),
+                           proxies=lambda: {e["name"]: e for e in doc.chunk.meta["proxies"]})
+
+
+def world(work, entry):
+    import trimesh
+
+    return np.asarray(trimesh.load(str(work.chunk.data_dir / entry["file"]), process=False, force="mesh").vertices)
+
+
+def test_an_accepted_reconstruction_comes_back_as_a_virtual_proxy(work):
+    from pyarchinit_photogrammetry.archaeo.proxies import is_virtual, volume_totals
+
+    p = work.accepted("Muro")
+    # 2 x 1 x 3 m, turned by 30 degrees, its middle 9, 13 and 3.5 m from the origin of the scene
+    work.blender.shapes["Muro"] = box((2, 1, 3), (9, 13, 3.5), np.pi / 6)
+    before = volume_totals(work.chunk.meta["proxies"])
+    sent = deliver(p, work.session)
+    assert sent == inbox.inbox(work.folders) / "1.USVs1.glb" and inbox.pending(work.folders) == [sent.with_suffix(".json")]
+    report = work.take()
+    assert report["taken"] == ["USVs1"] and not report["errors"] and not report["open"]
+    entry = work.proxies()["USVs1"]
+    assert entry["virtual"] is True and (entry["area"], entry["us"], entry["tipo"], entry["sito"]) == ("1", "1", "USVs", "Scavo")
+    assert entry["node_id"] == p.node_id and entry["closed"] and entry["volume_m3"] == pytest.approx(6, abs=1e-4)
+    # in its real place, within a millimetre
+    turn = np.array([[np.cos(np.pi / 6), -np.sin(np.pi / 6)], [np.sin(np.pi / 6), np.cos(np.pi / 6)]])
+    corners = [(*(turn @ (x, y) + (9, 13)), z) for x in (-1, 1) for y in (-.5, .5) for z in (2, 5)] + np.array(SHIFT)
+    found = world(work, entry)
+    assert all(np.linalg.norm(found - c, axis=1).min() < 0.001 for c in corners)
+    assert entry["z_top"] == pytest.approx([SHIFT[2] + 5] * 2, abs=0.001)
+    # a hypothesis, never in the measured volumes
+    after = volume_totals(work.chunk.meta["proxies"])
+    assert is_virtual(entry) and after["measured_m3"] == before["measured_m3"] and after["virtual_m3"] == pytest.approx(6, abs=1e-4)
+    assert not any("virtual" in e for n, e in work.proxies().items() if n != "USVs1")
+
+
+def test_the_shift_is_not_rounded(work):
+    """Blender says it to the millimetre: the one of the manifest is exact, when it is the same."""
+    p = work.accepted("Muro")
+    manifest = {"format": scene.FORMAT, "shift": [x + 0.0004 for x in SHIFT]}
+    (work.folders.base / scene.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+
+    def shift():
+        return json.loads(deliver(p, work.session).with_suffix(".json").read_text(encoding="utf-8"))["shift"]
+
+    assert shift() == manifest["shift"]
+    work.blender.shift[0] += 5  # Blender still has the scene of before: its objects are there
+    assert shift() == work.blender.shift
+
+
+def test_the_export_changes_nothing_in_blender(work):
+    p = work.accepted("Muro")
+    work.blender.calls.clear()
+    deliver(p, work.session)
+    [export] = [a for tool, a in work.blender.calls if tool == "file"]
+    assert export["objects"] == ["Muro"] and export["instance"] == 4242 and export["options"]["export_yup"] is True
+    assert not work.blender.changes()
+    assert {f.name for f in inbox.inbox(work.folders).iterdir()} == {"1.USVs1.glb", "1.USVs1.json"}
+
+
+def test_delivered_twice_it_is_one_proxy(work):
+    p = work.accepted("Muro")
+    deliver(p, work.session)
+    deliver(p, work.session)
+    assert len(inbox.pending(work.folders)) == 1
+    work.take()
+    work.blender.shapes["Muro"] = box((2, 1, 4))
+    deliver(p, work.session)
+    assert work.take()["replaced"] == ["USVs1"]
+    assert list(work.proxies()) == ["US1", "USM2", "US3", "USVs1"] and work.proxies()["USVs1"]["volume_m3"] == pytest.approx(8, abs=1e-4)
+
+
+def test_the_parts_of_a_reconstruction_are_one_proxy(work):
+    work.blender.add("Perno", "Età romana", kind="EMPTY")
+    p = work.accepted("Muro", "Merlo", "Perno")
+    work.blender.shapes["Merlo"] = box((1, 1, 1), (0, 0, 10))
+    deliver(p, work.session)
+    work.take()
+    entry = work.proxies()["USVs1"]
+    assert entry["volume_m3"] == pytest.approx(7, abs=1e-4) and entry["z_top"][1] == pytest.approx(SHIFT[2] + 10.5, abs=0.001)
+
+
+def test_an_open_mesh_has_no_volume(work):
+    p = work.accepted("Muro")
+    work.blender.shapes["Muro"] = ([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], [[0, 1, 2], [0, 2, 3]], np.eye(4))
+    deliver(p, work.session)
+    assert work.take()["open"] == ["USVs1"] and work.proxies()["USVs1"]["volume_m3"] == 0 and work.proxies()["USVs1"]["virtual"] is True
+
+
+def test_one_number_in_two_areas_is_two_proxies(work):
+    first, second = work.accepted("Muro"), work.accepted("Torre", unit="4")
+    assert (first.unit, second.unit) == ("1.USVs1", "2.USVs1")
+    for p in (first, second, first, second):
+        deliver(p, work.session)
+        work.take()
+    entries = [e for e in work.chunk.meta["proxies"] if e.get("virtual")]
+    assert [(e["name"], e["area"], e["node_id"]) for e in entries] == [("USVs1", "1", first.node_id), ("2.USVs1", "2", second.node_id)]
+    assert len({e["file"] for e in entries}) == 2
+    out = scene.export_project(work.chunk, work.folders, em.load(work.path), survey=False)
+    assert {"1.USVs1", "2.USVs1"} <= {*out["written"]} and not out["not_in_matrix"]
+
+
+def _renamed(b):
+    b.objects["Muro bis"] = b.objects.pop("Muro")
+
+
+def _in_context(b):
+    b.objects["Muro"]["collections"] = [CONTEXT]
+
+
+def _of_the_user(b):
+    b.objects["Muro"]["collections"] = ["Collection"]
+
+
+@pytest.mark.parametrize("change, words", [
+    (_renamed, "Muro"), (lambda b: b.objects.pop("Muro"), "Muro"), (_in_context, CONTEXT),
+    (lambda b: b.objects["Muro"]["props"].update(illustrative=True), CONTEXT), (_of_the_user, RECON),
+    (lambda b: b.shapes.update(Muro=None), "geometria"), (lambda b: b.hidden.add("Muro"), "nascost"),
+    (lambda b: setattr(b, "shift", None), "progetto"), (lambda b: setattr(b, "running", False), "Blender"),
+    (lambda b: b.answers.update(file={"error": "disk full"}), "disk full"),
+    (lambda b: b.answers.update(file={"text": "Exported 1 object(s)"}), "Blender")])
+def test_what_cannot_come_back_is_said_and_nothing_is_written(work, change, words):
+    p = work.accepted("Muro", "Merlo")
+    deliver(p, work.session)
+    before = {f.name: f.read_bytes() for f in inbox.inbox(work.folders).iterdir()}
+    change(work.blender)
+    with pytest.raises(recon.Refused, match=words):
+        deliver(p, work.session)
+    assert {f.name: f.read_bytes() for f in inbox.inbox(work.folders).iterdir()} == before
+
+
+def test_only_what_is_accepted_comes_back(work):
+    p = work.accepted("Muro")
+    recon.withdraw(p.node_id, work.folders, em.load(work.path))
+    with pytest.raises(ReconError):
+        deliver(p, work.session)  # the object of before says accepted, the ledger does not
+    assert not inbox.pending(work.folders)
+
+
+def _by_hand(work, name):
+    """*Invia al programma* in Blender: no node, the name of the object."""
+    import trimesh
+
+    folder = inbox.inbox(work.folders)
+    folder.mkdir(exist_ok=True)
+    trimesh.creation.box((1, 1, 1)).export(str(folder / f"{name}.glb"))
+    (folder / f"{name}.json").write_text(json.dumps({"name": name, "node_id": None, "shift": SHIFT}), encoding="utf-8")
+
+
+def test_a_retouched_reconstruction_sent_by_hand_keeps_its_unit(work):
+    deliver(work.accepted("Muro"), work.session)
+    work.take()
+    _by_hand(work, "Muro")
+    assert work.take()["replaced"] == ["USVs1"]
+    assert work.proxies()["USVs1"]["virtual"] is True and work.proxies()["USVs1"]["volume_m3"] == pytest.approx(1)
+
+
+def test_a_part_or_a_proposal_sent_by_hand_is_no_unit_of_the_excavation(work):
+    work.accepted("Muro", "Merlo")
+    nid = work.session.matrix.units[1].id
+    recon.propose({"name": "Torre", "type": "USVs", "objects": ["Torre"], "completes": [{"id": nid, "name": "1.USM2"}]},
+                  em.load(work.path), work.folders)
+    for name, words in (("Merlo", "1.USVs1"), ("Torre", "accett")):
+        _by_hand(work, name)
+        report = work.take()
+        assert words in report["errors"][f"{name}.glb"] and not report["taken"]
+        assert not inbox.pending(work.folders)  # the object is still in Blender: nothing is lost, nor asked again
+    assert list(work.proxies()) == ["US1", "USM2", "US3"]
+
+
+# -- the form of PyArchInit ------------------------------------------------------------------------
+
+UNITS = (("1", "12", "US", "Muro", "Muro nord", "1", "1", ""), ("1", "13", "US", "Crollo", "Crollo", "1", "2", "copre 12"),
+         ("2", "5", "US", "Strato", "Strato", "1", "1", ""))
+
+
+class Excavation:
+    """The demo database, and the em.json built from it."""
+
+    def __init__(self, folder, units=UNITS):
+        import sqlite3
+
+        from pyarchinit_photogrammetry.pyarchinit.bridge import PyArchInit
+        from pyarchinit_photogrammetry.pyarchinit.demo_db import create_demo_database
+
+        create_demo_database(folder / "pa", site="Scavo", us_list=units, demo_content=False)
+        self.file = folder / "pa" / "pyarchinit_DB_folder" / "demo.sqlite"
+        with sqlite3.connect(self.file) as con:
+            for fase, (start, end) in {"1": (-100, 100), "2": (100, 300), "3": (300, 500)}.items():
+                con.execute("INSERT INTO periodizzazione_table (sito, periodo, fase, cron_iniziale, cron_finale, datazione_estesa) "
+                            "VALUES ('Scavo', 1, ?, ?, ?, ?)", (fase, start, end, f"Fase {fase}"))
+        con.close()
+        self.pa = PyArchInit.connect(str(self.file))
+        self.path = folder / "Scavo" / "EM" / "Scavo.em.json"
+        self.export()
+        self.folders = scene.project_folders(emjson=self.path)
+
+    def export(self):
+        """The em.json of the site, again."""
+        doc, report = build.from_pyarchinit(self.pa, "Scavo")
+        build.write(doc, self.path)
+        return report
+
+    @property
+    def matrix(self):
+        return em.load(self.path)
+
+    def sql(self, *args):
+        from sqlalchemy import text
+
+        with self.pa.db.begin() as con:
+            con.execute(text(args[0]), args[1] if len(args) > 1 else {})
+
+    def accepted(self, completes=("1.US12",), fase="1", **more):
+        matrix = self.matrix
+        given = {"name": "Muro nord", "type": "USVs", "epoch": {"id": f"epoch_1_{fase}", "name": f"Fase {fase}"}, "method": "per simmetria",
+                 "completes": [{"id": matrix.named(n).id, "name": n} for n in completes], "objects": ["Muro"], **more}
+        p = Ledger(self.folders).get(recon.propose(given, matrix, self.folders, request="Alza il muro fino a 3 m")["id"])
+        recon.accept(p, matrix, self.folders)
+        return p
+
+    def form(self, us, tipo="US", area="1"):
+        return self.pa.us_record("Scavo", area, us, tipo)
+
+    def relations(self, us, tipo="US", area="1"):
+        return ast.literal_eval(self.form(us, tipo, area)["rapporti"] or "[]")
+
+    def write(self, p, sito="Scavo"):
+        return to_pyarchinit(p, self.pa, sito, self.matrix, self.folders)
+
+
+@pytest.fixture
+def dig(tmp_path):
+    return Excavation(tmp_path)
+
+
+@pytest.mark.parametrize("kind", recon.TYPES)
+def test_the_pyarchinit_form_of_a_usv(dig, kind):
+    p = dig.accepted(fase="2", type=kind)  # of a later phase than US 12: is_after
+    done = dig.write(p)
+    form = dig.form("1", kind)
+    assert done.created and done.id_us == form["id_us"] and done.name == f"1.{kind}1"
+    assert (form["node_uuid"], form["d_interpretativa"]) == (p.node_id, "Muro nord")
+    assert "Alza il muro fino a 3 m" in form["descrizione"] and "per simmetria" in form["interpretazione"]
+    assert (form["periodo_iniziale"], form["fase_iniziale"]) == ("1", "2")
+    # it is later than US 12, said on both forms
+    assert dig.relations("1", kind) == [[">", "12", "1", "Scavo"]] and dig.relations("12") == [["<", "1", "1", "Scavo"]]
+    assert not done.left_out and len(done.relations) == 1
+    # read again from the database, it is the same fact, and the unit is there once
+    assert not dig.export().problems()
+    matrix = dig.matrix
+    assert ("is_after", p.node_id, matrix.named("1.US12").id) in {(e.edge_type, e.source, e.target) for e in matrix.edges}
+    [unit] = [u for u in matrix.units if u.node_uuid == p.node_id]
+    assert unit.node_type == kind and unit.epoch.name == "Fase 2" and matrix.aliases == {p.node_id: p.node_id}
+
+
+def test_of_the_same_time_is_no_physical_relation(dig):
+    """PyArchInit has no word for it: «Si lega a» would say that the wall is bonded to the hypothesis."""
+    p = dig.accepted()
+    done = dig.write(p)
+    assert done.created and dig.relations("1", "USVs") == [] and dig.relations("12") == []
+    [said] = done.left_out
+    assert "1.US12" in said and "contemporane" in said
+    assert "1.US12" in dig.form("1", "USVs")["interpretazione"] and dig.form("1", "USVs")["fase_iniziale"] == "1"
+
+
+def test_the_phases_are_after_one_another(dig):
+    second, first = dig.accepted(fase="2"), dig.accepted(fase="1")
+    done = dig.write(first)
+    assert any("1.USVs1" in x for x in done.left_out)  # the later one has no form yet
+    done = dig.write(second)
+    assert dig.relations("1", "USVs") == [[">", "12", "1", "Scavo"], [">", "2", "1", "Scavo"]]
+    assert dig.relations("2", "USVs") == [["<", "1", "1", "Scavo"]] and not done.left_out
+
+
+def test_an_existing_form_is_not_overwritten(dig):
+    p = dig.accepted(fase="2")
+    dig.pa.create_us("Scavo", "1", "1", "USVs", d_interpretativa="Dell'utente", rapporti=[["Copre", "13", "1", "Scavo"]])
+    before = dig.form("1", "USVs"), dig.form("12")
+    done = dig.write(p)
+    assert not done.created and done.id_us == before[0]["id_us"] and not done.relations and done.left_out
+    assert (dig.form("1", "USVs"), dig.form("12")) == before
+    assert "c'è già" in done.text()
+
+
+def test_written_twice_it_is_one_form(dig):
+    p = dig.accepted(fase="2")
+    first = dig.write(p)
+    dig.sql("UPDATE us_table SET us = '77' WHERE node_uuid = :n", {"n": p.node_id})  # the user gives it another number
+    before = dig.pa.stratigraphic_units("Scavo")
+    again = dig.write(p)
+    assert not again.created and again.id_us == first.id_us and again.name == "1.USVs77"
+    assert dig.pa.stratigraphic_units("Scavo") == before
+
+
+def test_a_relation_said_twice_is_written_once(dig):
+    p = dig.accepted(fase="2")
+    matrix = dig.matrix
+    matrix.edges += [em.Edge(e.id + "-bis", e.edge_type, e.source, e.target, e.graph_id) for e in matrix.edges]
+    to_pyarchinit(p, dig.pa, "Scavo", matrix, dig.folders)
+    assert dig.relations("1", "USVs") == [[">", "12", "1", "Scavo"]]
+
+
+def test_a_unit_without_a_form_is_skipped(dig):
+    p = dig.accepted(completes=("1.US12", "1.US13"), fase="3")
+    dig.sql("DELETE FROM us_table WHERE us = '13'")
+    done = dig.write(p)
+    assert dig.relations("1", "USVs") == [[">", "12", "1", "Scavo"]] and len(done.relations) == 1
+    assert len(done.left_out) == 1 and "1.US13" in done.left_out[0]
+
+
+def test_a_number_pyarchinit_would_read_as_another_unit(tmp_path):
+    """The relations of PyArchInit say a number and an area, not the type."""
+    dig = Excavation(tmp_path, (*UNITS, ("1", "1", "US", "Strato", "Humus", "1", "3", ""), ("1", "12", "USM", "Muro", "Muro", "1", "1", "")))
+    done = dig.write(dig.accepted(completes=("1.US12", "1.USM12"), fase="2"))
+    assert done.name == "1.USVs1" and dig.relations("1", "USVs") == [[">", "12", "1", "Scavo"]]  # read as US 12, the first form
+    assert dig.relations("12") == [] and dig.relations("12", "USM") == []  # 1 is US 1
+    assert len(done.left_out) == 2 and any("1.USM12" in x for x in done.left_out) and any("1.US1 " in x + " " for x in done.left_out)
+
+
+def test_relations_that_do_not_read_are_left_as_they_are(dig):
+    for said in ("vedi il diario, forse sotto 13", "[['Copre', '13', '1', 'Scavo', 'US', 'nota']]"):
+        dig.sql("UPDATE us_table SET rapporti = :r WHERE us = '12'", {"r": said})
+        dig.sql("DELETE FROM us_table WHERE unita_tipo = 'USVs'")
+        done = dig.write(dig.accepted(fase="2"))
+        assert dig.form("12")["rapporti"] == said and any("1.US12" in x for x in done.left_out) and done.relations
+
+
+def test_an_epoch_that_is_not_of_pyarchinit(dig):
+    doc = json.loads(dig.path.read_text(encoding="utf-8"))
+    nodes = doc["graphs"]["Scavo"]["nodes"]
+    nodes.append({"id": "7f1c", "node_type": "EpochNode", "name": "Età del sogno", "data": {}})
+    nodes.append({"id": "epoch_9_9", "node_type": "EpochNode", "name": "Di un altro database", "data": {"periodo": "9", "fase": "9"}})
+    dig.path.write_text(json.dumps(doc), encoding="utf-8")
+    for ref, name in (("7f1c", "Età del sogno"), ("epoch_9_9", "Di un altro database")):
+        p = dig.accepted(epoch={"id": ref, "name": name})
+        done = dig.write(p)
+        form = dig.form(p.unit.removeprefix("1.USVs"), "USVs")
+        assert not form["periodo_iniziale"] and not form["fase_iniziale"] and any(name in x for x in done.left_out)
+
+
+def test_a_form_goes_only_into_its_own_site(dig):
+    p = dig.accepted()
+    dig.pa.ensure_site("Altro")
+    for sito in ("Altro", "Mai visto", ""):
+        with pytest.raises(ReconError):
+            dig.write(p, sito)
+    assert not dig.pa.site_exists("Mai visto") and len(dig.pa.stratigraphic_units("Scavo")) == 3
+    with pytest.raises(ReconError):
+        to_pyarchinit(p, None, "Scavo", dig.matrix, dig.folders)
+
+
+def test_a_form_only_for_what_is_accepted(dig):
+    p = dig.accepted()
+    old = dig.matrix
+    recon.withdraw(p.node_id, dig.folders, old)
+    with pytest.raises(ReconError):
+        to_pyarchinit(p, dig.pa, "Scavo", old, dig.folders)
+    assert dig.form("1", "USVs") is None
+
+
+def test_a_relation_that_fails_leaves_the_form(dig, monkeypatch):
+    p = dig.accepted(fase="2")
+    monkeypatch.setattr(dig.pa, "add_relationships", lambda *a, **k: 1 / 0)
+    done = dig.write(p)
+    assert done.created and dig.relations("1", "USVs") and any("1.US12" in x for x in done.left_out)
+
+
+def test_the_words_are_the_inverse_of_those_read():
+    from pyarchinit_photogrammetry.archaeo.stratigraphy import RELATION_EDGES
+
+    for edge, word in recon_back.words().items():
+        assert RELATION_EDGES[word.lower()][1] == edge and RELATION_EDGES[word.lower()][2] is not True
+    assert recon_back.words()["is_after"] == ">" and "has_same_time" not in recon_back.words()

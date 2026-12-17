@@ -57,6 +57,7 @@ class Epoch:
     end: float | None = None
     color: str | None = None
     graphs: tuple[str, ...] = ()  # the graphs that have it: a site split per saggio repeats its epochs
+    phase: tuple[str, str] | None = None  # the period and the phase of PyArchInit, when the epoch comes from them
 
 
 @dataclass
@@ -145,6 +146,15 @@ def _number(value):
         return None
 
 
+def _phase(epoch_id: str, data: dict) -> tuple[str, str] | None:
+    """The period and the phase an epoch was made of: as :mod:`.build` writes them into its data, else as PyArchInit
+    writes them into its id (``epoch_<period>_<phase>``, ``epoch::<site>::<period>::<phase>``)."""
+    if data.get("periodo") not in (None, ""):
+        return str(data["periodo"]).strip(), str(data.get("fase") if data.get("fase") is not None else "").strip()
+    found = re.fullmatch(r"epoch_([^_]+)_([^_]*)", epoch_id) or re.fullmatch(r"epoch::.*::([^:]+)::([^:]*)", epoch_id)
+    return (found[1].strip(), found[2].strip()) if found else None
+
+
 def _text(value) -> str:
     if value is None:
         return ""
@@ -197,7 +207,8 @@ def read(doc: dict, path: Path | None = None) -> Matrix:
                 local_epochs[str(n["id"])] = Epoch(str(n["id"]), _text(n.get("name")), _number(data.get("start_time")),
                                                    _number(data.get("end_time")),
                                                    data.get("color") or data.get("fill_color"),
-                                                   (*(epochs[str(n["id"])].graphs if str(n["id"]) in epochs else ()), graph_id))
+                                                   (*(epochs[str(n["id"])].graphs if str(n["id"]) in epochs else ()), graph_id),
+                                                   _phase(str(n["id"]), data))
             elif n.get("node_type") == "geo_position" and graph_id == active:
                 data = n.get("data") or {}
                 xyz = tuple(_number(data.get(k)) or 0.0 for k in ("shift_x", "shift_y", "shift_z"))

@@ -1,0 +1,281 @@
+"""An accepted reconstruction back into the project: its proxy into the chunk, its form into PyArchInit.
+
+Accepting (:func:`.recon.accept`) writes the unit into the matrix and nothing else. Then, in this order and each one
+only when asked:
+
+* :func:`deliver` exports the objects of the hypothesis from Blender into the inbox of the EM project, as *Invia al
+  programma* does with a proxy: :func:`.inbox.take` makes of them one proxy of the virtual unit;
+* :func:`to_pyarchinit` writes the US form of the unit, when PyArchInit has none.
+
+Either may fail and be tried again: what was done before stays valid, and doing it twice changes nothing.
+
+The relations of the form are the edges of the matrix in the words PyArchInit reads them back from: ``>`` on the form
+of the later unit and ``<`` on the other, never a physical relation made of one of time. PyArchInit has no word for
+«of the same time» (``has_same_time``): «Si lega a» and «Uguale a» would say that the hypothesis is bonded to the wall,
+or is the wall. That is left to the text of the form, and said.
+"""
+from __future__ import annotations
+
+import ast
+import json
+import logging
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .build import _key, _name
+from .emjson import Epoch, Matrix, Unit
+from .inbox import inbox
+from .mcp_client import _without_folders
+from .recon import ACCEPTED, SAME_TIME, Ledger, Proposal, ReconError
+from .scene import _UNSAFE, Folders, _replace, read_manifest
+from .texts import t
+
+log = logging.getLogger(__name__)
+
+
+def _accepted(proposal: Proposal, folders: Folders) -> Proposal:
+    """``proposal`` as the ledger has it now; raises when it is not accepted."""
+    p = Ledger(folders).get(proposal.id)
+    if p is None or p.state != ACCEPTED:
+        raise ReconError(t("La ricostruzione «{0}» non è accettata", "The reconstruction '{0}' is not accepted").format(proposal.name))
+    return p
+
+
+# -- into the chunk --------------------------------------------------------------------------------
+
+def deliver(proposal: Proposal, session) -> Path:
+    """The objects of an accepted reconstruction, as they are now in the Blender of ``session`` (:class:`.recon_tools.
+    LiveSession`), into the inbox of the EM project: one glTF with its description, called as the unit. Returns the glTF;
+    :func:`.inbox.take` brings it into the chunk. Raises :class:`.recon_guard.Refused`, and then nothing was written. It
+    waits for Blender: not to be called in the thread of the interface."""
+    p = _accepted(proposal, session.folders)
+    folder = inbox(session.folders)
+    stem = _UNSAFE.sub("_", p.unit)
+    target, desc = folder / f"{stem}.glb", folder / f"{stem}.json"
+    token = uuid.uuid4().hex[:8]
+    part, said = folder / f".{stem}.{token}.part.glb", folder / f".{stem}.{token}.part"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        shift = session.export(p.objects, part)
+        exact = (read_manifest(session.folders.base) or {}).get("shift")  # Blender says it to the millimetre
+        if isinstance(exact, list) and len(exact) == 3 and all(abs(a - b) <= 0.00051 for a, b in zip(exact, shift)):
+            shift = [float(v) for v in exact]
+        info = {"name": p.unit, "node_id": p.node_id, "kind": "proxy", "shift": shift, "virtual": True, "proposal": p.id,
+                "sent": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        said.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+        _accepted(p, session.folders)  # not withdrawn while Blender was writing
+        desc.unlink(missing_ok=True)  # the description last: without it the inbox does not look at the glTF
+        _replace(part, target)
+        _replace(said, desc)
+    except OSError as exc:
+        raise ReconError(t("{0} non si scrive: {1}", "{0} cannot be written: {1}").format(target.name, exc.strerror or type(exc).__name__)) from exc
+    finally:
+        for f in (part, said):
+            f.unlink(missing_ok=True)
+    return target
+
+
+# -- the form of PyArchInit ------------------------------------------------------------------------
+
+@dataclass
+class Form:
+    """What :func:`to_pyarchinit` did: the form and its name, whether it was ``created`` now (else it was there and is as
+    it was), the ``relations`` written, and what was ``left_out``, in words for the user."""
+
+    name: str
+    id_us: int
+    created: bool
+    relations: list[str] = field(default_factory=list)
+    left_out: list[str] = field(default_factory=list)
+
+    def text(self) -> str:
+        first = t("Scheda {0} creata in PyArchInit", "Form {0} created in PyArchInit") if self.created else \
+            t("La scheda {0} c'è già in PyArchInit: è rimasta com'era", "The form {0} is already in PyArchInit: it was left as it is")
+        lines = [first.format(self.name)]
+        if self.relations:
+            lines.append(t("Rapporti: {0}", "Relations: {0}").format("; ".join(self.relations)))
+        if self.left_out:
+            lines += [t("Non scritto:", "Not written:"), *(f"- {x}" for x in self.left_out)]
+        return "\n".join(lines)
+
+
+def words() -> dict[str, str]:
+    """The word of PyArchInit for each edge of the matrix, said from its source: the inverse of the table by which the
+    program and :mod:`.build` read the relations of a form (``is_after``: ``>``, ``overlies``: ``Copre``...)."""
+    from pyarchinit_photogrammetry.archaeo.stratigraphy import RELATION_EDGES
+    from pyarchinit_photogrammetry.pyarchinit.bridge import PyArchInit
+
+    out: dict[str, str] = {}
+    for word in PyArchInit.RELATIONS:
+        _, edge, inverse = RELATION_EDGES.get(word.lower(), (None, None, True))
+        if edge and inverse is not True:
+            out.setdefault(edge, word)
+    return out
+
+
+def _text(value) -> str:
+    return "" if value is None else str(value).strip()
+
+
+def _place(row: dict) -> tuple[str, str, str]:
+    """Area, number and type of a form."""
+    return _text(row.get("area")), _text(row.get("us")), _text(row.get("unita_tipo")) or "US"
+
+
+def _called(row: dict) -> str:
+    area, us, tipo = _place(row)
+    return _name(area, tipo, us)
+
+
+def _form_of(unit: Unit, rows: list[dict]) -> dict | None:
+    """The form of a unit of the matrix: by its ``node_uuid``, when one form only has it, else by area, number and type."""
+    found = [r for r in rows if _text(r.get("node_uuid")) == unit.node_uuid]
+    if len(found) == 1:
+        return found[0]
+    return next((r for r in rows if _place(r) == (unit.area, unit.us, unit.tipo)), None)
+
+
+def _period(epoch: Epoch | None, bridge, sito: str, rows: list[dict]) -> tuple[str, str] | None:
+    """The period and the phase of an epoch, when this database has them."""
+    if epoch is None or epoch.phase is None:
+        return None
+    wanted = tuple(map(_key, epoch.phase))
+    there = {(_key(r.get(f"periodo_{w}")), _key(r.get(f"fase_{w}"))) for r in rows for w in ("iniziale", "finale")}
+    if bridge.db.has_table("periodizzazione_table"):
+        there |= {(_key(r.get("periodo")), _key(r.get("fase"))) for r in bridge.db.query("periodizzazione_table", sito=sito)}
+    return wanted if wanted in there else None
+
+
+def _plain(raw) -> bool:
+    """Whether the program writes the relations of a form again as they were: a list of rows of at most four texts."""
+    if not _text(raw):
+        return True
+    try:
+        rows = ast.literal_eval(str(raw))
+    except (ValueError, SyntaxError):
+        return False
+    return isinstance(rows, (list, tuple)) and all(isinstance(r, (list, tuple)) and 2 <= len(r) <= 4 for r in rows)
+
+
+def to_pyarchinit(proposal: Proposal, bridge, sito: str, matrix: Matrix, folders: Folders) -> Form:
+    """The US form of an accepted reconstruction in the site ``sito`` of the database of ``bridge`` (the program's
+    ``PyArchInit``), with its relations and, on the forms of the other units, the same said from their side. ``matrix``
+    is the one read after accepting. A form that is there already is left as it is, its relations too. A relation is
+    written only where PyArchInit reads it as it is meant: it says a number and an area, not the type of the unit."""
+    if bridge is None:
+        raise ReconError(t("Collega prima il database di PyArchInit", "Connect the PyArchInit database first"))
+    p, sito = _accepted(proposal, folders), _text(sito)
+    unit = matrix.unit(matrix.aliases.get(p.node_id, p.node_id)) if matrix is not None else None
+    if unit is None:
+        raise ReconError(t("L'unità {0} non c'è nella matrice: ricarica l'em.json", "The unit {0} is not in the matrix: load the em.json again").format(p.unit))
+    if p.site_said and p.site != sito:
+        raise ReconError(t("La ricostruzione «{0}» è del sito «{1}», non di «{2}»", "The reconstruction '{0}' is of the site '{1}', not of '{2}'")
+                         .format(p.name, p.site, sito))
+    if not sito or not bridge.site_exists(sito):  # the program would create it
+        raise ReconError(t("Il sito «{0}» non c'è in questo database di PyArchInit", "The site '{0}' is not in this PyArchInit database").format(sito))
+    rows = bridge.stratigraphic_units(sito)
+    there = _form_of(unit, rows)
+    if there is not None:
+        return _as_it_is(there, unit)
+
+    done = Form(_name(unit.area, unit.tipo, unit.us), 0, True)
+    period = _period(unit.epoch, bridge, sito, rows)
+    if period is None:
+        name = unit.epoch.name if unit.epoch else (p.epoch or {}).get("name") or "-"
+        done.left_out.append(t("il periodo e la fase: l'epoca «{0}» non è un periodo di questo database",
+                               "the period and the phase: the epoch '{0}' is not a period of this database").format(name))
+    mine, others = _relations(unit, matrix, sito, rows, done)
+    about = [(t("Completa", "Completes"), p.completes), (t("Poggia su", "Rests on"), p.rests_on)]
+    said = [_without_folders(p.method), *(f"{what}: {', '.join(x['name'] for x in refs)}" for what, refs in about if refs)]
+    values = {"node_uuid": unit.node_uuid, "descrizione": unit.description, "d_interpretativa": _without_folders(p.name)[:255],
+              "interpretazione": ". ".join(x.strip().rstrip(".") for x in said if x.strip()), "rapporti": [row for row, _ in mine]}
+    if period is not None:
+        values |= {"periodo_iniziale": period[0], "fase_iniziale": period[1] or None}
+    try:
+        done.id_us = bridge.create_us(sito, unit.area, unit.us, unit.tipo, **values)
+    except FileExistsError:  # written meanwhile by someone else
+        return _as_it_is(bridge.us_record(sito, unit.area, unit.us, unit.tipo), unit)
+    except Exception as exc:
+        log.exception("the form of %s was not written", done.name)
+        raise ReconError(t("La scheda {0} non si scrive: {1}", "The form {0} cannot be written: {1}").format(done.name, type(exc).__name__)) from exc
+    done.relations = [text for _, text in mine]
+    for other, row, text in others:
+        area, us, _ = _place(other)
+        try:
+            added = bridge.add_relationships(sito, area, us, [row], other.get("unita_tipo") or None)
+        except Exception as exc:  # the form is written: the rest is said
+            log.warning("%s: the relation with %s was not written: %s", _called(other), done.name, exc)
+            added = None
+        if added is None:
+            done.left_out.append(t("«{0}» sulla scheda {1}: aggiungilo a mano", "'{0}' on the form {1}: add it by hand").format(text, _called(other)))
+    return done
+
+
+def _as_it_is(form: dict, unit: Unit) -> Form:
+    out = Form(_called(form), int(form["id_us"]), False)
+    if _text(form.get("node_uuid")) != unit.node_uuid:
+        out.left_out.append(t("quella scheda è di un'altra unità della matrice (node_uuid diverso): controlla se è davvero questa ipotesi",
+                              "that form is of another unit of the matrix (another node_uuid): check whether it is this hypothesis"))
+    out.left_out.append(t("i rapporti dell'ipotesi: in una scheda che c'è già non si aggiunge nulla",
+                          "the relations of the hypothesis: nothing is added to a form that is already there"))
+    return out
+
+
+def _relations(unit: Unit, matrix: Matrix, sito: str, rows: list[dict], done: Form) -> tuple[list, list]:
+    """The relations of ``unit`` in the matrix: the rows of its own form, as ``(row, text)``, and those of the other forms,
+    as ``(form, row, text)``. What cannot be said goes into ``done.left_out``."""
+    from pyarchinit_photogrammetry.pyarchinit.bridge import PyArchInit
+
+    first: dict[tuple[str, str], dict] = {}  # the form PyArchInit reads for a number: the first of the area
+    for r in rows:
+        first.setdefault(_place(r)[:2], r)
+    taken = first.get((unit.area, unit.us))
+    vocabulary, mine, others, seen = words(), [], [], set()
+    for e in matrix.edges:
+        fact = (e.edge_type, e.source, e.target)
+        if unit.id not in fact[1:] or fact in seen:
+            continue
+        seen.add(fact)
+        outgoing = e.source == unit.id
+        other = matrix.unit(e.target if outgoing else e.source)
+        if other is None or other is unit:
+            continue
+        if e.edge_type == SAME_TIME:
+            done.left_out.append(t("che è contemporanea di {0}: PyArchInit non ha un rapporto che lo dica", "that it is contemporary with {0}: PyArchInit has no relation to say it")
+                                 .format(other.name))
+            continue
+        word = vocabulary.get(e.edge_type)
+        if word is None:
+            done.left_out.append(t("il rapporto {0} con {1}: PyArchInit non ha una parola per dirlo", "the relation {0} with {1}: PyArchInit has no word for it")
+                                 .format(e.edge_type, other.name))
+            continue
+        back = PyArchInit.INVERSE[word]
+        here, theirs = (word, back) if outgoing else (back, word)
+        text, reverse = f"{done.name} {here} {other.name}", f"{other.name} {theirs} {done.name}"
+        form = _form_of(other, rows)
+        if form is None:
+            done.left_out.append(t("«{0}»: {1} non ha una scheda in questo database", "'{0}': {1} has no form in this database").format(text, other.name))
+            continue
+        area, us, _ = _place(form)
+        ours, problems = first[(area, us)] is form, []
+        if ours:
+            mine.append(([here, us, area, sito], text))
+        else:
+            problems.append(t("sulla scheda nuova: il numero {0} dell'area {1} si legge come {2}", "on the new form: the number {0} of the area {1} reads as {2}")
+                            .format(us, area, _called(first[(area, us)])))
+        if taken is not None:
+            problems.append(t("sulla scheda {0}: il numero {1} dell'area {2} si legge come {3}", "on the form {0}: the number {1} of the area {2} reads as {3}")
+                            .format(_called(form), unit.us, unit.area, _called(taken)))
+        elif not _plain(form.get("rapporti")):
+            problems.append(t("sulla scheda {0}, i cui rapporti non sono scritti come li scrive PyArchInit: aggiungilo a mano",
+                              "on the form {0}, whose relations are not written as PyArchInit writes them: add it by hand").format(_called(form)))
+        else:
+            others.append((form, [theirs, unit.us, unit.area, sito], reverse))
+        if problems:
+            done.left_out.append(f"«{text}» " + "; ".join(problems))
+    return mine, others
+
+
+__all__ = ["deliver", "to_pyarchinit", "Form", "words"]

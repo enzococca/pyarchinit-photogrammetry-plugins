@@ -16,12 +16,15 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
+import struct
 import threading
 import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from .emjson import Epoch, Matrix, Unit, _parsed
 from .mcp_client import _without_folders
@@ -98,6 +101,36 @@ def _bounded(answer: dict, limit: int = ANSWER) -> dict:
         if _size(out) <= limit:
             return out
     return {"text": json.dumps(answer, ensure_ascii=False, default=str)[:limit // 2], "cut": True}
+
+
+def _inside(collection: str, collections: dict) -> bool:
+    """Whether a collection is PPG Ricostruzioni, or in it."""
+    while collection in collections and collection != RECON:
+        collection = collections[collection]["parent"]
+    return collection == RECON
+
+
+def _shift(text) -> list[float] | None:
+    """The shift the live link wrote into the scene (``ppg_shift``), as ``inspect`` prints it."""
+    found = [m[1] for line in str(text).split("\n") if (m := re.fullmatch(r' *\["ppg_shift"\]: [(\[]([^()\[\]]*)[)\]]', line))]
+    try:
+        out = [float(v) for v in found[0].split(",")] if len(found) == 1 else []
+    except ValueError:
+        return None
+    return out if len(out) == 3 and all(map(math.isfinite, out)) else None
+
+
+def _solids(path: Path) -> set[str] | None:
+    """The names of the nodes of a glTF file that have faces; None when it cannot be read."""
+    try:
+        with open(path, "rb") as f:
+            magic, _, _, size, kind = struct.unpack("<4sIIII", f.read(20))
+            doc = json.loads(f.read(size)) if magic == b"glTF" and kind == 0x4E4F534A else None
+        faces = [any(p.get("mode", 4) >= 4 and doc["accessors"][p["attributes"]["POSITION"]]["count"] >= 3 for p in m["primitives"])
+                 for m in doc.get("meshes", [])]
+        return {str(n.get("name")) for n in doc.get("nodes", []) if "mesh" in n and faces[n["mesh"]]}
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error):
+        return None
 
 
 # -- the session -----------------------------------------------------------------------------------
@@ -179,6 +212,45 @@ class LiveSession:
 
     def _listing(self, request=None) -> dict:
         return read_scene(self._ask, [*_texts(request)])
+
+    def export(self, objects: list[str], path: Path) -> list[float]:
+        """The ``objects`` of a reconstruction, and nothing else, into the glTF file ``path``. Returns the shift of the
+        scene. It changes nothing in Blender, and is not offered to the model. Raises :class:`Refused` when one of them
+        is not there, is not of PPG Ricostruzioni, is of the context, is hidden or has no faces."""
+        with self._lock:
+            self._until = time.monotonic() + SECONDS
+            scene = self._listing()
+            found = {n: scene["objects"].get(n) for n in objects}
+            for wrong, text in (
+                    ([n for n, o in found.items() if o is None],
+                     t("In Blender non ci sono più, o hanno un altro nome: {0}", "They are no longer in Blender, or have another name: {0}")),
+                    ([n for n, o in found.items() if o and o["context"]],
+                     t("Illustrano l'ambiente («" + CONTEXT + "»), non sono un'unità: {0}",
+                       "They illustrate the environment ('" + CONTEXT + "'), they are no unit: {0}")),
+                    ([n for n, o in found.items() if o and not any(_inside(c, scene["collections"]) for c in o["collections"])],
+                     t("Non sono più in «" + RECON + "»: {0}", "They are no longer in '" + RECON + "': {0}"))):
+                if wrong:
+                    raise Refused(text.format(", ".join(wrong)))
+            shift = _shift(self._ask("inspect", {"target": "scene", "depth": 0}).get("text"))
+            if shift is None:
+                raise Refused(t("La scena di Blender non è collegata al progetto EM: aggiornala dal pannello PPG, poi riprova",
+                                "The Blender scene is not linked to the EM project: update it from the PPG panel, then try again"))
+            try:
+                self._ask("file", {"action": "export", "path": str(path), "objects": [*objects],
+                                   "options": {"export_yup": True, "export_apply": True}})
+            except Refused as exc:
+                hidden = re.search(r"'(.+)' is hidden or not in the active view layer", str(exc))
+                if hidden:
+                    raise Refused(t("«{0}» è nascosto in Blender: mostralo, poi riprova",
+                                    "'{0}' is hidden in Blender: show it, then try again").format(hidden[1])) from exc
+                raise
+            solid = _solids(path)
+            if solid is None:
+                raise Refused(t("Blender non ha scritto il file della ricostruzione", "Blender did not write the file of the reconstruction"))
+            empty = [n for n, o in found.items() if o["type"] == "MESH" and n not in solid]
+            if empty or not solid:
+                raise Refused(t("Senza geometria: {0}", "Without geometry: {0}").format(", ".join(empty or objects)))
+            return shift
 
     # -- reading -------------------------------------------------------------------------------
 

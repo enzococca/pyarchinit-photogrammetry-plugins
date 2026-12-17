@@ -6,6 +6,9 @@ from __future__ import annotations
 import copy
 import json
 import re
+import struct
+
+import numpy as np
 
 ROOT = "Scene Collection"
 COLLECTION_ERROR = "Invalid arguments: no collection named '{0}'; available: PPG Proxy"
@@ -16,6 +19,21 @@ def thing(collection, kind="MESH", data=None, materials=(), parent=None, tris=12
     return {"type": kind, "collections": [collection] if isinstance(collection, str) else list(collection),
             "data": data, "materials": list(materials), "parent": parent, "tris": tris, "dims": list(dims),
             "points_at": list(points_at), "props": props}
+
+
+_NONE = b'{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[]}]} '
+_NONE += b" " * (-len(_NONE) % 4)
+GLB_EMPTY = struct.pack("<4sIIII", b"glTF", 2, 20 + len(_NONE), len(_NONE), 0x4E4F534A) + _NONE
+
+
+def box(size=(2, 1, 3), at=(0, 0, 0), turn=0.0) -> tuple:
+    """A box about its own origin, and where it stands: turned by ``turn`` radians about the vertical."""
+    import trimesh
+
+    solid = trimesh.creation.box(extents=size)
+    matrix = trimesh.transformations.rotation_matrix(turn, [0, 0, 1])
+    matrix[:3, 3] = at
+    return np.asarray(solid.vertices), np.asarray(solid.faces), matrix
 
 
 class Failed(Exception):
@@ -47,6 +65,9 @@ class FakeBlender:
         self.revision, self.running = 3, True
         self.answers = {}  # name of a tool: the answer to give instead
         self.before_batch = None
+        self.shift = [300000.0, 4500000.0, 99.0]  # ppg_shift of the scene, None: the live link never ran
+        self.shapes = {}  # name: (vertices, faces, 4x4 matrix) of a mesh, Z up; a box when it is not here, None: no faces
+        self.hidden = set()
 
     # -- of the user -----------------------------------------------------------------------------
 
@@ -175,6 +196,11 @@ class FakeBlender:
 
     def _inspect(self, a):
         kind, _, name = a["target"].partition(":")
+        if a["target"] == "scene":
+            lines = ['<Scene "Scene">', "  frame_end: 250"]
+            if self.shift is not None:
+                lines.append(f"  [\"ppg_shift\"]: ({', '.join(f'{v:.3f}'.rstrip('0').rstrip('.') for v in self.shift)})")
+            return "\n".join(lines) + "\n"
         if kind == "material":
             if name not in self.state["materials"]:
                 raise Failed(f"Invalid arguments: no material named '{name}'; there are no materials")
@@ -199,6 +225,30 @@ class FakeBlender:
                            for n in a["objects"])
         names = a.get("objects") or list(self.objects)
         return "\n".join(f"{n}: min (0, 0, 1) max (2, 1, 4) size (2, 1, 3)" for n in names)
+
+    def _file(self, a):
+        """Export to glTF, as Blender does: Y up, a node per object with its place, single precision."""
+        import trimesh
+
+        assert a["action"] == "export" and a["path"].endswith(".glb")
+        for n in a["objects"]:
+            if n not in self.objects:
+                raise Failed(f"Invalid arguments: no object named '{n}'; available: US12")
+            if n in self.hidden:
+                raise Failed(f"Invalid arguments: '{n}' is hidden or not in the active view layer, so operators cannot act on it; make it visible first")
+        up = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1.0]])
+        scene = trimesh.Scene()
+        for n in a["objects"]:
+            shape = self.shapes.get(n, box()) if self.objects[n]["type"] == "MESH" else self.shapes.get(n)
+            if shape is not None:
+                vertices, faces, matrix = shape
+                mesh = trimesh.Trimesh(np.asarray(vertices, float) @ up[:3, :3].T, faces, process=False)
+                scene.add_geometry(mesh, node_name=n, geom_name=n + " mesh", transform=up @ np.asarray(matrix, float) @ up.T)
+        raw = scene.export(file_type="glb") if scene.geometry else GLB_EMPTY
+        with open(a["path"], "wb") as f:
+            f.write(raw)
+        return {"text": f"Exported {len(a['objects'])} object(s) to {a['path']}",
+                "data": {"path": a["path"], "format": "glb", "bytes": len(raw), "objects": len(a["objects"]), "whole_scene": False}}
 
     def _look(self, a):
         return {"text": "4 views, solid", "data": {"views": ["iso"], "shading": "solid"}}
@@ -317,4 +367,4 @@ class FakeBlender:
                     self.state["material_props"].setdefault(found[1], {})[key[2:-2]] = value
 
 
-__all__ = ["FakeBlender", "thing"]
+__all__ = ["FakeBlender", "box", "thing"]

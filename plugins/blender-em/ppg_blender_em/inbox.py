@@ -14,7 +14,12 @@ the chunk as a proxy of the program, as *Strumenti > Proxy 3D delle US* makes th
   EMtools puts before it, ``SCAVO.1.US12``).
 
 An entry of the chunk with the same name is replaced (the proxy built from the DEMs gives way to the
-one modelled). The files leave the inbox once taken; one that cannot be read stays, and is said.
+one modelled); a unit of another area with the same number keeps its own, and the second is called with its
+area (``2.USVs1``). The files leave the inbox once taken; one that cannot be read stays, and is said.
+
+A reconstruction accepted (:mod:`.recon_back` delivers it, or the user sends its object by hand) is the proxy of its
+virtual unit, with ``virtual`` True: the program keeps it out of the measured volumes. An object that is only a part
+of one, or of a proposal nobody has accepted, is no unit: it is said, and its files go - the object is in Blender.
 """
 from __future__ import annotations
 
@@ -25,9 +30,12 @@ from pathlib import Path
 import numpy as np
 
 from .emjson import Matrix, _parsed
+from .recon_guard import Refused
 from .scene import Folders, from_gltf
+from .texts import t
 
 INBOX = "ppg_inbox"
+VIRTUAL = frozenset({"USVS", "USVN", "VSF", "SERUSVS", "SERUSVN", "SERVSF"})  # the types of the hypotheses, in capitals
 
 
 def inbox(folders: Folders) -> Path:
@@ -139,6 +147,52 @@ def _fields(name: str) -> dict:
     return {}
 
 
+class _NoUnit(Exception):
+    """An object sent from Blender that stands for no unit; the text is for the user."""
+
+
+def _hypothesis(folders: Folders, info: dict, name: str):
+    """The accepted reconstruction that what was sent stands for, by the proposal it says or by the name of the
+    object; None when it is none. Raises :class:`_NoUnit` for a part of one, and for one that is not accepted."""
+    from .recon import ACCEPTED, DISCARDED, Ledger
+
+    proposals = Ledger(folders).all()
+    if info.get("proposal"):
+        found = next((p for p in proposals if p.id == info["proposal"]), None)
+    else:
+        found = next((p for p in reversed(proposals) if name in p.objects and p.state != DISCARDED), None)
+        if found is None:
+            return None
+    if found is None or found.state != ACCEPTED:
+        raise _NoUnit(t("è di una ricostruzione che non è accettata: accettala nel pannello prima di portarla nel chunk",
+                        "it is of a reconstruction that is not accepted: accept it in the pane before bringing it into the chunk"))
+    if not info.get("proposal") and len(found.objects) > 1:
+        raise _NoUnit(t("è solo una parte della ricostruzione {0}: aggiornala dal pannello, che le porta tutte",
+                        "it is only a part of the reconstruction {0}: update it from the pane, which brings them all").format(found.unit))
+    return found
+
+
+def _virtual(unit, entry: dict) -> bool:
+    """Whether the proxy is of a hypothesis: the attribute of its unit, or the type of the unit."""
+    said = unit.data.get("virtual") if unit is not None else None
+    kinds = {str(entry.get("tipo") or "").upper(), *([unit.node_type.upper()] if unit is not None else [])}
+    return said in (True, "true", "True", "1") or bool(unit is not None and unit.data.get("recon")) or bool(kinds & VIRTUAL)
+
+
+def _same_unit(entries: list[dict], label: str, area: str, unit) -> dict | None:
+    """The entry of the chunk of the same unit: by its node, else by its name - unless it is of another area."""
+    if unit is not None:
+        found = next((e for e in entries if e.get("node_id") and e["node_id"] in (unit.id, unit.node_uuid)), None)
+        if found is not None:
+            return found
+    return next((e for e in entries if e.get("name") == label and (not area or not e.get("area") or str(e["area"]) == area)), None)
+
+
+def _file(name: str) -> str:
+    """``name`` as a file name."""
+    return re.sub(r'[\\/:*?"<>|\s]+', "_", name).strip("._")
+
+
 def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None) -> dict:
     """The proxies waiting in the inbox into ``chunk.meta["proxies"]``. Returns ``taken`` (the names
     of the entries), ``replaced``, ``open`` (no volume), ``errors`` (``{file: reason}``) and
@@ -171,21 +225,44 @@ def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None) -
             continue
         name = str(info.get("name") or desc.stem)
         unit = unit_for(matrix, name, info.get("node_id"))
-        fields = _fields(unit.name if unit is not None else name)
+        called, hypothesis = name, None
+        if unit is None or info.get("proposal"):
+            try:
+                hypothesis = _hypothesis(folders, info, name)
+            except _NoUnit as exc:
+                report["errors"][glb.name] = str(exc)
+                for f in (glb, desc):  # not to be said again at every look: the object is still in Blender
+                    f.unlink(missing_ok=True)
+                continue
+            except Refused as exc:  # the ledger does not open
+                report["errors"][glb.name] = str(exc)
+                continue
+            if hypothesis is not None:
+                called = hypothesis.unit
+                unit = unit_for(matrix, called, hypothesis.node_id)
+        fields = _fields(unit.name if unit is not None else called)
         tipo = unit.tipo if unit is not None else (fields.get("tipo") or "US")
         us = unit.us if unit is not None else (fields.get("us") or "")
         area = unit.area if unit is not None else (fields.get("area") or "")
-        label = f"{tipo}{us}" if us else re.sub(r'[\\/:*?"<>|\s]+', "_", name).strip("._") or "proxy"
-        path = folder / f"{label}.ply"
+        label = f"{tipo}{us}" if us else _file(name) or "proxy"
+        old = _same_unit(entries, label, area, unit)
+        if old is not None and old["name"] in (label, f"{area}.{label}"):
+            label = old["name"]
+        elif any(e.get("name") == label and e is not old for e in entries):
+            label = f"{area}.{label}"  # the number is of a unit of another area too
+        path = folder / f"{_file(label) or 'proxy'}.ply"
         # double precision: map coordinates in float32 keep half a metre at 4 500 km
         write_mesh_ply(path, m["vertices"], m["faces"], double=True)
-        old = next((e for e in entries if e.get("name") == label), None)
         entry = dict(old or {})
         entry.update({"name": label, "us": us or None, "area": area or None, "tipo": tipo,
                       "sito": (unit.data.get("sito") if unit is not None else None) or entry.get("sito"),
                       "file": str(path.relative_to(chunk.data_dir)), "volume_m3": m["volume_m3"],
                       "area_m2": m["area_m2"], "z_top": m["z_top"], "z_bottom": m["z_bottom"], "base": "blender",
                       "closed": m["closed"], "blender_object": name})
+        if unit is not None or hypothesis is not None:
+            entry["node_id"] = unit.id if unit is not None else hypothesis.node_id
+        if hypothesis is not None or _virtual(unit, entry):
+            entry["virtual"] = True
         if old is not None:
             entries[entries.index(old)] = entry
             report["replaced"].append(label)
