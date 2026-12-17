@@ -1003,7 +1003,7 @@ class MasonryPlugin(Plugin):
         rec, entry = self._face()
         pa = getattr(self.context.window, "pa", None)
         if pa is None:
-            raise walls.NotReady(t("Collegati prima a PyArchInit (menu PyArchInit > Collega).",
+            raise walls.NotReady(t("Collegati prima a PyArchInit (menu PyArchInit > Connetti).",
                                    "Connect to PyArchInit first (menu PyArchInit > Connect)."))
         self._store()
         accepted = (walls.results(chunk, rec["id"], entry["id"]).get("usm") or {}).get("accepted_full") or []
@@ -1103,8 +1103,8 @@ class MasonryPlugin(Plugin):
                       f"{metres(r['thickness'])} ({r['source']}), {r['parts']} USM, {r['relations']} relationships.")))
 
     def _export_ifc(self, chunk, path, progress=None):
-        """*File > Esporta > Muro (IFC)*: the wall chosen in the pane (else the first); a wall whose thickness is not
-        measured between two faces is refused (the pane's *IFC del muro...* asks it)."""
+        """*File > Esporta > Dai plugin > Muro (IFC)*: the wall chosen in the pane (else the first); a wall whose
+        thickness is not measured between two faces is refused (the pane's *IFC del muro...* asks it)."""
         from . import ifc, walls
 
         wid = self.pane.wall_id() if self.pane is not None else None
@@ -1125,7 +1125,7 @@ class MasonryPlugin(Plugin):
         mifc.contribute(chunk, ifc)
 
     def _export_plate(self, chunk, path, progress=None):
-        """*File > Esporta > Tavola della faccia (PDF)*: the face chosen in the pane (else the first face)."""
+        """*File > Esporta > Dai plugin > Tavola della faccia (PDF)*: the face chosen in the pane (else the first face)."""
         from pathlib import Path
 
         from . import outputs, walls
