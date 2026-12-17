@@ -320,10 +320,12 @@ def test_a_whole_proposed_as_the_missing_part_is_said(session, blender):
     around the remains without touching them, and then the same proposal again is taken, with the doubt said."""
     from ppg_blender_em.recon import Ledger
 
-    for name, (low, high), part, warned in (("Tutto", (0, 2.4), "missing", True), ("Sopra", (0.8, 2.4), "missing", False), ("Intero", (0, 2.4), "whole", False)):
+    for name, (low, high), part, warned, how in (
+            ("Tutto", (0, 2.4), "missing", True, "completes"), ("Sopra", (0.8, 2.4), "missing", False, "completes"),
+            ("Intero", (0, 2.4), "whole", False, "completes"), ("Appoggiato", (0, 2.4), "missing", True, "rests_on")):
         blender.shapes[name] = box((4, 0.6, high - low), (3, 1.3, (low + high) / 2))
         run(session, "build", tool="object", arguments={"action": "create", "kind": "cube", "name": name})
-        call = dict(name=name, completes=["1.US12"], method="prova", objects=[name], part=part, epoch="Fase II")
+        call = dict(name=name, **{how: ["1.US12"]}, method="prova", objects=[name], part=part, epoch="Fase II")
         if warned:
             before = len(Ledger(blender.folders).all())
             error = session.run("recon_propose", call)["error"]

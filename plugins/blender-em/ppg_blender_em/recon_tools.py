@@ -846,7 +846,7 @@ class LiveSession:
             if other:
                 raise Refused(t("«{0}» è costruito nell'epoca «{1}», non in «{2}»", "'{0}' is built in the epoch '{1}', not in '{2}'")
                               .format(name, other, epoch.name))
-        doubt = self._holding(names, {u["id"] for u in completes}, known) if part == "missing" else ""
+        doubt = self._holding(names, {u["id"] for u in (*completes, *rests_on)}, known) if part == "missing" else ""
         if doubt and (self._turn, *names) not in self._doubted:  # once: a box may be around the remains without touching them
             self._doubted.add((self._turn, *names))
             raise Refused(doubt)
