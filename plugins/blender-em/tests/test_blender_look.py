@@ -312,3 +312,30 @@ def test_the_views_show_materials_and_go_back(dig):
     assert before and set(dig.run(kind)) == {"MATERIAL"}
     dig.show(False)
     assert dig.run(kind) == before
+
+
+@pytest.mark.parametrize("color", ["#C9733C", "#8C6A4F", "#4F7FBF"])
+def test_what_is_reconstructed_is_told_from_the_remains(dig, color):
+    """Also when the colour of the hypothesis is that of the stone: the same wall with the photograph and as a hypothesis, in the
+    same light, differ by more than an eye needs (5 in CIE 1976) and less than would make another masonry of it."""
+    dig.run("make('Muro', (4, .6, 2), (0, 0, 1)); make('Resti', (4, .6, 2), (0, 9, 1), 'Rilievo')")
+    dig.propose("Muro")
+    dig.show(True)
+    path = dig.folders.base / scene.MANIFEST
+    manifest = json.loads(path.read_text("utf-8"))
+    manifest["looks"]["proposals"][0]["color"] = color
+    manifest["revision"] += 1
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    picture = dig.folders.base / manifest["looks"]["materials"]["unit:n2"]["file"]
+    dig.run("""m = material("Foto"); m.use_nodes = True; t = m.node_tree; i = t.nodes.new("ShaderNodeTexImage"); i.image = bpy.data.images.load(path)
+t.links.new(i.outputs[0], t.nodes["Principled BSDF"].inputs["Base Color"]); t.nodes["Principled BSDF"].inputs["Roughness"].default_value = .92
+t.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value = .15
+o = bpy.data.objects["Resti"]; o.data.materials.append(m); u = o.data.uv_layers.new(name="u")
+for l in o.data.loops:
+    co = o.data.vertices[l.vertex_index].co; u.data[l.index].uv = (co.x / 6, co.z / 4)""", path=str(picture))
+    lab = []
+    for name, y in (("Muro", 0), ("Resti", 9)):
+        out = dig.tmp / f"{name}.png"
+        dig.run(RENDER, show=[name], wide=3.2, turn=0, at=[0, y, 1], engine="BLENDER_EEVEE", size=[800, 450, 100], path=str(out))
+        lab.append(cv2.cvtColor(cv2.imread(str(out))[..., :3].astype(np.float32) / 255, cv2.COLOR_BGR2LAB).reshape(-1, 3).mean(0))
+    assert 5 < np.linalg.norm(lab[0] - lab[1]) < 20, lab

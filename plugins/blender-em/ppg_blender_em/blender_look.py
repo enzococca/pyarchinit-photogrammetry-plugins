@@ -25,7 +25,7 @@ import bpy
 import look_map
 import numpy as np
 
-VERSION = 1  # of the materials and of the maps: another one makes them again
+VERSION = 4  # of the materials and of the maps: another one makes them again
 PREFIX = "PPG aspetto "
 LOOK = "ppg_look"  # on a material: it is one of these, and which
 MAP, SEAM, NORMAL = "ppg_look_map", "ppg_look_seam", "ppg_look_normal"  # attributes of the corners
@@ -35,6 +35,8 @@ TINT = "ppg_tint"  # on an object: the colour of the hypothesis, linear
 ASPECT = "ppg_aspect"  # on the scene: what was put on last
 REALISTIC = "realistic"
 STRENGTH = 0.12  # of the tint
+PALE = (0.85, 1.4)  # the masonry of a hypothesis: how much of its saturation, how much lighter
+LIT = 0.15  # how light, at least, what takes all of it
 MASONRY = "masonry"
 
 
@@ -141,7 +143,10 @@ def _finish(n: _Nodes, colour, height, depth: float, strength: float, rough=0.9,
         grey = n.node("ShaderNodeHueSaturation", {"Saturation": 0.35, "Value": 1.0, "Color": colour}).outputs[0]
         colour = n.mix(0.35, grey, (0.55, 0.55, 0.52))
     if tint:
-        colour = n.mix(STRENGTH, colour, n.said(TINT, "OBJECT", "Color"))
+        # as light as what it colours, up to its own: the joints stay dark, or the stones would look painted
+        light = n.math("MULTIPLY", n.node("ShaderNodeRGBToBW", {"Color": colour}).outputs[0], 1 / LIT, clamp=True)
+        hue = n.said(TINT, "OBJECT", "Color")
+        colour = n.mix(STRENGTH, colour, n.mix(1.0, hue, n.join(light, light, light), "MULTIPLY"))
     bump = n.node("ShaderNodeBump", {"Strength": strength, "Distance": depth, "Height": height, "Normal": _normal(n)})
     shader = n.node("ShaderNodeBsdfPrincipled", {"Base Color": colour, "Roughness": rough, "Specular IOR Level": shine, "Normal": bump.outputs[0], **more})
     out = n.node("ShaderNodeOutputMaterial")
@@ -193,6 +198,8 @@ def _masonry(n: _Nodes, look: dict, base: str, muted: bool) -> None:
     height = n.between(there, lay(relief, moved, True), height)
     worn = n.noise(n.either(there, position, at), 0.5, 4.0)
     colour = n.mix(1.0, colour, n.ramp(worn, (0.3, (0.82, 0.81, 0.80)), (0.7, (1.0, 1.0, 1.0))), "MULTIPLY")
+    # a tone paler than the photographs of the remains, as a restorer does: what is added is told from what was found, whatever the tint
+    colour = n.node("ShaderNodeHueSaturation", {"Saturation": PALE[0], "Value": PALE[1], "Color": colour}).outputs[0]
     _finish(n, colour, height, 0.025, 0.7, 0.92, muted, shine=0.15)
 
 
@@ -206,8 +213,8 @@ def _plaster(n: _Nodes, muted: bool) -> None:
     runs = n.noise(n.join(x, y, n.math("MULTIPLY", z, 0.08)), 5.0, 4.0, 0.6)
     colour = n.ramp(broad, (0.28, linear("#b9a888")), (0.5, linear("#d8cbb0")), (0.72, linear("#e6dcc6")))
     colour = n.mix(n.ease(runs, 0.52, 0.78, 0.0, 0.35), colour, linear("#a08c6b"))
-    warp = n.vector("ADD", at, n.vector("SCALE", n.join(trowel, broad, trowel)))
-    crack = n.cells(warp, 0.9, "DISTANCE_TO_EDGE")
+    bend = n.join(n.noise(at, 6.0, 4.0), n.noise(n.vector("ADD", at, (7.0, 3.0, 5.0)), 6.0, 4.0), n.noise(n.vector("ADD", at, (2.0, 9.0, 4.0)), 6.0, 4.0))
+    crack = n.cells(n.vector("ADD", at, n.vector("MULTIPLY", bend, (0.16, 0.16, 0.16))), 1.1, "DISTANCE_TO_EDGE")
     crack = n.math("MULTIPLY", n.ease(crack, 0.0, 0.006, 1.0, 0.0), n.ease(n.noise(at, 0.5, 2.0), 0.5, 0.6))
     colour = n.mix(n.math("MULTIPLY", crack, 0.55), colour, linear("#5e503c"))
     colour = n.mix(1.0, colour, n.ramp(fine, (0.2, (0.86, 0.86, 0.86)), (0.8, (1.0, 1.0, 1.0))), "MULTIPLY")
@@ -224,15 +231,16 @@ def _earth(n: _Nodes, muted: bool) -> None:
     straw = n.math("MULTIPLY", n.ease(straw, 0.70, 0.76), 0.6)
     colour = n.ramp(broad, (0.25, linear("#7d5f3f")), (0.5, linear("#a5835a")), (0.75, linear("#bd9d72")))
     colour = n.mix(1.0, colour, n.ramp(lumps, (0.3, (0.78, 0.77, 0.75)), (0.7, (1.0, 1.0, 1.0))), "MULTIPLY")
-    x, y, z = n.apart(at)
-    bricks = n.node("ShaderNodeTexBrick", {"Vector": n.join(n.math("ADD", x, y), z), "Scale": 1.0, "Mortar Size": 0.012, "Mortar Smooth": 0.6,
-                                           "Brick Width": 0.40, "Row Height": 0.12, "Color1": (0.9, 0.9, 0.9), "Color2": (1.0, 1.0, 1.0),
-                                           "Mortar": (0.6, 0.6, 0.6)})
-    bare = n.ease(n.noise(at, 1.3, 4.0, 0.6), 0.54, 0.62)
-    colour = n.mix(n.math("MULTIPLY", bare, 0.9), colour, n.mix(1.0, colour, bricks.outputs[0], "MULTIPLY"))
+    worn = n.noise(at, 7.0, 3.0, 0.6)  # no brick is straight once the rain has been on it
+    x, y, z = n.apart(n.vector("ADD", at, n.vector("MULTIPLY", n.join(worn, 0.0, n.noise(n.vector("ADD", at, (3.0, 8.0, 5.0)), 6.0, 3.0, 0.6)), (0.07, 0.0, 0.05))))
+    bricks = n.node("ShaderNodeTexBrick", {"Vector": n.join(n.math("ADD", x, y), z), "Scale": 1.0, "Mortar Size": 0.02, "Mortar Smooth": 1.0,
+                                           "Brick Width": 0.40, "Row Height": 0.12, "Color1": (0.74, 0.72, 0.70), "Color2": (1.0, 1.0, 1.0),
+                                           "Mortar": (0.66, 0.64, 0.61)})
+    bare = n.ease(n.noise(at, 1.3, 6.0, 0.65), 0.54, 0.575)
+    colour = n.mix(bare, colour, n.mix(1.0, colour, bricks.outputs[0], "MULTIPLY"))
     colour = n.mix(straw, colour, linear("#d3b982"))
     height = n.math("ADD", n.math("MULTIPLY", lumps, 0.7), n.math("MULTIPLY", fine, 0.15))
-    height = n.math("SUBTRACT", height, n.math("MULTIPLY", n.math("MULTIPLY", bricks.outputs[1], bare), 0.6))
+    height = n.math("SUBTRACT", height, n.math("MULTIPLY", n.math("MULTIPLY_ADD", bricks.outputs[1], 0.6, 0.5), bare))  # the coat has fallen there
     _finish(n, colour, height, 0.03, 0.8, 0.95, muted, shine=0.1)
 
 
@@ -244,11 +252,11 @@ def _wood(n: _Nodes, muted: bool) -> None:
     rings = n.noise(n.vector("MULTIPLY", bent, (0.5, 22.0, 22.0)), 1.0, 3.0, 0.6)
     pores = n.noise(n.vector("MULTIPLY", bent, (5.0, 160.0, 160.0)), 1.0, 2.0, 0.6)
     broad = n.noise(at, 1.1, 3.0)
-    split = n.ease(n.noise(n.vector("MULTIPLY", bent, (0.8, 13.0, 13.0)), 1.0, 1.0), 0.66, 0.70)
+    split = n.ease(n.noise(n.vector("MULTIPLY", bent, (0.7, 55.0, 55.0)), 1.0, 2.0), 0.68, 0.74)
     colour = n.ramp(rings, (0.3, linear("#4f3822")), (0.5, linear("#7a5a38")), (0.7, linear("#9a7750")))
     colour = n.mix(n.ease(broad, 0.4, 0.7, 0.0, 0.5), colour, linear("#8d8069"))
     colour = n.mix(1.0, colour, n.ramp(pores, (0.3, (0.7, 0.7, 0.7)), (0.6, (1.0, 1.0, 1.0))), "MULTIPLY")
-    colour = n.mix(n.math("MULTIPLY", split, 0.8), colour, linear("#20150c"))
+    colour = n.mix(n.math("MULTIPLY", split, 0.6), colour, linear("#2c1e12"))
     height = n.math("SUBTRACT", n.math("ADD", rings, n.math("MULTIPLY", pores, 0.3)), split)
     _finish(n, colour, height, 0.012, 0.8, 0.8, muted)
 
