@@ -24,7 +24,7 @@ UPRIGHT = 0.02  # metres at every metre: what a survey from above gives of a fac
 CUT, STILL = 0.9, 0.001  # of the edge of a plan, and metres: where so much of it does not move from level to level, the sides are those of a cut
 DIFFER, BEYOND = 2.0, 20.0  # degrees between two faces: less is the same batter, more is a face that has come away
 OPEN = 0.25  # of a ring: where more is gone, what is left does not tell a lean from a batter
-CURVED, SIDES = 0.7, 4  # a wall is curved when its four straightest sides, within 15 degrees each, are less than this of its faces
+CURVED, SIDES = 0.7, 4  # a wall is curved when the four ways most of its faces look to, 35 degrees wide each, hold less than this of them
 
 
 # -- a solid that leans ----------------------------------------------------------------------------
