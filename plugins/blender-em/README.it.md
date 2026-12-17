@@ -189,11 +189,11 @@ contorni a nove altezze nei due terzi superiori - il crollo al piede resta fuori
 30 cm di altezza, o se i tratti differiscono di più di 5 gradi, dice che la scarpa non si misura: dalla tu. Se le facce sono inclinate in modo diverso - una sola delle due di un muro dritto - dice da quanti gradi a quanti, perché una sola scarpa non le descrive. Non dà un numero neppure per una scarpa che cambia quanto è grande lei stessa, o che fa rientrare le facce
 meno di due maglie del rilievo. **Conta dove è disegnato il contorno dell'unità**: su di esso il programma ritaglia il proxy dal modello di elevazione. Disegnato al piede del muro,
 lascia le facce come sono nel rilievo; disegnato sul bordo della sommità, i lati sono quelli del taglio, verticali qualunque cosa faccia il muro, e la risposta dice che da lì non si leggono
-né scarpa né pendenza: dalle tu. Pilastrini e tratti di muro che finiscono sotto la sommità, o più sottili di 10 cm quando le facce sono inclinate, non sono nella pianta, e la risposta dice quanti sono. Dove un anello è perso per più di un quarto del giro, ciò che resta non distingue la pendenza dalla
+né scarpa né pendenza: dalle tu. Pilastrini e tratti di muro che finiscono sotto la sommità, o più sottili di 10 cm quando le facce sono inclinate, non sono nella pianta, e la risposta dice quanti sono. Dove un anello - tondo o ovale, anche quando nessun cerchio gli si adatta - è perso per più di un quarto del giro, ciò che resta non distingue la pendenza dalla
 scarpa: nessuna pendenza viene detta, le facce vicino ai capi della lacuna - che lì scendono - restano fuori, e se un lato delle facce è inclinato in modo diverso la risposta lo dice («da 4 a 12 gradi»)
-e non dà un numero per l'altro. Puoi dare la scarpa che vuoi,
+e non dà un numero per l'altro. Con una lacuna più stretta pendenza e scarpa possono ancora essere dette, senza quelle stesse facce. Puoi dare la scarpa che vuoi,
 per le facce esterne e per quelle interne: ogni faccia è piana e ha quell'inclinazione. Le facce interne sono quelle intorno
-a una stanza, o dal lato del centro di un cerchio: di un muro dritto isolato sono tutte esterne, anche le due testate, e si inclinano allo stesso modo. Le estremità di un tratto di cerchio restano a piombo. Se le facce si incontrassero prima della sommità chiesta, il solido non si fa e
+a una stanza, o quelle di un muro curvo che guardano verso il suo centro: di un muro dritto isolato sono tutte esterne, anche le due testate, e si inclinano allo stesso modo. Le estremità di un tratto di cerchio restano a piombo. Se le facce si incontrassero prima della sommità chiesta, il solido non si fa e
 viene detta l'altezza a cui si ferma. Il contorno di un rilievo, fatto di lati di pochi centimetri, viene per questo semplificato, al più di 10 cm (meno in
 un muro sottile), e la risposta dice di quanto.
 
@@ -203,6 +203,8 @@ del doppio del minimo non dice nulla, e nessuna pendenza viene detta. Ciò che v
 dell'unità. Solo tu lo fai seguire l'inclinazione, col pulsante **Segui l'asse dei resti (7,5° verso NE)** sulla scheda della proposta, che c'è quando il rilievo dà la pendenza con un numero;
 le direzioni sono azimut, in gradi da nord in senso orario. Il modello non può, qualunque cosa dica la richiesta, e la sua risposta ti dice del pulsante. Come per la pianta regolarizzata, il
 solido viene rifatto al suo posto, la scheda dice che è una tua scelta, e in Blender un solo Ctrl+Z la annulla.
+
+Il modello non lo inclina nemmeno dopo. Su un solido alzato su resti che pendono una rotazione che non sia attorno a z, una mesh che sostituisce la sua, un modificatore che lo piega, un'estrusione di sbieco vengono rifiutati - anche su ciò da cui dipende, e su una sua copia -, e la risposta ti dice del pulsante; quello che hai fatto pendere tu non viene più girato, specchiato o scalato in modo diverso sui tre assi. Girarlo attorno a z, spostarlo, aprirgli una porta si può: ma i pulsanti rifanno il solido com'era quando è stato alzato, e toglierebbero la modifica. Perciò dopo una modifica del modello la scheda non li offre più, e la risposta lo dice: per riaverli il solido va tolto e rifatto, e poi modificato di nuovo. Spostato, la scheda non dice più nemmeno quanto la pianta dista dai resti. Per la stessa ragione i pulsanti non ci sono sui solidi fatti con una versione precedente del plugin.
 
 Un piano antico è steso sul rilievo alla distanza che dici. **Uno più basso del rilievo ne è coperto**, come dal proxy dello
 strato che ha sopra: per vederlo nascondili in Blender (l'occhio nell'elenco degli oggetti). Le ipotesi sono forme semplici di un solo

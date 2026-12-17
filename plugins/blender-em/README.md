@@ -192,10 +192,10 @@ yourself. When the faces lean differently - one face of a straight wall and not 
 or that takes the faces aside by less than two cells of the survey. **Where the outline of the unit is drawn matters**: the program cuts the proxy out of
 the elevation model on it. Drawn at the foot of the wall, it leaves the faces as the survey has them; drawn on the edge of the top, the sides are those of
 the cut, upright whatever the wall does, and the answer says that neither batter nor lean can be read there: give them yourself. Posts and stretches of
-wall that end below the top, or thinner than 10 cm when the faces lean, are not in the plan, and the answer says how many. Where a ring is gone over more than a quarter of its round, what is left does not tell a lean from a
+wall that end below the top, or thinner than 10 cm when the faces lean, are not in the plan, and the answer says how many. Where a ring - round or oval, also when no circle fits it - is gone over more than a quarter of its round, what is left does not tell a lean from a
 batter: no lean is told, the faces near the ends of the gap - which slope down there - are left out, and where one side of the faces leans differently the answer says so ("from 4 to 12 degrees")
-and gives no number for the other. You may give any batter, for the outer faces and for the inner ones: every face is plane and has that lean. The inner faces are those around
-a room, or on the side of the centre of a circle: of a straight wall on its own all the faces are outer ones, its two ends included, and lean alike. The ends of a stretch of circle stay upright. When the faces would meet below the top you asked for, the solid is not made and the
+and gives no number for the other. With a narrower gap the lean and the batter may still be told, without those same faces. You may give any batter, for the outer faces and for the inner ones: every face is plane and has that lean. The inner faces are those around
+a room, or those of a curved wall that look to its centre: of a straight wall on its own all the faces are outer ones, its two ends included, and lean alike. The ends of a stretch of circle stay upright. When the faces would meet below the top you asked for, the solid is not made and the
 height where it stops is told. The outline of a survey, all of sides a few centimetres long, is made simpler for this, by 10 cm at most (less in a
 thin wall), and the answer says by how much.
 
@@ -205,6 +205,8 @@ than twice its bottom says nothing, and no lean is told. What is raised on it st
 unit. Only you make it follow the lean, with the button **Follow the axis of the remains (7.5° to NE)** on the card of the proposal, there when the survey gives the lean as a number;
 directions are bearings from north, clockwise. The model cannot, whatever the request says, and its answer tells you of the button. As with the plan made regular, the solid is made
 again in its place, the card says that it was your choice, and one Ctrl+Z in Blender takes it back.
+
+The model does not tilt it later either. On a solid raised on remains that lean, a rotation that is not about z, a mesh in place of its own, a modifier that bends it, an extrusion aslant are refused - also on what it hangs from, and on a copy of it -, and the answer tells you of the button; one that you made lean is no longer turned, mirrored or scaled differently on the three axes. It may be turned about z, moved, given a door: but the buttons make the solid again as it was when it was raised, and would take the change away. So after a change by the model the card no longer offers them, and the answer says so: to have them back the solid has to be removed and made again, then changed again. Once moved, the card no longer says how far the plan is from the remains either. For the same reason there are no buttons on solids made with an earlier version of the plugin.
 
 An ancient ground is laid on the survey at the distance you say. **One lower than the survey is
 covered by it**, and by the proxy of the layer above: hide both in Blender (the eye in the list of the objects) to see it. The hypotheses
