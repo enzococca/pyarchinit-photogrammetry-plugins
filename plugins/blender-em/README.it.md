@@ -163,7 +163,7 @@ rust-blender-mcp non c'è per quel sistema; lì le ricostruzioni fatte su un alt
 Chiedere di nuovo di un'ipotesi non ancora accettata («falla più alta») la sostituisce, e tiene ciò che avevi scelto.
 
 Muri, torri, tratti di cerchio e archi li fa il plugin con le misure che dà il modello, sulla pianta dei resti: sono solidi chiusi, con il
-loro volume. Un piano antico è steso sul rilievo alla distanza che dici. **Uno più basso del rilievo ne è coperto**, come dal proxy dello
+loro volume. Le stanze dentro i muri restano vuote e, se i resti sono in più tratti, si alzano tutti. Un piano antico è steso sul rilievo alla distanza che dici. **Uno più basso del rilievo ne è coperto**, come dal proxy dello
 strato che ha sopra: per vederlo nascondili in Blender (l'occhio nell'elenco degli oggetti). Le ipotesi sono forme semplici di un solo
 colore, senza texture: mostrano ciò che si suppone, non l'aspetto che aveva.
 
@@ -201,17 +201,20 @@ ed EMtools possono riscriverlo senza perderle. Un'unità dello stesso tempo di q
   *approssimate* sono quelle della scatola che racchiude un oggetto.
 * I modelli sono molto diversi tra loro, e la stessa richiesta può riuscire diversamente due volte: riescono meglio le richieste
   brevi, con i numeri.
-* Per una richiesta: al massimo 40 giri di strumenti, 100 passi in una costruzione e circa due milioni di facce aggiunte da una costruzione.
+* Per una richiesta: al massimo 40 giri di strumenti, 100 passi in una costruzione (circa 60 se sono muri, torri e archi)
+  e circa due milioni di facce aggiunte.
 * Un oggetto con una scala obliqua (figlio ruotato di un oggetto stirato) non si può esportare com'è: applica prima la scala.
 * Ciò che il programma aggiorna in Blender azzera il suo *ripeti* (Ctrl+Shift+Z), non il suo *annulla*.
 * Chiudere il programma chiude il collegamento, mai Blender.
 
 **Quanto riesce un modello.** Il 17 dicembre 2026 a Qwen4-35B-A3B, sul servizio PCSS, sono state chieste dieci ricostruzioni su due
 trincee sintetiche, tre volte ciascuna, in italiano, misurando ciò che costruiva (altezze entro 5 cm, pianta entro il 10 %). Sulla prima
-trincea 15 su 15 erano giuste; gli strumenti sono stati migliorati su quella, quindi dice poco di altri siti. Sulla seconda, tenuta da parte,
-13 su 15; ripetuta cinque volte mentre si correggevano gli ultimi difetti, è andata da 11 a 14 su 15. Che cosa è fallito lì: la luce di una
-porta misurata male e un basamento a due gradini con il gradino alla quota sbagliata. Perciò controlla le misure. Altri modelli non sono stati
-provati; `evaluation/run_recon.py` chiede loro le stesse cose.
+trincea 14 su 15 erano giuste; quella fallita, un arco, è stata costruita e poi non proposta. Gli strumenti sono stati migliorati su quella
+trincea, quindi dice poco di altri siti. Sulla seconda, fatta come controllo, 15 su 15; ma in cinque giri precedenti, mentre si correggevano
+ancora gli strumenti, erano state da 11 a 14, e due messaggi degli strumenti sono stati corretti dopo un errore visto lì: nemmeno questa è
+del tutto a parte. La stessa richiesta può fallire una volta su dieci: controlla le misure. Che cosa era fallito in quei giri: la luce di una porta
+misurata male, un basamento a due gradini con il gradino alla quota sbagliata. Non sono stati provati né resti veri né altri modelli.
+`evaluation/run_recon.py` chiede le stesse cose ad altri modelli.
 
 ## Sul sito web
 

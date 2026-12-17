@@ -164,7 +164,7 @@ build for it; the reconstructions made on another computer can be reviewed and a
 Asking again about a hypothesis not accepted yet ("make it higher") replaces it, and keeps what you had chosen.
 
 Walls, towers, stretches of a circle and arches are made by the plugin from the measures the model gives, on the plan of the remains: they
-are closed solids, with their volume. An ancient ground is laid on the survey at the distance you say. **One lower than the survey is
+are closed solids, with their volume. The rooms inside the walls stay open and, when the remains are in several stretches, all of them rise. An ancient ground is laid on the survey at the distance you say. **One lower than the survey is
 covered by it**, and by the proxy of the layer above: hide both in Blender (the eye in the list of the objects) to see it. The hypotheses
 are plain shapes of one colour, with no texture: they show what is supposed, not how it looked.
 
@@ -201,16 +201,20 @@ PyArchInit and EMtools can write it again without losing them. A unit of the sam
 * A reconstruction is worth what it is based on: check the measures on the card, and the shape in Blender, before accepting. *Approximate*
   measures are those of the box around an object.
 * The models differ a lot, and the same request may come out differently twice: short requests, with numbers, come out best.
-* For one request: at most 40 rounds of tools, 100 steps in a build, and about two million faces added by a build.
+* For one request: at most 40 rounds of tools, 100 steps in a build (about 60 when they are walls, towers and arches), and
+  about two million faces added by it.
 * An object with a sheared scale (a turned child of a stretched parent) cannot be exported as it is: apply the scale first.
 * What the program updates in Blender clears its redo (Ctrl+Shift+Z), not its undo.
 * Closing the program closes the link, never Blender.
 
 **How well a model does.** On 17 December 2026 Qwen4-35B-A3B, on the PCSS service, was asked ten reconstructions on two synthetic
 trenches, three times each, in Italian, and what it built was measured (heights within 5 cm, plan within 10 %). On the first trench
-15 of 15 were right; the tools were improved on it, so it says little of other sites. On the second, kept apart, 13 of 15; repeated five
-times while the last faults were mended, it went from 11 to 14 of 15. What failed there: the opening of a door measured wrong, and a base
-in two steps with the step at the wrong height. So check the measures. Other models were not tried; `evaluation/run_recon.py` asks them the same.
+14 of 15 were right; the one that failed, an arch, was built and then not proposed. The tools were improved on that trench, so it says little
+of other sites. On the second, made as a control, 15 of 15 - but in five earlier rounds, while the tools were still being mended, it had
+been 11 to 14, and two messages of the tools were mended after a failure seen there: it is not wholly apart either. The same request
+may well fail one time in ten: check the measures. What failed in those rounds: the opening of a door measured wrong, a base in two steps with the
+step at the wrong height. Neither real remains nor other models were tried.
+`evaluation/run_recon.py` asks other models the same.
 
 ## On the web site
 
