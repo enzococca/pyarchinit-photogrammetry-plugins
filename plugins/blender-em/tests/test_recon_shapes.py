@@ -283,10 +283,11 @@ def built(blender):
 def test_the_plan_tells_height_and_batter(session, blender):
     leaning(blender)
     top, = run(session, "measure", action="plan", objects=["US12"])["plans"]
+    assert top["circle"]["at_z"] == 1.5  # beside its radii: they were taken for those of the foot
     assert top["z"] == [0, 1.5] and top["outline_z"] == 1.5 and top["circle"]["outer_radius"] == pytest.approx(5 - 1.5 * np.tan(np.radians(8)), abs=0.01)
     assert top["batter"]["outer_deg"] == pytest.approx(8, abs=0.2) and top["batter"]["outer_spread_deg"] < 0.3 and top["batter"]["inner_deg"] == pytest.approx(0, abs=0.2)
     low, = run(session, "measure", action="plan", objects=["US12"], z=0.2)["plans"]
-    assert low["outline_z"] == 0.2 and low["circle"]["outer_radius"] == pytest.approx(5 - 0.2 * np.tan(np.radians(8)), abs=0.01)
+    assert low["outline_z"] == low["circle"]["at_z"] == 0.2 and low["circle"]["outer_radius"] == pytest.approx(5 - 0.2 * np.tan(np.radians(8)), abs=0.01)
     error = session.run("measure", {"action": "plan", "objects": ["US12"], "z": 1.7})["error"]
     assert "1.5" in error and "1.7" in error
 

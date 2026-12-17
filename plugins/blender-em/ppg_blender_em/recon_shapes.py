@@ -309,12 +309,12 @@ def _round(values) -> list[float]:
     return [round(float(v), 3) for v in values]
 
 
-def _told(polygon: Polygon, most: int) -> dict:
-    """A stretch of a plan: its outline, its holes, the circle of a curved wall."""
+def _told(polygon: Polygon, most: int, at: float | None) -> dict:
+    """A stretch of the plan at the height ``at``: its outline, its holes, the circle of a curved wall."""
     short = [[_round(p) for p in shapely.get_coordinates(simple(Polygon(r), most).exterior)[:-1]] for r in (polygon.exterior, *polygon.interiors)]
     found = circle(polygon)
     return {"outline": short[0], **({"holes": short[1:1 + PIECES]} if short[1:] else {}),
-            **({"holes_left_out": len(short) - 1 - PIECES} if len(short) - 1 > PIECES else {}), **({"circle": found} if found else {})}
+            **({"holes_left_out": len(short) - 1 - PIECES} if len(short) - 1 > PIECES else {}), **({"circle": {**({} if at is None else {"at_z": round(at, 3)}), **found}} if found else {})}
 
 
 def standing(vertices, faces, z: float | None = None):
@@ -347,8 +347,8 @@ def plan(vertices, faces, z: float | None = None) -> dict | None:
             else:
                 out["batter"] |= {f"{side}_deg": round(found[0], 1) + 0.0, f"{side}_spread_deg": round(found[1], 1)}
     if len(parts) == 1:
-        return {**out, **_told(parts[0], CORNERS if not parts[0].interiors else CORNERS // 2)}
-    return {**out, "parts": [{"area_m2": round(p.area, 3), **_told(p, CORNERS // 3)} for p in parts[:PIECES]],
+        return {**out, **_told(parts[0], CORNERS if not parts[0].interiors else CORNERS // 2, at)}
+    return {**out, "parts": [{"area_m2": round(p.area, 3), **_told(p, CORNERS // 3, at)} for p in parts[:PIECES]],
             **({"parts_left_out": len(parts) - PIECES} if len(parts) > PIECES else {})}
 
 
