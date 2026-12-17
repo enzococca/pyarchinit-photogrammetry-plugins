@@ -34,13 +34,17 @@ TILE_M, ENOUGH_M2 = (6.0, 4.0), 6.0  # the tile, when there is so much good wall
 @dataclass
 class Tile:
     """A picture that repeats both ways: ``image`` RGB, ``height`` 0-1 (a guess, for a light relief), ``mpp`` metres per pixel,
-    ``course`` the height of the courses in metres (None when there are none to measure), ``cuts`` where its pieces meet."""
+    ``course`` the height of the courses in metres (None when there are none to measure), ``joint`` how far above its lower edge
+    their bed joints are and ``level`` how high the highest of the wall is, less all the whole courses below it: by these the courses of a
+    reconstruction go on from those of the remains. ``cuts`` where its pieces meet."""
 
     image: np.ndarray
     height: np.ndarray
     mpp: float
     course: float | None = None
     unit: str = ""
+    joint: float = 0.0
+    level: float = 0.0
     cuts: np.ndarray | None = field(default=None, repr=False)
 
     @property
@@ -305,7 +309,25 @@ def tile(sample: Sample, seed, size_m=None) -> Tile:
     shape = min(TILE_PX // f, max(1, round(rows / mpp / f))), min(TILE_PX // f, max(1, round(width / mpp / f)))
     laid, cuts = _laid(image, good, mpp, course, f, shape, rng)
     laid = _level(laid, mpp)
-    return Tile(laid, _height(laid, mpp, _sunk(sample)), float(mpp), course, sample.unit, cuts)
+    joint = level = 0.0
+    if course:
+        joint = _bed(laid, np.ones(laid.shape[:2], bool), mpp, course)
+        first = _bed(image, good, mpp, course)
+        top = first + math.floor((len(good) * mpp - first) / course) * course  # the highest: from there a reconstruction goes on
+        level = (sample.foot + top / sample.rise) % course
+    return Tile(laid, _height(laid, mpp, _sunk(sample)), float(mpp), course, sample.unit, joint, level, cuts)
+
+
+def _bed(image: np.ndarray, mask: np.ndarray, mpp: float, course: float) -> float:
+    """How far above the lower edge of a wall its bed joints are, less the whole courses: where the rows agree best."""
+    level = _joints(image.astype(np.float32), mpp)[..., 2] * mask
+    full = mask.sum(1)
+    rows = np.where(full > 0.1 * mask.shape[1], level.sum(1) / np.maximum(full, 1), 0.0)
+    turn = np.exp(2j * np.pi * (len(rows) - np.arange(len(rows)) - 0.5) * mpp / course)
+    at = np.arange(0, course, mpp / 4)
+    # a joint is a thin line: the period and its halves and thirds
+    found = sum((np.exp(-2j * np.pi * k * at / course) * (rows * turn ** k).sum()).real for k in (1, 2, 3))
+    return float(at[int(found.argmax())])
 
 
 CANDIDATES = 48
@@ -541,7 +563,7 @@ def save(tile: Tile, folders: Folders, unit) -> Path:
     if path.exists() and relief.exists() and said.exists():
         return path
     info = {"unit": name, "metres_per_pixel": tile.mpp, "width_m": round(tile.width_m, 4), "height_m": round(tile.height_m, 4),
-            "course_m": round(tile.course, 4) if tile.course else None, "height_map": relief.name,
+            "course_m": tile.course, "joint_m": tile.joint, "level_m": tile.level, "height_map": relief.name,
             "height_map_is": "guessed from light and dark, for a light relief only", "date": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     tall = np.round(tile.height * 65535).astype(np.uint16)
     what = {relief: cv2.imencode(".png", tall)[1].tobytes(), said: json.dumps(info, ensure_ascii=False, indent=1).encode("utf-8"),

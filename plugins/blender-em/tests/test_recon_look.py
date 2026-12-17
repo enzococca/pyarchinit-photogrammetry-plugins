@@ -90,6 +90,32 @@ upright joints meet), which nobody takes for a seam. A picture that was only cut
 that line, as there every stone is cut off, and its edge is seen at once; a tile is mostly at 0.4 to 0.8."""
 
 
+def off_by(a: float, b: float, course: float) -> float:
+    """How far apart two levels of courses are, whole courses apart."""
+    return abs((a - b + course / 2) % course - course / 2)
+
+
+def bed(image, mpp: float, course: float) -> float:
+    """How far above the foot of a picture its bed joints are, measured apart from the module: the darkest rows."""
+    rows = walls.grey(image).mean(1)[::-1]
+    at = [rows[((np.arange(len(rows)) + 0.5) * mpp % course // 0.01).astype(int) == k].mean() for k in range(int(course / 0.01))]
+    return (int(np.argmin(at)) + 0.5) * 0.01
+
+
+def test_the_tile_says_where_the_courses_are_in_it_and_on_the_wall(plain):
+    """So that those of a reconstruction go on from them. The wall stands from 100 to 102.5 m, a joint at
+    its top."""
+    t = plain.tile
+    assert off_by(t.joint, bed(t.image, t.mpp, t.course), t.course) < 0.02
+    assert 0 <= t.level < t.course and off_by(t.level, 102.5 % t.course, t.course) < 0.02
+
+
+def test_the_level_of_the_courses_of_a_battered_tower(tmp_path):
+    s = look.sample(walls.tower(tmp_path, masonry(2 * np.pi * 2.5, 3.0, TEXEL), 2.5, 3.0, 0.08), unit())
+    t = quilt.tile(s, 3)
+    assert off_by(t.level, 103.0 % t.course, t.course) < 0.025
+
+
 def test_the_seam_is_not_more_visible_than_the_inside(plain):
     assert max(wrap_visible(plain.tile.image)) < SEAM
     assert min(wrap_visible(plain.sample.image[40:500, 40:1000])) > 1.5
@@ -434,6 +460,7 @@ def test_the_tile_is_saved_beside_the_survey(tmp_path, plain):
     assert back.shape == plain.tile.image.shape and np.abs(back.astype(int) - plain.tile.image).mean() < 5
     said = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
     assert said["unit"] == "1.USM2" and said["date"]
+    assert (said["course_m"], said["joint_m"], said["level_m"]) == (plain.tile.course, plain.tile.joint, plain.tile.level)
     assert said["width_m"] == pytest.approx(plain.tile.width_m, abs=1e-4) and said["metres_per_pixel"] == pytest.approx(plain.tile.mpp)
     relief = cv2.imread(str(path.parent / said["height_map"]), cv2.IMREAD_UNCHANGED)
     assert relief.shape == back.shape[:2] and relief.dtype == np.uint16

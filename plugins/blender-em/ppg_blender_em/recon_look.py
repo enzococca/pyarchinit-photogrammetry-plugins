@@ -55,7 +55,8 @@ class _No(Exception):
 class Sample:
     """The main face of a unit: ``image`` RGB (the light evened out), ``mask`` where it is good masonry, ``mpp`` metres per
     pixel both ways, ``shape`` "flat" or "round" (then unrolled at half the height of what is seen of it), ``unit`` by name;
-    ``relief`` how far each pixel stands out of the face, in metres, None when not known. Without a sample ``reason`` says why;
+    ``relief`` how far each pixel stands out of the face, in metres, None when not known; ``foot`` the height above the sea of its
+    lower edge and ``rise`` the metres of face for a metre of height. Without a sample ``reason`` says why;
     of one that is usable ``note`` says what is to be known of it: little detail."""
 
     image: np.ndarray
@@ -66,6 +67,8 @@ class Sample:
     reason: str = ""
     note: str = ""
     relief: np.ndarray | None = field(default=None, repr=False)
+    foot: float = 0.0
+    rise: float = 1.0
 
     @property
     def usable(self) -> bool:
@@ -353,6 +356,10 @@ class _Flat:
         """The way back of :meth:`coords`."""
         return self.origin + u[:, None] * self.u + v[:, None] * self.v + d[:, None] * self.normal
 
+    def height(self, v: float) -> tuple[float, float]:
+        """How high ``v`` is, and how many metres of face a metre of height is."""
+        return self.origin[2] + v * self.v[2], 1 / self.v[2]
+
     def fold(self, u: np.ndarray) -> np.ndarray:
         return np.ones(len(u), bool)
 
@@ -387,6 +394,9 @@ class _Round:
         z = self.mid + v / self.rise
         r = self.radius(th, z) + d * self.side * self.rise
         return np.column_stack([self.axis[0] + r * np.cos(th), self.axis[1] + r * np.sin(th), z])
+
+    def height(self, v: float) -> tuple[float, float]:
+        return self.mid + v / self.rise, self.rise
 
     def at(self, mid: float) -> "_Round":
         """The same wall unrolled at another height: there its widths are true."""
@@ -1105,7 +1115,9 @@ def _sample(look: _Look, where, others: list, check) -> Sample:
     good = up(judged.good.astype(np.uint8), cv2.INTER_NEAREST) > 0
     image = _filled(image, there, good, mpp)
     image = np.clip(image * up(judged.gain, cv2.INTER_LINEAR)[..., None] + 0.5, 0, 255).astype(np.uint8)
-    return Sample(image[..., ::-1].copy(), good, float(mpp), look.frame.shape, relief=np.where(there, relief, np.nan).astype(np.float32))
+    foot, rise = look.frame.height(v1 - len(good) * mpp)
+    return Sample(image[..., ::-1].copy(), good, float(mpp), look.frame.shape, relief=np.where(there, relief, np.nan).astype(np.float32),
+                  foot=float(foot + look.faces.centre[2]), rise=float(rise))
 
 
 _KNOWN: OrderedDict = OrderedDict()  # what usable() found, by the files it was found in
