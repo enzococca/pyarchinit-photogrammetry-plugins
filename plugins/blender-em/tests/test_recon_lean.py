@@ -156,32 +156,76 @@ def test_the_rooms_of_a_tower_that_follows_are_open(session, blender):
 
 # -- what the user must have asked -----------------------------------------------------------------
 
-@pytest.mark.parametrize("request_, yes", [
-    ("Alza il muro con la pianta regolare", True), ("regolarizza la pianta di USM7", True), ("Make the plan regular", True), ("regularize it", True),
-    ("Raddrizza i muri", True), ("raddrizzala", True), ("fallo con i lati dritti", True), ("con i lati ben diritti", True), ("straight sides, please", True),
-    ("straighten the walls", True), ("Non lasciarlo storto, raddrizzalo", True), ("Rendi regolare la pianta", True),
-    ("regola l'altezza a 4 m", False), ("puoi regolare l'altezza a 4 m?", False), ("regolare la quota della sommità", False), ("non regolarizzare la pianta", False),
-    ("lascia la pianta com'è, senza regolarizzarla", False), ("la pianta regolare non la voglio", False), ("do not make it regular", False),
-    ("don't straighten anything", False), ("without regular sides", False), ("tieni le irregolarità", False), ("filari disposti regolarmente", False),
-    ("Alza il muro", False), ("", False)])
-def test_what_asks_for_a_regular_plan(request_, yes):
-    assert recon_consent.asks("regular", request_) is yes and recon_consent.asks("regular", request_.upper()) is yes
+R, L, BOTH = "regular", "lean", "regular lean"
+SAID = [  # the request, what it asks for by itself, and what it allows when both had been left to the user just before
+    # a plain yes, alone or with "as they are"
+    ("Sì", "", BOTH), ("sì, grazie", "", BOTH), ("Si, fallo", "", BOTH), ("Ok, procedi", "", BOTH), ("Va bene", "", BOTH), ("Sì, falla così", "", BOTH), ("Sì, così", "", BOTH),
+    ("D'accordo, procedi pure.", "", BOTH), ("Falla", "", BOTH), ("Yes", "", BOTH), ("Yes please", "", BOTH), ("OK, go ahead", "", BOTH), ("yes, like that", "", BOTH),
+    ("", "", BOTH),  # a program that does not say what was asked
+    ("Sì, come i resti", L, L), ("come i resti", L, L), ("seguendo i resti", L, L), ("Sì, seguendo i resti", L, L), ("Falla come i resti", L, L), ("Ok, segui i resti", L, L),
+    ("Yes, as the remains", L, L), ("like the remains", L, L), ("follow the remains", L, L), ("Sure, following the remains", L, L),
+    # with something else, or against it
+    ("Falla più alta", "", ""), ("Ok, ora il tetto", "", ""), ("Sì, diritta", "", ""), ("Sì, dritta", "", ""), ("Yes, upright", "", ""), ("Ok, ora alza il muro est fino a 4 metri", "", ""),
+    ("Sì, ma lasciala com'è", "", ""), ("ok, ma non inclinata", "", ""), ("Sì, ma più bassa", "", ""), ("Perfetto", "", ""), ("no", "", ""), ("No, diritta", "", ""), ("quanto è alta?", "", ""),
+    ("Ok, now the roof", "", ""), ("Yes, but leave it as it is", "", ""), ("Make it taller", "", ""), ("Sì, alta 5 m", "", ""),
+    # to lean, said in full
+    ("segui l'inclinazione della torre", L, L), ("falla pendere come i resti", L, L), ("che segua l'asse dei resti", L, L), ("segue l'asse", L, L), ("inclinata come adesso", L, L),
+    ("pendente come i resti", L, L), ("Alza la torre a 5 m, pendente come i resti", L, L), ("Alza la torre seguendo i resti", L, L), ("Sì, falla pendere", L, L), ("fagli seguire la pendenza dei resti", L, L),
+    ("Alza il muro e fallo pendere come i resti", L, L), ("Alza la torre con la stessa inclinazione dei resti", L, L), ("Non diritta: falla pendere come i resti", L, L), ("rialzala inclinata come sono i resti", L, L),
+    ("let it lean as the remains do", L, L), ("follow the tilt of the tower", L, L), ("follow the axis of the remains", L, L), ("raise it leaning like the remains", L, L), ("make it lean", L, L),
+    ("with the same lean as the remains", L, L),
+    # words of it that ask for something else, or tell how things are
+    ("muri inclinati di 5 gradi", "", ""), ("Alza i muri inclinati di 5 gradi", "", ""), ("con le facce inclinate di 5 gradi", "", ""), ("con una scarpa inclinata di 5 gradi", "", ""), ("in asse con il muro", "", ""),
+    ("diritta anche se i resti pendono", "", ""), ("I resti pendono: alza la torre diritta", "", ""), ("La torre pende, alzala di 3 m", "", ""), ("Alza la torre pendente", "", ""),
+    ("un tetto inclinato come quello accanto", "", ""), ("Colonne lungo l'asse della strada", "", ""), ("non farla pendere", "", ""), ("diritta, senza inclinazione", "", ""), ("non seguire i resti", "", ""),
+    ("Alza il muro", "", ""), ("alza la torre", "", ""), ("walls leaning by 5 degrees", "", ""), ("upright, even if the remains lean", "", ""), ("along the axis", "", ""), ("it must not lean", "", ""),
+    ("with the same batter", "", ""), ("clean the model", "", ""), ("the remains lean", "", ""), ("in pietra come i resti", "", ""), ("in stone like the remains", "", ""),
+    ("Alza la torre con i muri in pendenza", "", ""), ("con un'inclinazione del 5%", "", ""), ("segui la pendenza del terreno", "", ""), ("follow the slope of the ground", "", ""),
+    ("let the walls lean", "", ""), ("segui l'asse della strada", "", ""), ("seguendo la pianta dei resti", "", ""),
+    # a regular plan
+    ("Alza il muro con la pianta regolare", R, R), ("regolarizza la pianta di USM7", R, R), ("Raddrizza i muri", R, R), ("raddrizzala", R, R), ("fallo con i lati dritti", R, R), ("con i lati ben diritti", R, R),
+    ("Non lasciarlo storto, raddrizzalo", R, R), ("Rendi regolare la pianta", R, R), ("Sì, regolare", R, R), ("Make the plan regular", R, R), ("regularize it", R, R), ("straight sides, please", R, R),
+    ("straighten the walls", R, R),
+    ("regola l'altezza a 4 m", "", ""), ("puoi regolare l'altezza a 4 m?", "", ""), ("regolare la quota della sommità", "", ""), ("non regolarizzare la pianta", "", ""),
+    ("lascia la pianta com'è, senza regolarizzarla", "", ""), ("la pianta regolare non la voglio", "", ""), ("tieni le irregolarità", "", ""), ("filari disposti regolarmente", "", ""),
+    ("muratura a filari regolari", "", ""), ("finestre a intervalli regolari", "", ""), ("do not make it regular", "", ""), ("don't straighten anything", "", ""), ("without regular sides", "", ""),
+    ("windows at regular intervals", "", ""),
+    ("Raddrizza i lati e falla pendere come i resti", BOTH, BOTH)]
 
 
-@pytest.mark.parametrize("request_, yes", [
-    ("segui l'inclinazione della torre", True), ("falla pendere come i resti", True), ("che segua l'asse dei resti", True), ("inclinata come adesso", True),
-    ("let it lean as the remains do", True), ("follow the tilt of the tower", True), ("along the axis", True),
-    ("alza la torre", False), ("non farla pendere", False), ("diritta, senza inclinazione", False), ("with the same batter", False), ("it must not lean", False),
-    ("clean the model", False)])
-def test_what_asks_for_the_lean(request_, yes):
-    assert recon_consent.asks("lean", request_) is yes
+@pytest.mark.parametrize("request_, asked, allowed", SAID, ids=[k[0] or "-" for k in SAID])
+def test_what_the_user_has_said(request_, asked, allowed):
+    for text in (request_, request_.upper(), request_.replace("'", "\u2019") + "."):
+        for what in ("regular", "lean"):
+            assert recon_consent.allows(what, text if request_ else "", offered=False) is (what in asked.split()), (what, text)
+            assert recon_consent.allows(what, text if request_ else "", offered=True) is (what in allowed.split()), (what, text)
 
 
-def test_a_yes_is_to_what_was_offered():
-    for text in ("Sì", "sì, grazie", "Ok, procedi", "va bene", "Yes please", "si, fallo"):
-        assert recon_consent.agrees(text), text
-    for text in ("", "no", "Sì, ma lasciala com'è", "ok, ma non inclinata", "Ok, ora alza il muro est fino a 4 metri", "quanto è alta?"):
-        assert not recon_consent.agrees(text), text
+def test_a_refusal_is_an_offer(session, blender):
+    """The model asked for it before the user did: a plain yes, the next time, is to that."""
+    tower(blender)
+    call = {"tool": "solid", "arguments": {"name": "Rialzo", **LEAN, "lean": True}, "epoch": "Fase II"}
+    for number, request in enumerate(("Sì", "Sì, come i resti", "seguendo i resti")):
+        session.new_turn()
+        session.new_turn()
+        session.request = "Alza la torre fino a 5 m"
+        assert "l'utente" in session.run("build", call)["error"] and not blender.sent
+        session.new_turn()
+        session.request = "Falla più alta"
+        assert "error" in session.run("build", call)
+        session.new_turn()
+        session.request = request
+        call["arguments"]["name"] = f"Rialzo {number}"
+        run(session, "build", **call)
+        blender.sent.clear()
+    recess(blender)
+    call = {"tool": "solid", "arguments": {"name": "Muro", "outline": "US12", "z": [1.5, 4.5], "regular": True}, "epoch": "Fase II"}
+    session.new_turn()
+    session.request = "Alza il muro"
+    assert "error" in session.run("build", call)
+    session.new_turn()
+    session.request = "Sì"
+    run(session, "build", **call)
 
 
 def test_a_regular_plan_far_from_the_remains_is_asked_first(session, blender):

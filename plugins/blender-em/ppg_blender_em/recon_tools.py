@@ -696,7 +696,10 @@ class LiveSession:
 
     def _allowed(self, what: str, unit: str) -> bool:
         """Whether the user wants what is theirs to decide of a ``unit``: the request asks for it, or says yes to what was left to them."""
-        return recon_consent.asks(what, self.request) or (what, unit) in self._offered and (recon_consent.agrees(self.request) or not self.request.strip())
+        wanted = recon_consent.allows(what, self.request, offered=(what, unit) in self._offered)
+        if not wanted:  # the model tells them so: a yes to the next request is to this
+            self._undecided.add((what, unit))
+        return wanted
 
     def _build(self, arguments: dict) -> dict:
         arguments = self._meant(arguments)
