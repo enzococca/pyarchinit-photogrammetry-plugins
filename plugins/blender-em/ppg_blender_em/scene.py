@@ -259,7 +259,8 @@ def export_project(chunk, folders: Folders, matrix: Matrix | None = None, survey
     ``written``, ``kept`` (unchanged), ``foreign`` (a file of the same name another program wrote or
     changed: left alone), ``removed`` (written here before, gone from the chunk), ``not_in_matrix``,
     ``ambiguous`` (``{proxy: candidates}``), ``unnamed`` (a unit name that cannot be a file name),
-    ``cameras`` (``{"written", "kept", "missing", "removed"}``), ``manifest``, ``shift``."""
+    ``cameras`` (``{"written", "kept", "missing", "removed"}``), ``looks`` (the hypotheses that could not take the
+    *Realistico* look and why, :mod:`.recon_aspect`), ``manifest``, ``shift``."""
     import trimesh
 
     progress = progress or (lambda *a: None)
@@ -374,6 +375,9 @@ def export_project(chunk, folders: Folders, matrix: Matrix | None = None, survey
         "graph_name": matrix.name if matrix is not None else None,
         "objects": objects,
     }
+    looks, report["looks"] = _looks(chunk, folders, matrix, shift, lambda f, m: progress(0.95, m))
+    if looks:
+        manifest["looks"] = looks
     if camera_records is not None:
         manifest["cameras"], manifest["resolution"] = camera_records, resolution
     unchanged = ("revision", "written")
@@ -404,6 +408,18 @@ def _originals(folders: Folders, matrix: Matrix | None) -> dict[str, dict]:
         return {}
     here = matrix.aliases if matrix is not None else {}  # the unit may have come back from PyArchInit with an id of its own
     return out | {here[k]: v for k, v in out.items() if k in here}
+
+
+def _looks(chunk, folders: Folders, matrix: Matrix | None, shift, progress) -> tuple[dict, dict]:
+    """How the reconstructions are shown, for the live link (:func:`.recon_aspect.section`)."""
+    from .recon_aspect import section
+    from .recon_guard import Refused
+
+    try:
+        return section(chunk, folders, matrix, shift, progress)
+    except Refused as exc:
+        log.warning("the looks of the reconstructions are not in the manifest: %s", exc)
+        return {}, {}
 
 
 def drawn_unit(chunk, unit):

@@ -117,6 +117,7 @@ class Proposal:
     replaced_by: str = ""
     left: list[str] = field(default_factory=list)
     form: dict = field(default_factory=dict)
+    look: str = ""  # what it is shown made of in the Realistico look (:mod:`.recon_aspect`); "": as it comes
 
     @property
     def to_choose(self) -> list[str]:
@@ -182,7 +183,7 @@ def _proposal(row) -> Proposal:
         return isinstance(value, dict) and all(isinstance(value.get(k), str) for k in ("id", "name"))
 
     if not texts([p.id, p.name, p.node_type, p.state, p.node_id, p.unit, p.site, p.graph_id, p.overlay, p.request, p.method, p.provider,
-                  p.model, p.created, p.replaced_by]) or not all(map(texts, (p.objects, p.collections, p.warnings, p.left))) or \
+                  p.model, p.created, p.replaced_by, p.look]) or not all(map(texts, (p.objects, p.collections, p.warnings, p.left))) or \
             not all(isinstance(x, list) and all(map(named, x)) for x in (p.completes, p.rests_on)) or \
             not (p.epoch is None or named(p.epoch)) or not (p.area is None or isinstance(p.area, str)) or not isinstance(p.chosen, dict) or \
             not (p.chosen.get("epoch") is None or named(p.chosen["epoch"])) or \
@@ -620,7 +621,7 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
                      measures.get("volume_m3"), measures.get("height_m"), measures.get("box_footprint_m2"), method=given.get("method", ""),
                      later=bool(kept.get("later") if given.get("later") is None else given["later"]),
                      collections=list(given.get("collections") or []), approximate=bool(measures.get("approximate")),
-                     unit=old[0].unit if old else "")
+                     unit=old[0].unit if old else "", look=given.get("look") or next((x.look for x in old if x.look), ""))
         _check(p)
         p.left = [n for n in dict.fromkeys(n for x in old for n in (*x.left, *x.objects)) if n not in mine and n not in deleted and
                   not any(n in x.objects for x in standing if x not in old)]

@@ -1,0 +1,187 @@
+"""The two looks of the reconstructions, *Ipotesi* and *Realistico*: which is on and what each hypothesis is made of.
+
+*Realistico* shows a hypothesis with the masonry of the remains (a tile of :mod:`.recon_tile`) or with a material of
+:data:`PALETTE`. It is how they are shown in Blender and nothing else: it is said in ``recon.json`` and, for the live link, under
+``looks`` in the manifest - never in the matrix, the volumes, the forms of PyArchInit, the IFC or the files of the proxies. The
+materials are made in Blender (``blender_look.py``).
+
+* :func:`aspect` and :func:`set_aspect`: which of the two is on; *Ipotesi* until it is asked.
+* :func:`choices`: what a hypothesis may be made of, ``unit:<id>`` for the masonry of a unit; :func:`look_of` the one it has - the
+  user's (:func:`set_look`), else the masonry of the first unit it completes, else plaster, ground for a surface.
+* :func:`set_context`: the materials of the objects of the context, which have them in both looks.
+* :func:`update`: after any of these, the missing tiles and the manifest, for Blender to follow.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import replace
+
+from .recon import ACCEPTED, _LOCK, Ledger, Proposal, ReconError, _write, live
+from .scene import MANIFEST, Folders, _replace, read_manifest
+from .texts import t
+
+log = logging.getLogger(__name__)
+
+HYPOTHESIS, REALISTIC = "hypothesis", "realistic"
+PALETTE = {"plaster": ("Intonaco", "Plaster"), "earth": ("Terra cruda", "Mud brick"), "wood": ("Legno", "Wood"),
+           "palm": ("Foglie di palma", "Palm leaves"), "ground": ("Terreno", "Ground"), "water": ("Acqua", "Water")}
+UNIT = "unit:"  # before the id of the unit whose masonry it is
+COLOR = "#E69F00"  # of a hypothesis whose epoch has none
+
+
+def _said(folders: Folders) -> dict:
+    """What ``recon.json`` says of the looks: ``on``, ``context`` ``{object: look}`` and ``tiles`` ``{unit: {file, of}}``."""
+    doc = Ledger(folders)._doc().get("looks")
+    doc = doc if isinstance(doc, dict) else {}
+    return {"on": REALISTIC if doc.get("on") == REALISTIC else HYPOTHESIS,
+            **{k: doc[k] if isinstance(doc.get(k), dict) else {} for k in ("context", "tiles")}}
+
+
+def _say(folders: Folders, **what) -> None:
+    ledger = Ledger(folders)
+    with _LOCK:
+        doc = ledger._doc()
+        now = {**_said(folders), **what}
+        if doc.get("looks") != now:
+            doc["looks"] = now
+            _write(ledger.path, doc)
+
+
+def aspect(folders: Folders) -> str:
+    return _said(folders)["on"]
+
+
+def set_aspect(folders: Folders, on: str) -> None:
+    if on not in (HYPOTHESIS, REALISTIC):
+        raise ValueError(on)
+    _say(folders, on=on)
+
+
+def set_context(folders: Folders, looks: dict[str, str | None]) -> None:
+    """The materials of objects of the context, by their name in Blender; None: no longer one of these."""
+    for key in looks.values():
+        if key is not None and key not in PALETTE:
+            raise ValueError(key)
+    there = {**_said(folders)["context"], **looks}
+    _say(folders, context={k: v for k, v in sorted(there.items()) if v})
+
+
+def set_look(folders: Folders, proposal: str, key: str) -> None:
+    """What a hypothesis is made of, as the user chose; "": as it comes."""
+    if key and key not in PALETTE and not key.startswith(UNIT):
+        raise ValueError(key)
+    ledger = Ledger(folders)
+    with _LOCK:
+        p = ledger.get(proposal)
+        if p is None:
+            raise ReconError(t("L'ipotesi non c'è nel registro", "The hypothesis is not in the ledger"))
+        ledger.save(replace(p, look=key))
+
+
+def name_of(key: str, matrix) -> str:
+    """A look as the user, and the assistant, read it: "Come 1.USM2", "Intonaco"."""
+    if key.startswith(UNIT):
+        unit = _unit(key, matrix)
+        return t("Come {0}", "As {0}").format(unit.name if unit is not None else "?")
+    return t(*PALETTE[key]) if key in PALETTE else key
+
+
+def _unit(key: str, matrix):
+    here = key[len(UNIT):]
+    return matrix.unit(matrix.aliases.get(here, here)) if matrix is not None else None
+
+
+def choices(chunk, proposal: Proposal, matrix) -> list[dict]:
+    """What the hypothesis may be made of: ``key``, ``name``, whether it is ``usable`` and a ``note`` (why not, or what is to be
+    known of it). The units it completes first, then the palette. Takes a second or two the first time for a large model."""
+    from .recon_look import usable
+
+    out = []
+    for u in proposal.completes:
+        unit = _unit(UNIT + u["id"], matrix)
+        if unit is not None:
+            good, note = usable(chunk, unit)
+            out.append({"key": UNIT + unit.id, "name": name_of(UNIT + unit.id, matrix), "usable": good, "note": note})
+    return out + [{"key": k, "name": name_of(k, matrix), "usable": True, "note": ""} for k in PALETTE]
+
+
+def look_of(chunk, proposal: Proposal, matrix) -> str:
+    """The look of a hypothesis: the user's, else the masonry of the first unit it completes that has photographs good enough."""
+    if proposal.look in PALETTE or (proposal.look and _unit(proposal.look, matrix) is not None):
+        return proposal.look
+    first = next((c["key"] for c in choices(chunk, proposal, matrix) if c["usable"] and c["key"] not in PALETTE), None)
+    return first or ("plaster" if proposal.volume else "ground")
+
+
+def _tile(chunk, folders: Folders, unit, known: dict, progress) -> dict:
+    """The tile of the masonry of ``unit`` for the manifest: the one there is when it is of the same model, else made."""
+    from . import recon_look, recon_tile
+
+    of, before = recon_look.stamp(chunk, unit), known.get(unit.id) or {}
+    path = folders.base / str(before.get("file") or "-")
+    if before.get("of") != of or not path.is_file() or not path.with_suffix(".json").is_file():
+        sample = recon_look.sample(chunk, unit, progress=progress)
+        path = recon_tile.save(recon_tile.tile(sample, unit.id), folders, unit)
+        known[unit.id] = {"file": path.relative_to(folders.base).as_posix(), "of": of}
+    said = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+    return {"kind": "masonry", "file": path.relative_to(folders.base).as_posix(),
+            "height": path.with_name(said["height_map"]).relative_to(folders.base).as_posix(),
+            **{k: said.get(k) for k in ("width_m", "height_m", "course_m", "joint_m", "level_m")}}
+
+
+def section(chunk, folders: Folders, matrix, shift, progress=None) -> tuple[dict, dict]:
+    """What the manifest says under ``looks``, making the tiles that are missing; and the hypotheses that stay as they are,
+    ``{name: why}``. Nothing is said as long as *Ipotesi* is on and the context has no materials."""
+    progress = progress or (lambda *a: None)
+    said = _said(folders)
+    materials, rows, left, tiles = {}, [], {}, dict(said["tiles"])
+    for p in [p for p in Ledger(folders).all() if live(p)] if said["on"] == REALISTIC else ():
+        key = look_of(chunk, p, matrix)
+        if key not in materials and key in PALETTE:
+            materials[key] = {"kind": key, "name": t(*PALETTE[key])}
+        elif key not in materials:
+            unit = _unit(key, matrix)
+            progress(0.0, t("Muratura di {0}", "Masonry of {0}").format(unit.name))
+            try:
+                look = _tile(chunk, folders, unit, tiles, None)
+            except (ReconError, OSError, ValueError, KeyError) as exc:
+                left[p.name] = str(exc)
+                log.warning("%s: %s", p.name, exc)
+                continue
+            if look["course_m"]:  # Blender shows the site lowered by the shift
+                look["level_m"] = (look["level_m"] - float(shift[2])) % look["course_m"]
+            materials[key] = {**look, "name": name_of(key, matrix)}
+        rows.append({"proposal": p.id, "name": p.name, "objects": list(p.objects), "node_id": p.node_id if p.state == ACCEPTED else None,
+                     "look": key, "color": _color(p, matrix)})
+    for key in {*said["context"].values()} & {*PALETTE}:
+        materials.setdefault(key, {"kind": key, "name": t(*PALETTE[key])})
+    if tiles != said["tiles"]:
+        _say(folders, tiles=tiles)
+    if not materials and not rows and said["on"] == HYPOTHESIS:
+        return {}, left
+    return {"on": said["on"], "materials": dict(sorted(materials.items())), "proposals": rows, "context": said["context"]}, left
+
+
+def _color(p: Proposal, matrix) -> str:
+    """Of its epoch, as its unit has it."""
+    epoch = next((e for e in matrix.epochs if p.epoch is not None and e.id == p.epoch["id"]), None) if matrix is not None else None
+    return epoch.color if epoch is not None and epoch.color and epoch.color.upper() != "#FFFFFF" else COLOR
+
+
+def update(chunk, folders: Folders, matrix, progress=None) -> dict:
+    """The looks in the manifest that Blender follows, and nothing else of it. Returns ``left``, the hypotheses that stay as they
+    are with the reason, and whether it was ``written``: not when nothing changed, or when Blender was never opened."""
+    old = read_manifest(folders.base)
+    looks, left = section(chunk, folders, matrix, (old or {}).get("shift") or [0, 0, 0], progress)
+    if not old or (old.get("looks") or {}) == looks:
+        return {"left": left, "written": False}
+    new = {k: v for k, v in old.items() if k != "looks"} | ({"looks": looks} if looks else {}) | {"revision": int(old.get("revision") or 0) + 1}
+    path = folders.base / MANIFEST
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(new, indent=1, ensure_ascii=False), encoding="utf-8")
+    _replace(tmp, path)
+    return {"left": left, "written": True}
+
+
+__all__ = ["HYPOTHESIS", "PALETTE", "REALISTIC", "aspect", "choices", "look_of", "name_of", "section", "set_aspect", "set_context", "set_look", "update"]

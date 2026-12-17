@@ -1144,6 +1144,12 @@ def _stamp(chunk, unit) -> tuple:
     return stats, np.asarray(chunk.transform).tobytes(), hashlib.sha1("\n".join(drawn).encode()).hexdigest(), unit.name, t("it", "en")
 
 
+def stamp(chunk, unit) -> str:
+    """By which a tile made before is known to be of the same model, texture and outline; no path in it."""
+    files, *rest = _stamp(chunk, unit)
+    return hashlib.sha1(repr(([(Path(p).name, size, time) for p, size, time in files], rest[:2], unit.name)).encode()).hexdigest()
+
+
 def usable(chunk, unit) -> tuple[bool, str]:
     """Whether :func:`sample` finds good masonry on ``unit``, and why not, or what is to be known of it ("dettaglio basso"). The first time it takes a second or two for a large
     model (it reads the texture); asked again about the same files it answers at once."""
@@ -1158,4 +1164,4 @@ def usable(chunk, unit) -> tuple[bool, str]:
     return _KNOWN[key]
 
 
-__all__ = ["Sample", "sample", "usable"]
+__all__ = ["Sample", "sample", "stamp", "usable"]

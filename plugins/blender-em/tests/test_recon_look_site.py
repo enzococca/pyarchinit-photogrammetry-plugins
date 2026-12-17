@@ -232,6 +232,19 @@ def test_a_texture_that_repeats_is_wrapped(tmp_path):
     assert np.abs(after.image.astype(int) - before.image)[before.mask & after.mask].mean() < 3
 
 
+# -- which model a tile is of -------------------------------------------------------------------------------------------------------
+
+def test_the_stamp_changes_with_the_files_and_holds_no_path(tmp_path):
+    import os
+
+    chunk = simple(tmp_path)
+    first = look.stamp(chunk, unit())
+    assert first == look.stamp(chunk, unit()) and "/" not in first
+    texture = chunk.data_dir / "model_texture.jpg"
+    os.utime(texture, ns=(1, 1))
+    assert look.stamp(chunk, unit()) != first
+
+
 # -- how fine it is ----------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("texel, low", [(0.004, False), (0.009, True)])
