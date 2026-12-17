@@ -6,7 +6,8 @@ beside the manifest, Y-up and shifted as the files of the project, and ``<name>.
 is (the name of the object, the id of its node, the shift of the scene). :func:`take` brings each into
 the chunk as a proxy of the program, as *Strumenti > Proxy 3D delle US* makes them:
 
-* the PLY in world coordinates, in double precision, beside the others (``proxies/<name>.ply``);
+* the PLY in world coordinates, in double precision, beside the others (``proxies/<name>.ply``, or the file
+  its proxy has already: never the one of another);
 * the volume when the solid is closed - small holes are closed first; an open mesh has no volume,
   and that is said (its volume is written as 0); solids that touch are closed, and where they overlap,
   or are inside out, the volume is an estimate, which is said (``approximate``);
@@ -334,6 +335,30 @@ def _file(name: str) -> str:
     return re.sub(r'[\\/:*?"<>|\s]+', "_", name).strip("._")
 
 
+def _stem(entry: dict) -> str:
+    """The name of the file of ``entry`` as the disks of macOS and Windows compare it, "" when it has none."""
+    return Path(str(entry.get("file") or "").replace("\\", "/")).stem.casefold()
+
+
+def _own_file(data: Path, old: dict | None, entries: list[dict]) -> Path | None:
+    """The PLY the solid of ``old`` is in, whatever its name: after an exchange of numbers the program leaves US 1 in
+    ``US2.ply``. None when it has none, or shares it with another of the ``entries``."""
+    path = Path(str((old or {}).get("file") or "").replace("\\", "/"))
+    if path.suffix.lower() != ".ply" or path.is_absolute() or ".." in path.parts or any(_stem(e) == _stem(old) for e in entries if e is not old):
+        return None
+    return data / path
+
+
+def _free_file(folder: Path, stem: str, entries: list[dict]) -> Path:
+    """``stem.ply``, or ``stem-2.ply``...: a file none of the ``entries`` uses and that is not there. One that nobody uses may
+    be of another unit in the project as it was saved."""
+    taken = {_stem(e) for e in entries} | {f.stem.casefold() for f in folder.iterdir()}
+    name, k = stem, 2
+    while name.casefold() in taken:
+        name, k = f"{stem}-{k}", k + 1
+    return folder / f"{name}.ply"
+
+
 def holders(chunks, ids) -> list[tuple]:
     """The ``(chunk, entry)`` of the proxies whose unit is one of ``ids``, in every one of the ``chunks``."""
     return [(c, e) for c in chunks for e in (c.meta or {}).get("proxies") or [] if e.get("node_id") and e["node_id"] in ids]
@@ -395,7 +420,7 @@ def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None, c
             label = old["name"]
         elif any(e.get("name") == label and e is not old for e in entries):
             label = f"{area}.{label}"  # the number is of a unit of another area too
-        path = folder / f"{_file(label) or 'proxy'}.ply"
+        path = _own_file(chunk.data_dir, old, entries) or _free_file(folder, _file(label) or "proxy", entries)
         # double precision: map coordinates in float32 keep half a metre at 4 500 km
         write_mesh_ply(path, m["vertices"], m["faces"], double=True)
         entry = dict(old or {})

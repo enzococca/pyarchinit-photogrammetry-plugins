@@ -239,6 +239,71 @@ def test_the_proxy_the_program_named_with_its_area_is_replaced(tmp_path, name, a
     assert inbox.take(doc.chunk, folders, em.load(em_path))["taken"] == ["US1"] and len(doc.chunk.meta["proxies"]) == 4
 
 
+def _solids(chunk) -> dict:
+    """The height of the solid each entry of the chunk has in its file."""
+    import trimesh
+
+    return {e["name"]: round(float(np.ptp(np.asarray(trimesh.load(str(chunk.data_dir / e["file"]), process=False, force="mesh").vertices)[:, 2])), 2)
+            for e in chunk.meta["proxies"]}
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_numbers_exchanged_in_the_program_keep_both_solids(tmp_path, saved):
+    """US 1 and US 3 exchanged: the program leaves each solid in the file it had, called as the other one."""
+    import pyarchinit_photogrammetry as ppg
+
+    doc = project(tmp_path, model=False)
+    one, _, three = entries = doc.chunk.meta["proxies"]
+    files = [e["file"] for e in entries]
+    one.update(name="US3", us="3")
+    three.update(name="US1", us="1")
+    if saved:
+        doc.save()
+    before = _solids(doc.chunk)
+    folders = scene.project_folders(root=tmp_path / "Scavo")
+    x0, y0, z0 = ORIGIN
+    _send(folders, "1.US1", _box(x0, y0, z0, x0 + 1, y0 + 1, z0 + 7), [x0, y0, z0])
+    assert inbox.take(doc.chunk, folders)["replaced"] == ["US1"]
+    assert [e["file"] for e in doc.chunk.meta["proxies"]] == files
+    assert _solids(doc.chunk) == {**before, "US1": 7.0}
+    assert sorted(f.name for f in (doc.chunk.data_dir / "proxies").iterdir()) == ["US1.ply", "US3.ply", "USM2.ply"]
+    doc.save()
+    assert _solids(ppg.Document.open(doc.path).chunks[0]) == {**before, "US1": 7.0}
+
+
+def test_a_new_proxy_takes_no_file_of_another(tmp_path):
+    """US 1 became 9 and its solid stayed in US1.ply; a file nobody names may be of the project as it was saved."""
+    doc = project(tmp_path, model=False)
+    entries = doc.chunk.meta["proxies"]
+    entries[0].update(name="US9", us="9")
+    (doc.chunk.data_dir / "proxies" / "us12.PLY").write_bytes(b"of another unit")
+    before = _solids(doc.chunk)
+    folders = scene.project_folders(root=tmp_path / "Scavo")
+    x0, y0, z0 = ORIGIN
+    for name in ("1.US1", "1.US12", "1.US13"):
+        _send(folders, name, _box(x0, y0, z0, x0 + 1, y0 + 1, z0 + 7), [x0, y0, z0])
+    assert not inbox.take(doc.chunk, folders)["replaced"]
+    assert _solids(doc.chunk) == {**before, "US1": 7.0, "US12": 7.0, "US13": 7.0}
+    assert {e["name"]: e["file"] for e in doc.chunk.meta["proxies"][3:]} == {
+        "US1": "proxies/US1-2.ply", "US12": "proxies/US12-2.ply", "US13": "proxies/US13.ply"}
+    assert (doc.chunk.data_dir / "proxies" / "us12.PLY").read_bytes() == b"of another unit"
+
+
+@pytest.mark.parametrize("file", ["proxies/US3.ply", "", None, "proxies/US1.obj", "../fuori.ply"])
+def test_a_proxy_without_a_file_of_its_own_gets_one(tmp_path, file):
+    """Two entries on one file, none, one that is no PLY, one outside the chunk."""
+    doc = project(tmp_path, model=False)
+    entries = doc.chunk.meta["proxies"]
+    before = _solids(doc.chunk)
+    entries[0]["file"] = file
+    folders = scene.project_folders(root=tmp_path / "Scavo")
+    x0, y0, z0 = ORIGIN
+    _send(folders, "1.US1", _box(x0, y0, z0, x0 + 1, y0 + 1, z0 + 7), [x0, y0, z0])
+    assert inbox.take(doc.chunk, folders)["replaced"] == ["US1"]
+    assert doc.chunk.meta["proxies"][0]["file"] == "proxies/US1-2.ply"  # US1.ply is on the disk
+    assert _solids(doc.chunk) == {**before, "US1": 7.0}
+
+
 def test_without_a_matrix_the_name_says_the_unit(tmp_path):
     doc = project(tmp_path, model=False)
     folders = scene.project_folders(root=tmp_path / "Scavo")
