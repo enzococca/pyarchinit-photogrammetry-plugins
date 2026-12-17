@@ -15,10 +15,10 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QPointF, Qt, QTimer
+from PySide6.QtCore import QEvent, QPointF, QSize, Qt, QTimer
 from PySide6.QtGui import QPainter, QPalette, QPen, QPolygonF
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame, QGridLayout, QLabel, QMenu, QPushButton, QToolButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame, QGridLayout, QLabel, QMenu, QPushButton, QStyledItemDelegate,
+                               QToolButton, QVBoxLayout, QWidget)
 
 from pyarchinit_photogrammetry.core.progress import Cancelled
 from pyarchinit_photogrammetry.gui.flow_layout import FlowLayout
@@ -83,6 +83,25 @@ class _Combo(QComboBox):
         event.ignore()
 
 
+class _Entries(QStyledItemDelegate):
+    """The entries of a list, those that are off paler: the theme paints them as the others."""
+
+    def initStyleOption(self, option, index) -> None:
+        super().initStyleOption(option, index)  # the theme says the colour behind the one chosen, not that of its words
+        option.palette.setColor(QPalette.ColorRole.HighlightedText, self.parent().palette().color(QPalette.ColorRole.Text))
+
+    def sizeHint(self, option, index) -> QSize:
+        size = super().sizeHint(option, index)
+        return QSize(size.width(), max(size.height(), option.fontMetrics.height() + 8))
+
+    def paint(self, painter, option, index) -> None:
+        painter.save()
+        if not index.flags() & Qt.ItemFlag.ItemIsEnabled:
+            painter.setOpacity(0.5)
+        super().paint(painter, option, index)
+        painter.restore()
+
+
 def _choice(grid: QGridLayout, title: QLabel, options: list[tuple], now, picked, off=()) -> _Combo:
     """A row of ``grid``: ``options`` as ``(value, label)``, those ``off`` shown and not to be chosen; ``picked(value)``: by the user."""
     combo = _Combo()
@@ -95,9 +114,9 @@ def _choice(grid: QGridLayout, title: QLabel, options: list[tuple], now, picked,
     for value, label in options:
         combo.addItem(label, value)
         if value in off:
-            item = combo.model().item(combo.count() - 1)
-            item.setEnabled(False)
-            item.setForeground(combo.palette().brush(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text))  # the theme does not tell them apart
+            combo.model().item(combo.count() - 1).setEnabled(False)
+    if off:
+        combo.setItemDelegate(_Entries(combo))
     combo.setCurrentIndex(values.index(now))
     combo.activated.connect(lambda i: picked(values[i]) if values[i] != now else None)
     row = grid.rowCount()

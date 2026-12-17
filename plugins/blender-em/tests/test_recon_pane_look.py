@@ -151,6 +151,31 @@ def test_the_materials_on_a_card(dig):
     assert combo(dig, key).currentText() == "Terra cruda" and "ettaglio basso" not in said(dig.card(key))
 
 
+@pytest.mark.parametrize("name", ["light", "dark"])
+def test_a_unit_that_cannot_be_used_is_seen_to_be_off(dig, name):
+    """The theme gives an entry that is off the colour of the others."""
+    from pyarchinit_photogrammetry.gui import theme
+
+    theme.apply(dig.qapp, name)
+    dig.opened()
+    key = dig.propose("Muro", completes=[{"id": dig.ids_of[us], "name": n} for us, n in (("3", "1.US3"), ("2", "1.USM2"))])
+    realistic(dig)
+    c = combo(dig, key)
+    c.showPopup()
+    dig.qapp.processEvents()
+    view = c.view()
+    image = view.viewport().grab().toImage()
+
+    def contrast(row):
+        r = view.visualRect(c.model().index(row, 0))
+        light = [image.pixelColor(x, y).lightness() for x in range(r.left() + 2, r.left() + 60) for y in range(r.top() + 2, r.bottom() - 1)]
+        return max(light) - min(light)
+
+    off, chosen, on = contrast(0), contrast(1), contrast(3)
+    c.hidePopup()
+    assert 40 < off < 0.8 * on and chosen > 100
+
+
 def test_the_choice_is_kept_when_accepted_and_withdrawn(dig):
     dig.opened()
     key = dig.propose("Muro")
