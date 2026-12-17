@@ -364,8 +364,12 @@ class ReconSection(QWidget):
         for button, text, tip in (
                 (self.b_hypothesis, t("Ipotesi", "Hypothesis"), t("Ogni ricostruzione nel colore della sua epoca", "Each reconstruction in the colour of its epoch")),
                 (self.b_realistic, t("Realistico", "Realistic"),
-                 t("Le ricostruzioni con la muratura dei resti, presa dalle fotografie, o con un altro materiale. Cambia solo come si vedono in Blender",
-                   "The reconstructions with the masonry of the remains, taken from the photographs, or with another material. Only how Blender shows them changes"))):
+                 t("Le ricostruzioni con la muratura dei resti, presa dalle fotografie, o con un altro materiale. I proxy delle unità che il modello "
+                   "fotografico mostra si nascondono, e una scena senza luci ha quella del giorno: con Ipotesi tutto torna come l'avevi. Cambia solo "
+                   "come si vede in Blender",
+                   "The reconstructions with the masonry of the remains, taken from the photographs, or with another material. The proxies of the units "
+                   "that the photographic model shows are hidden, and a scene without lights has that of a day: with Hypothesis all is as you had it. "
+                   "Only how Blender shows it changes"))):
             button.setText(text)
             button.setToolTip(tip)
             button.setCheckable(True)
@@ -381,6 +385,9 @@ class ReconSection(QWidget):
                                  "To change the look and to save a picture Blender has to be connected."))
         inner.addWidget(_bar(_label(t("Aspetto:", "Look:")), self.b_hypothesis, self.b_realistic, self.b_picture))
         inner.addWidget(self.l_aspect)
+        self.l_around = _label(t("In Blender i proxy delle unità che il modello fotografico mostra sono nascosti; se la scena non ha luci tue c'è la luce del giorno.",
+                                 "In Blender the proxies of the units that the photographic model shows are hidden; a scene without lights of yours has daylight."))
+        inner.addWidget(self.l_around)
         self.b_hypothesis.clicked.connect(lambda: self.set_aspect(False))
         self.b_realistic.clicked.connect(lambda: self.set_aspect(True))
         self.aspect_box.hide()
@@ -583,6 +590,7 @@ class ReconSection(QWidget):
         for b in (self.b_hypothesis, self.b_realistic, self.b_picture):
             b.setEnabled(linked and not self.working)
         self.l_aspect.setVisible(not linked)
+        self.l_around.setVisible(on and linked)
 
     def _show_kinds(self, names: list[str]) -> None:
         """The materials of the environment: one for each kind of object, in both looks."""

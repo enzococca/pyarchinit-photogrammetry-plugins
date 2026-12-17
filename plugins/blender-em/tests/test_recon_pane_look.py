@@ -89,6 +89,17 @@ def test_the_whole_scene_changes_and_goes_back(dig):
     assert dig.card(a).c_look is None
 
 
+def test_what_it_does_round_the_reconstructions_is_said(dig):
+    dig.opened()
+    dig.propose("Muro")
+    assert dig.section.l_around.isHidden()
+    realistic(dig)
+    assert not dig.section.l_around.isHidden() and "proxy" in dig.section.l_around.text() and "luce del giorno" in dig.section.l_around.text()
+    dig.section.b_hypothesis.click()
+    dig.settle()
+    assert dig.section.l_around.isHidden()
+
+
 def test_pressed_again_it_changes_nothing(dig):
     dig.opened()
     dig.propose("Muro")

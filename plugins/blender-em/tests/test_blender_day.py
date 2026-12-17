@@ -1,0 +1,290 @@
+"""What *Realistico* does round the reconstructions, in a real Blender in the background (see :mod:`studio`): the proxies of the units that
+the photographic model shows are hidden, and a scene without light has that of a day; with *Ipotesi* everything is as the user had it. ::
+
+    PPG_TEST_BLENDER=/path/to/blender pytest -q tests/test_blender_day.py
+"""
+from __future__ import annotations
+
+import colorsys
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
+import trimesh
+import walls
+from studio import NO_BLENDER, Studio, blender_program, isolate
+from test_recon import given, site
+
+from ppg_blender_em import emjson, inbox, recon, recon_aspect, scene
+
+EXE = blender_program()
+pytestmark = [pytest.mark.blender, pytest.mark.skipif(EXE is None, reason=NO_BLENDER)]
+
+# every eye and every light of the scene; what there is
+STATE = """
+def eyes():
+    return {o.name: [o.hide_get(), o.hide_render] for o in bpy.context.scene.objects}
+def proxy(us):
+    return next(o for o in bpy.context.scene.objects if o.get("ppg_us") == us and not o.get("ppg_virtual"))
+def hidden(*us):
+    return [proxy(k).hide_get() and proxy(k).hide_render for k in us]
+def model():
+    return [o for o in bpy.context.scene.objects if o.get("ppg_kind") == "survey"]
+def suns():
+    return [o.name for o in bpy.context.scene.objects if o.type == "LIGHT" and o.data.type == "SUN"]
+def state():
+    sc = bpy.context.scene
+    w = sc.world
+    return {"eyes": eyes(), "world": w and [w.name, w.users, [[n.name, n.type] for n in w.node_tree.nodes], list(w.color)], "keys": sorted({*sc.keys()} - {"ppg_aspect"}),  # which says of itself which look is on
+           
+            "props": {o.name: sorted(o.keys()) for o in sc.objects}, **{k: sorted(x.name for x in getattr(bpy.data, k)) for k in ("worlds", "lights", "objects", "cameras")}}
+"""
+
+
+@pytest.fixture
+def dig(tmp_path, monkeypatch):
+    """USM 2, a wall the model shows; US 5, a layer dug away, above its ground; USM 13, drawn on the same model, as high as it; and "Muro", proposed."""
+    isolate(tmp_path, monkeypatch.setenv)
+    em = site(tmp_path, units=(("1", "USM", "2"), ("1", "US", "5"), ("1", "USM", "13")))
+    ground = (lambda u, v: np.column_stack([u - 2, v - 4, np.zeros(len(u))])), 14, 8, walls.earth(14, 8, 0.02)
+    tops = [((lambda u, v, x=x, z=z: np.column_stack([x + u, v, np.full(len(u), z)])), 2, 0.6, walls.earth(2, 0.6, 0.02)) for x, z in ((0, 1.5), (6, 1.0))]
+    chunk = walls.site(tmp_path, [(walls.upright(0, 0, 0, 0), 2, 1.5, walls.masonry(2, 1.5, 0.005)), (walls.upright(6, 0, 0, 0), 2, 1.0, walls.masonry(2, 1, 0.005)), ground, *tops],
+                       walls.box(0, 0, 0, 2, 0.6, 1.5), [("5", "US", walls.box(3, -2, 0.4, 5, 0, 1.0)), ("13", "USM", walls.box(6, 0, 0, 8, 0.6, 1.0))])
+    for e in chunk.meta["proxies"]:
+        e["sito"] = "Prova"
+    folders = scene.project_folders(emjson=em)
+
+    def export():
+        scene.export_project(chunk, folders, emjson.load(em))
+
+    export()
+    studio = Studio(EXE, folders.base / scene.MANIFEST, tmp_path)
+
+    def show(on):
+        recon_aspect.set_aspect(folders, "realistic" if on else "hypothesis")
+        recon_aspect.update(chunk, folders, emjson.load(em))
+        return run("out = None")
+
+    def run(code, **values):
+        return studio.user(STATE + "\n" + code, **values)
+
+    def look_again():
+        """As the timer does."""
+        return run("live['_follow_manifest'](); bpy.context.view_layer.update()")
+
+    at = walls.ORIGIN - scene.read_manifest(folders.base)["shift"]
+    run("bpy.data.objects.remove(bpy.data.objects['Cube']); make('Muro', (2, .6, 1), at); push('the scene')", at=(at + [1, .3, 2]).tolist())
+    recon.propose(given(completes=[{"id": "n2", "name": "1.USM2"}], epoch={"id": "e2", "name": "Fase II"}, objects=["Muro"]), emjson.load(em), folders)
+    yield SimpleNamespace(chunk=chunk, folders=folders, em=em, studio=studio, show=show, run=run, again=look_again, export=export, tmp=tmp_path, at=at)
+    studio.close()
+
+
+# -- the proxies -------------------------------------------------------------------------------------------------------------------
+
+def test_the_proxies_of_what_the_model_shows_are_hidden_and_come_back(dig):
+    before = dig.run("out = state()")
+    dig.show(True)
+    assert dig.run("out = hidden('2', '13', '5')") == [True, True, False]  # the layer that was dug is nowhere else
+    assert not any(dig.run("out = eyes()['Muro']")) and not any(sum(dig.run("out = [eyes()[o.name] for o in model()]"), []))
+    dig.show(False)
+    assert dig.run("out = state()") == before
+
+
+def test_without_the_model_they_are_seen(dig):
+    """Hidden by the user, whole or with its collection, or not in the scene at all."""
+    dig.show(True)
+    for code in ("for o in model(): o.hide_set({0})", "bpy.context.view_layer.layer_collection.children['PPG Rilievo'].hide_viewport = {0}",
+                 "bpy.data.collections['PPG Rilievo'].hide_viewport = {0}"):
+        dig.run(code.format(True))
+        dig.again()
+        assert dig.run("out = [o.hide_get() for o in (proxy('2'), proxy('13'))]") == [False, False], code
+        dig.run(code.format(False))
+        dig.again()
+        assert dig.run("out = hidden('2', '13')") == [True, True], code
+    dig.run("for o in model(): bpy.data.objects.remove(o)")
+    dig.again()
+    assert dig.run("out = [any(eyes()[proxy(k).name]) for k in ('2', '13')]") == [False, False]
+
+
+def test_a_model_without_colours_hides_nothing(dig):
+    dig.run("for o in model():\n    o.data.materials.clear()")
+    dig.show(True)
+    assert dig.run("out = hidden('2', '13')") == [False, False]
+
+
+@pytest.mark.parametrize("meanwhile", ["nothing", "shows", "hides"])
+def test_what_the_user_does_by_hand_stays(dig, meanwhile):
+    """One hidden before stays hidden after, one shown while the look is on is not hidden again, one hidden by hand meanwhile stays so."""
+    dig.run("proxy('13').hide_set(True)")
+    dig.show(True)
+    if meanwhile == "shows":
+        dig.run("proxy('2').hide_set(False); proxy('13').hide_set(False)")
+    elif meanwhile == "hides":
+        dig.run("proxy('2').hide_set(False)")
+        dig.again()
+        dig.run("proxy('2').hide_set(True); proxy('5').hide_set(True)")
+    for _ in range(2):
+        dig.again()
+    now = {"nothing": [True, True, False], "shows": [False, False, False], "hides": [True, True, True]}[meanwhile]
+    assert dig.run("out = [proxy(k).hide_get() for k in ('2', '13', '5')]") == now
+    dig.show(False)
+    after = {"nothing": [False, True, False], "shows": [False, False, False], "hides": [True, True, True]}[meanwhile]
+    assert dig.run("out = [proxy(k).hide_get() for k in ('2', '13', '5')]") == after
+    assert dig.run("out = [proxy(k).hide_render for k in ('2', '13', '5')]") == [False] * 3
+
+
+def test_an_accepted_hypothesis_is_never_hidden(dig):
+    """Its proxy, which is in the scene when the object it was built of is gone, even where the model has a surface: in the place of USM 13."""
+    import shutil
+
+    folder = dig.chunk.data_dir / "proxies"
+    shutil.copy(folder / "USM13.ply", folder / "USVs1.ply")
+    dig.chunk.meta["proxies"].append({"name": "USVs1", "us": "1", "area": "1", "tipo": "USVs", "sito": "Prova", "file": "proxies/USVs1.ply", "virtual": True, "node_id": "v1"})
+    dig.export()
+    dig.show(True)
+    dig.again()
+    rel = next(r["file"] for r in scene.read_manifest(dig.folders.base)["objects"] if r.get("virtual"))
+    assert dig.run("out = [any(eyes()[o.name]) for o in bpy.context.scene.objects if o.get('ppg_file') == rel]", rel=rel) == [False]
+    assert dig.run("out = hidden('13')") == [True]
+
+
+def test_undone_it_is_as_before(dig):
+    before = dig.run("out = state()")
+    dig.show(True)
+    assert dig.run("undo(); out = state()") == before
+    dig.again()
+    assert dig.run("out = state()") == before
+    assert dig.run("undo(redo=True); out = hidden('2', '13')") == [True, True]
+    dig.show(False)
+    assert dig.run("out = state()") == before
+
+
+def test_a_hidden_proxy_goes_to_the_program_as_it_is(dig):
+    """*Invia al programma* of one changed and then hidden by the look: the file has its shape, and it stays hidden."""
+    dig.run("o = proxy('2'); [setattr(v.co, 'z', v.co.z + .5) for v in o.data.vertices if v.co.z > 1]; o.data.update(); o['ppg_detached'] = True")
+    dig.show(True)
+    assert dig.run("out = hidden('2')") == [True]
+    files = dig.run("live['send']([proxy('2')], live['STATE']['manifest']); out = [proxy('2').name] + hidden('2')")
+    assert files[1] is True
+    sent = trimesh.load(str(inbox.pending(dig.folders)[0].with_suffix(".glb")), force="mesh")
+    assert len(sent.faces) == 12 and np.ptp(sent.vertices[:, 1]) == pytest.approx(2.0)
+
+
+# -- the light ---------------------------------------------------------------------------------------------------------------------
+
+def test_a_scene_without_light_has_that_of_a_day(dig):
+    before = dig.run("out = state()")
+    dig.show(True)
+    sun = dig.run("""s = bpy.data.objects[suns()[0]]; d = s.matrix_world.to_3x3() @ __import__('mathutils').Vector((0, 0, 1))
+out = [suns(), list(d), bpy.context.scene.world.name, s.data.angle, list(s.data.color), eyes()['Light'], bpy.context.scene.world.users]""")
+    assert len(sun[0]) == 1 and sun[0][0].startswith("PPG") and sun[2].startswith("PPG")
+    assert sun[1] == pytest.approx([-0.5, -0.5, 0.7071], abs=0.02)  # it comes from the south-west, 45 degrees high
+    assert sun[3] > 0.15 and np.ptp(sun[4]) < 0.01 and sun[5] == [True, True]  # soft, white; the lamp every new scene has is out
+    dig.show(False)
+    assert dig.run("out = state()") == before
+
+
+@pytest.mark.parametrize("own", [
+    "l = bpy.data.objects.new('Mia', bpy.data.lights.new('Mia', 'AREA')); bpy.context.scene.collection.objects.link(l)",
+    "bpy.data.objects['Light'].data.energy = 300", "bpy.data.objects['Light'].location.x += 1",
+    "w = bpy.data.worlds.new('Mio'); bpy.context.scene.world = w; w.node_tree.nodes['Background'].inputs[0].default_value = (.4, .6, .9, 1)",
+    "t = bpy.context.scene.world.node_tree; e = t.nodes.new('ShaderNodeTexSky'); t.links.new(e.outputs[0], t.nodes['Background'].inputs[0])"])
+def test_the_light_of_the_user_is_not_touched(dig, own):
+    dig.run(own)
+    light = "s = state(); out = [s['world'], s['worlds'], s['lights'], s['keys'], {k: v for k, v in s['eyes'].items() if k in s['lights']}]"
+    before = dig.run(light)
+    dig.show(True)
+    assert dig.run("out = suns()") == [] and dig.run(light) == before
+    dig.show(False)
+    assert dig.run(light) == before
+
+
+def test_a_light_or_a_world_the_user_adds_meanwhile_takes_its_place(dig):
+    dig.show(True)
+    dig.run("l = bpy.data.objects.new('Mia', bpy.data.lights.new('Mia', 'AREA')); bpy.context.scene.collection.objects.link(l)")
+    dig.again()
+    assert dig.run("out = [suns(), bpy.context.scene.world.name, eyes()['Light']]") == [[], "World", [False, False]]
+    dig.run("bpy.data.lights.remove(bpy.data.lights['Mia'])")
+    dig.again()
+    assert len(dig.run("out = suns()")) == 1
+    dig.run("w = bpy.data.worlds.new('Mio'); w.node_tree.nodes['Background'].inputs[1].default_value = 3; bpy.context.scene.world = w")
+    dig.again()
+    assert dig.run("out = [suns(), bpy.context.scene.world.name]") == [[], "Mio"]
+    dig.show(False)
+    assert dig.run("out = [bpy.context.scene.world.name, sorted(w.name for w in bpy.data.worlds)]") == ["Mio", ["Mio", "World"]]
+
+
+def test_a_sun_the_user_moves_or_takes_away_stays_so(dig):
+    dig.show(True)
+    dig.run("bpy.data.objects[suns()[0]].rotation_euler = (0, 0, 0)")
+    dig.again()
+    assert dig.run("out = list(bpy.data.objects[suns()[0]].rotation_euler)") == [0, 0, 0]
+    dig.run("bpy.data.lights.remove(bpy.data.objects[suns()[0]].data)")
+    dig.again()
+    assert dig.run("out = suns()") == []
+    dig.show(False)
+    assert dig.run("out = [bpy.context.scene.world.name, [w.name for w in bpy.data.worlds]]") == ["World", ["World"]]
+
+
+def test_a_scene_without_a_world_has_none_again(dig):
+    dig.run("bpy.context.scene.world = None")
+    dig.show(True)
+    assert dig.run("out = bpy.context.scene.world.name").startswith("PPG")
+    dig.show(False)
+    assert dig.run("out = bpy.context.scene.world is None")
+
+
+def test_a_scene_filled_with_the_look_on_is_the_same(dig):
+    """The survey and the proxies come in, and at once, without another look at the manifest, they are as they should be."""
+    dig.show(True)
+    out = dig.run("""for o in list(bpy.context.scene.objects):
+    if o.get("ppg_kind"): bpy.data.objects.remove(o)
+live["STATE"]["said"].clear(); live["sync"](live["STATE"]["manifest"])
+out = hidden("2", "13", "5"), live["STATE"]["said"]""")
+    assert out == [[True, True, False], []]
+
+
+def test_saved_and_opened_again_it_goes_back_all_the_same(dig):
+    before = dig.run("out = state()")
+    dig.show(True)
+    path = str(dig.tmp / "scena.blend")
+    dig.run("bpy.ops.wm.save_as_mainfile(filepath=path, check_existing=False)", path=path)
+    dig.run("bpy.ops.wm.open_mainfile(filepath=path)", path=path)
+    dig.again()
+    assert dig.run("out = hidden('2', '13')") == [True, True] and len(dig.run("out = suns()")) == 1
+    dig.show(False)
+    after = dig.run("out = state()")
+    assert {k: after[k] for k in ("eyes", "world", "worlds", "lights", "keys")} == {k: before[k] for k in ("eyes", "world", "worlds", "lights", "keys")}
+
+
+RENDER = """import math
+sc = bpy.context.scene
+cam = bpy.data.objects.new("c", bpy.data.cameras.new("c")); sc.collection.objects.link(cam); sc.camera = cam
+cam.data.type = "ORTHO"; cam.data.ortho_scale = 2.6; cam.location = (at[0] + 1, at[1] - 10, at[2] + 1.25); cam.rotation_euler = (math.pi / 2, 0, 0)
+sc.render.engine = engine
+if engine == "CYCLES": sc.cycles.samples, sc.cycles.device = 24, "CPU"
+sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 520, 520, 100
+sc.render.image_settings.file_format, sc.render.filepath = "PNG", path
+bpy.ops.render.render(write_still=True)
+bpy.data.objects.remove(cam)
+"""
+
+
+@pytest.mark.parametrize("engine", ["CYCLES", "BLENDER_EEVEE"])
+def test_the_wall_and_the_remains_can_be_judged_in_this_light(dig, engine):
+    """Both bright enough, and the masonry of the hypothesis of the hue of the remains below it: paler, not redder."""
+    dig.show(True)
+    path = Path(os.environ.get("PPG_TEST_KEEP") or dig.tmp) / f"day-{engine}.png"
+    dig.run(RENDER, engine=engine, path=str(path), at=dig.at.tolist())
+    image = cv2.imread(str(path))[..., ::-1]
+    up = lambda z: int(260 - (z - 1.25) * 200)  # noqa: E731 - the row of a height
+    remains, above = image[up(1.4):up(0.2), 80:440].reshape(-1, 3), image[up(2.4):up(1.6), 80:440].reshape(-1, 3)
+    (l0, a0, b0), (l1, a1, b1) = (cv2.cvtColor(np.float32([[x.mean(0) / 255]]), cv2.COLOR_RGB2LAB)[0, 0] for x in (remains, above))
+    assert l0 > 40 and l0 + 2 < l1 < l0 + 22, (l0, l1)
+    turned = np.degrees(np.arctan2(b1, a1) - np.arctan2(b0, a0))
+    assert abs(turned) < 8 and np.hypot(a1, b1) < np.hypot(a0, b0) * 1.1, (turned, (a0, b0), (a1, b1))
+    r, g, b = image[4:20, 4:40].reshape(-1, 3).mean(0) / 255
+    assert b > r and colorsys.rgb_to_hsv(r, g, b)[2] > 0.5  # a sky, not a grey

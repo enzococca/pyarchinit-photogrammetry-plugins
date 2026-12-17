@@ -220,15 +220,19 @@ form, the IFC, the web site and the 3D view of the program stay those of the hyp
   masonry that can be used, else from plaster (from ground for a surface); the assistant may propose another, but your choice counts more and stays
   when you accept, retouch or withdraw the hypothesis.
 * *Little detail* means that the photographs show little from nearby; *small sample*, under about 3 m, that it may be seen to repeat.
-* **The reconstructed masonry is a little paler than that of the remains**, with a trace of the colour of the epoch: it is meant so, as in a
+* **The reconstructed masonry is a little paler than that of the remains**, of the same hue: it is meant so, as in a
   restoration, for what is added to be told from what was found.
+* **The proxies of the units that the photographic model shows hide by themselves**, for they would cover it with their colour; not when the model
+  is missing or hidden, and never the accepted hypotheses. One you show again with its eye stays visible. Back in *Hypothesis* each is as you had left it.
+* **Daylight**: when the scene has no lights of yours and has the world Blender starts with, the *Rendered* views have a soft sun from the south-west, 45
+  degrees high, and a sky (*PPG Sole*, *PPG Cielo*), the same for the remains and for the hypotheses. *Hypothesis* takes them away and puts your world back.
+  With lights or a world of yours the plugin touches nothing.
 * Plants, water and ground of the context have their material in the box *Environment*, in both looks; with *Hypothesis* it is muted. What you
   choose, *None* included, the assistant does not change, not even when it makes the object again; an object removed from Blender loses its own.
 * **Save a picture...** saves the 3D view of Blender as a PNG, 1600 or 3200 pixels along its longer side. In its corner is written *Hypothetical
   reconstruction*, with the units, how many other shapes not proposed are seen, the look and the date; the same words are in the data of the file. There are no coordinates, folders, names
   of people, nor your request. It replaces no file without asking. A *Rendered* view with Cycles is rendered on purpose, from where you look and with what you
   see: meanwhile, for little more than a minute at most, Blender does not answer. The settings and the last render of your file stay as they were.
-  The proxies of the units cover the masonry of the remains with their colour: first hide the collection *PPG Proxy* with its eye.
 
 Limits of the realistic look:
 

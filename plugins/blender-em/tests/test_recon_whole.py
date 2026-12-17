@@ -225,7 +225,7 @@ wm = bpy.context.window_manager
 area = max((a for w in wm.windows for a in w.screen.areas if a.type == "VIEW_3D"), key=lambda a: a.width * a.height)
 space = area.spaces.active
 for o in bpy.data.objects:
-    if o.name in ("Cube", "Light", "Camera"):
+    if o.name in ("Cube", "Camera"):
         o.hide_set(True)
 r = space.region_3d
 r.view_perspective = "PERSP"
@@ -235,9 +235,26 @@ r.view_rotation = Vector(way).to_track_quat("Z", "Y")
 space.shading.type = shading
 if shading == "RENDERED":
     bpy.context.scene.render.engine = "CYCLES"
-    bpy.context.scene.cycles.preview_samples = 32
-    space.shading.use_scene_lights_render = space.shading.use_scene_world_render = False
+    bpy.context.scene.cycles.preview_samples = 64
 """
+
+# what the look does round the reconstruction: the proxies that are hidden, the lights and the world
+ROUND = """
+import bpy
+s = bpy.context.scene
+print(json.dumps({"hidden": sorted(o.name for o in s.objects if o.get("ppg_kind") == "proxy" and (o.hide_get() or o.hide_render)),
+                  "lights": sorted([o.name, o.hide_get()] for o in s.objects if o.type == "LIGHT"), "world": s.world.name, "worlds": len(bpy.data.worlds)}))
+"""
+
+
+def around_it(work) -> dict:
+    text = json.dumps(work.user(ROUND))
+    found = next((x for x in _strings(json.loads(text)) if '"worlds"' in x), text)
+    return json.loads(found[found.index("{"):found.rindex("}") + 1])
+
+
+def _strings(x) -> list[str]:
+    return [x] if isinstance(x, str) else [s for v in (x.values() if isinstance(x, dict) else x if isinstance(x, list) else ()) for s in _strings(v)]
 
 
 def pixels(path) -> np.ndarray:
@@ -270,9 +287,15 @@ def test_from_the_question_to_the_picture(begin, request, project, calls, questi
     card = work.card(key)
     assert card.c_look is None and unit in said(card)
 
+    round_it, plan = around_it(work), work.steps.session().run("measure", {"action": "plan", "objects": [unit]})
+    assert round_it["hidden"] == [] and "error" not in plan, plan
+
     # Realistico, from the pane
     work.section.b_realistic.click()
     work.settle()
+    now = around_it(work)
+    assert unit in now["hidden"] and now["lights"] == [["Light", True], ["PPG Sole", False]] and now["world"] == "PPG Cielo"
+    assert work.steps.session().run("measure", {"action": "plan", "objects": [unit]}) == plan  # the assistant reads what is hidden all the same
     assert not work.messages and work.looks()["on"] == "realistic"
     assert work.card(key).c_look.currentText() == f"Come {unit}", said(work.card(key))
     assert "Resta un'ipotesi" not in said(work.card(key))
@@ -329,7 +352,7 @@ def test_from_the_question_to_the_picture(begin, request, project, calls, questi
     # Ipotesi again
     work.section.b_hypothesis.click()
     work.settle()
-    assert work.looks() == {} and recon_aspect.aspect(work.folders) == "hypothesis"
+    assert work.looks() == {} and recon_aspect.aspect(work.folders) == "hypothesis" and around_it(work) == round_it
     assert "PPG aspetto" not in json.dumps(work.user("import bpy\nprint(json.dumps([s.material.name for s in bpy.data.objects[name].material_slots if s.material]))", name=made))
     last = work.picture(f"{name}-hypothesis")
     assert "Aspetto: Ipotesi" in words(last) and abs(pixels(last) - pixels(shots["RENDERED"])).mean() > 1

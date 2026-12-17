@@ -219,15 +219,19 @@ US, l'IFC, il sito web e la vista 3D del programma restano quelli dell'ipotesi.
   usabile, altrimenti dall'intonaco (dal terreno per una superficie); l'assistente può proporne un altro, ma la tua scelta vale di più e
   resta quando accetti, ritocchi o ritiri l'ipotesi.
 * *Dettaglio basso* vuol dire che le fotografie mostrano poco da vicino; *campione piccolo*, sotto i 3 m circa, che la ripetizione può vedersi.
-* **La muratura ricostruita è un po' più chiara di quella dei resti**, e ha una traccia del colore dell'epoca: è voluto, come in un
+* **La muratura ricostruita è un po' più chiara di quella dei resti**, della stessa tinta: è voluto, come in un
   restauro, perché ciò che è aggiunto si distingua da ciò che è stato trovato.
+* **I proxy delle unità che il modello fotografico mostra si nascondono da soli**, perché lo coprirebbero con il loro colore; non se il modello
+  manca o è nascosto, e mai le ipotesi accettate. Se ne rimostri uno con il suo occhio resta visibile. Tornando a *Ipotesi* ognuno è come l'avevi lasciato.
+* **Luce del giorno**: se la scena non ha luci tue e ha il mondo iniziale di Blender, nelle viste *Rendered* ci sono un sole morbido da sud-ovest, alto 45
+  gradi, e un cielo (*PPG Sole*, *PPG Cielo*), uguali per i resti e per le ipotesi. *Ipotesi* li toglie e rimette il tuo mondo. Con luci o un mondo
+  tuoi il plugin non tocca niente.
 * Piante, acqua e terreno del contesto hanno il loro materiale nel riquadro *Ambiente*, in tutti e due gli aspetti; con *Ipotesi* è smorzato. Quello che
   scegli tu, *Nessuno* compreso, l'assistente non lo cambia, nemmeno se rifà l'oggetto; un oggetto tolto da Blender perde il suo.
 * **Salva immagine...** salva la vista 3D di Blender in PNG, 1600 o 3200 pixel sul lato lungo. Nell'angolo c'è scritto *Ricostruzione
   ipotetica*, con le unità, quante altre forme non proposte si vedono, l'aspetto e la data; le stesse parole sono nei dati del file. Non ci sono coordinate, cartelle, nomi di
   persone o la tua richiesta. Non sostituisce un file senza chiedere. Una vista *Rendered* con Cycles viene renderizzata apposta, da dove guardi e con quello
   che vedi: in quel mentre, al massimo un minuto o poco più, Blender non risponde. Le impostazioni e l'ultimo render del tuo file restano com'erano.
-  I proxy delle unità coprono con il loro colore la muratura dei resti: prima nascondi la raccolta *PPG Proxy* con il suo occhio.
 
 Limiti dell'aspetto realistico:
 

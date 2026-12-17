@@ -20,7 +20,8 @@ here by itself.
   their units. When the program writes them again, the objects sent are *adopted* - they stay as
   they are, followed again by the link - instead of being imported a second time.
 * The hypotheses have two looks, *Ipotesi* and *Realistico*: the manifest says which is on and what each is made of, and
-  ``blender_look.py``, beside this file, makes the materials and puts them on.
+  ``blender_look.py``, beside this file, makes the materials and puts them on; ``blender_day.py`` hides the proxies of what the model
+  shows meanwhile, and lights a scene that has no light.
 * What the program asks through ``ppg_ask``, beside the manifest, is answered: whether the look is on, the picture of the view
   (``blender_view.py``).
 * The cameras of the manifest go into ``PPG Camere``, with their pose, focal length, principal point
@@ -350,6 +351,7 @@ def put_look(scene) -> str:
         STATE["said"] = []
     known = {r["proposal"] for r in [*STATE["hypotheses"], *(looks.get("proposals") or [])] if r.get("proposal")}
     LOOKS.put(scene, looks, STATE["looks"]["base"], lambda r: _found(r, known), mesh_signature, say)
+    _look_around(scene, want["on"], say)
     STATE["put"] = want
     if there != want:
         scene[LOOKS.ASPECT] = json.dumps(want, sort_keys=True)
@@ -359,6 +361,19 @@ def put_look(scene) -> str:
     name = "Realistico" if want["on"] else "Ipotesi"
     log(f"look: {name}")
     return f"PPG: {name}"
+
+
+def _look_around(scene, on: bool, say) -> None:
+    """The proxies and the light of the scene while *Realistico* is ``on`` (``blender_day.py``); never the proxy of a hypothesis."""
+    if AROUND is None:
+        return
+    virtual, built = {r.get("file") for r in STATE["hypotheses"]}, {*_originals()}
+    for what, do in (("the proxies", lambda: AROUND.proxies(scene, on, mesh_signature, lambda o: o.get("ppg_file") in virtual or o in built)),
+                     ("the light", lambda: AROUND.daylight(scene, on))):
+        try:
+            do()
+        except Exception as exc:  # noqa: BLE001 - the look is on all the same
+            say(f"{what} of the scene stay as they are: {exc}")
 
 
 def _opened(*_args) -> None:
@@ -449,7 +464,7 @@ def send(objects, path: str, scene=None) -> list[str]:
     os.makedirs(folder, exist_ok=True)
     view = bpy.context.view_layer
     before = [o for o in view.objects if o.select_get()], view.objects.active
-    sent = []
+    sent, hidden = [], []
     try:
         for obj in objects:
             if obj.type != "MESH":
@@ -457,6 +472,9 @@ def send(objects, path: str, scene=None) -> list[str]:
             stem = os.path.join(folder, _safe(obj.name))
             for o in view.objects:
                 o.select_set(False)
+            if obj.hide_get():  # one that is hidden is not selected, and the file would be empty
+                hidden.append(obj)
+                obj.hide_set(False)
             obj.select_set(True)
             view.objects.active = obj
             part = stem + ".part.glb"
@@ -476,6 +494,8 @@ def send(objects, path: str, scene=None) -> list[str]:
     finally:
         for o in view.objects:
             o.select_set(o in before[0])
+        for o in hidden:
+            o.hide_set(True)
         view.objects.active = before[1]
     if sent:
         log("sent to the program: " + ", ".join(sent))
@@ -673,6 +693,7 @@ def start(path: str) -> None:
 
 
 LOOKS = _beside("look_map", "blender_look")
+AROUND = _beside("blender_day")
 VIEW = _beside("blender_view")
 
 
