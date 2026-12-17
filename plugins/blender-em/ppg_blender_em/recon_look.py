@@ -41,6 +41,7 @@ WINDOW_M = (10.0, 6.0)  # the stretch of a longer wall that is sampled, where mo
 SAMPLE_PX = 12_000_000
 MARGIN_M = 0.3  # how far from the outline the face may lie: a drawing follows the top of a wall, and walls lean
 BEHIND_M, BEFORE_M = 0.35, 0.35  # the depth of the face: stones out of line, and nothing standing before it
+UNSEEN = 127  # the grey of the faces no photograph sees, in the textures of the program
 GRID_M = 0.015  # the grid on which holes, light and vegetation are judged
 SMALL_M = 3.0  # a sample less wide is seen to repeat along a wall, and said to be so
 LOW_MPP = 0.005  # coarser is offered, and said to be
@@ -696,8 +697,15 @@ class _Pages:
         return cv2.remap(part, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).reshape(-1, 3)[:n]
 
 
+def _blank(image: np.ndarray) -> np.ndarray:
+    """Where the model has the one grey the program gives to faces that no photograph sees. In the JPEG it is off by some levels, by 13 at one
+    place in twenty; no stone is so near to it all over seven pixels."""
+    off = np.abs(image.astype(np.int16) - UNSEEN).max(2).astype(np.float32)
+    return cv2.dilate((cv2.blur(off, (7, 7)) < 6).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+
+
 def _picture(f: _Faces, frame, window, mpp: float, pages: _Pages, check) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The face in ``window`` (u0, v0, u1, v1): its colours (BGR), where there are any, and how far it stands out."""
+    """The face in ``window`` (u0, v0, u1, v1): its colours (BGR), where a photograph shows them, and how far it stands out."""
     uvd = frame.coords(f.xyz)
     u0, v0, u1, v1 = window
     shape = max(1, int(round((v1 - v0) / mpp))), max(1, int(round((u1 - u0) / mpp)))
@@ -722,7 +730,8 @@ def _picture(f: _Faces, frame, window, mpp: float, pages: _Pages, check) -> tupl
             relief[i] = (d[k] * share).sum(1)
             uv = (f.uv[k] * share[..., None]).sum(1)
             image[i] = pages.colours(p, uv[:, 0], uv[:, 1])
-    return image.reshape(*shape, 3), (seen >= 0).reshape(shape), relief.reshape(shape)
+    image = image.reshape(*shape, 3)
+    return image, (seen >= 0).reshape(shape) & ~_blank(image), relief.reshape(shape)
 
 
 class _Seen:
@@ -822,8 +831,8 @@ def _scaled(x: np.ndarray, by: float) -> np.ndarray:
 
 @dataclass
 class _Judged:
-    """On a grid of ``cell`` metres: where there is a surface (``there``) and it is of the unit (``mine``), vegetation, deep
-    shadow, good masonry, and the light on it."""
+    """On a grid of ``cell`` metres: where a surface is seen (``there``) and it is of the unit (``mine``), vegetation, deep
+    shadow, good masonry, the light on it, and the surface of the unit, seen in a photograph or not (``wall``)."""
 
     cell: float
     there: np.ndarray
@@ -832,6 +841,7 @@ class _Judged:
     dark: np.ndarray
     good: np.ndarray
     gain: np.ndarray
+    wall: np.ndarray
 
 
 def _disc(metres: float, cell: float) -> np.ndarray:
@@ -862,7 +872,8 @@ def _judge(image: np.ndarray, there: np.ndarray, mpp: float, mine) -> _Judged:
     odd = cv2.blur(((green | blue) & there).astype(np.float32), (max(3, int(0.06 / cell) | 1),) * 2)
     plants = cv2.dilate((odd > 0.4).astype(np.uint8), _disc(0.04, cell)) > 0
     light = np.log(np.maximum(0.114 * b + 0.587 * g + 0.299 * r, 2.0))
-    own = there & mine(by)
+    wall = mine(by)
+    own = there & wall
     stone = own & ~plants
     wide = _among(light, stone, 0.15 / cell)  # over more than a stone: a dark stone is no shadow
     dark = np.zeros_like(there)
@@ -874,7 +885,7 @@ def _judge(image: np.ndarray, there: np.ndarray, mpp: float, mine) -> _Judged:
     good = stone & ~dark
     good = cv2.copyMakeBorder(good.astype(np.uint8), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
     good = cv2.erode(good, _disc(0.02, cell))[1:-1, 1:-1] > 0  # the rim of a hole, of a leaf
-    return _Judged(cell, there, own, plants & own, dark, good, _gain(light, good, cell))
+    return _Judged(cell, there, own, plants & own, dark, good, _gain(light, good, cell), wall)
 
 
 def _gain(light: np.ndarray, good: np.ndarray, cell: float) -> np.ndarray:
@@ -920,7 +931,9 @@ def _room(good: np.ndarray, cell: float) -> bool:
 def _why(j: _Judged) -> str:
     """Why there is no room for a sample on a face: what there would be room without."""
     if not _room(j.there, j.cell):
-        return _small()
+        return _small() if not _room(j.wall, j.cell) else \
+            t("della parete non c'è una fotografia: ne servono almeno {0} × {0} m con i colori delle fotografie",
+              "there is no photograph of the wall: at least {0} x {0} m of it with the colours of photographs are needed").format(number(SMALLEST_M))
     if not _room(j.mine, j.cell):
         return t("dove sta l'unità il modello mostra altro (terra in pendenza, un'altra unità): della sua parete ne servono almeno {0} × {0} m",
                  "where the unit is the model shows something else (earth that slopes, another unit): at least {0} x {0} m of its wall are needed").format(number(SMALLEST_M))

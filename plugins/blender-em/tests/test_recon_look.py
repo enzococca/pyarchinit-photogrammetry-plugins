@@ -346,6 +346,23 @@ def test_a_hole_is_left_out(tmp_path):
     assert period(t.image, t.mpp, COURSE, 0) == pytest.approx(COURSE, rel=0.03)
 
 
+def test_what_no_photograph_sees_is_left_out(tmp_path):
+    """The program gives one grey to the faces that no photograph sees, which its JPEG makes a little uneven; a wall of that grey alone says
+    why it has no sample."""
+    picture, box = masonry(5, 2.5, TEXEL), np.s_[int(0.8 / TEXEL):int(1.5 / TEXEL), int(2.0 / TEXEL):int(3.0 / TEXEL)]
+    picture[box] = np.clip(np.random.default_rng(2).normal(127, 3, picture[box].shape), 0, 255).astype(np.uint8)
+    s = look.sample(walls.flat(tmp_path, picture, 5, 2.5), unit())
+    assert s.usable and 0.6 < s.mask.mean() < 0.93
+    even = lambda x: (cv2.blur(np.ptp(x.astype(np.float32), axis=2), (15, 15)) < 6).mean()  # noqa: E731 - no colour, over some centimetres
+    assert even(picture) > 0.03
+    t = quilt.tile(s, 1)
+    assert even(t.image) < 0.0005
+    assert period(t.image, t.mpp, COURSE, 0) == pytest.approx(COURSE, rel=0.03)
+    picture[:] = 127
+    said = look.sample(walls.flat(tmp_path / "all", picture, 5, 2.5), unit())
+    assert not said.usable and "fotografi" in said.reason
+
+
 def test_the_vegetation_is_left_out(tmp_path):
     picture = masonry(6, 2.5, TEXEL)
     band = slice(int(2.2 / TEXEL), int(3.2 / TEXEL))
