@@ -50,7 +50,7 @@ STEP = "ppg_step"  # custom property of PPG Ricostruzioni: the last build
 _DEAD = re.compile(r"no (reachable )?Blender|Lost the connection to Blender|no instance with pid", re.IGNORECASE)
 _HIDDEN = re.compile(r"shift|epsg|geo_?position|(^|_)crs(_|$)", re.IGNORECASE)  # where the scene lies on Earth
 # the custom properties that serve the live link, not the reader
-_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original", "called", "number")}
+_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original", "called", "number", "tint", "look_was_0")}
 
 
 def _dead() -> Refused:
@@ -427,7 +427,7 @@ class LiveSession:
                                 "The Blender scene is not linked to the EM project: update it from the PPG panel, then try again"))
             try:
                 self._ask("file", {"action": "export", "path": str(path), "objects": [*objects],
-                                   "options": {"export_yup": True, "export_apply": True}})
+                                   "options": {"export_yup": True, "export_apply": True, "export_materials": "NONE"}})
             except Refused as exc:
                 raise _hidden(exc) from None
             names = _solids(path)
