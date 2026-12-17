@@ -821,6 +821,18 @@ def test_the_whole_tower_filled_through_the_remains(session, blender):
     assert len([w for w in run(session, "recon_propose", **call)["warnings"] if "Riempie 2 vani" in w or "part=whole" in w]) == 2
 
 
+def test_a_surface_fills_no_room(session, blender):
+    """An ancient ground laid over a mound goes across the hole of a layer: it has no inside, however high it climbs."""
+    put(blender, "US12", ROOMS, 0, 0.8)
+    run(session, "build", tool="object", arguments={"action": "create", "kind": "cube", "name": "Piano antico"}, epoch="Fase II")
+    v, f = recon_shapes.sheet(FULL, 0.5)
+    v = np.asarray(v, float)
+    v[:, 2] = np.where(v[:, 0] < 0.5, 0.8, 2.0)
+    blender.shapes["Piano antico"] = v, np.asarray([t for face in f for t in triangles(v, face)]), np.eye(4)
+    said = run(session, "recon_propose", name="Piano antico", completes=["1.US12"], method="prova", objects=["Piano antico"], epoch="Fase II")
+    assert not any("iempie" in w for w in said["warnings"])
+
+
 COVERS = ("Tetto della torre", "Copertura", "Solaio", "Pavimento 1", "Volta", "Cupola", "Riempimento dei vani", "Terrapieno", "Massicciata", "Roof", "Tower roof",
           "Floor", "Floor 2", "Stone floor", "Floor of the tower", "Ceiling", "Vault", "Dome", "Slab", "Backfill", "Paving", "roof_2")
 WALLS = ("Domestic building", "Domus", "Rubble wall", "Platform", "Filled tower", "Fill", "First floor", "Second floor", "Ground floor", "Upper floor", "Wall floor 1",

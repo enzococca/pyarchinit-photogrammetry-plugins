@@ -934,15 +934,17 @@ class LiveSession:
         return out
 
     def _inside(self, name: str, points: np.ndarray) -> np.ndarray:
-        """Which of the ``points`` are inside the solid ``name``: going up from there its surface is met from within."""
+        """Which of the ``points`` are inside the solid ``name``: going up from there, and down, its surface is met from within. An open one,
+        as a ground laid on the survey, has no inside."""
         out: list[bool] = []
-        for k in range(0, len(points), 25):  # a long answer is cut
-            rays = [{"origin": p, "direction": [0, 0, 1]} for p in np.round(points[k:k + 25], 4).tolist()]
+        for k in range(0, len(points), 12):  # a long answer is cut
+            rays = [{"origin": p, "direction": [0, 0, way]} for p in np.round(points[k:k + 12], 4).tolist() for way in (1, -1)]
             data = self._ask("measure", {"action": "raycast", "objects": [name], "rays": rays}).get("data")
             found = data.get("results") if isinstance(data, dict) else None
             if not isinstance(found, list) or len(found) != len(rays):
                 raise Refused(t("Le misure degli oggetti non si leggono", "The measures of the objects cannot be read"))
-            out += [bool(r.get("hit")) and float(r["normal"][2]) > 0 for r in found]
+            met = [bool(r.get("hit")) and float(r["normal"][2]) * ray["direction"][2] > 0 for r, ray in zip(found, rays)]
+            out += [up and down for up, down in zip(met[::2], met[1::2])]
         return np.array(out, bool)
 
     def _boxes(self, names: list[str]) -> dict[str, list]:
