@@ -93,22 +93,24 @@ def test_the_proxies_of_what_the_model_shows_are_hidden_and_come_back(dig):
     assert dig.run("out = state()") == before
 
 
-def dug(ring, depth: float, seed: int = 0):
-    """The surface an excavation leaves: the ground at 0 and, in it, a cut with upright sides along ``ring`` (N, 2), so deep. Every quad and
-    triangle has its front where the air is."""
+def dug(ring, depth: float, seed: int = 0, bottom: float = 1.0, lip: float = 0.0):
+    """The surface an excavation leaves: the ground at 0 and, in it, a cut with upright sides along ``ring`` (N, 2), so deep, or narrower going
+    down, to ``bottom`` of its mouth; ``lip``: metres of its edge worn round. Every quad and triangle has its front where the air is."""
     n, up = len(ring), lambda p, z: np.column_stack([p, np.full(len(p), z)])  # noqa: E731
     out = ring * (1 + 1.5 / np.abs(ring).max())
     levels = [-depth * k / 8 for k in range(1, 9)]
-    v = np.vstack([up(out, 0.0), up(ring, 0.0), *(up(ring, z) for z in levels), [[0, 0, levels[-1]]]])
+    size = np.abs(ring).max()
+    worn = lambda z: 1 + lip / size * (1 - min(1.0, -z / lip)) ** 2 if lip else 1.0  # noqa: E731
+    v = np.vstack([up(out, 0.0), up(ring * worn(0.0), -lip * 0.1), *(up(ring * (1 - (1 - bottom) * z / levels[-1]) * worn(z), z) for z in levels), [[0, 0, levels[-1]]]])
     v += np.random.default_rng(seed).normal(0, 0.003, v.shape)
     k, j = np.arange(n), (np.arange(n) + 1) % n
     f = [np.column_stack([a + k, a + j, b + j, b + k]) for a, b in ((r * n, r * n + n) for r in range(9))]
     return v, [*np.vstack(f).tolist(), *np.column_stack([9 * n + k, 9 * n + j, np.full(n, len(v) - 1)]).tolist()]
 
 
-def prism(ring, low: float, high: float):
+def prism(ring, low: float, high: float, bottom: float = 1.0, top: float = 1.0):
     n, k = len(ring), np.arange(len(ring))
-    v = np.vstack([np.column_stack([ring, np.full(n, z)]) for z in (low, high)])
+    v = np.vstack([np.column_stack([ring * s, np.full(n, z)]) for z, s in ((low, bottom), (high, top))])
     return v, [*np.column_stack([k, (k + 1) % n, n + (k + 1) % n, n + k]).tolist(), k[::-1].tolist(), (n + k).tolist()]
 
 
@@ -136,16 +138,49 @@ for k, shape in enumerate(shapes): placed(f"P{k}", "proxy", *shape, at)
 
 @pytest.mark.parametrize("what, ring, depth", [("a pit", circle(0.5), 1.0), ("a post-hole", circle(0.1), 0.6), ("a deep narrow one", circle(0.12), 1.2),
                                               ("a foundation trench", oblong(4, 0.6), 0.8), ("a hearth", circle(0.4), 0.12)])
-def test_the_fill_of_a_cut_with_upright_sides_is_seen(dig, what, ring, depth):
+def test_the_fill_of_a_cut_with_upright_sides_is_seen(dig, what, ring, depth, bottom=1.0, lip=0.0):
     """Its sides lie on the cut, which the model shows; the fill itself was dug away. What is still there, up to the ground, is shown by the model."""
     plain = lambda v, f: [v.tolist(), f]  # noqa: E731
-    half = dug(ring, depth / 2)
-    for cut, fills, hidden in ((dug(ring, depth), [(-depth, 0.0), (-depth, -depth / 2)], [False, False]), (half, [(-depth, 0.0), (-depth, -depth / 2)], [False, True])):
-        dig.run(PLACED, cut=plain(*cut), shapes=[plain(*prism(ring, *z)) for z in fills], at=(dig.at + [40, 0, 0]).tolist())
+    middle = (1 + bottom) / 2  # the cut half way down, and the lower half of the fill
+    fills = [prism(ring, -depth, 0.0, bottom), prism(ring, -depth, -depth / 2, bottom, middle)]
+    for cut, hidden in ((dug(ring, depth, bottom=bottom, lip=lip), [False, False]), (dug(ring, depth / 2, bottom=middle), [False, True])):
+        dig.run(PLACED, cut=plain(*cut), shapes=[plain(*f) for f in fills], at=(dig.at + [40, 0, 0]).tolist())
         dig.show(True)
         assert dig.run("out = [bpy.data.objects[f'P{k}'].hide_get() for k in range(2)]") == hidden, what
         dig.show(False)
         dig.run("for n in ('Saggio', 'P0', 'P1'): bpy.data.objects.remove(bpy.data.objects[n])")
+
+
+@pytest.mark.parametrize("radius, depth, bottom", [(0.2, 0.4, 0.75), (0.2, 0.4, 0.9), (0.15, 0.4, 0.8), (0.2, 1.0, 0.75)])
+def test_hardly_anything_of_the_fill_of_a_post_hole_is_shown(dig, radius, depth, bottom):
+    """Not even near the edge of its top, where the side of the cut is nearest: it is shown only where the model looks the way it does."""
+    cut, fill = dug(circle(radius), depth, bottom=bottom), prism(circle(radius), -depth, 0.0, bottom)
+    dig.run(PLACED, cut=[cut[0].tolist(), cut[1]], shapes=[[fill[0].tolist(), fill[1]]], at=(dig.at + [40, 0, 0]).tolist())
+    whole, top = dig.run("bpy.context.view_layer.update(); out = live['AROUND']._shares([bpy.data.objects['Saggio']], bpy.data.objects['P0'])")
+    assert whole < 0.03 and top < 0.1, (whole, top)
+
+
+@pytest.mark.parametrize("radius, depth, bottom, lip", [(0.2, 0.4, 0.75, 0.0), (0.2, 0.4, 0.9, 0.0), (0.15, 0.4, 0.75, 0.0), (0.12, 0.4, 0.8, 0.0), (0.2, 0.4, 0.75, 0.05),
+                                                       (0.2, 0.6, 0.8, 0.0), (0.2, 0.8, 0.85, 0.0), (0.25, 1.0, 0.8, 0.0), (0.3, 0.6, 0.6, 0.0), (0.2, 1.0, 0.75, 0.0), (0.18, 0.8, 0.8, 0.0), (0.2, 0.4, 0.75, 0.03)])
+def test_the_fill_of_a_post_hole_narrower_below_is_seen(dig, radius, depth, bottom, lip):
+    """The usual shape: 0.2 m at the mouth, 0.15-0.18 at the foot, 0.4 deep; the sides lean towards the sky: what is near the edge of the top of
+    the fill is nearest to them. The edge may be worn round."""
+    test_the_fill_of_a_cut_with_upright_sides_is_seen(dig, "a post-hole", circle(radius), depth, bottom, lip)
+
+
+@pytest.mark.parametrize("degrees", [3, -3])
+def test_a_wall_shown_by_one_face_that_leans_is_hidden(dig, degrees):
+    """The face leans by a few degrees about the upright side of the proxy; of the wall the model has nothing else."""
+    a = np.radians(degrees)
+    u, z = np.meshgrid(np.linspace(0, 4, 41), np.linspace(0, 1.6, 17))
+    v = np.column_stack([u.ravel(), (z.ravel() - 0.8) * np.tan(a), z.ravel()])
+    v += np.random.default_rng(1).normal(0, 0.004, v.shape)
+    k = np.arange(16)[:, None] * 41 + np.arange(40)[None]
+    f = np.column_stack([k.ravel(), k.ravel() + 1, k.ravel() + 42, k.ravel() + 41]).tolist()
+    box = prism(np.array([[0, 0], [4, 0], [4, 0.7], [0, 0.7]], float), 0.0, 1.6)
+    dig.run(PLACED, cut=[v.tolist(), f], shapes=[[box[0].tolist(), box[1]]], at=(dig.at + [40, 0, 0]).tolist())
+    dig.show(True)
+    assert dig.run("out = bpy.data.objects['P0'].hide_get()") is True
 
 
 @pytest.mark.parametrize("thick", [0.03, 0.04])

@@ -25,6 +25,7 @@ OURS = "ppg_look_light"  # on the sun, its light and the world that are made her
 
 NEAR, PART, TOP = 0.05, 0.2, 0.4  # a proxy is shown by a model so near, in metres, for this part of what can be seen of it, or of its top; a
 # thin one so near as a third of its thickness
+AGREE = 0.7  # how alike the way the surfaces look must be, as a cosine: those of a cut that narrows going down are some degrees off
 BESIDE = 0.01  # metres: what is nearest to a point and further than this along the surface is beside it
 POINTS = 400  # where that is looked at, on a proxy
 _SHOWN: dict = {}  # what was found, for a shape in its place and a model
@@ -133,14 +134,19 @@ def _points(obj) -> tuple[np.ndarray, np.ndarray, float]:
 
 
 def _shows(models: list, obj) -> bool:
-    """Whether the surface of one of the ``models`` is that of ``obj``. Not its top alone, nor its sides alone: a model may lack either, and the
-    sides of a proxy are upright where those of a wall lean.
+    whole, top = _shares(models, obj)
+    return whole >= PART or top >= TOP
+
+
+def _shares(models: list, obj) -> tuple[float, float]:
+    """How much of what can be seen of ``obj``, and of its top, the surface of one of the ``models`` is, for :func:`_shows`: whether it is that of
+    ``obj``. Not its top alone, nor its sides alone: a model may lack either, and the sides of a proxy are upright where those of a wall lean.
 
     What was dug away is not shown, though the model has what was round it: the sides of a pit lie on those of its fill but look the other way,
-    the ground round its mouth is beside its top and not on it, and what was under a floor is lower than its top by the whole of the floor."""
+    or, near the top of the fill, up and inwards where they narrow going down; the ground round its mouth is beside its top and not on it, and what was under a floor is lower than its top by the whole of the floor."""
     points, out, thick = _points(obj)
     if not len(points):
-        return False
+        return 0.0, 0.0
     near, reach = np.zeros(len(points), bool), min(NEAR, thick / 3)
     for model in models:
         there, turn = model.matrix_world, model.matrix_world.to_3x3().inverted_safe().transposed()
@@ -150,9 +156,9 @@ def _shows(models: list, obj) -> bool:
             found, at, normal, _face = model.closest_point_on_mesh(into @ p, distance=reach)
             if found:
                 normal, off = (turn @ normal).normalized(), there @ at - p
-                near[k] = off.length <= reach and normal.dot(way) > 0 and (off - normal * off.dot(normal)).length <= BESIDE
+                near[k] = off.length <= reach and normal.dot(way) > AGREE and (off - normal * off.dot(normal)).length <= BESIDE
     top = out[:, 2] > 0.5
-    return near.mean() >= PART or (top.any() and near[top].mean() >= TOP)
+    return float(near.mean()), float(near[top].mean()) if top.any() else 0.0
 
 
 def models(scene) -> list:
