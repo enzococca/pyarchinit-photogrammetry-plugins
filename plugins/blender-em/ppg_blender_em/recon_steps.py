@@ -11,6 +11,7 @@ called in the thread of the interface; their ``check()``, called while they wait
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -62,7 +63,7 @@ class Project:
 class Row:
     """A proposal as it is shown. ``lines``: what it is, one thing a line; ``text``: how it was made; ``missing``: what stops
     *Accetta*, in words, ``refused`` why the matrix does, ``where`` the chunk the proxy of an accepted one is in, ``retouch``
-    whether something of it can be selected in Blender; ``due``: what an accepted one still lacks (``geometry``, ``form``); ``form``: its form
+    whether something of it can be selected in Blender, ``unsure`` whether an original is not known for sure; ``due``: what an accepted one still lacks (``geometry``, ``form``); ``form``: its form
     in PyArchInit, when it was written, and ``written`` what is known of it now: ``there``, ``gone``, ``elsewhere`` (the database
     connected is another one), "" when nobody looked. The choices are
     ``(value, label)``, the value chosen beside them, None when there is none yet."""
@@ -77,6 +78,7 @@ class Row:
     refused: str = ""
     where: str = ""
     retouch: bool = False
+    unsure: bool = False
     due: list[str] = field(default_factory=list)
     form: dict = field(default_factory=dict)
     written: str = ""
@@ -103,10 +105,16 @@ def day(stamp: str) -> str:
         return stamp[:10]
 
 
+def in_database(form: dict) -> str:
+    """The database a form was written in: its name, and for a file the folder it is in."""
+    name, folder = form.get("database") or "-", form.get("database_folder")
+    return f"{name} in {folder}" if folder else name
+
+
 def was_written(form: dict) -> str:
     """When a form was written, and in which database, for who cannot say whether it is still there."""
     text = t("La scheda {0} era stata scritta il {1} in PyArchInit", "The form {0} had been written on {1} in PyArchInit").format(form["name"], day(form["date"]))
-    return text + (t(" (database {0})", " (database {0})").format(form["database"]) if form.get("database") else "")
+    return text + (f" (database {in_database(form)})" if form.get("database") else "")
 
 
 def _names(refs: list[dict]) -> str:
@@ -124,6 +132,8 @@ class Steps:
         self.project, self.link, self.settings, self._save, self._asked = project, link, settings, save, asked
         self._proposed, self.bridge = proposed, bridge
         self._checked: tuple[str, dict] = ("", {})  # the database last looked into, and which of the forms written there are there
+        self._meanwhile: list[tuple[str, str]] = []  # the forms written since the last look began, as (database, proposal)
+        self._forms = threading.Lock()  # of these two: the look and the writing are in two threads
         self._seen: tuple[Path, dict] | None = None  # the EM project of the last look at Blender, and what there was
         self._refused: dict[str, str] = {}  # why the matrix of now refuses a pending one, by its id
 
@@ -232,7 +242,7 @@ class Steps:
         row.lines += [t("«{0}» ora si chiama «{1}»", "'{0}' is now called '{1}'").format(k, n) for k, n in called.items() if k != n]
         gone = [n for n in p.objects if n not in called and n not in unsure]
         unseen = [n for n in called.values() if seen is not None and n in seen["unseen"]]
-        row.retouch = linked and bool(called) and not unsure
+        row.retouch, row.unsure = linked and bool(called) and not unsure, bool(unsure)
         if unseen:
             row.warnings.insert(0, t("Nascosto in Blender: {0}. Finché resta nascosto l'ipotesi non si vede, e la sua geometria non si può portare nel chunk",
                                      "Hidden in Blender: {0}. As long as it is hidden the hypothesis is not seen, and its geometry cannot be brought into "
@@ -276,8 +286,10 @@ class Steps:
         if not copy:
             return ""
         if not left:
-            return t(". Al posto degli originali c'è la copia del programma, in «PPG Proxy»: Ctrl+Z in Blender li rimette",
-                     ". In the place of the originals there is the copy of the program, in 'PPG Proxy': Ctrl+Z in Blender brings them back")
+            # two steps of undo: the link made one of its own when it brought the copy
+            return t(". Al posto degli originali c'è la copia del programma, in «PPG Proxy»: per rimetterli premi Ctrl+Z due volte in Blender (la "
+                     "prima toglie la copia)", ". In the place of the originals there is the copy of the program, in 'PPG Proxy': to bring them "
+                     "back press Ctrl+Z twice in Blender (the first takes the copy away)")
         text = t(". Resta {0}", ". {0} is left") if len(left) == 1 else t(". Restano {0}", ". {0} are left")
         return text.format(", ".join(left)) + t(", insieme alla copia del programma, che è intera («PPG Proxy»): si sovrappongono",
                                                 ", together with the copy of the program, which is whole ('PPG Proxy'): they overlap")
@@ -496,9 +508,13 @@ class Steps:
         here = database(bridge).get("id")
         if now is None or here is None:
             return
+        with self._forms:
+            self._meanwhile = []
         found = {p.id: form_there(self._nodes(p, now), p.form["site"], bridge) for p in Ledger(now.folders).all()
                  if p.state == ACCEPTED and p.form and p.form.get("database_id") in (None, here)}
-        self._checked = (here, found)
+        with self._forms:  # what was written while the database was asked is newer than its answer
+            if all(where == here for where, _ in self._meanwhile):
+                self._checked = (here, {**found, **{key: True for _, key in self._meanwhile}})
 
     def site(self, key: str, now: Project | None = None) -> str:
         """The site of the proposal, when the forms of its units say it."""
@@ -514,9 +530,11 @@ class Steps:
             where = database(bridge)
             recon.form_written(key, now.folders, site=site, name=done.name, database=where, again=done.created)
             if where:
-                self._checked = (where["id"], {**(self._checked[1] if self._checked[0] == where["id"] else {}), key: True})
+                with self._forms:
+                    self._meanwhile.append((where["id"], key))
+                    self._checked = (where["id"], {**(self._checked[1] if self._checked[0] == where["id"] else {}), key: True})
         self.give_up_form(key)
         return done.text()
 
 
-__all__ = ["Steps", "Project", "Row", "kinds", "day", "was_written"]
+__all__ = ["Steps", "Project", "Row", "kinds", "day", "in_database", "was_written"]

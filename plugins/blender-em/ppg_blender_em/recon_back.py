@@ -160,17 +160,25 @@ def _database(what: str):
 
 def database(bridge) -> dict[str, str]:
     """Which database ``bridge`` is connected to: its ``name`` and an ``id`` made of where it is, without the user, the password
-    or the address. Empty when there is none. It asks the database nothing."""
+    or the address; of a file also its ``folder``, the last two of its path, to tell two of one name. Empty when there is none.
+    It asks the database nothing."""
     try:
         db, url = bridge.db, bridge.db.engine.url
         if db.is_postgres:
-            name, where = str(url.database), f"{(url.host or '').lower()}:{url.port or 5432}/{url.database}"
+            name, where, folder = str(url.database), f"{(url.host or '').lower()}:{url.port or 5432}/{url.database}", ""
         else:
             path = Path(db.sqlite_path).resolve()
-            name, where = path.name, str(path)
+            name, where, folder = path.name, str(path), _folder(path.parent)
     except (AttributeError, TypeError, OSError):
         return {}
-    return {"id": hashlib.sha256(where.encode("utf-8")).hexdigest()[:16], "name": name}
+    return {"id": hashlib.sha256(where.encode("utf-8")).hexdigest()[:16], "name": name, **({"folder": folder} if folder else {})}
+
+
+def _folder(path: Path) -> str:
+    """The last two folders of ``path``; the one of the user is ``~``, as its name is that of a person."""
+    with contextlib.suppress(ValueError, RuntimeError, OSError):  # not in it, or no home
+        return "/".join(("~", *path.relative_to(Path.home().resolve()).parts)[-2:])
+    return "/".join([p for p in path.parts if p != path.anchor][-2:])
 
 
 def form_there(ids, sito: str, bridge) -> bool | None:

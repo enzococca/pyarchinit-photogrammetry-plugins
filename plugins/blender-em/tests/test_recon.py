@@ -405,6 +405,8 @@ def test_a_written_form_is_in_the_ledger(em, folders, monkeypatch):
     recon.form_written(p.id, folders, site="Prova", name="1.USVs1", database=one)  # which one it was is known now
     there = Ledger(folders).get(p.id).form
     assert there == {**form, "database": "scavo.sqlite", "database_id": "aa"}
+    recon.form_written(p.id, folders, site="Prova", name="1.USVs1", database={**one, "folder": "2025/db"})
+    assert Ledger(folders).get(p.id).form == {**there, "database_folder": "2025/db"}
     recon.form_written(p.id, folders, site="Prova", name="1.USVs1", database=two)
     assert Ledger(folders).get(p.id).form["database_id"] == "bb" and Ledger(folders).get(p.id).form["date"] >= form["date"]
     monkeypatch.setattr(recon, "_stamp", lambda: "2030-01-02T03:04:05+00:00")

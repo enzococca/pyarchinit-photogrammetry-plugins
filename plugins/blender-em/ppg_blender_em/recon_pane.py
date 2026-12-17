@@ -24,7 +24,7 @@ from .emjson import stamp
 from .recon import Ledger
 from .recon_guard import CONTEXT, Refused
 from .recon_link import FAILED, READY, STARTING
-from .recon_steps import Project, Row, Steps, day, was_written
+from .recon_steps import Project, Row, Steps, day, in_database, was_written
 from .texts import plural, t
 
 log = logging.getLogger(__name__)
@@ -161,6 +161,11 @@ class Card(QFrame):
         again = {"geometry": geometry, "form": t("Scrive la scheda US in PyArchInit", "Writes the US form in PyArchInit")}
         self.b_deliver = _button(t("Riprova", "Retry") if row.due else t("Aggiorna da Blender", "Update from Blender"),
                                  "\n".join(again[k] for k in row.due) or geometry, "primary" if row.due and not section.working else "")
+        if row.unsure and "form" not in row.due:  # the form does not wait for the geometry
+            self.b_deliver.setEnabled(False)
+            self.b_deliver.setObjectName("")
+            self.b_deliver.setToolTip(t("Prima si deve sapere quale oggetto di Blender è l'originale: lo dice l'avviso qui sopra",
+                                        "Which object of Blender is the original has to be known first: the warning above says how"))
         self.b_retouch = self._retouch(row)
         self.b_withdraw = _button(t("Ritira", "Withdraw"), t("Toglie l'unità dalla matrice e il suo proxy dal chunk",
                                                              "Takes the unit out of the matrix and its proxy out of the chunk"))
@@ -173,14 +178,15 @@ class Card(QFrame):
         """What is known of the form, and whether it is wanted, or wanted again: one that is there is never written over."""
         there, again = section.bridge() is not None, False
         if row.form:
-            about = row.form["name"], day(row.form["date"]), row.form.get("database") or "-"
+            about = row.form["name"], day(row.form["date"]), in_database(row.form)
             again = row.written in ("", "there")
             lay.addWidget(_label((
                 t("Scheda {0} in PyArchInit: era stata scritta il {1}, ma non c'è più", "Form {0} in PyArchInit: it had been written on {1}, but is no longer there")
                 if row.written == "gone" else
                 t("Scheda {0}: scritta il {1} in un altro database ({2}), non in quello collegato",
                   "Form {0}: written on {1} in another database ({2}), not in the one connected") if row.written == "elsewhere" else
-                t("Scheda {0} in PyArchInit: scritta il {1}", "Form {0} in PyArchInit: written on {1}")).format(*about)))
+                t("Scheda {0} in PyArchInit: scritta il {1}", "Form {0} in PyArchInit: written on {1}") if row.written == "there" or not row.form.get("database") else
+                t("Scheda {0} in PyArchInit: scritta il {1} (database {2})", "Form {0} in PyArchInit: written on {1} (database {2})")).format(*about)))
         self.c_form = Check(t("Scrivi di nuovo la scheda US, se non c'è più", "Write the US form again, if it is no longer there") if again else
                             t("Scrivi anche la scheda US in PyArchInit", "Write the US form in PyArchInit too"))
         self.c_form.setToolTip(t("Una scheda che c'è già resta com'è", "A form that is already there is left as it is"))

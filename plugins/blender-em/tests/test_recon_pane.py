@@ -830,11 +830,11 @@ def test_a_copy_never_takes_the_place_of_the_original(pane):
     assert pane.proxies()["USVs1"]["volume_m3"] == pytest.approx(6, abs=0.01) and not pane.messages
     pane.blender.user(lambda s: s["objects"].pop("Muro"))
     _look(pane)
-    text = said(pane.card(key))
-    assert "Muro.001" in text and "copia" in text and not pane.card(key).b_retouch.isEnabled()
-    pane.card(key).b_deliver.click()
-    pane.settle()
-    assert pane.proxies()["USVs1"]["volume_m3"] == pytest.approx(6, abs=0.01) and "Muro.001" in pane.messages[-1][1]
+    card, text = pane.card(key), said(pane.card(key))
+    assert "Muro.001" in text and "copia" in text and not card.b_retouch.isEnabled()
+    assert not card.b_deliver.isEnabled() and "quale" in card.b_deliver.toolTip()
+    assert "chiamalo «Muro»" in text and "Rileggi Blender" in text  # the card does not see the new name by itself
+    assert "Muro.001" in pane.steps.renew(key) and pane.proxies()["USVs1"]["volume_m3"] == pytest.approx(6, abs=0.01)
     _marked(pane, key, "Muro.002", "Muro", called="Muro")
     with pytest.raises(Refused, match=r"Muro\.001.*Muro\.002"):
         pane.steps.retouch(key)
@@ -842,8 +842,9 @@ def test_a_copy_never_takes_the_place_of_the_original(pane):
     # the user says which one it is
     pane.blender.user(lambda s: s["objects"].update({"Muro": s["objects"].pop("Muro.001")}))
     pane.blender.shapes["Muro"] = box((2, 1, 12.5))
-    _look(pane)
-    assert "Muro.00" not in said(pane.card(key))
+    pane.section.b_refresh.click()
+    pane.settle()
+    assert "Muro.00" not in said(pane.card(key)) and pane.card(key).b_deliver.isEnabled()
     pane.card(key).b_deliver.click()
     pane.settle()
     assert pane.proxies()["USVs1"]["volume_m3"] == pytest.approx(25, abs=0.01)
@@ -855,9 +856,8 @@ def test_two_that_may_be_the_original_are_refused(pane):
     _marked(pane, key, "Muro vecchio", "Muro")
     _look(pane)
     assert "Muro vecchio" in said(pane.card(key)) and "PPG Ricostruzioni" in said(pane.card(key))
-    pane.card(key).b_deliver.click()
-    pane.settle()
-    assert "«Muro»" in pane.messages[-1][1] and "Muro vecchio" in pane.messages[-1][1]
+    assert "Rileggi Blender" in said(pane.card(key)) and not pane.card(key).b_deliver.isEnabled()
+    assert (why := pane.steps.renew(key)) and "«Muro»" in why and "Muro vecchio" in why
     assert pane.proxies()["USVs1"]["volume_m3"] == pytest.approx(6, abs=0.01)
 
 
@@ -910,6 +910,7 @@ def test_the_copy_that_took_the_place_of_the_original_is_said(pane):
     pane.settle()
     text = said(pane.card(key))
     assert "al posto degli originali" in text.lower() and "copia del programma" in text and "intera" not in text
+    assert "due volte" in text and "Ctrl+Z" in text  # the copy came with a step of undo of its own
     assert not pane.card(key).b_retouch.isEnabled()
 
 
@@ -1084,9 +1085,68 @@ def test_a_form_written_in_another_database(tmp_path, pane, database):
     pane.section.tick()
     pane.settle()
     assert "scritta il" in said(pane.card(key)) and not pane.card(key).c_form.isEnabled()
+    assert "demo.sqlite" in said(pane.card(key))  # none is connected: which one it was is on the card
     pane.card(key).b_withdraw.click()
     pane.settle()
     assert "era stata scritta il" in pane.asked[-1] and "era stata scritta" in pane.messages[-1][1]
+
+
+def test_two_databases_of_one_name_are_told_apart(tmp_path, pane, database):
+    """As those of every installation of PyArchInit: the same file in the same folder."""
+    from test_recon_back import UNITS as FORMS
+    from test_recon_back import Excavation
+
+    key = _written(pane)
+    (tmp_path / "db2").mkdir()
+    pane.w.pa = Excavation(tmp_path / "db2", FORMS).pa
+    pane.section.tick()
+    pane.settle()
+    assert "demo.sqlite in pa/pyarchinit_DB_folder" in said(pane.card(key)) and str(tmp_path) not in said(pane.card(key))
+
+
+def test_a_late_look_does_not_hide_a_form_written_meanwhile(tmp_path, pane, database, monkeypatch):
+    """The database answers that the form is gone, and before that is recorded the form is written again."""
+    from test_recon_back import UNITS as FORMS
+    from test_recon_back import Excavation
+
+    from ppg_blender_em import recon_steps
+
+    key, there = _written(pane), recon_steps.form_there
+
+    def late(*a):
+        found = there(*a)
+        monkeypatch.setattr(recon_steps, "form_there", there)
+        pane.steps.form(key, pane.steps.bridge(), "Scavo")
+        return found
+
+    _delete_form(database)
+    monkeypatch.setattr(recon_steps, "form_there", late)
+    pane.steps.check_forms()
+    assert database.us_record("Scavo", "1", "1", "USVs") and pane.steps.rows()[0].written == "there"
+
+    # and what was found in the database of before says nothing of the one it was written in meanwhile
+    (tmp_path / "db2").mkdir()
+    other = Excavation(tmp_path / "db2", FORMS).pa
+
+    def changed(*a):
+        pane.w.pa = other
+        return late(*a)
+
+    monkeypatch.setattr(recon_steps, "form_there", changed)
+    pane.steps.check_forms()
+    assert other.us_record("Scavo", "1", "1", "USVs") and pane.steps.rows()[0].written == "there"
+
+
+def test_the_form_can_be_written_while_the_original_is_not_known(pane, database):
+    key = _accepted(pane, "Muro")
+    _marked(pane, key, "Muro vecchio", "Muro")
+    _look(pane)
+    assert not pane.card(key).b_deliver.isEnabled()
+    pane.card(key).c_form.click()
+    assert pane.card(key).b_deliver.isEnabled()
+    pane.card(key).b_deliver.click()
+    pane.settle()
+    assert database.us_record("Scavo", "1", "1", "USVs") and not pane.card(key).b_deliver.isEnabled() and not pane.messages[-1][0] == "warning"
 
 
 def test_the_database_is_looked_at_out_of_the_interface(pane, database, monkeypatch):

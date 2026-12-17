@@ -805,6 +805,8 @@ def form_written(key: str, folders: Folders, site: str, name: str, database: dic
         form = {"site": site, "name": name, "date": p.form["date"] if same and not again else _stamp()}
         if database:
             form |= {"database": database["name"], "database_id": database["id"]}
+            if database.get("folder"):
+                form["database_folder"] = database["folder"]
         if form != p.form:
             p.form = form
             ledger._put(p)

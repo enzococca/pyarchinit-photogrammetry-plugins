@@ -48,7 +48,11 @@ def originals(objects: Iterable[str], proposal: str, there: Mapping[str, Mapping
 
 
 def unsure_text(name: str, candidates: list[str]) -> str:
-    """What to do when the original ``name`` may be one of the ``candidates``."""
+    """What to do when the original ``name`` may be one of the ``candidates``. The pane does not see a new name by itself."""
+    return _unsure(name, candidates) + t(", poi premi Rileggi Blender nel pannello", ", then press Read Blender again in the pane")
+
+
+def _unsure(name: str, candidates: list[str]) -> str:
     listed = ", ".join(t("«{0}»", "'{0}'").format(n) for n in candidates)
     if name in candidates:
         return t("Più oggetti di Blender possono essere «{0}»: {1}. Lascia in «PPG Ricostruzioni» solo quello giusto",

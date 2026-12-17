@@ -727,6 +727,10 @@ def test_a_database_is_known_without_its_credentials(tmp_path):
     file = said(f"sqlite:///{tmp_path}/scavo.sqlite")
     assert file["name"] == "scavo.sqlite" and str(tmp_path) not in json.dumps(file) and file == said(f"sqlite:///{tmp_path}/x/../scavo.sqlite")
     assert file["id"] != said(f"sqlite:///{tmp_path}/copia/scavo.sqlite")["id"]
+    # two files of one name are told by their folders, never by who has them
+    assert said("sqlite:////scavi/2025/db/scavo.sqlite")["folder"] == "2025/db" and "folder" not in one
+    home = Path.home()
+    assert said(f"sqlite:///{home}/tell/scavo.sqlite")["folder"] == "~/tell" and said(f"sqlite:///{home}/scavo.sqlite")["folder"] == "~"
     assert recon_back.database(None) == {} and recon_back.database(SimpleNamespace()) == {}
 
 
