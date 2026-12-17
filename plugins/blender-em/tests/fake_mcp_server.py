@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-TOOLS = ["echo", "plain", "pair", "fail", "hang", "noisy", "chatty", "deaf", "seen"]
+TOOLS = ["echo", "plain", "pair", "fail", "hang", "noisy", "chatty", "deaf", "seen", "both", "die", "shut"]
 
 
 def send(message) -> None:
@@ -87,6 +87,16 @@ def call(ident, name, args, seen) -> None:
         hang()
     elif name == "seen":
         result = content(json.dumps({"seen": seen}))
+    elif name == "both":  # the text and the data apart, as rust-blender-mcp sends them
+        result = content(*args["texts"], structuredContent=args["data"], isError=args.get("fails", False))
+    elif name == "die":
+        sys.stderr.write(args["said"])
+        sys.stderr.flush()
+        os._exit(3)
+    elif name == "shut":  # closes its input and stays
+        os.close(0)
+        send({"jsonrpc": "2.0", "id": ident, "result": content('{"ok": true}')})
+        hang()
     else:
         send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32602, "message": f"tool not found: {name}"}})
         return

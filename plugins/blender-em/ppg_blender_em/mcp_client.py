@@ -11,6 +11,7 @@ from __future__ import annotations
 import itertools
 import json
 import queue
+import re
 import subprocess
 import threading
 import time
@@ -19,10 +20,20 @@ from .texts import t
 
 PROTOCOL = "2025-06-18"
 GRACE = 3.0  # seconds a server has to end by itself, then again after being asked to terminate
+STDERR = 2000  # bytes kept of the end of its stderr
+
+
+# the folders of an absolute path, up to its last separator: names may hold spaces, but one that ends with
+# a space, an opening quote or ~ is the text before another path
+_FOLDERS = re.compile(r"""(?:(?<![A-Za-z])[A-Za-z]:[\\/]+|\\\\+|~?(?<!\w)/+(?=\S))(?:[^\\/\r\n]*[^\\/\s"'`(=<~][\\/]+)*""")
 
 
 class _Failure(Exception):
     """No result for a request; the message says why."""
+
+
+class _Died(_Failure):
+    """The server ended before it answered; the message holds the end of its stderr."""
 
 
 class McpClient:
@@ -39,6 +50,8 @@ class McpClient:
         self._pending: dict[int, queue.SimpleQueue] = {}  # the requests waiting, by id
         self._lock = threading.Lock()
         self._ended = False  # the server answers no more
+        self._closed = False  # because of close()
+        self._drainer: threading.Thread | None = None
         self._stderr = b""  # the last it wrote there
 
     # -- life of the server ---------------------------------------------------------------------
@@ -56,6 +69,7 @@ class McpClient:
             raise RuntimeError(t("Il server MCP non si avvia: {0}", "The MCP server does not start: {0}").format(exc)) from exc
         threads = [threading.Thread(target=f, args=(self._process,), name=f"mcp-{f.__name__}", daemon=True)
                    for f in (self._write, self._read, self._drain)]
+        self._drainer = threads[-1]
         for thread in threads:
             thread.start()
         try:
@@ -63,9 +77,7 @@ class McpClient:
                                          "clientInfo": {"name": "pyarchinit-photogrammetry", "version": "1"}})
         except _Failure as exc:
             self.close()
-            threads[2].join(GRACE)  # the reason is often on stderr
-            said = self._stderr.decode("utf-8", "replace").strip()
-            raise RuntimeError("\n".join(filter(None, [str(exc), said]))) from exc
+            raise RuntimeError(str(exc) if isinstance(exc, _Died) else self._with_stderr(str(exc), GRACE)) from exc
         self._send({"method": "notifications/initialized"})
 
     def alive(self) -> bool:
@@ -74,6 +86,7 @@ class McpClient:
 
     def close(self) -> None:
         """The server ended - by the end of its input, else terminated, else killed - and no other process."""
+        self._closed = True
         self._end()  # the writer closes the input of the server once it has written the rest
         process = self._process
         if process is None:
@@ -105,22 +118,19 @@ class McpClient:
     def call(self, name: str, arguments: dict) -> dict:
         """The answer of a tool, always a dictionary: the JSON object of its text; ``{"text": ...}`` for
         plain text; ``{"content": ...}`` for a JSON list or for JSON among other texts; ``{"error": message}``
-        when the tool, the server or the connection fails. Images are left out."""
+        when the tool, the server or the connection fails.
+
+        What the server gives as structured content, which its text may shorten, is added as ``"data"``; a JSON
+        object that has a ``data`` of its own goes under ``"text"`` then. Images are left out."""
         try:
             result = self._request("tools/call", {"name": name, "arguments": arguments})
         except _Failure as exc:
             return {"error": str(exc)}
-        texts = [str(c.get("text") or "") for c in result.get("content") or []
-                 if isinstance(c, dict) and c.get("type") == "text"]
-        joined = "\n".join(texts)
-        if result.get("isError"):
-            return {"error": joined or t("Lo strumento {0} non è riuscito", "The tool {0} failed").format(name)}
-        parsed = [_structure(text) for text in texts]
-        if all(isinstance(p, str) for p in parsed):
-            return {"text": joined}
-        if len(parsed) > 1:
-            return {"content": parsed}
-        return parsed[0] if isinstance(parsed[0], dict) else {"content": parsed[0]}
+        answer = _answer(result, name)
+        data = result.get("structuredContent")
+        if data is None:
+            return answer
+        return {**({"text": answer} if "data" in answer else answer), "data": data}
 
     def _request(self, method: str, params: dict, deadline: float | None = None) -> dict:
         """The result of a request, waited for until ``deadline`` (``timeout`` seconds from now); else ``_Failure``."""
@@ -128,11 +138,16 @@ class McpClient:
         deadline = time.monotonic() + timeout if deadline is None else deadline
         answer: queue.SimpleQueue = queue.SimpleQueue()
         ident = next(self._ids)
+        try:
+            line = _line({"id": ident, "method": method, "params": params})
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise _Failure(t("La richiesta al server MCP non è JSON valido: {0}",
+                             "The request to the MCP server is not valid JSON: {0}").format(exc)) from exc
         with self._lock:
             if self._process is None or self._ended:
                 raise _Failure(_not_running())
             self._pending[ident] = answer
-        self._send({"id": ident, "method": method, "params": params})
+        self._outgoing.put(line)
         try:
             msg = answer.get(timeout=max(0.0, deadline - time.monotonic()))
         except queue.Empty:
@@ -144,14 +159,26 @@ class McpClient:
             with self._lock:
                 self._pending.pop(ident, None)
         if msg is None:
-            raise _Failure(_not_running())
+            if self._closed:
+                raise _Failure(_not_running())
+            raise _Died(self._with_stderr(_not_running(), min(1.0, max(0.0, deadline - time.monotonic()))))
         if "error" in msg:
             error = msg["error"]
             raise _Failure(str(error.get("message") or error) if isinstance(error, dict) else str(error))
         return msg["result"] if isinstance(msg.get("result"), dict) else {}
 
     def _send(self, message: dict) -> None:
-        self._outgoing.put(json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n")
+        self._outgoing.put(_line(message))
+
+    def _with_stderr(self, text: str, wait: float) -> str:
+        """``text`` and the last the server wrote on its stderr, waited for at most ``wait`` seconds: short, and
+        without the folders of this computer, as it may be read by a model elsewhere."""
+        self._drainer.join(wait)
+        raw = self._stderr
+        if len(raw) == STDERR:  # cut: what is left of the first line may begin inside a path
+            raw = raw.partition(b"\n")[2]
+        said = _without_folders(raw.decode("utf-8", "replace")).strip()[-300:]
+        return f"{text}\n{said}" if said else text
 
     def _end(self) -> None:
         """No more answers: the calls waiting are let go, the writer ends."""
@@ -169,8 +196,8 @@ class McpClient:
                 while (line := self._outgoing.get()) is not None:
                     pipe.write(line)
                     pipe.flush()
-        except OSError:  # the server is gone: the reader says so
-            pass
+        except OSError:  # the server reads no more, even when it is still running
+            self._end()
 
     def _read(self, process: subprocess.Popen) -> None:
         try:
@@ -193,7 +220,32 @@ class McpClient:
     def _drain(self, process: subprocess.Popen) -> None:
         with process.stderr as pipe:
             while chunk := pipe.read1(65536):
-                self._stderr = (self._stderr + chunk)[-2000:]
+                self._stderr = (self._stderr + chunk)[-STDERR:]
+
+
+def _line(message: dict) -> bytes:
+    """A message as it is written; raises ``TypeError`` or ``ValueError`` when it is not JSON (NaN is not)."""
+    return json.dumps({"jsonrpc": "2.0", **message}, allow_nan=False).encode() + b"\n"
+
+
+def _answer(result: dict, name: str) -> dict:
+    """The texts of a tool's result as :meth:`McpClient.call` gives them."""
+    texts = [str(c.get("text") or "") for c in result.get("content") or []
+             if isinstance(c, dict) and c.get("type") == "text"]
+    joined = "\n".join(texts)
+    if result.get("isError"):
+        return {"error": joined or t("Lo strumento {0} non è riuscito", "The tool {0} failed").format(name)}
+    parsed = [_structure(text) for text in texts]
+    if all(isinstance(p, str) for p in parsed):
+        return {"text": joined}
+    if len(parsed) > 1:
+        return {"content": parsed}
+    return parsed[0] if isinstance(parsed[0], dict) else {"content": parsed[0]}
+
+
+def _without_folders(text: str) -> str:
+    """``text`` with every absolute path reduced to its file name."""
+    return _FOLDERS.sub("", text)
 
 
 def _structure(text: str):

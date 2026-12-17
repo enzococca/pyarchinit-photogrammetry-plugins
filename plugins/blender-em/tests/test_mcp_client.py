@@ -59,7 +59,7 @@ def _running(pid: int) -> bool:
 
 def test_lists_the_tools(connect):
     tools = connect().tools()
-    assert [t["name"] for t in tools][:3] == ["echo", "plain", "pair"] and len(tools) == 9  # both pages
+    assert [t["name"] for t in tools][:3] == ["echo", "plain", "pair"] and len(tools) == 12  # both pages
     assert tools[0]["inputSchema"] == {"type": "object"}
 
 
@@ -76,6 +76,27 @@ def test_texts_that_are_not_one_json_object(connect):
     client = connect()
     assert client.call("plain", {}) == {"text": "two objects\n42"}  # the image is left out
     assert client.call("pair", {}) == {"content": ["made", {"name": "Cube"}]}
+
+
+@pytest.mark.parametrize("texts, data, answer", [
+    (["2 objects, the rest left out"], {"n": 2}, {"text": "2 objects, the rest left out", "data": {"n": 2}}),
+    (['{"name": "Cube"}'], {"n": 2}, {"name": "Cube", "data": {"n": 2}}),
+    (['{"data": 1}'], {"n": 2}, {"text": {"data": 1}, "data": {"n": 2}}),  # nothing of the text is overwritten
+    (["made", "[1]"], [3], {"content": ["made", [1]], "data": [3]}),
+    ([], {"n": 2}, {"text": "", "data": {"n": 2}}),
+], ids=["prose", "object", "object with data", "mixed", "no text"])
+def test_the_structured_content_is_the_data_of_the_answer(connect, texts, data, answer):
+    client = connect()
+    assert client.call("both", {"texts": texts, "data": data}) == answer
+    assert client.call("both", {"texts": ["it failed"], "data": data, "fails": True}) == {"error": "it failed", "data": data}
+
+
+@pytest.mark.parametrize("value", [Path("/x"), float("nan"), float("inf")], ids=str)
+def test_arguments_that_are_not_json_answer_error(connect, value):
+    client = connect()
+    assert set(client.call("echo", {"value": value})) == {"error"}
+    assert not client._pending
+    assert client.call("echo", {"k": 1})["k"] == 1
 
 
 def test_a_tool_error_becomes_error(connect):
@@ -118,6 +139,36 @@ def test_a_dead_server_answers_error_and_alive_is_false(connect, tmp_path):
     assert set(client.call("echo", {})) == {"error"}
     with pytest.raises(RuntimeError):
         client.tools()
+
+
+def test_a_server_that_dies_in_a_call_says_why_without_paths(connect):
+    said = "x" * 3000 + "\npanicked at '/Users/someone/Scavo segreto/core.rs': no scene\n"
+    error = connect().call("die", {"said": said})["error"]
+    assert "panicked at 'core.rs': no scene" in error
+    assert "someone" not in error and "segreto" not in error and len(error) < 500
+
+
+@pytest.mark.parametrize("text, kept", [
+    ("open /Users/me/My Site/a b.blend failed", "open a b.blend failed"),
+    ("copy /one/two.so to /three/four.so", "copy two.so to four.so"),
+    ("copy '/one/d'arte/two.so' to '/three/four.so'", "copy 'two.so' to 'four.so'"),
+    (r"open C:\Users\me\My Site\a.blend", "open a.blend"),
+    (r'open "C:\\Users\\me\\a.blend"', 'open "a.blend"'),
+    (r"open \\nas\scavi\a.blend", "open a.blend"),
+    ("at=/a/b.rs:12:5", "at=b.rs:12:5"),
+    ("failed.../home/me/a.blend and ~/b/c", "failed...a.blend and c"),
+    ("src/main.rs and/or 3 / 4", "src/main.rs and/or 3 / 4"),
+])
+def test_absolute_paths_become_file_names(text, kept):
+    assert mcp_client._without_folders(text) == kept
+
+
+def test_a_server_that_closes_its_input_is_not_alive(connect):
+    client = connect(timeout=60)
+    assert client.call("shut", {}) == {"ok": True}
+    began = time.monotonic()
+    assert set(client.call("echo", {})) == {"error"}
+    assert time.monotonic() - began < 10 and not client.alive()
 
 
 def test_a_call_without_an_answer_ends_at_the_timeout(connect, tmp_path):
