@@ -341,8 +341,9 @@ class LiveSession:
     def state(self) -> dict:
         """What the pane shows of the scene: the objects that are in PPG Ricostruzioni (``there``) and which of them are not
         seen in the view (``unseen``), those that illustrate the environment (``context``), and whether these are ``hidden``;
-        ``marks``, what the live link wrote on the originals, by object; ``shaped``, how the solids were made (see :func:`shapes`); ``copies``, the nodes of the proxies of
-        the program that are there. It waits for the assistant to finish."""
+        ``marks``, what the live link wrote on the originals, by object; ``shaped``, how the solids were made (see :func:`shapes`); ``choices``, what the user may still
+        choose of each solid with a button of its card ("lean", "regular": see :meth:`rebuild`); ``copies``, the nodes of the proxies of the program that are there. It
+        waits for the assistant to finish."""
         with self._held(patient=True):
             scene = self._listing()
             context = [n for n, o in scene["objects"].items() if o["context"]]
@@ -353,7 +354,8 @@ class LiveSession:
             shaped = {n: {k: props[k] for k in (REGULAR, AXIS) if k in props} for n, props in built.items() if REGULAR in props or AXIS in props}
             copies = {str(o["props"][LINK + "node_id"]) for o in scene["objects"].values()
                       if o["props"].get(LINK + "kind") == "proxy" and o["props"].get(LINK + "node_id")}
-            return {"marks": marks, "shaped": shaped, "copies": sorted(copies), "there": there, "unseen": [n for n in there if scene["objects"][n]["hidden"]],
+            choices = {n: [*found] for n in built if (found := _choices(scene["objects"][n]))}
+            return {"marks": marks, "shaped": shaped, "choices": choices, "copies": sorted(copies), "there": there, "unseen": [n for n in there if scene["objects"][n]["hidden"]],
                     "context": context, "hidden": re.search(r"^ *hide_viewport: True$", text, re.M) is not None}
 
     def measures(self, names: list[str]) -> dict:
@@ -423,10 +425,8 @@ class LiveSession:
             again, steps = [], []
             for name in dict.fromkeys(objects):
                 o = found.get(name)
-                call = _mark_of(o["props"].get(CALL), lambda v: isinstance(v, dict) and v.get("tool") == "solid" and isinstance(v.get("arguments"), dict)) \
-                    if o and o["writable"] and not o["context"] and o["collections"] else None
-                mark = None if call is None else _mark_of(o["props"].get(AXIS), an_axis) if what == "lean" else _mark_of(o["props"].get(REGULAR), a_regularity)
-                if not mark or not (to_follow(mark) if what == "lean" else to_even(mark)):
+                call = _choices(o).get(what) if o else None
+                if not call:
                     continue
                 arguments = {**call["arguments"], "name": name, what: True}
                 others = {**scene, "objects": {n: v for n, v in found.items() if n != name}}  # its name is taken again
@@ -1117,6 +1117,19 @@ def _in_place(steps: list[dict], name: str, props: dict) -> list[dict]:
     return out
 
 
+def _choices(o: dict) -> dict[str, dict]:
+    """What the user may still choose of the object ``o`` of a scene, with a button of its card, and the call that makes it again so: "lean"
+    for a solid raised upright on remains that lean by a number of degrees, "regular" for one whose plan was left as it is. Only a solid
+    that still bears the call that made it: one made before the buttons, or changed since, cannot be made again."""
+    props = o["props"]
+    call = _mark_of(props.get(CALL), lambda v: isinstance(v, dict) and v.get("tool") == "solid" and isinstance(v.get("arguments"), dict)) \
+        if o["writable"] and not o["context"] and o["collections"] else None
+    if call is None:
+        return {}
+    axis, plan = _mark_of(props.get(AXIS), an_axis), _mark_of(props.get(REGULAR), a_regularity)
+    return {**({"lean": call} if axis and to_follow(axis) else {}), **({"regular": call} if plan and to_even(plan) else {})}
+
+
 def shapes(props: dict[str, dict]) -> dict[str, list[dict]]:
     """What a proposal keeps of how its solids were made, from their custom ``props`` by name: the ``regular`` plans and the ``axis``,
     of each kind the one that moves most - one left as it is, one made regular; one upright, one that leans."""
@@ -1229,6 +1242,9 @@ def _offered() -> list[tuple[str, str, dict]]:
          "marked as illustrative and are never proposed as units: every tree, field, canal or ground that only sets the scene goes there, "
          "never in the collection of an epoch.\n"
          "An object you change keeps its name: built again under a new name, it leaves the old one, and its proposal, behind.\n"
+         "A solid raised on remains that lean is never tilted or bent by you afterwards: a rotation that is not about z, another mesh, a modifier "
+         "that deforms it, an extrusion aslant are refused; one that the user made follow the remains is not turned at all. Any other change of a solid whose "
+         "card has a button takes the button away: the answer says so, tell the user.\n"
          "For an ancient ground do not invent the relief: surface lays it on the survey, within the outline.",
          _schema({"tool": {"type": "string", "enum": ["batch", "solid", "surface", "object", "mesh_edit", "modifier", "set", "material"]},
                   "arguments": {"type": "object", "description": "the arguments of the tool; for batch {\"steps\": [{\"op\", \"args\"}]}"},

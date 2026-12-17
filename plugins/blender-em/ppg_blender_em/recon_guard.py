@@ -416,6 +416,10 @@ def _created(kind: str, o: dict) -> tuple[int, list[float] | None]:
 
 
 # the modifiers and the operations after which an object is not larger than before
+_DEFORMS = {"CAST", "CURVE", "SCREW", "SHRINKWRAP", "SIMPLE_DEFORM"}  # the modifiers that move a wall aside, or bend it
+_FOLLOWS = {"offset_object", "use_object_offset", "mirror_object"}  # and the properties that give a copy the tilt of another object
+_BENDS = {k for kind in _DEFORMS for k in MODIFIERS[kind]} - {k for kind in {*MODIFIERS} - _DEFORMS for k in MODIFIERS[kind]} | _FOLLOWS | {"factor"}
+_SHADES = {"shade_smooth", "shade_flat", "shade_auto", "set_sharp", "normals"}  # the mesh edits that leave a solid as its call made it
 _SAME_SIZE = {"BEVEL", "SUBSURF", "DECIMATE", "TRIANGULATE", "WELD", "SMOOTH", "EDGE_SPLIT", "WEIGHTED_NORMAL", "REMESH"}
 _ENLARGES = {"extrude", "inset", "boolean", "symmetrize"}
 
@@ -870,7 +874,7 @@ class _Judge:
         self.objects[name] = o = {"type": "MESH", "writable": True, "own_data": True, "context": context, "parent": None,
                                   "collections": [place], "props": {}, "faces": 0, "size": None, **more}
         self.plan.names.append(name)
-        links = [k for k in o["props"] if k.startswith(LINK)]
+        links = [k for k in o["props"] if k.startswith(LINK) and k != AXIS]  # a copy stands as the solid it is of, and is as little to be tilted
         marks = {**({"unset": links} if links else {}), **({"props": {ILLUSTRATIVE: True}} if context else {})}
         if marks:
             self.after.append({"op": "object", "args": {"action": "custom_props", "objects": [name], **marks}})
@@ -895,6 +899,77 @@ class _Judge:
                             "The material '{0}' was not made by the assistant, or others use it too: create a new one").format(name))
         return name
 
+    # -- what only the user chooses --------------------------------------------------------------
+
+    def raised(self, name: str) -> dict | None:
+        """How the axis of a solid raised on remains that lean stands, by its mark; None for any other object. A mark that cannot be
+        read counts as the strictest: a solid that leans by the user's choice."""
+        text = (self.objects[name].get("props") or {}).get(AXIS)
+        if text is None:
+            return None
+        try:
+            mark = json.loads(text) if isinstance(text, str) else None
+        except ValueError:
+            mark = None
+        return mark if an_axis(mark) else {"follows": True}
+
+    def users(self, name: str, it: str, en: str) -> Refused:
+        """Why the model does not do ``it`` to a solid whose lean is the user's choice."""
+        return Refused(t("«{0}» sta su resti che pendono, e se debba pendere, e come, lo decide soltanto l'utente, qualunque cosa dica la richiesta: {1}. Dove i resti pendono di "
+                         "un numero di gradi, sulla scheda della proposta c'è il pulsante «Segui l'asse dei resti»: diglielo. Un solido diritto si può girare attorno "
+                         "a z, spostare o ingrandire; per dargli un'altra forma toglilo e rifallo con solid",
+                         "'{0}' stands on remains that lean, and only the user decides whether it is to lean, and how, whatever the request says: {1}. Where the remains lean by "
+                         "a number of degrees, the card of the proposal has the button 'Follow the axis of the remains': tell them. An upright solid may be turned about z, "
+                         "moved or made larger; to give it another shape remove it and make it again with solid").format(name, t(it, en)))
+
+    def posed(self, names: list[str], rotation=None, scale=None, below: bool = True) -> None:
+        """Refused when a ``rotation`` or a ``scale`` - [x, y, z], None for what is not known of one - would tilt one of the solids
+        ``names`` or of those that hang from them (``below``), or change how one that leans does."""
+        for name in dict.fromkeys([*names, *(self.below(names) if below else [])]):
+            mark = self.raised(name)
+            if mark is None:
+                continue
+            turned = [k for k, v in enumerate(rotation or ()) if v is None or abs(v) > 1e-6]
+            if {0, 1} & {*turned}:
+                raise self.users(name, "non si inclina con una rotazione", "it is not tilted by a rotation")
+            even = scale is None or scale[0] is not None and scale[0] > 0 and all(v is not None and abs(v - scale[0]) < 1e-6 for v in scale)
+            if mark["follows"] is not False and (turned or not even):
+                raise self.users(name, "pende come l'utente ha scelto, e non si ruota né si scala in modo diverso sui tre assi, che cambierebbe come pende",
+                                 "it leans as the user chose, and it is neither turned nor scaled differently on the three axes, which would change how it leans")
+
+    def mirrored(self, names: list[str]) -> None:
+        """Refused for a solid that leans: its other half would lean the other way."""
+        for name in names:
+            if (mark := self.raised(name)) and mark["follows"] is not False:
+                raise self.users(name, "pende come l'utente ha scelto, e specchiato penderebbe anche dall'altra parte",
+                                 "it leans as the user chose, and mirrored it would lean the other way too")
+
+    def kept(self, names: list[str], it: str, en: str) -> None:
+        """Refused when one of the ``names`` is a solid raised on remains that lean: ``it`` would deform it."""
+        for name in names:
+            if self.raised(name) is not None:
+                raise self.users(name, it, en)
+
+    def changed(self, names: list[str], moved: bool = False) -> None:
+        """The solids among ``names`` are no longer as the call that made them: the buttons of the card, which make them again by it, would
+        take the change away, and are no longer offered. ``moved``: nor is the plan where its mark says."""
+        for name in names:
+            props = self.objects[name].get("props") or {}
+            gone = [k for k in ((CALL, REGULAR) if moved else (CALL,)) if k in props]
+            if not gone:
+                continue
+            for key in gone:
+                del props[key]
+            self.after.append({"op": "object", "args": {"action": "custom_props", "objects": [name], "unset": gone}})
+            plan = t("né dice più quanto la pianta dista dai resti", "nor does it say how far the plan is from the remains") if REGULAR in gone else ""
+            self.plan.notes.append(t("«{0}» è stato cambiato dopo essere stato alzato: la sua scheda non offre più i pulsanti che lo rifarebbero com'era, togliendo la modifica{1}. "
+                                     "Se l'utente vuole che segua i resti, o la pianta regolare, va tolto e rifatto con solid, e poi cambiato di nuovo. Dillo all'utente",
+                                     "'{0}' was changed after it was raised: its card no longer offers the buttons that would make it again as it was, undoing the change{1}. "
+                                     "When the user wants it to follow the remains, or a regular plan, it has to be removed and made again with solid, then changed again. "
+                                     "Tell the user").format(name, plan and ", " + plan) if CALL in gone else
+                                   t("«{0}» non è più dov'era: la sua scheda non dice più quanto la pianta dista dai resti. Dillo all'utente",
+                                     "'{0}' is no longer where it was: its card no longer says how far the plan is from the remains. Tell the user").format(name))
+
     # -- the tools -----------------------------------------------------------------------------
 
     def step(self, tool, arguments) -> None:
@@ -917,8 +992,9 @@ class _Judge:
             self.plan.steps += [{"op": op, "args": args, **({"step": number} if k == told else {})}, *self.after]
         if tool in SHAPES and (kept := {k: json.dumps(v) for k, v in ((REGULAR, self.off), (AXIS, self.stood)) if v}):
             left = self.stood and to_follow(self.stood) or self.off and to_even(self.off)  # for the user to choose: the card makes it again with that
-            self.plan.steps.append({"op": "object", "args": {"action": "custom_props", "objects": [arguments["name"]],
-                                                             "props": {**kept, **({CALL: json.dumps({"tool": tool, "arguments": arguments})} if left else {})}}})
+            kept |= {CALL: json.dumps({"tool": tool, "arguments": arguments})} if left else {}
+            self.plan.steps.append({"op": "object", "args": {"action": "custom_props", "objects": [arguments["name"]], "props": kept}})
+            self.objects[arguments["name"]]["props"].update(kept)  # the steps that follow find it marked, as the next build will
         self.off = self.stood = None
 
     # -- shapes --------------------------------------------------------------------------------
@@ -1199,14 +1275,17 @@ class _Judge:
             shown = {options["collection"]}
             for _ in self.collections:  # and what is under it
                 shown |= {c for c, v in self.collections.items() if v.get("parent") in shown}
-            faces = sum(o.get("faces", 0) for o in self.objects.values() if shown & {*o.get("collections", ())})
+            inside = [n for n, o in self.objects.items() if shown & {*o.get("collections", ())}]
+            faces = sum(self.objects[n].get("faces", 0) for n in inside)
+            self.posed(inside, args.get("rotation"), args.get("scale"), below=False)  # shown again, and not tilted
         self.grow(name, faces, 0.1 if kind == "instance" else 1)
 
     def object_transform(self, args: dict) -> None:
         args["objects"] = self.own(args["objects"])
         if not {*_PLACE} & {*args}:
             raise Refused(t("object transform: serve location, rotation o scale", "object transform: location, rotation or scale is needed"))
-        self.below(args["objects"])
+        self.posed(args["objects"], args.get("rotation"), args.get("scale"))
+        self.changed([*args["objects"], *self.below(args["objects"])], moved=True)
 
     def object_duplicate(self, args: dict) -> None:
         source = self.find(args["objects"])
@@ -1221,6 +1300,7 @@ class _Judge:
         place = self.place(args)
         if old.get("context") is True:
             self.same_kind(source, place)
+        self.posed(source, args.get("rotation"), args.get("scale"), below=False)
         more = {k: old[k] for k in ("type", "parent", "props", "faces", "size") if k in old}
         self.born(name, place, **copy.deepcopy(more))
 
@@ -1238,6 +1318,7 @@ class _Judge:
                 raise Refused(t("«{0}» non può dipendere da sé stesso", "'{0}' cannot hang from itself").format(parent))
         for name in names:
             self.objects[name]["parent"] = parent or None
+        self.changed(names)  # where it is counts from another place now
 
     def object_join(self, args: dict) -> None:
         args["objects"] = names = self.own(args["objects"])
@@ -1246,6 +1327,7 @@ class _Judge:
         self.own_data(names)
         self.below(names)
         self.objects[names[0]] |= {"size": None, "faces": sum(self.objects[n].get("faces", 0) for n in names)}
+        self.changed(names[:1])
         if len({self.objects[n].get("context") is True for n in names}) > 1:
             raise Refused(t("object join: quello che sta in {0} non si mescola alle ricostruzioni",
                             "object join: what is in {0} does not mix with the reconstructions").format(CONTEXT))
@@ -1267,7 +1349,7 @@ class _Judge:
 
     def object_drop(self, args: dict) -> None:
         args["objects"] = self.own(args["objects"])
-        self.below(args["objects"])
+        self.changed([*args["objects"], *self.below(args["objects"])], moved=True)
 
     def object_collection(self, args: dict) -> None:
         mode, inner = args.get("mode"), args.pop("options", {}).get("mode")
@@ -1334,9 +1416,12 @@ class _Judge:
     def object_drape(self, args: dict) -> None:
         args["objects"] = self.own(args["objects"])
         args["surface"] = self.find(args.get("surface"), "surface")
-        self.below(args["objects"])
+        below = self.below(args["objects"])
+        if args.get("align_normal"):
+            self.kept([*args["objects"], *below], "non si posa secondo la pendenza di una superficie (align_normal)", "it is not laid along the slope of a surface (align_normal)")
         if args.get("mode") == "vertex_project":
             self.own_data(args["objects"])
+        self.changed([*args["objects"], *below], moved=True)
 
     def object_scatter(self, args: dict) -> None:
         args["objects"] = self.own(args["objects"])
@@ -1344,6 +1429,10 @@ class _Judge:
         if "exclude" in args:
             args["exclude"] = self.find(args["exclude"], "exclude")
         self.same_kind(args["objects"], self.place(args))
+        self.kept(args["objects"], "non se ne spargono copie, che starebbero ognuna a suo modo: duplicalo", "no copies of it are scattered, each of which would stand its own way: duplicate it")
+        for name in args["objects"]:
+            if {REGULAR, CALL} & {*(self.objects[name].get("props") or {})}:  # each copy would bear the call of the first, and its button would put them all in its place
+                raise Refused(t("«{0}» è un solido alzato sui resti, e non se ne spargono copie: duplicalo", "'{0}' is a solid raised on the remains, and no copies of it are scattered: duplicate it").format(name))
         each = max(self.objects[n].get("faces", 0) for n in args["objects"])
         self.added += int(each * args.get("count", 20) * (1 if args.get("linked") is False else 0.1))  # linked copies share the mesh
         self.reasonable()
@@ -1368,7 +1457,11 @@ class _Judge:
         return out
 
     def modified(self, names: list[str], kind: str | None, props: dict) -> None:
-        """The triangles after a modifier added (``kind``) or changed."""
+        """The triangles after a modifier added (``kind``) or changed. None that bends a solid raised on remains that lean."""
+        if kind in _DEFORMS or (_FOLLOWS if kind else _BENDS) & {*props}:  # of one that is changed only the properties are known
+            self.kept(names, "un modificatore che lo piega o lo sposta di lato non gli si dà", "it is given no modifier that bends it or moves it aside")
+        if kind == "MIRROR":
+            self.mirrored(names)
         for name in names:
             o = self.objects[name]
             faces = _modified(kind, props, o.get("faces", 0), o.get("size"))
@@ -1396,6 +1489,7 @@ class _Judge:
             self.modified(args["objects"], None, args["props"])
         elif action == "apply":
             self.own_data(args["objects"])
+            self.changed(args["objects"])
         return args
 
     def do_mesh_edit(self, args: dict) -> dict:
@@ -1404,6 +1498,12 @@ class _Judge:
             return self.set_geometry(args)
         args["objects"] = names = self.own(args["objects"])
         self.own_data(names)
+        if op == "extrude" and (delta := args.get("delta")) and abs(delta[2]) > 1e-6 and max(abs(delta[0]), abs(delta[1])) > 1e-6:
+            self.kept(names, "non si estrude di sbieco, che lo farebbe pendere", "it is not extruded aslant, which would make it lean")
+        if op == "symmetrize":
+            self.mirrored(names)
+        if op not in _SHADES:
+            self.changed(names)
         if op == "set_face_material":
             self.material(args.get("material"))
         if op == "boolean":
@@ -1440,6 +1540,8 @@ class _Judge:
         if name in self.objects:
             self.own([name])
             self.own_data([name])
+            self.kept([name], "la sua mesh non si sostituisce con un'altra", "its mesh is not replaced by another")
+            self.changed([name])
             if {"collection", "location"} & {*args} or self.objects[name].get("type") != "MESH":
                 raise Refused(t("mesh_edit set_geometry: «{0}» c'è già: solo la sua mesh si sostituisce, senza collection né location",
                                 "mesh_edit set_geometry: '{0}' is already there: only its mesh is replaced, without collection or location").format(name))
@@ -1493,6 +1595,7 @@ class _Judge:
             values = self.modifier_props(values, _any_modifier, found["mod"])
             self.modified([name], None, values)
             return {"target": f'objects["{name}"].modifiers["{found["mod"]}"]', "values": values}
+        posed: dict[str, list] = {}
         for key, value in values.items():
             custom = re.fullmatch(r'\["([^"\\]+)"\]', key)
             moves = re.fullmatch(r"(\w+?)(\[[0-2]\])?", key)
@@ -1502,8 +1605,15 @@ class _Judge:
                 check = _MOVES[moves[1]]
                 fields({key: value}, {key: check if moves[2] else _list(check, 3, 3)}, "set")
                 self.below([name])
+                if moves[2]:  # one of the three: the others stay as they are, and a size says nothing of the scale
+                    posed.setdefault(moves[1], [0, 0, 0] if moves[1] == "rotation_euler" else [None] * 3)[int(moves[2][1])] = value
+                else:
+                    posed[moves[1]] = list(value) if moves[1] in ("rotation_euler", "scale") else [None] * 3
             else:
                 fields({key: value}, _OBJECT_SET, f"set object:{name}")
+        if posed:
+            self.posed([name], posed.get("rotation_euler"), posed.get("scale", posed.get("dimensions")))
+            self.changed([name, *self.below([name])], moved=True)
         return {"target": f'objects["{name}"]', "values": values}
 
 
