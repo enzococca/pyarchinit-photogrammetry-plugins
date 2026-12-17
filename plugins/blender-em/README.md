@@ -163,6 +163,11 @@ build for it; the reconstructions made on another computer can be reviewed and a
 
 Asking again about a hypothesis not accepted yet ("make it higher") replaces it, and keeps what you had chosen.
 
+Walls, towers, stretches of a circle and arches are made by the plugin from the measures the model gives, on the plan of the remains: they
+are closed solids, with their volume. An ancient ground is laid on the survey at the distance you say. **One lower than the survey is
+covered by it**, and by the proxy of the layer above: hide both in Blender (the eye in the list of the objects) to see it. The hypotheses
+are plain shapes of one colour, with no texture: they show what is supposed, not how it looked.
+
 ### Hypotheses and illustrative context
 
 What is proposed as a unit is a **hypothesis**: it goes into the collection `PPG Ricostruzioni` of Blender, one
@@ -201,7 +206,11 @@ PyArchInit and EMtools can write it again without losing them. A unit of the sam
 * What the program updates in Blender clears its redo (Ctrl+Shift+Z), not its undo.
 * Closing the program closes the link, never Blender.
 
-<!-- EVALUATION, to fill after evaluation/run_recon.py (date, model, requests passed of those asked): not filled yet -->
+**How well a model does.** On 17 December 2026 Qwen4-35B-A3B, on the PCSS service, was asked ten reconstructions on two synthetic
+trenches, three times each, in Italian, and what it built was measured (heights within 5 cm, plan within 10 %). On the first trench
+15 of 15 were right; the tools were improved on it, so it says little of other sites. On the second, kept apart, 13 of 15; repeated five
+times while the last faults were mended, it went from 11 to 14 of 15. What failed there: the opening of a door measured wrong, and a base
+in two steps with the step at the wrong height. So check the measures. Other models were not tried; `evaluation/run_recon.py` asks them the same.
 
 ## On the web site
 
@@ -258,7 +267,7 @@ export, import into the scene, a proxy modelled and sent, taken by the program a
 without a duplicate; the cameras registered on the undistorted photos.
 
 `tests/test_recon_blender.py` runs the reconstructions in a real Blender with a user folder of its own; without `PPG_TEST_BMCP` only
-what needs Blender alone. `evaluation/run_recon.py` asks a model five reconstructions on a synthetic trench and scores their geometry
+what needs Blender alone. `evaluation/run_recon.py` asks a model five reconstructions on a synthetic trench (`--control`: on a second one) and scores their geometry
 (height, footprint, openings): see its first lines.
 
 Licence: GPL-2.0-or-later, like the program the plugin runs in. Author: Enzo Cocca.

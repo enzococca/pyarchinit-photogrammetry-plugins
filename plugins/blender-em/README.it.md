@@ -162,6 +162,11 @@ rust-blender-mcp non c'è per quel sistema; lì le ricostruzioni fatte su un alt
 
 Chiedere di nuovo di un'ipotesi non ancora accettata («falla più alta») la sostituisce, e tiene ciò che avevi scelto.
 
+Muri, torri, tratti di cerchio e archi li fa il plugin con le misure che dà il modello, sulla pianta dei resti: sono solidi chiusi, con il
+loro volume. Un piano antico è steso sul rilievo alla distanza che dici. **Uno più basso del rilievo ne è coperto**, come dal proxy dello
+strato che ha sopra: per vederlo nascondili in Blender (l'occhio nell'elenco degli oggetti). Le ipotesi sono forme semplici di un solo
+colore, senza texture: mostrano ciò che si suppone, non l'aspetto che aveva.
+
 ### Ipotesi e contesto illustrativo
 
 Ciò che è proposto come unità è un'**ipotesi**: va nella collezione `PPG Ricostruzioni` di Blender, una collezione per
@@ -201,7 +206,12 @@ ed EMtools possono riscriverlo senza perderle. Un'unità dello stesso tempo di q
 * Ciò che il programma aggiorna in Blender azzera il suo *ripeti* (Ctrl+Shift+Z), non il suo *annulla*.
 * Chiudere il programma chiude il collegamento, mai Blender.
 
-<!-- EVALUATION, to fill after evaluation/run_recon.py (date, model, requests passed of those asked): not filled yet -->
+**Quanto riesce un modello.** Il 17 dicembre 2026 a Qwen4-35B-A3B, sul servizio PCSS, sono state chieste dieci ricostruzioni su due
+trincee sintetiche, tre volte ciascuna, in italiano, misurando ciò che costruiva (altezze entro 5 cm, pianta entro il 10 %). Sulla prima
+trincea 15 su 15 erano giuste; gli strumenti sono stati migliorati su quella, quindi dice poco di altri siti. Sulla seconda, tenuta da parte,
+13 su 15; ripetuta cinque volte mentre si correggevano gli ultimi difetti, è andata da 11 a 14 su 15. Che cosa è fallito lì: la luce di una
+porta misurata male e un basamento a due gradini con il gradino alla quota sbagliata. Perciò controlla le misure. Altri modelli non sono stati
+provati; `evaluation/run_recon.py` chiede loro le stesse cose.
 
 ## Sul sito web
 
@@ -257,7 +267,7 @@ camere registrate sulle foto raddrizzate. La sincronizzazione gira contro un hos
 protocollo di EMtools, con il `cmd_id` controllato sul valore che dà EMtools 1.6.
 
 `tests/test_recon_blender.py` prova le ricostruzioni in un Blender vero con una cartella utente sua; senza `PPG_TEST_BMCP` solo ciò che
-chiede soltanto Blender. `evaluation/run_recon.py` chiede a un modello cinque ricostruzioni su una trincea sintetica e ne valuta la
+chiede soltanto Blender. `evaluation/run_recon.py` chiede a un modello cinque ricostruzioni su una trincea sintetica (`--control`: su una seconda) e ne valuta la
 geometria (altezza, pianta, aperture): vedi le sue prime righe.
 
 Licenza: GPL-2.0-or-later, come il programma in cui il plugin gira. Autore: Enzo Cocca.
