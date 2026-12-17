@@ -97,7 +97,8 @@ class FakeBlender:
         self.answers = {}  # name of a tool: the answer to give instead
         self.before_batch = None
         self.shift = [300000.0, 4500000.0, 99.0]  # ppg_shift of the scene, None: the live link never ran
-        self.shapes = {}  # name: (vertices, faces, 4x4 matrix) of a mesh, Z up; a box when it is not here, None: no faces
+        # the proxies stand apart from what is built, which is about the origin
+        self.shapes = {"US12": box(at=(50, 0, 0)), "US13": box(at=(60, 0, 0))}  # name: (vertices, faces, 4x4 matrix) of a mesh, Z up; a box when it is not here, None: no faces
         self.places = {}  # the matrix of an empty
         self.hidden = set()
         self.islands = {}  # how many, when not one

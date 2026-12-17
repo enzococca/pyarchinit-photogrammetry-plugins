@@ -316,11 +316,19 @@ def test_the_fields_are_in_the_description():
 
 
 def test_a_whole_proposed_as_the_missing_part_is_said(session, blender):
-    """Its box holds all the remains it completes: either it is the whole, or it is built through them."""
+    """Its box holds all the remains it completes: either it is the whole, or it is built through them. Refused once: the box may be
+    around the remains without touching them, and then the same proposal again is taken, with the doubt said."""
+    from ppg_blender_em.recon import Ledger
+
     for name, (low, high), part, warned in (("Tutto", (0, 2.4), "missing", True), ("Sopra", (0.8, 2.4), "missing", False), ("Intero", (0, 2.4), "whole", False)):
         blender.shapes[name] = box((4, 0.6, high - low), (3, 1.3, (low + high) / 2))
         run(session, "build", tool="object", arguments={"action": "create", "kind": "cube", "name": name})
-        said = run(session, "recon_propose", name=name, completes=["1.US12"], method="prova", objects=[name], part=part, epoch="Fase II")
+        call = dict(name=name, completes=["1.US12"], method="prova", objects=[name], part=part, epoch="Fase II")
+        if warned:
+            before = len(Ledger(blender.folders).all())
+            error = session.run("recon_propose", call)["error"]
+            assert "whole" in error and "0.8" in error and len(Ledger(blender.folders).all()) == before
+        said = run(session, "recon_propose", **call)
         assert any("whole" in w for w in said["warnings"]) is warned, name
 
 

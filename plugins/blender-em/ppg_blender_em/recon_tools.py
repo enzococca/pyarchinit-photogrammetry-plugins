@@ -225,6 +225,7 @@ class LiveSession:
         self._turn = 0
         self._token, self._count = uuid.uuid4().hex[:8], 0
         self._builds: list[_Build] = []
+        self._doubted: set[tuple] = set()  # the proposals refused once, by turn
         self._deleted: set[str] = set()  # by the builds of this session
         self._late: _Build | None = None  # sent, and not known to have ended
         self._lock = threading.Lock()
@@ -845,6 +846,10 @@ class LiveSession:
             if other:
                 raise Refused(t("«{0}» è costruito nell'epoca «{1}», non in «{2}»", "'{0}' is built in the epoch '{1}', not in '{2}'")
                               .format(name, other, epoch.name))
+        doubt = self._holding(names, {u["id"] for u in completes}, known) if part == "missing" else ""
+        if doubt and (self._turn, *names) not in self._doubted:  # once: a box may be around the remains without touching them
+            self._doubted.add((self._turn, *names))
+            raise Refused(doubt)
         ref = lambda e: {"id": e.id, "name": e.name} if e else None  # noqa: E731
         built = next(iter(built_in.values())) if len(built_in) == 1 else None  # they were built for that epoch
         proposal = {"name": arguments["name"].strip(), "type": kind, "part": part, "later": arguments.get("later"), "epoch": ref(epoch),
@@ -858,26 +863,27 @@ class LiveSession:
             taken["areas"] = sorted(areas)
         answer = {**proposal, **{k: v for k, v in taken.items() if k != "id"}, "proposal": taken.get("id"),
                   "completes": [u["name"] for u in completes], "rests_on": [u["name"] for u in rests_on]}
-        if part == "missing":
-            whole = self._holding(names, {u["id"] for u in completes}, known)
-            if whole:
-                answer["warnings"] = [*answer.get("warnings", []), t(
-                    "Questi oggetti occupano anche il posto di {0}, ma sono proposti come parte mancante (part=missing): se rifanno tutta l'unità "
-                    "riproponili con part=whole; se deve essere solo ciò che manca, costruiscila da dove finiscono i resti",
-                    "These objects also fill the place of {0}, but are proposed as the missing part (part=missing): when they make the whole unit "
-                    "propose them again with part=whole; when only what is lost is meant, build it from where the remains end").format(", ".join(whole))]
+        if doubt:
+            answer["warnings"] = [*answer.get("warnings", []), doubt]
         if context:
             answer["left_out"] = context
         return answer
 
-    def _holding(self, names: list[str], units: set[str], known: dict) -> list[str]:
-        """The proxies of the ``units`` that are wholly inside the box of the objects."""
+    def _holding(self, names: list[str], units: set[str], known: dict) -> str:
+        """The doubt on a missing part that seems to be the whole: the proxies of the ``units`` inside the box of the objects. "" without any."""
         proxies = [n for n, o in known.items() if o["props"].get(LINK + "kind") == "proxy" and str(o["props"].get(LINK + "node_id")) in units]
         if not proxies:
-            return []
+            return ""
         boxes = self._boxes([*names, *proxies])
         low, high = np.min([boxes[n][0] for n in names], axis=0) - 0.02, np.max([boxes[n][1] for n in names], axis=0) + 0.02
-        return [n for n in proxies if (np.array(boxes[n][0]) >= low).all() and (np.array(boxes[n][1]) <= high).all()]
+        inside = [n for n in proxies if (np.array(boxes[n][0]) >= low).all() and (np.array(boxes[n][1]) <= high).all()]
+        return t("Questi oggetti occupano anche il posto dei resti ({0}) ma sono proposti come parte mancante (part=missing), e il volume li conterebbe: "
+                 "se deve essere solo ciò che manca rifalli da dove finiscono i resti, se rifanno tutta l'unità proponili con part=whole. Se i resti "
+                 "ne sono davvero fuori, ripeti la proposta com'è",
+                 "These objects also fill the place of the remains ({0}) but are proposed as the missing part (part=missing), and the volume would count them: "
+                 "when only what is lost is meant make them again from where the remains end, when they make the whole unit propose them with part=whole. "
+                 "When the remains are really outside them, repeat the proposal as it is").format(
+            ", ".join(f"{n}: z {boxes[n][0][2]:g} - {boxes[n][1][2]:g}" for n in inside)) if inside else ""
 
     def _boxes(self, names: list[str]) -> dict[str, list]:
         """The two ends of the box of each object in the scene."""
