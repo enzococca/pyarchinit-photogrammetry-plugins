@@ -103,6 +103,20 @@ def _closed(mesh) -> bool:
     return bool(mesh.is_watertight) or _balanced(mesh)
 
 
+def _one_piece(mesh) -> bool:
+    """Whether the faces hold together by their edges. Plain numpy: trimesh needs a graph library for it."""
+    pairs, label = np.asarray(mesh.face_adjacency), np.arange(len(mesh.faces))
+    while len(pairs):
+        a, b = label[pairs[:, 0]], label[pairs[:, 1]]
+        apart = a != b
+        if not apart.any():
+            break
+        np.minimum.at(label, np.maximum(a, b)[apart], np.minimum(a, b)[apart])
+        while (label[label] != label).any():
+            label = label[label]
+    return not label.any()
+
+
 COLUMNS = 160  # per side of the plan
 
 
@@ -159,13 +173,15 @@ def _columns(vertices: np.ndarray, faces: np.ndarray, oriented: bool = True) -> 
 
 def _volume(mesh) -> tuple[float, bool]:
     """The volume of a closed mesh, and whether it is approximate: exact unless its solids overlap or have faces
-    the wrong way."""
+    the wrong way. One solid alone has none to overlap with."""
     v = np.asarray(mesh.vertices, float)
     v = v - v.mean(0)  # map coordinates: the signed volume is the difference of large numbers
     if not _balanced(mesh):
         return _columns(v, np.asarray(mesh.faces), oriented=False)[0], True
     tri = v[np.asarray(mesh.faces)]
     signed = float(np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum() / 6)
+    if mesh.is_watertight and _one_piece(mesh):
+        return abs(signed), False
     solid, seen = _columns(v, np.asarray(mesh.faces))
     if signed < 0:
         signed, seen = -signed, -seen
@@ -209,6 +225,16 @@ def measure(vertices, faces) -> dict:
             "vertices": v, "faces": f}
 
 
+def world_of(glb: Path, shift) -> tuple[np.ndarray, np.ndarray]:
+    """The vertices and the faces of a glTF sent from Blender, in the CRS of the chunk."""
+    import trimesh
+
+    loaded = trimesh.load(str(glb), force="mesh")
+    if loaded is None or not len(getattr(loaded, "faces", [])):
+        raise ValueError("no mesh in the file")
+    return from_gltf(np.asarray(loaded.vertices)) + np.asarray(shift or [0.0, 0.0, 0.0], float), np.asarray(loaded.faces)
+
+
 def unit_for(matrix: Matrix | None, name: str, node_id: str | None):
     """The unit of the matrix an object sent from Blender stands for: by the id of its node, else by
     its name (exact, or ending with ``.<unit>``: EMtools puts the code of the graph before it)."""
@@ -243,7 +269,7 @@ def _hypothesis(folders: Folders, info: dict, name: str):
     """The accepted reconstruction that what was sent stands for, by the proposal it says or by the name of the
     object; None when it is none. Raises :class:`_NoUnit` for a part of one, for one that is not accepted, for an object
     of PPG Ricostruzioni that is of none, and for what illustrates the context."""
-    from .recon import ACCEPTED, DISCARDED, Ledger
+    from .recon import ACCEPTED, Ledger, live
 
     if info.get("context"):
         raise _NoUnit(t("illustra l'ambiente («{0}»): non è un'unità", "it illustrates the environment ('{0}'): it is no unit").format(CONTEXT))
@@ -251,7 +277,7 @@ def _hypothesis(folders: Folders, info: dict, name: str):
     if info.get("proposal"):
         found = next((p for p in proposals if p.id == info["proposal"]), None)
     else:
-        found = next((p for p in reversed(proposals) if name in p.objects and p.state != DISCARDED), None)
+        found = next((p for p in reversed(proposals) if name in p.objects and live(p)), None)
         if found is None:
             if info.get("recon"):
                 raise _NoUnit(t("è in «{0}» ma non è di nessuna ricostruzione accettata: spostalo fuori da lì se è il proxy di un'unità",
@@ -302,8 +328,6 @@ def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None) -
     """The proxies waiting in the inbox into ``chunk.meta["proxies"]``. Returns ``taken`` (the names
     of the entries), ``replaced``, ``open`` (no volume), ``approximate`` (solids that overlap), ``errors`` (``{file: reason}``) and
     ``republish`` (entries that were published in PyArchInit with another geometry)."""
-    import trimesh
-
     from pyarchinit_photogrammetry.io.mesh_ply import write_mesh_ply
 
     progress = progress or (lambda *a: None)
@@ -320,12 +344,7 @@ def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None) -
         try:
             raw = desc.read_bytes()
             info = json.loads(raw.decode("utf-8"))
-            loaded = trimesh.load(str(glb), force="mesh")
-            if loaded is None or not len(getattr(loaded, "faces", [])):
-                raise ValueError("no mesh in the file")
-            shift = np.asarray(info.get("shift") or [0.0, 0.0, 0.0], float)
-            world = from_gltf(np.asarray(loaded.vertices)) + shift
-            m = measure(world, np.asarray(loaded.faces))
+            m = measure(*world_of(glb, info.get("shift")))
         except Exception as exc:  # noqa: BLE001 - the file stays in the inbox, the reason is said
             report["errors"][glb.name] = str(exc)
             continue

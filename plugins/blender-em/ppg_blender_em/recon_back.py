@@ -22,15 +22,17 @@ import contextlib
 import json
 import logging
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
+
 from .build import _key, _name
 from .emjson import Epoch, Matrix, Unit
-from .inbox import inbox
+from .inbox import inbox, measure, world_of
 from .mcp_client import _without_folders
-from .recon import ACCEPTED, SAME_TIME, Ledger, Proposal, ReconError, _find
+from .recon import _LOCK, ACCEPTED, SAME_TIME, Ledger, Proposal, ReconError, _find
 from .scene import _UNSAFE, Folders, _replace, read_manifest
 from .texts import t
 
@@ -50,7 +52,8 @@ def _accepted(proposal: Proposal, folders: Folders) -> Proposal:
 def deliver(proposal: Proposal, session) -> Path:
     """The objects of an accepted reconstruction, as they are now in the Blender of ``session`` (:class:`.recon_tools.
     LiveSession`), into the inbox of the EM project: one glTF with its description, called as the unit. Returns the glTF;
-    :func:`.inbox.take` brings it into the chunk. Raises :class:`.recon_guard.Refused`, and then nothing was written. It
+    :func:`.inbox.take` brings it into the chunk. The measures of the proposal become those of the
+    file. Raises :class:`.recon_guard.Refused`, and then nothing was written. It
     waits for Blender: not to be called in the thread of the interface."""
     p = _accepted(proposal, session.folders)
     folder = inbox(session.folders)
@@ -67,6 +70,7 @@ def deliver(proposal: Proposal, session) -> Path:
         info = {"name": p.unit, "node_id": p.node_id, "kind": "proxy", "shift": shift, "virtual": True, "proposal": p.id,
                 "sent": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         said.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+        measured = _measured(part)
         _accepted(p, session.folders)  # not withdrawn while Blender was writing
         desc.unlink(missing_ok=True)  # the description last: without it the inbox does not look at the glTF
         _replace(part, target)
@@ -76,7 +80,28 @@ def deliver(proposal: Proposal, session) -> Path:
     finally:
         for f in (part, said):
             f.unlink(missing_ok=True)
+    if measured:
+        try:
+            with _LOCK:
+                now = Ledger(session.folders).get(p.id)
+                if now is not None:
+                    Ledger(session.folders).save(replace(now, **measured))
+        except ReconError as exc:  # the proxy is in the inbox, which measures it again
+            log.warning("%s: the measures were not written: %s", p.unit, exc)
     return target
+
+
+def _measured(glb: Path) -> dict:
+    """The fields of a proposal measured on what was exported: Blender may say the box of the control points of a curve."""
+    try:
+        vertices, faces = world_of(glb, None)
+        m = measure(vertices, faces)
+    except Exception as exc:  # noqa: BLE001 - the inbox says what is wrong with the file
+        log.warning("%s was not measured (%s)", glb.name, type(exc).__name__)
+        return {}
+    size = np.ptp(vertices[np.unique(faces)], axis=0)
+    return {"height": round(float(size[2]), 3), "footprint": round(float(size[0] * size[1]), 3),
+            "volume": round(float(m["volume_m3"]), 4) if m["closed"] else None, "approximate": bool(m["approximate"])}
 
 
 # -- the form of PyArchInit ------------------------------------------------------------------------
@@ -270,7 +295,8 @@ def _rows(form: dict) -> set[tuple[str, str, str]]:
 
 def _reciprocals(others: list[tuple], bridge, done: Form) -> None:
     """The relations said on the forms of the other units, each read again and written by its own id: the number, or the
-    number and the type, may be of another form. Those that are there already are left."""
+    number and the type, may be of another form. One that says anything of the hypothesis already is left as it is: two
+    relations between the same units would contradict each other."""
     from pyarchinit_photogrammetry.pyarchinit.bridge import parse_relationships
 
     for form, row, text in others:
@@ -282,7 +308,12 @@ def _reciprocals(others: list[tuple], bridge, done: Form) -> None:
                 why = t("nel frattempo è cambiata", "it has changed meanwhile")
             elif not _plain(now.get("rapporti")):
                 why = t("i suoi rapporti non sono scritti come li scrive PyArchInit", "its relations are not written as PyArchInit writes them")
-            elif (row[0], row[1], row[2]) not in _rows(now):
+            elif (row[0], row[1], row[2]) in _rows(now):
+                pass
+            elif already := [r[0].strip() for r in parse_relationships(now.get("rapporti"))
+                             if (r[1].strip(), r[2].strip() or _place(now)[0]) == (row[1], row[2])]:
+                why = t("dice già «{0}» di questa unità, e resta com'è", "it already says '{0}' of this unit, and stays so").format(", ".join(already))
+            else:
                 if bridge.update_us(now["id_us"], rapporti=[*parse_relationships(now.get("rapporti")), row]) != 1:
                     why = t("non è stata scritta", "it was not written")
                 elif not done.created:

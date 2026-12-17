@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
-from fake_blender import FakeBlender, thing
+from fake_blender import FakeBlender, box, thing
 
 from ppg_blender_em import emjson, recon_guard, scene
 from ppg_blender_em import recon_tools as rt
@@ -903,14 +903,6 @@ def propose(session, **more):
                                          "method": "per simmetria con il muro sud", **more})
 
 
-def discard(session):
-    """The user says no to what is waiting: its objects may be proposed again."""
-    ledger = Ledger(session.folders)
-    for p in ledger.all():
-        p.state = "discarded"
-        ledger.save(p)
-
-
 def test_a_proposal_takes_what_was_built_in_the_turn(blender, built):
     answer = propose(built)
     assert answer["proposal"] and answer["objects"] == ["Muro"] and answer["type"] == "USVs" and answer["part"] == "missing"
@@ -928,9 +920,35 @@ def test_a_proposal_reaches_the_ledger(blender, built):
     assert (kept.id, kept.unit, kept.objects, kept.later, kept.state) == (answer["proposal"], "1.USVs1", ["Muro"], True, "proposed")
     assert (kept.request, kept.provider, kept.model) == ("Alza il muro", "anthropic", "un-modello")
     assert (kept.volume, kept.height, kept.footprint) == (6, 3, 2) and RECON not in answer and CONTEXT not in kept.collections
-    assert "Muro nord" in propose(built)["error"]
-    discard(built)
-    assert propose(built)["unit"] == "1.USVs2"
+    again = propose(built, name="Muro alto", type="USVn")
+    assert again["unit"] == "1.USVn1" and again["replaces"] == ["Muro nord"] and len(Ledger(built.folders).all()) == 2
+
+
+def test_what_the_user_chose_stays_when_the_model_proposes_again(blender, built):
+    from ppg_blender_em import recon
+
+    first = Ledger(built.folders).get(propose(built)["proposal"])
+    recon.choose(first, built.matrix, built.folders, epoch="Fase I", node_type="VSF", later=False)
+    answer = propose(built, epoch=None)  # nothing said, but the object is in the collection of Fase II
+    assert (answer["type"], answer["epoch"], answer["later"], answer["unit"]) == ("VSF", "Fase I", False, "1.VSF1")
+    answer = propose(built, epoch="Fase II", type="USVs")
+    assert (answer["type"], answer["epoch"]) == ("USVs", "Fase II")
+
+
+def test_the_measures_are_those_of_the_surface(blender, built):
+    """As Blender 5.1 gives them: the bound_box of a subdivided mesh is its cage, with the loose vertices."""
+    blender.cages["Muro"] = ((-4, -4, -4), (4, 4, 4))
+    assert propose(built)["measures"] == {"size_m": [2, 1, 3], "height_m": 3, "box_footprint_m2": 2, "volume_m3": 6}
+    build(built, "object", epoch="Fase II", action="create", kind="cube", name="Arco")
+    blender.objects["Arco"]["type"] = "CURVE"
+    blender.cages["Arco"] = ((-1, -1, 0), (1, 1, 3.5))  # its control points and its radius
+    blender.shapes["Arco"] = box((2, .4, 1.8), (0, 0, .9))
+    for names, height in ((["Arco"], 3.5), (["Muro", "Arco"], 5.9)):
+        answer = propose(built, objects=names)
+        assert answer["measures"]["height_m"] == height and "Arco" in answer["measures"]["approximate"]
+        assert Ledger(built.folders).get(answer["proposal"]).approximate is True
+    blender.islands["Muro"] = 30  # the server says 25
+    assert "Muro" in propose(built, objects=["Muro"])["measures"]["approximate"]
 
 
 def test_a_proposal_without_an_epoch_takes_the_one_it_is_built_in(blender, built):
@@ -938,7 +956,6 @@ def test_a_proposal_without_an_epoch_takes_the_one_it_is_built_in(blender, built
         answer = propose(built, **more)
         assert answer["to_choose"] == [] and answer["epoch"] == "Fase II"
         assert Ledger(built.folders).get(answer["proposal"]).epoch == {"id": "e2", "name": "Fase II"}
-        discard(built)
 
 
 def test_what_the_user_must_know_reaches_the_model_without_the_site(blender, built):
@@ -950,7 +967,6 @@ def test_what_the_user_must_know_reaches_the_model_without_the_site(blender, bui
     for u, area, graph in zip(built.matrix.units, "112", ("Scavo|A", "Scavo|B", "Scavo|B")):
         u.data["area"], u.graph_id = area, graph
     built.matrix.graphs = ["Scavo|A", "Scavo|B"]
-    discard(built)
     answer = propose(built, completes=["n12", "n13", "n14"], objects=["Muro"])
     assert answer["to_choose"] == ["area"] and answer["areas"] == ["1 (A)", "1 (B)", "2 (B)"] and "Scavo" not in json.dumps(answer)
 

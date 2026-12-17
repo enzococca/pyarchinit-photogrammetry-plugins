@@ -3,7 +3,8 @@
 A proposal (:class:`Proposal`) is what the assistant built for a request, with what it completes or rests on, its
 epoch, its measures and the words of the request. ``recon.json``, in the EM project, keeps them all
 (:class:`Ledger`): proposed, accepted, discarded - the last ones too, so that a number once given is never given to
-another hypothesis.
+another hypothesis - and superseded. A new proposal on the objects of one nobody has accepted yet takes its place
+(«make it higher»): its number too, when the type and the area are the same, and what the user had chosen.
 
 Only the user accepts. :func:`accept` writes the unit - USVs, USVn or VSF - into ``<site>.recon.em.json`` beside the
 em.json, which is never touched: PyArchInit and EMtools write that again whole. The overlay has the format of an
@@ -48,7 +49,7 @@ log = logging.getLogger(__name__)
 TYPES = ("USVs", "USVn", "VSF")  # the virtual units of the Extended Matrix a proposal may be
 LEDGER = "recon.json"
 FORMAT, VERSION = "ppg-recon", 1
-PROPOSED, ACCEPTED, DISCARDED = "proposed", "accepted", "discarded"
+PROPOSED, ACCEPTED, DISCARDED, SUPERSEDED = "proposed", "accepted", "discarded", "superseded"
 AFTER, SAME_TIME, DOCUMENTED = "is_after", "has_same_time", "has_documentation"
 DOCUMENT = "document"  # the node_type of the DocumentNode of s3dgraphy
 _LOCK = threading.RLock()  # the assistant proposes in a thread of its own
@@ -75,7 +76,10 @@ class Proposal:
     ``graph_id``) when the units are in several; ``completes`` and ``rests_on``: ``{"id", "name"}`` of units;
     ``site``: the site of those units; ``warnings``: what the user should know before accepting; ``unit``: the name it
     has or would have in the matrix; ``node_id``: its unit once accepted, kept when it is withdrawn (then it is
-    ``discarded``). Volume in m3, height in m, footprint of the box in m2; None: not measured."""
+    ``discarded``). Volume in m3, height in m, footprint of the box in m2; None: not measured; ``approximate``: not all
+    of them are exact. ``chosen``: what the user chose (``type``, ``epoch``, ``later``, ``area`` with ``graph_id``);
+    ``replaced_by``: the id of the proposal that took its place; ``left``: the objects of those it replaced that are not
+    its own."""
 
     id: str
     name: str
@@ -104,11 +108,20 @@ class Proposal:
     site: str = ""
     warnings: list[str] = field(default_factory=list)
     site_said: bool = False  # by the form of a unit; else it is how the graph is called
+    approximate: bool = False
+    chosen: dict = field(default_factory=dict)
+    replaced_by: str = ""
+    left: list[str] = field(default_factory=list)
 
     @property
     def to_choose(self) -> list[str]:
         """What the user must still choose before accepting: ``epoch``, ``area``."""
         return [k for k in ("epoch", "area") if getattr(self, k) is None]
+
+
+def live(p: Proposal) -> bool:
+    """Whether ``p`` stands, proposed or accepted: its objects are its own."""
+    return p.state in (PROPOSED, ACCEPTED)
 
 
 # -- files -----------------------------------------------------------------------------------------
@@ -164,9 +177,10 @@ def _proposal(row) -> Proposal:
         return isinstance(value, dict) and all(isinstance(value.get(k), str) for k in ("id", "name"))
 
     if not texts([p.id, p.name, p.node_type, p.state, p.node_id, p.unit, p.site, p.graph_id, p.overlay, p.request, p.method, p.provider,
-                  p.model, p.created]) or not all(map(texts, (p.objects, p.collections, p.warnings))) or \
+                  p.model, p.created, p.replaced_by]) or not all(map(texts, (p.objects, p.collections, p.warnings, p.left))) or \
             not all(isinstance(x, list) and all(map(named, x)) for x in (p.completes, p.rests_on)) or \
-            not (p.epoch is None or named(p.epoch)) or not (p.area is None or isinstance(p.area, str)):
+            not (p.epoch is None or named(p.epoch)) or not (p.area is None or isinstance(p.area, str)) or not isinstance(p.chosen, dict) or \
+            not (p.chosen.get("epoch") is None or named(p.chosen["epoch"])):
         raise TypeError("a field of an unexpected type")
     return p
 
@@ -194,15 +208,15 @@ class Ledger:
     def get(self, key: str) -> Proposal | None:
         return next((p for p in self.all() if p.id == key), None)
 
-    def add(self, proposal: Proposal) -> Proposal:
-        """A new proposal, with an id when it has none."""
+    def add(self, proposal: Proposal, replacing: Iterable[Proposal] = ()) -> Proposal:
+        """A new proposal, with an id when it has none, in the place of those ``replacing``: in one writing."""
         _check(proposal)
         with _LOCK:
             proposal.id = proposal.id or str(uuid.uuid4())
             proposal.created = proposal.created or datetime.now(timezone.utc).isoformat(timespec="seconds")
             if self.get(proposal.id) is not None:
                 raise ReconError(t("La proposta «{0}» c'è già", "The proposal '{0}' is already there").format(proposal.name))
-            self._put(proposal)
+            self._put(proposal, *(replace(old, state=SUPERSEDED, replaced_by=proposal.id) for old in replacing))
         return proposal
 
     def save(self, proposal: Proposal) -> None:
@@ -213,25 +227,39 @@ class Ledger:
             stored = self.get(proposal.id)
             if stored is None:
                 raise ReconError(t("La proposta «{0}» non c'è nel registro", "The proposal '{0}' is not in the ledger").format(proposal.name))
+            self.standing(stored)
             if proposal.state != stored.state and (stored.state, proposal.state) != (PROPOSED, DISCARDED):
                 raise ReconError(t("La proposta «{0}» nel frattempo è cambiata: rileggila", "The proposal '{0}' has changed meanwhile: read it again")
                                  .format(proposal.name))
             self._put(proposal if proposal.state == stored.state else replace(stored, state=DISCARDED))
 
-    def _put(self, proposal: Proposal) -> None:
+    def standing(self, proposal: Proposal) -> None:
+        """Raises when another proposal took the place of this one, naming the last that did."""
+        if proposal.state != SUPERSEDED:
+            return
+        by, rows, seen = proposal, {p.id: p for p in self.all()}, set()
+        while by.replaced_by in rows and by.id not in seen:
+            seen.add(by.id)
+            by = rows[by.replaced_by]
+        raise ReconError(t("La proposta «{0}» è stata sostituita da «{1}» ({2}): decidi su quella",
+                           "The proposal '{0}' was replaced by '{1}' ({2}): decide on that one").format(
+            proposal.name, by.name, by.unit or by.created[:16].replace("T", " ")))
+
+    def _put(self, *proposals: Proposal) -> None:
         doc = self._doc()
-        for row in doc["proposals"]:
-            if isinstance(row, dict) and row.get("id") == proposal.id:
-                row.update(asdict(proposal))
-                break
-        else:
-            doc["proposals"].append(asdict(proposal))
+        rows = {row.get("id"): row for row in doc["proposals"] if isinstance(row, dict)}
+        for proposal in proposals:
+            if proposal.id in rows:
+                rows[proposal.id].update(asdict(proposal))
+            else:
+                doc["proposals"].append(asdict(proposal))
         _write(self.path, doc)
 
-    def names(self, site: str, but: str = "", said: bool = False) -> set[str]:
-        """The names given to the proposals of a site, whatever became of them, except the one of proposal ``but``. Those
-        of another site do not count only when the forms say both: ``said`` for ``site``, ``site_said`` for theirs."""
-        return {p.unit for p in self.all() if p.unit and p.id != but and not (said and p.site_said and p.site != site)}
+    def names(self, site: str, but: Collection[str] = (), said: bool = False) -> set[str]:
+        """The names given to the proposals of a site, discarded ones too, except those with an id in ``but`` and the
+        superseded ones, whose number never reached the matrix. Those of another site do
+        not count only when the forms say both: ``said`` for ``site``, ``site_said`` for theirs."""
+        return {p.unit for p in self.all() if p.unit and p.id not in but and p.state != SUPERSEDED and not (said and p.site_said and p.site != site)}
 
 
 def _check(p: Proposal) -> None:
@@ -311,15 +339,15 @@ def next_name(matrix: Matrix, node_type: str, area: str | Collection[str], graph
     return _name(area, node_type, str(n))
 
 
-def _settle(p: Proposal, matrix: Matrix, ledger: Ledger) -> None:
-    """The area, the graph and the name of ``p``; the name it has stays while it is free. Raises
-    :class:`AmbiguousArea` when the area has to be chosen."""
+def _settle(p: Proposal, matrix: Matrix, ledger: Ledger, replacing: Iterable[Proposal] = ()) -> None:
+    """The area, the graph and the name of ``p``; the name it has stays while it is free, or of one it is
+    ``replacing``. Raises :class:`AmbiguousArea` when the area has to be chosen."""
     there = places(p, matrix)
     fit = [x for x in there if (p.area is None or x[0] == p.area) and (x[1] == p.graph_id or p.graph_id not in matrix.graphs)]
     if len(fit) != 1:
         raise AmbiguousArea(fit or there)
     p.area, p.graph_id = fit[0]
-    taken = ledger.names(p.site, but=p.id, said=p.site_said)
+    taken = ledger.names(p.site, but={p.id, *(x.id for x in replacing)}, said=p.site_said)
     start = _name(p.area, p.node_type, "")
     number = p.unit[len(start):] if p.unit.startswith(start) else ""
     if not number.isdecimal() or int(number) in _used(matrix, p.node_type, p.area, taken):
@@ -423,6 +451,12 @@ def _back(starts: Iterable[tuple[str, bool]], earlier: dict[str, list[str]], sam
     return seen
 
 
+def _leftover(p: Proposal) -> list[str]:
+    """What the user should know of the objects of the proposals ``p`` replaced that are not in it."""
+    return [t("Della proposta precedente restano in Blender, fuori da questa: {0}",
+              "Of the proposal before, these remain in Blender, outside this one: {0}").format(", ".join(p.left))] if p.left else []
+
+
 def _relations(p: Proposal, matrix: Matrix) -> tuple[dict[str, str], list[str]]:
     """The relations of ``p``, whose epoch is chosen: ``{unit: edge type}`` from it, and the units that come after it.
     Writes ``p.warnings``. Raises only when the dates contradict the request of a later addition: a relation that the
@@ -432,7 +466,7 @@ def _relations(p: Proposal, matrix: Matrix) -> tuple[dict[str, str], list[str]]:
     earlier, same = _in_time(matrix)
     phases = {u.id: u.epoch for u in matrix.units if u.epoch is not None} | _hypotheses(matrix)
     links: dict[str, str] = {}
-    p.warnings = []
+    p.warnings = _leftover(p)
 
     def elsewhere(u: Unit) -> bool:
         if p.graph_id not in matrix.graphs or u.graph_id == p.graph_id:
@@ -503,34 +537,81 @@ def _relations(p: Proposal, matrix: Matrix) -> tuple[dict[str, str], list[str]]:
 
 # -- proposing -------------------------------------------------------------------------------------
 
+def _overlays(base: Path, *first: Path | None) -> list[Path]:
+    """The overlays of an EM project, beside the em.json of its sites; the ``first`` ones before."""
+    return [*dict.fromkeys([*(x for x in first if x), *sorted(base.glob("*" + OVERLAY)), *sorted((base / "EM").glob("*" + OVERLAY))])]
+
+
+def _in_matrix(p: Proposal, matrix: Matrix | None, folders: Folders) -> bool:
+    """Whether the unit of ``p`` is written already, by an accept that did not come to the ledger."""
+    if matrix is not None and any(data.get("proposal") == p.id for data in matrix.overlay.values()):
+        return True
+    beside = overlay_path(matrix.path) if matrix is not None and matrix.path else None
+    return any((n.get("data") or {}).get("proposal") == p.id for path in _overlays(Path(folders.base), beside)
+               for n in _rows(_read(path, check_overlay), "nodes"))
+
+
+def _inherited(given: dict, replaced: list[Proposal]) -> dict:
+    """What the user had chosen on the ``replaced`` proposals, the first of them before, and ``given`` does not say."""
+    chosen: dict = {}
+    for old in reversed(replaced):
+        chosen.update(old.chosen)
+    return {k: v for k, v in chosen.items() if given.get(k) is None}
+
+
 def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", provider: str = "", model: str = "") -> dict:
-    """A proposal of the assistant (:meth:`.recon_tools.LiveSession`) into the ledger. Returns its ``id``, the name
-    it would have (``unit``), what the user has to choose first (``to_choose``; the ``places`` when it is the area) and
-    should know (``warnings``)."""
+    """A proposal of the assistant (:meth:`.recon_tools.LiveSession`) into the ledger. ``type``, ``epoch`` and ``later``
+    missing or None are not said: then they are those the user chose on the proposal it replaces, else ``built_in`` - the
+    epoch its objects are in - for the epoch. It replaces those still to decide on any of its objects; on objects of an
+    accepted one it is refused. Returns its ``id``, the name it would have (``unit``), its ``type``, ``epoch`` and
+    ``later``, the names of those it ``replaces`` and what it ``kept`` of them, what the user has to choose first
+    (``to_choose``; the ``places`` when it is the area) and should know (``warnings``)."""
     measures = given.get("measures") or {}
-    p = Proposal("", given["name"], given["type"], given.get("epoch"), list(given.get("completes") or []), list(given.get("rests_on") or []),
-                 given.get("part", "missing"), request, provider, model, list(given.get("objects") or []),
-                 measures.get("volume_m3"), measures.get("height_m"), measures.get("box_footprint_m2"),
-                 method=given.get("method", ""), later=bool(given.get("later")), collections=list(given.get("collections") or []))
-    _check(p)
     ledger = Ledger(folders)
     with _LOCK:
-        answer = {}
-        for other in ledger.all():
-            twice = [n for n in p.objects if n in other.objects] if other.state != DISCARDED else []
-            if twice:
-                raise ReconError(t("{0}: è già della ricostruzione «{1}». Va scartata prima, oppure costruisci altri oggetti",
-                                   "{0}: already of the reconstruction '{1}'. Discard that first, or build other objects").format(", ".join(twice), other.name))
+        standing = [x for x in ledger.all() if live(x)]
+        mine = list(given.get("objects") or [])
+        old = [x for x in standing if {*mine} & {*x.objects}]
+        for x in old:
+            if x.state == ACCEPTED or _in_matrix(x, matrix, folders):
+                raise ReconError(t("{0}: è già della ricostruzione accettata «{1}» ({2}). Va ritirata prima, oppure costruisci altri oggetti",
+                                   "{0}: already of the accepted reconstruction '{1}' ({2}). Withdraw that first, or build other objects").format(
+                    ", ".join(n for n in mine if n in x.objects), x.name, x.unit))
+        kept = _inherited(given, old)
+        if "epoch" in kept and not any(e.id == kept["epoch"]["id"] or e.name == kept["epoch"]["name"] for e in matrix.epochs):
+            del kept["epoch"]  # the matrix has changed
+        p = Proposal("", given["name"], given.get("type") or kept.get("type") or TYPES[0],
+                     given.get("epoch") or kept.get("epoch") or given.get("built_in"), list(given.get("completes") or []),
+                     list(given.get("rests_on") or []), given.get("part", "missing"), request, provider, model, mine,
+                     measures.get("volume_m3"), measures.get("height_m"), measures.get("box_footprint_m2"), method=given.get("method", ""),
+                     later=bool(kept.get("later") if given.get("later") is None else given["later"]),
+                     collections=list(given.get("collections") or []), approximate=bool(measures.get("approximate")),
+                     unit=old[0].unit if old else "")
+        _check(p)
+        p.left = [n for n in dict.fromkeys(n for x in old for n in (*x.left, *x.objects)) if n not in mine and
+                  not any(n in x.objects for x in standing if x not in old)]
+        answer = {"replaces": [x.name for x in old]} if old else {}
         first = _linked(p, matrix)[0]
         p.site, p.site_said = _site(first), bool(first.data.get("sito"))
+        if "area" in kept:
+            if any(a == kept["area"] and (g == kept.get("graph_id") or kept.get("graph_id") not in matrix.graphs) for a, g in places(p, matrix)):
+                p.area, p.graph_id = kept["area"], kept.get("graph_id") or ""
+            else:
+                del kept["area"]  # these units are of another
+        if "area" not in kept:
+            kept.pop("graph_id", None)
+        p.chosen = kept
+        p.warnings = _leftover(p)
         try:
-            _settle(p, matrix, ledger)
+            _settle(p, matrix, ledger, old)
         except AmbiguousArea as exc:
-            answer["places"] = exc.places
+            answer["places"], p.unit = exc.places, ""
         if p.epoch is not None:
             _relations(p, matrix)
-        ledger.add(p)
-    return {"id": p.id, "unit": p.unit, "to_choose": p.to_choose, "warnings": p.warnings, **answer}
+        ledger.add(p, replacing=old)
+    said = {k: v["name"] if k == "epoch" else v for k, v in kept.items() if k != "graph_id"}
+    return {"id": p.id, "unit": p.unit, "type": p.node_type, "epoch": p.epoch["name"] if p.epoch else None, "later": p.later,
+            "to_choose": p.to_choose, "warnings": p.warnings, **answer, **({"kept": said} if said else {})}
 
 
 def choose(proposal: Proposal, matrix: Matrix, folders: Folders, *, epoch: str | None = None, area: str | None = None,
@@ -540,12 +621,15 @@ def choose(proposal: Proposal, matrix: Matrix, folders: Folders, *, epoch: str |
     ledger = Ledger(folders)
     with _LOCK:
         p = ledger.get(proposal.id)
+        if p is not None:
+            ledger.standing(p)
         if p is None or p.state != PROPOSED:
             raise ReconError(t("La proposta «{0}» non è più da decidere", "The proposal '{0}' is no longer to be decided").format(proposal.name))
         _same_site(p, matrix)
-        p.later = p.later if later is None else later
+        if later is not None:
+            p.later = p.chosen["later"] = bool(later)
         if node_type is not None:
-            p.node_type = node_type
+            p.node_type = p.chosen["type"] = node_type
             _check(p)
         if area is not None:
             p.area, p.graph_id = area, graph_id or ""
@@ -554,13 +638,30 @@ def choose(proposal: Proposal, matrix: Matrix, folders: Folders, *, epoch: str |
         except AmbiguousArea:
             if area is not None:
                 raise
+        if area is not None:
+            p.chosen |= {"area": p.area, "graph_id": p.graph_id}
         if epoch is not None:
             found = _epoch(matrix, epoch, graph_id=p.graph_id)
-            p.epoch = {"id": found.id, "name": found.name}
+            p.epoch = p.chosen["epoch"] = {"id": found.id, "name": found.name}
         if p.epoch is not None:
             _relations(p, matrix)
         ledger.save(p)
     return p
+
+
+def discard(proposal: Proposal, folders: Folders) -> list[str]:
+    """A proposal the user does not want. Returns its objects, which may go from Blender; none when it was discarded
+    already, or superseded: those are of the proposal that took its place, or of the user. An accepted one is withdrawn."""
+    ledger = Ledger(folders)
+    with _LOCK:
+        p = ledger.get(proposal.id)
+        if p is not None and p.state in (SUPERSEDED, DISCARDED):
+            return []
+        if p is not None and (p.state == ACCEPTED or _in_matrix(p, None, folders)):
+            raise ReconError(t("La ricostruzione «{0}» è già nella matrice: va ritirata", "The reconstruction '{0}' is already in the matrix: withdraw it")
+                             .format(p.name))
+        ledger.save(replace(p or proposal, state=DISCARDED))
+        return list(p.objects)
 
 
 # -- accepting -------------------------------------------------------------------------------------
@@ -589,7 +690,8 @@ def _document(p: Proposal, epoch: Epoch, units: dict[str, str]) -> dict:
     """The document of a hypothesis: what was asked, to whom, when, and how the shape was made."""
     parameters = {"method": p.method, "type": p.node_type, "part": p.part, "later": p.later, "epoch": epoch.name,
                   "completes": [units.get(u["id"], u["name"]) for u in p.completes], "rests_on": [units.get(u["id"], u["name"]) for u in p.rests_on],
-                  "objects": p.objects, "volume_m3": p.volume, "height_m": p.height, "box_footprint_m2": p.footprint}
+                  "objects": p.objects, "volume_m3": p.volume, "height_m": p.height, "box_footprint_m2": p.footprint,
+                  "approximate": p.approximate or None}
     data = {"request": p.request, "provider": p.provider, "model": p.model, "date": p.created, "acquired": p.created[:10],
             "content_nature": "2d_object", "parameters": {k: v for k, v in parameters.items() if v is not None}}
     who = " ".join(x for x in (p.provider, p.model) if x)
@@ -614,6 +716,7 @@ def accept(proposal: Proposal, matrix: Matrix, folders: Folders) -> str:
     ledger, path = Ledger(folders), overlay_path(matrix.path)
     with _LOCK:
         p = ledger.get(proposal.id) or replace(proposal)
+        ledger.standing(p)
         if p.state == DISCARDED:
             raise ReconError(t("La proposta «{0}» è stata scartata", "The proposal '{0}' was discarded").format(p.name))
         _check(p)
@@ -694,8 +797,7 @@ def withdraw(node_id: str, folders: Folders, matrix: Matrix | None = None) -> Un
     with _LOCK:
         p = next((p for p in ledger.all() if p.node_id == node_id), None)
         found, remains = False, None
-        for path in dict.fromkeys([*([base / p.overlay] if p and p.overlay else []), *sorted(base.glob("*" + OVERLAY)),
-                                   *sorted((base / "EM").glob("*" + OVERLAY))]):
+        for path in _overlays(base, base / p.overlay if p and p.overlay else None):
             doc = _read(path, check_overlay)
             if not any(n["id"] == node_id for n in _rows(doc, "nodes")):
                 continue
@@ -725,5 +827,5 @@ def withdraw(node_id: str, folders: Folders, matrix: Matrix | None = None) -> Un
     return remains
 
 
-__all__ = ["Proposal", "Ledger", "ReconError", "AmbiguousArea", "TYPES", "propose", "choose", "places", "next_name", "accept",
+__all__ = ["Proposal", "Ledger", "ReconError", "AmbiguousArea", "TYPES", "live", "propose", "choose", "discard", "places", "next_name", "accept",
            "withdraw", "overlay_path"]

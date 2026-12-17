@@ -84,6 +84,16 @@ def test_solids_that_overlap_have_an_approximate_volume():
     assert inbox.measure(v + far, f)["volume_m3"] == pytest.approx(8, abs=1e-4)
 
 
+def test_one_body_is_not_sampled(monkeypatch):
+    """A closed solid in one piece has its exact volume: nothing to look for."""
+    calls, columns = [], inbox._columns
+    monkeypatch.setattr(inbox, "_columns", lambda *a, **k: calls.append(1) or columns(*a, **k))
+    wall = _box(0, 0, 0, 2, 1, 3)
+    assert inbox.measure(wall.vertices, wall.faces)["volume_m3"] == pytest.approx(6) and not calls
+    inbox.measure(*_joined(wall, _box(0, 0, 3, 2, 1, 4)))
+    assert calls
+
+
 def test_what_is_approximate_is_said_and_then_not(tmp_path):
     import trimesh
     from ppg_blender_em import BlenderEmPlugin

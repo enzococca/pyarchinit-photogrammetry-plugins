@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from fake_blender import FakeBlender, box, thing
+from fake_blender import FakeBlender, box
 from samples import ORIGIN, emjson, project
 
 from ppg_blender_em import build, inbox, recon, recon_back, scene
@@ -277,8 +277,45 @@ def test_an_object_is_of_one_live_proposal(work):
     assert len(Ledger(work.folders).all()) == 1
     recon.withdraw(p.node_id, work.folders, matrix)
     recon.propose(given, matrix, work.folders)
-    with pytest.raises(ReconError, match="Altro muro"):  # proposed counts as accepted
-        recon.propose({**given, "name": "Ancora"}, matrix, work.folders)
+    recon.propose({**given, "name": "Ancora"}, matrix, work.folders)  # one that is only proposed gives way
+    assert [x.name for x in Ledger(work.folders).all() if recon.live(x)] == ["Ancora"]
+
+
+def test_what_blender_has_in_another_box_comes_back(work):
+    """The bound_box is of the control points of a curve, of the cage of a subdivided mesh, of the loose vertices too."""
+    work.blender.add("Arco", "Età romana", kind="CURVE")
+    p = work.accepted("Muro", "Arco")
+    work.blender.shapes["Arco"] = box((2, .4, 1.8), (0, 5, .9), .3)
+    work.blender.cages = {"Arco": ((-1, -1, 0), (1, 1, 3.5)), "Muro": ((-1.013, -.513, -1.513), (1.013, .513, 1.513))}
+    deliver(p, work.session)
+    work.take()
+    assert work.proxies()["USVs1"]["volume_m3"] == pytest.approx(6 + 2 * .4 * 1.8, abs=1e-3)
+
+
+def test_the_true_measures_are_taken_at_delivery(work):
+    work.blender.add("Arco", "Età romana", kind="CURVE")
+    p = work.accepted("Arco", measures={"height_m": 3.5, "box_footprint_m2": 4, "approximate": "Arco"})
+    assert p.approximate
+    work.blender.shapes["Arco"] = box((2, .5, 1.8), (0, 0, .9))
+    deliver(p, work.session)
+    kept = Ledger(work.folders).get(p.id)
+    assert (kept.height, kept.footprint, kept.volume, kept.approximate) == (1.8, 1, 1.8, False) and kept.state == "accepted"
+
+
+def test_a_shear_is_seen_whatever_the_size(work):
+    """The server prints a matrix with three decimals."""
+    work.blender.add("Perno", "Età romana", kind="EMPTY")
+    p = work.accepted("Muro", "Perno")
+    vertices, faces, turned = box((2, 1, 3), (412.5, -77.25, 3), np.pi / 6)
+    for scale, parent, fits in (((1, 1, 1), "Perno", True), ((1.02, 1, 1), "Perno", False), ((-1, 1, 1), "Perno", True), ((.001, .001, .001), None, True),
+                                ((.001, .001, .001), "Perno", False), ((200, 200, 200), "Perno", True)):
+        work.blender.objects["Muro"]["parent"] = parent
+        work.blender.shapes["Muro"] = (vertices, faces, np.diag([*scale, 1.0]) @ turned)
+        if fits:
+            deliver(p, work.session)
+        else:
+            with pytest.raises(recon.Refused, match="Muro.*scala"):
+                deliver(p, work.session)
 
 
 # -- the form of PyArchInit ------------------------------------------------------------------------
@@ -500,6 +537,17 @@ def test_a_relation_that_fails_is_completed_by_trying_again(dig, monkeypatch):
     before = dig.pa.stratigraphic_units("Scavo")
     third = dig.write(p)
     assert not third.relations and dig.pa.stratigraphic_units("Scavo") == before
+
+
+@pytest.mark.parametrize("word", ["Copre", "Coperto da", "Uguale a", "Si lega a"])
+def test_what_the_other_form_says_of_the_unit_is_left(dig, word):
+    """A second relation beside the one of the user, for the same number, would contradict it."""
+    p = dig.accepted(fase="2")
+    dig.sql("UPDATE us_table SET rapporti = :r WHERE us = '12'", {"r": f"[['{word}', '1', '1', 'Scavo']]"})
+    for created in (True, False):
+        done = dig.write(p)
+        assert done.created is created and dig.relations("12") == [[word, "1", "1", "Scavo"]]
+        assert any("1.US12" in x and word in x for x in done.left_out)
 
 
 def test_the_other_form_is_written_by_its_id(tmp_path, monkeypatch):

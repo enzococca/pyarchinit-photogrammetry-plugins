@@ -39,6 +39,7 @@ log = logging.getLogger(__name__)
 
 ANSWER = 3600  # characters of an answer: the program cuts a longer one anywhere (TOOL_RESULT_CHARS)
 SECONDS = 240.0  # of one tool, over all its calls to the server
+ISLAND_FACES = 500_000  # above, the surfaces of the objects are not looked at for their measures
 ROUNDS = 40  # tool calls the program grants a request
 STEP = "ppg_step"  # custom property of PPG Ricostruzioni: the last build
 _DEAD = re.compile(r"no (reachable )?Blender|Lost the connection to Blender|no instance with pid", re.IGNORECASE)
@@ -122,43 +123,43 @@ def _shift(text) -> list[float] | None:
     return out if len(out) == 3 and all(map(math.isfinite, out)) else None
 
 
-def _solids(path: Path) -> list[tuple[str, tuple]] | None:
-    """The nodes of a glTF file that have faces, in their scene: the name, and the two ends of the box their own box makes
-    where it stands, Z up - as the server says the bounds of an object. None when the file cannot be read."""
+def _solids(path: Path) -> list[str] | None:
+    """The names of the nodes of a glTF file that have faces, in their scene. None when the file cannot be read."""
     try:
         with open(path, "rb") as f:
             magic, _, _, size, kind = struct.unpack("<4sIIII", f.read(20))
             doc = json.loads(f.read(size)) if magic == b"glTF" and kind == 0x4E4F534A else None
-        out, todo = [], [(i, np.eye(4)) for i in doc["scenes"][doc.get("scene", 0)].get("nodes", [])]
+        out, todo = [], [*doc["scenes"][doc.get("scene", 0)].get("nodes", [])]
         while todo:
-            i, above = todo.pop()
-            node = doc["nodes"][i]
-            place = above @ _place(node)
-            todo += [(k, place) for k in node.get("children", [])]
-            ends = [doc["accessors"][p["attributes"]["POSITION"]] for p in doc["meshes"][node["mesh"]]["primitives"]
-                    if p.get("mode", 4) >= 4] if "mesh" in node else []
-            ends = [(a["min"], a["max"]) for a in ends if a["count"] >= 3]
-            if ends:
-                low, high = np.min([a for a, _ in ends], axis=0), np.max([b for _, b in ends], axis=0)
-                corners = np.array([[x, y, z, 1] for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], high[2])])
-                world = (corners @ place.T)[:, :3] @ [[1, 0, 0], [0, 0, 1], [0, -1, 0]]  # (x, y, z) -> (x, -z, y)
-                out.append((str(node.get("name")), (world.min(0).tolist(), world.max(0).tolist())))
+            node = doc["nodes"][todo.pop()]
+            todo += node.get("children", [])
+            if "mesh" in node and any(p.get("mode", 4) >= 4 and doc["accessors"][p["attributes"]["POSITION"]]["count"] >= 3
+                                      for p in doc["meshes"][node["mesh"]]["primitives"]):
+                out.append(str(node.get("name")))
         return out
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error):
         return None
 
 
-def _place(node: dict) -> np.ndarray:
-    """The matrix of a node of glTF: as it says it, else of its translation, rotation (x, y, z, w) and scale."""
-    if "matrix" in node:
-        return np.array(node["matrix"], float).reshape(4, 4).T
-    x, y, z, w = node.get("rotation", (0, 0, 0, 1))
-    out = np.eye(4)
-    out[:3, :3] = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-                            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-                            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]) * node.get("scale", (1, 1, 1))
-    out[:3, 3] = node.get("translation", (0, 0, 0))
-    return out
+def _sheared(text: str) -> bool:
+    """Whether an object, as ``inspect`` prints it, stands in the scene with a shear, which a node of glTF cannot say: the
+    axes of its world matrix are not perpendicular. The matrix has three decimals: when its scale is too small for them
+    to tell, an object that follows another counts as sheared, as nothing would say it later; one alone has no shear."""
+    found = re.search(r"^  matrix_world: \[(\(.*\))\]$", text, re.M)
+    rows = [[float(v) for v in row.split(",")] for row in re.findall(r"\(([-\d., ]+)\)", found[1])] if found else []
+    if [len(r) for r in rows] != [4] * 4:
+        return True
+    axes = np.array(rows)[:3, :3].T
+    sizes = np.linalg.norm(axes, axis=1)
+    tied = re.search(r"^  (parent: <|constraints: \[[1-9])", text, re.M) is not None
+    for i, j in ((0, 1), (0, 2), (1, 2)):
+        unsure = 0.0005 * (1 / sizes[i] + 1 / sizes[j]) if sizes[i] and sizes[j] else 1.0
+        if unsure > 0.05:
+            if tied:
+                return True
+        elif abs(axes[i] @ axes[j]) / (sizes[i] * sizes[j]) > 0.01 + unsure:
+            return True
+    return False
 
 
 # -- the session -----------------------------------------------------------------------------------
@@ -273,27 +274,22 @@ class LiveSession:
                     raise Refused(t("«{0}» è nascosto in Blender: mostralo, poi riprova",
                                     "'{0}' is hidden in Blender: show it, then try again").format(hidden[1])) from exc
                 raise
-            solids = _solids(path)
-            if solids is None:
+            names = _solids(path)
+            if names is None:
                 raise Refused(t("Blender non ha scritto il file della ricostruzione", "Blender did not write the file of the reconstruction"))
-            names = [n for n, _ in solids]
             empty = [n for n, o in found.items() if o["type"] == "MESH" and n not in names]
-            if empty or not solids:
+            if empty or not names:
                 raise Refused(t("Senza geometria: {0}", "Without geometry: {0}").format(", ".join(empty or objects)))
             more = sorted({n for n in names if n not in found or names.count(n) > 1})
             if more:  # an empty that instances a collection
                 raise Refused(t("Con gli oggetti della ricostruzione Blender ha esportato anche {0}: togli le istanze di collezione, o rendile reali "
                                 "(Oggetto > Applica > Rendi reali le istanze)", "With the objects of the reconstruction Blender exported {0} too: "
                                 "remove the collection instances, or make them real (Object > Apply > Make Instances Real)").format(", ".join(more)))
-            there = self._boxes(names)
-            for name, box in solids:
-                size = max(h - a for a, h in zip(*there[name]))
-                # the server says millimetres; the box of a curve is not always the one of its surface
-                slack = 0.002 + 1e-5 * max(abs(v) for v in (*box[0], *box[1])) + (0 if found[name]["type"] == "MESH" else 0.05 * size)
-                if any(abs(x - y) > slack for p, q in zip(box, there[name]) for x, y in zip(p, q)):
-                    raise Refused(t("«{0}» nel file non ha la forma che ha in Blender: applica la scala a lui e agli oggetti da cui dipende "
-                                    "(Ctrl+A > Scala), poi riprova", "'{0}' has not in the file the shape it has in Blender: apply the scale to it "
-                                    "and to its parents (Ctrl+A > Scale), then try again").format(name))
+            for name, (here, text) in zip(names, inspected(self._ask, [f"object:{n}" for n in names])):
+                if not here or _sheared(text):
+                    raise Refused(t("«{0}» nel file non avrebbe la forma che ha in Blender: applica la scala a lui e agli oggetti da cui dipende "
+                                    "(Ctrl+A > Scala), poi riprova", "'{0}' would not have in the file the shape it has in Blender: apply the scale "
+                                    "to it and to its parents (Ctrl+A > Scale), then try again").format(name))
             return shift
 
     # -- reading -------------------------------------------------------------------------------
@@ -565,8 +561,8 @@ class LiveSession:
         for key in ("name", "method"):
             if key not in arguments:
                 raise Refused(t("recon_propose: manca «{0}»", "recon_propose: '{0}' is missing").format(key))
-        kind, part = arguments.get("type", TYPES[0]), arguments.get("part", "missing")
-        if kind not in TYPES:
+        kind, part = arguments.get("type"), arguments.get("part", "missing")  # None: not said
+        if kind is not None and kind not in TYPES:
             raise Refused(t("recon_propose: il tipo è uno tra {0}", "recon_propose: the type is one of {0}").format(", ".join(TYPES)))
         if self.matrix is None:
             raise Refused(t("Senza un em.json del sito non c'è matrice in cui proporre la ricostruzione",
@@ -599,18 +595,18 @@ class LiveSession:
             if other:
                 raise Refused(t("«{0}» è costruito nell'epoca «{1}», non in «{2}»", "'{0}' is built in the epoch '{1}', not in '{2}'")
                               .format(name, other, epoch.name))
-        if epoch is None and len(built_in) == 1:  # they were built for that epoch
-            [epoch] = built_in.values()
-        proposal = {"name": arguments["name"].strip(), "type": kind, "part": part, "later": arguments.get("later", False),
-                    "epoch": {"id": epoch.id, "name": epoch.name} if epoch else None, "completes": completes, "rests_on": rests_on, "method": arguments["method"].strip(), "objects": names,
+        ref = lambda e: {"id": e.id, "name": e.name} if e else None  # noqa: E731
+        built = next(iter(built_in.values())) if len(built_in) == 1 else None  # they were built for that epoch
+        proposal = {"name": arguments["name"].strip(), "type": kind, "part": part, "later": arguments.get("later"), "epoch": ref(epoch),
+                    "completes": completes, "rests_on": rests_on, "method": arguments["method"].strip(), "objects": names,
                     "measures": self._measures(names)}
-        taken = self.propose({**proposal, "collections": sorted({c for n in names for c in known[n]["collections"]})})
+        taken = self.propose({**proposal, "built_in": ref(built), "collections": sorted({c for n in names for c in known[n]["collections"]})})
         if "error" in taken:
             return {"error": taken["error"]}
         if taken.get("places"):  # the graphs of PyArchInit are called as the site: only the saggio is for the model
             areas = {f"{a or '-'} ({g.split('|', 1)[1]})" if "|" in g else a or "-" for a, g in taken.pop("places")}
             taken["areas"] = sorted(areas)
-        answer = {**{k: v for k, v in taken.items() if k != "id"}, "proposal": taken.get("id"), **proposal, "epoch": epoch.name if epoch else None,
+        answer = {**proposal, **{k: v for k, v in taken.items() if k != "id"}, "proposal": taken.get("id"),
                   "completes": [u["name"] for u in completes], "rests_on": [u["name"] for u in rests_on]}
         if context:
             answer["left_out"] = context
@@ -630,19 +626,46 @@ class LiveSession:
             raise Refused(t("Le misure degli oggetti non si leggono", "The measures of the objects cannot be read"))
         return boxes
 
+    def _surfaces(self, names: list[str]) -> dict[str, list]:
+        """The two ends of the box of the surface of each mesh, modifiers applied, where the server says it: the bounds of a
+        subdivided mesh are those of its cage. It knows no more than 25 pieces of an object."""
+        out: dict[str, list] = {}
+        for k in range(0, len(names), 20):  # a long answer is cut
+            lines = str(self._ask("measure", {"action": "islands", "objects": names[k:k + 20]}).get("text", "")).split("\n")
+            for i, line in enumerate(lines):
+                head = re.fullmatch(r"(.+): (\d+) island\(s\)", line)
+                if not head or head[1] not in names:
+                    continue
+                count = int(head[2])
+                parts = [re.fullmatch(r"  #\d+: \d+ face\(s\), min \((.+?)\) max \((.+?)\) size \(.+?\)", x) for x in lines[i + 1:i + 1 + count]]
+                if 0 < count <= 25 and len(parts) == count and all(parts):
+                    ends = np.array([[[float(v) for v in p[i].split(", ")] for i in (1, 2)] for p in parts])
+                    out[head[1]] = [ends[:, 0].min(0).tolist(), ends[:, 1].max(0).tolist()]
+        return out
+
     def _measures(self, names: list[str]) -> dict:
-        """Size, height, footprint of the box and, when every mesh is closed, volume of the objects together."""
-        low, high, boxes = [float("inf")] * 3, [float("-inf")] * 3, self._boxes(names)
-        for a, b in boxes.values():
-            low, high = [min(p) for p in zip(low, a)], [max(p) for p in zip(high, b)]
+        """Size, height, footprint of the box and, when every mesh is closed, volume of the objects together;
+        ``approximate`` names the objects whose box is not the one of their surface for sure."""
+        boxes = self._boxes(names)
+        text = str(self._ask("measure", {"action": "check", "profile": "print", "objects": names}).get("text", ""))
+        faces = {m[1]: int(m[2]) for m in (re.match(r"(.+): \d+v \d+e (\d+)f ", line) for line in text.split("\n")) if m}
+        small = [n for n in names if n in faces]
+        if sum(faces[n] for n in small) > ISLAND_FACES:  # the server walks them one by one
+            small = []
+        surfaces = self._surfaces(small) if small else {}
+        boxes.update(surfaces)
+        low, high = [min(p) for p in zip(*(a for a, _ in boxes.values()))], [max(p) for p in zip(*(b for _, b in boxes.values()))]
         size = [round(h - a, 3) for a, h in zip(low, high)]
         out: dict = {"size_m": size, "height_m": size[2], "box_footprint_m2": round(size[0] * size[1], 3)}
-        text = str(self._ask("measure", {"action": "check", "profile": "print", "objects": names}).get("text", ""))
         volumes = [m[1] for m in (re.fullmatch(r"  info  volume (\d+(?:\.\d+)?) cm3", line) for line in text.split("\n")) if m]
         if len(volumes) == len(names):
             out["volume_m3"] = round(sum(map(float, volumes)) / 1e6, 4)
         else:
             out["volume"] = "not measured: not every mesh is closed"
+        rough = [n for n in names if n not in surfaces]
+        if rough:
+            out["approximate"] = "size, height and footprint may be larger than the true ones: only the bounding box is known of " + \
+                ", ".join(rough[:20]) + (f" and {len(rough) - 20} more" if len(rough) > 20 else "")
         return out
 
 
@@ -722,12 +745,15 @@ def _offered() -> list[tuple[str, str, dict]]:
          _schema({"steps": {"type": "integer", "minimum": 1, "maximum": 64}})),
         ("recon_propose",
          "Propose what you built in this request as a virtual unit of the Extended Matrix: the user then accepts, retouches or "
-         "discards it. type: USVs (default, a structural hypothesis resting on remains), USVn (a non structural hypothesis), VSF (a virtual "
+         "discards it. Measures marked approximate are to be told as such. "
+         "type: USVs (default, a structural hypothesis resting on remains), USVn (a non structural hypothesis), VSF (a virtual "
          "special find). completes: the units it completes; rests_on: the units it rests on; at least one of the two. "
          "part: missing (default, only the lost part) or whole (remains included). method: in one or two sentences what the shape is "
          "based on - measures, symmetry, comparisons - and what is guessed. epoch: the one the request is about; leave it out only when "
          "the request does not say it. later=true only when the request says that the hypothesis is a later addition to those units, not "
-         "of their time. The answer says in to_choose what the user still has to choose: ask; and in warnings what to tell the user. "
+         "of their time. Objects of a proposal the user has not accepted yet: the new one replaces that, and what you do "
+         "not say of type, epoch and later stays as the user chose (kept); those of an accepted one are refused. "
+         "The answer says in to_choose what the user still has to choose: ask; and in warnings what to tell the user. "
          f"Objects of '{CONTEXT}' are never proposed.",
          _schema({"name": text, "type": {"type": "string", "enum": list(TYPES)}, "completes": {"type": "array", "items": text},
                   "rests_on": {"type": "array", "items": text}, "epoch": text, "part": {"type": "string", "enum": ["missing", "whole"]},

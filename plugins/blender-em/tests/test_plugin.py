@@ -44,6 +44,11 @@ def test_rows_and_report(tmp_path):
     doc = project(tmp_path, model=False)
     em_path = tmp_path / "EM" / "Scavo.em.json"
     emjson(em_path, units=[("1", "US", "1"), ("1", "USM", "2"), ("1", "US", "4")])
+    doc.chunk.meta["proxies"][0]["approximate"] = True
+    about = {r["name"]: r for r in rows_for(doc.chunk, em.load(em_path))}
+    assert about["1.US1"]["proxy"].startswith("circa ") and "circa" in about["1.US1"]["info"] and "circa" not in str(about["1.USM2"])
+    assert "circa" in rows_for(doc.chunk, None)[0]["proxy"]
+    del doc.chunk.meta["proxies"][0]["approximate"]
     rows = rows_for(doc.chunk, em.load(em_path))
     assert [(r["name"], r["epoch"], bool(r["proxy"]), r["node_id"] is not None) for r in rows] == [
         ("1.US1", "Tardoantico", True, True), ("1.USM2", "Età romana", True, True), ("1.US4", "Età romana", False, True),

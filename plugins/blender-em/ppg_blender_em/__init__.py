@@ -60,8 +60,12 @@ def rows_for(chunk, matrix, node_uuids=None) -> list[dict]:
     by_unit = {m.unit.id: m for m in matches if m.unit is not None}
     rows = []
 
-    def proxy_text(entry):
+    def volume(entry):
         vol = _number(entry.get("volume_m3"))
+        return t("circa {0}", "about {0}").format(vol) if vol and entry.get("approximate") else vol
+
+    def proxy_text(entry):
+        vol = volume(entry)
         return f"{vol} m³" if vol else t("sì", "yes")
 
     for u in (matrix.units if matrix is not None else []):
@@ -71,7 +75,7 @@ def rows_for(chunk, matrix, node_uuids=None) -> list[dict]:
             e = m.entry
             info.append(t("proxy: {0} m³, {1} m²; tetto {2}-{3} m, fondo {4} m",
                           "proxy: {0} m³, {1} m²; top {2}-{3} m, bottom {4} m").format(
-                _number(e.get("volume_m3")), _number(e.get("area_m2"), 2), _number((e.get("z_top") or [None])[0]),
+                volume(e), _number(e.get("area_m2"), 2), _number((e.get("z_top") or [None])[0]),
                 _number((e.get("z_top") or [None, None])[1]), _number((e.get("z_bottom") or [None])[0])))
         if m is not None and m.warning:
             info.append(t("Abbinato dalla scheda: lo stesso {0}", "Paired by the form: the same {0}").format(m.warning))

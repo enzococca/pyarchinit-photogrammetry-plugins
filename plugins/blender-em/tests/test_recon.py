@@ -982,3 +982,123 @@ def test_what_remains_is_of_the_linked_em_json(em, folders):
     with pytest.raises(ReconError, match="non si legge"):  # it cannot say: nothing is taken away
         withdraw(first, folders, matrix)
     assert overlay_path(em).read_bytes() == stored
+
+
+# -- a proposal again on the same objects ------------------------------------------------------------
+
+def again(em, folders, old, **more) -> Proposal:
+    return proposed(em, folders, **{"objects": old.objects, "name": "Più alto", **more})
+
+
+def live_ones(folders) -> list[str]:
+    return [p.id for p in Ledger(folders).all() if recon.live(p)]
+
+
+def test_a_new_proposal_replaces_the_pending_one(em, folders, monkeypatch):
+    old = proposed(em, folders)
+    writes, write = [], recon._write
+    monkeypatch.setattr(recon, "_write", lambda *a: writes.append(a[0].name) or write(*a))
+    new = again(em, folders, old)
+    assert writes == ["recon.json"] and live_ones(folders) == [new.id]  # both rows at once
+    kept = Ledger(folders).get(old.id)
+    assert (kept.state, kept.replaced_by, kept.objects) == ("superseded", new.id, old.objects) and new.unit == old.unit == "1.USVs1"
+    for act in (lambda: accept(old, emjson.load(em), folders), lambda: choose(old, emjson.load(em), folders, epoch="Fase II"),
+                lambda: Ledger(folders).save(replace(old, state="discarded"))):
+        with pytest.raises(ReconError, match="Più alto"):
+            act()
+    assert Ledger(folders).get(old.id).state == "superseded" and not overlay_path(em).exists()
+    accept(new, emjson.load(em), folders)
+    with pytest.raises(ReconError, match="Più alto"):  # accepted: withdrawn first
+        again(em, folders, new, name="Ancora")
+    assert len(Ledger(folders).all()) == 2
+
+
+def test_the_message_names_the_last_of_several(em, folders):
+    first = proposed(em, folders)
+    third = again(em, folders, again(em, folders, first), name="Il terzo")
+    with pytest.raises(ReconError, match="Il terzo"):
+        accept(first, emjson.load(em), folders)
+    assert live_ones(folders) == [third.id] and third.unit == "1.USVs1"
+
+
+def test_the_number_of_a_replaced_one(em, folders):
+    first, second = proposed(em, folders), proposed(em, folders)
+    assert second.unit == "1.USVs2"
+    new = again(em, folders, second)
+    assert new.unit == "1.USVs2"
+    other = again(em, folders, first, type="VSF")  # another type: the first number is free again
+    assert other.unit == "1.VSF1" and proposed(em, folders).unit == "1.USVs1"
+    there = again(em, folders, new, completes=[{"id": "n5", "name": "2.US5"}])
+    assert there.unit == "2.USVs1" and proposed(em, folders).unit == "1.USVs2"
+
+
+def test_two_pending_ones_replaced_by_one(em, folders):
+    a, b = proposed(em, folders, objects=["Muro", "Merlo"], name="Uno"), proposed(em, folders, objects=["Torre", "Arco"], name="Due")
+    new = proposed(em, folders, objects=["Muro", "Torre"])
+    assert live_ones(folders) == [new.id] and new.unit == a.unit
+    [said] = new.warnings
+    assert "Merlo" in said and "Arco" in said and "Muro" not in said
+    assert "Merlo" in choose(new, emjson.load(em), folders, epoch="Fase II").warnings[0]  # still there after a choice
+    later = again(em, folders, new, objects=["Muro", "Torre", "Arco"])
+    assert "Merlo" in later.warnings[0] and "Arco" not in later.warnings[0]
+    proposed(em, folders, objects=["Merlo"])
+    assert Ledger(folders).get(later.id).state == "proposed" and a.unit != b.unit
+
+
+def test_nothing_is_replaced_by_a_proposal_that_does_not_stand(em, folders):
+    old, other = proposed(em, folders), proposed(em, folders)
+    accept(other, emjson.load(em), folders)
+    before = (folders.base / "recon.json").read_bytes()
+    for more in ({"completes": [{"id": "x", "name": "9.US9"}]}, {"type": "US"}, {"epoch": {"id": "e9", "name": "Mai"}},
+                 {"objects": [*old.objects, *other.objects]}, {"completes": [{"id": "n13", "name": "1.US13"}], "later": True}):
+        with pytest.raises(ReconError):
+            again(em, folders, old, **more)
+        assert (folders.base / "recon.json").read_bytes() == before
+
+
+def test_one_accepted_half_way_is_not_replaced(em, folders, monkeypatch):
+    """The overlay was written, the ledger was not."""
+    old = proposed(em, folders)
+    put = Ledger._put
+    monkeypatch.setattr(Ledger, "_put", lambda *a: (_ for _ in ()).throw(ReconError("disco pieno")))
+    with pytest.raises(ReconError, match="pieno"):
+        accept(old, emjson.load(em), folders)
+    monkeypatch.setattr(Ledger, "_put", put)
+    assert Ledger(folders).get(old.id).state == "proposed"
+    for matrix in (emjson.load(em), replace(emjson.load(em), path=None)):
+        with pytest.raises(ReconError, match="Muro nord"):
+            recon.propose(given(objects=old.objects), matrix, folders)
+    accept(old, emjson.load(em), folders)
+    assert live_ones(folders) == [old.id]
+
+
+def test_the_choices_of_the_user_pass_to_the_new_one(em, folders):
+    matrix = emjson.load(em)
+    both = [{"id": "n12", "name": "1.US12"}, {"id": "n5", "name": "2.US5"}]
+    old = proposed(em, folders, completes=both, epoch=None)
+    assert old.to_choose == ["epoch", "area"]
+    choose(old, matrix, folders, epoch="Fase II", area="2", graph_id="Prova", node_type="USVn", later=True)
+    silent = given(objects=old.objects, completes=both)
+    for k in ("epoch", "type", "later"):
+        silent.pop(k, None)
+    answer = recon.propose(silent, matrix, folders)
+    new = Ledger(folders).get(answer["id"])
+    assert (new.epoch["name"], new.area, new.node_type, new.later, new.unit, new.to_choose) == ("Fase II", "2", "USVn", True, "2.USVn1", [])
+    assert answer["kept"] == {"type": "USVn", "epoch": "Fase II", "later": True, "area": "2"}
+    # and to the one after; what is said wins
+    third = Ledger(folders).get(recon.propose({**silent, "type": "USVs", "later": False}, matrix, folders)["id"])
+    assert (third.epoch["name"], third.area, third.node_type, third.later) == ("Fase II", "2", "USVs", False)
+    # an area that is not of the new units is no choice for them
+    fourth = Ledger(folders).get(recon.propose({**silent, "completes": both[:1]}, matrix, folders)["id"])
+    assert fourth.area == "1" and fourth.unit.startswith("1.")
+    # what was only proposed is not a choice
+    fifth = again(em, folders, proposed(em, folders, type="VSF"), type=None)
+    assert fifth.node_type == "USVs"
+
+
+def test_what_may_go_from_blender_with_a_discarded_one(em, folders):
+    old = proposed(em, folders, objects=["Muro", "Merlo"])
+    new = proposed(em, folders, objects=["Muro"])
+    assert recon.discard(old, folders) == [] and Ledger(folders).get(old.id).state == "superseded"
+    assert recon.discard(new, folders) == ["Muro"] and Ledger(folders).get(new.id).state == "discarded"
+    assert proposed(em, folders, objects=["Muro"]).unit == "1.USVs2"  # the number of a discarded one stays its own

@@ -36,6 +36,27 @@ def box(size=(2, 1, 3), at=(0, 0, 0), turn=0.0) -> tuple:
     return np.asarray(solid.vertices), np.asarray(solid.faces), matrix
 
 
+def _num(v) -> str:
+    return f"{v:.3f}".rstrip("0").rstrip(".").replace("-0", "0" if round(v, 3) == 0 else "-0", 1)
+
+
+def _ends(points) -> str:
+    low, high = points.min(0), points.max(0)
+    return " ".join(f"{k} ({', '.join(map(_num, v))})" for k, v in (("min", low), ("max", high), ("size", high - low)))
+
+
+def _named(raw: bytes) -> bytes:
+    """The glTF with its nodes called as the objects, two of the same name too, which trimesh does not write."""
+    size = struct.unpack("<I", raw[12:16])[0]
+    doc = json.loads(raw[20:20 + size])
+    for node in doc["nodes"]:
+        node["name"] = node.get("name", "").split("#", 1)[-1]
+    text = json.dumps(doc).encode()
+    text += b" " * (-len(text) % 4)
+    rest = raw[20 + size:]
+    return struct.pack("<4sII", b"glTF", 2, 20 + len(text) + len(rest)) + struct.pack("<I4s", len(text), b"JSON") + text + rest
+
+
 def _placed(matrix) -> np.ndarray:
     """What glTF can say of a place: a rotation and a scale along the axes of the object, no shear."""
     matrix = np.array(matrix, float)
@@ -77,6 +98,8 @@ class FakeBlender:
         self.shift = [300000.0, 4500000.0, 99.0]  # ppg_shift of the scene, None: the live link never ran
         self.shapes = {}  # name: (vertices, faces, 4x4 matrix) of a mesh, Z up; a box when it is not here, None: no faces
         self.hidden = set()
+        self.islands = {}  # how many, when not one
+        self.cages = {}  # the bound_box of an object when it is not the box of its surface: (low, high) in its own space
         self.instanced = {}  # an empty: the shape the collection it instances brings, with its name
 
     # -- of the user -----------------------------------------------------------------------------
@@ -223,7 +246,10 @@ class FakeBlender:
         if kind == "object":
             if name not in self.objects and name not in self.elsewhere:
                 raise Failed(f"Invalid arguments: no object named '{name}'; available: US12")
-            return f'<Object "{name}">\n'
+            rows = np.asarray((self.shapes.get(name) or (0, 0, np.eye(4)))[2], float)
+            rows = " ".join("(" + ", ".join(_num(v) for v in row) + ")" for row in rows)
+            parent = self.objects.get(name, {}).get("parent")
+            return f'<Object "{name}">\n  type: MESH\n' + (f'  parent: <Object "{parent}">\n' if parent else "") + f"  matrix_world: [{rows}]\n"
         if name not in [c["name"] for c in self._walk()]:
             raise Failed(COLLECTION_ERROR.format(name))
         lines = [f'<Collection "{name}">'] + [f'  ["{k}"]: "{v}"' for k, v in self.state["props"].get(name, {}).items()]
@@ -234,15 +260,22 @@ class FakeBlender:
             return "".join(f"{n}: 8v 12e 6f 12t | 2 x 1 x 3 | 1 shell(s) | watertight\n  info  volume 6000000 cm3\n"
                            for n in a["objects"])
         lines = []
-        for n in a.get("objects") or list(self.objects):  # the corners of the box of the object, where they stand
+        for n in a.get("objects") or list(self.objects):
             shape = self.shapes.get(n, box()) if self.objects[n]["type"] == "MESH" else self.shapes.get(n)
-            vertices, _, matrix = shape or ([[0, 0, 0]], [], np.eye(4))
-            low, high = np.min(vertices, axis=0), np.max(vertices, axis=0)
-            corners = np.array([[x, y, z, 1] for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], high[2])])
-            world = (corners @ np.asarray(matrix, float).T)[:, :3]
-            low, high = world.min(0), world.max(0)
-            low_text, high_text, size = ("(" + ", ".join(f"{v:.3f}".rstrip("0").rstrip(".") for v in x) + ")" for x in (low, high, high - low))
-            lines.append(f"{n}: min {low_text} max {high_text} size {size}")
+            vertices, faces, matrix = shape or ([[0, 0, 0]], [], np.eye(4))
+            place = np.asarray(matrix, float)
+            if a.get("action") == "islands":  # of the surface, modifiers applied; only of the meshes
+                if self.objects[n]["type"] == "MESH":
+                    used = np.asarray(vertices, float)[np.unique(faces)] @ place[:3, :3].T + place[:3, 3]
+                    many = self.islands.get(n, 1)
+                    lines.append(f"{n}: {many} island(s)")
+                    lines += [f"  #{k + 1}: {len(faces)} face(s), {_ends(used)}" for k in range(min(many, 25))]
+                    lines += [f"  ... ({many - 25} more island(s))"] if many > 25 else []
+                continue
+            # the corners of the bound_box, where they stand
+            low, high = self.cages.get(n) or (np.min(vertices, axis=0), np.max(vertices, axis=0))
+            corners = np.array([[x, y, z] for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], high[2])])
+            lines.append(f"{n}: {_ends(corners @ place[:3, :3].T + place[:3, 3])}")
         return "\n".join(lines)
 
     def _file(self, a):
@@ -259,13 +292,13 @@ class FakeBlender:
         scene = trimesh.Scene()
         shapes = [(n, self.shapes.get(n, box()) if self.objects[n]["type"] == "MESH" else self.shapes.get(n)) for n in a["objects"]]
         shapes += [self.instanced[n] for n in a["objects"] if n in self.instanced]
-        for n, shape in shapes:
+        for k, (n, shape) in enumerate(shapes):
             if shape is not None:
                 vertices, faces, matrix = shape
                 matrix = _placed(matrix)
                 mesh = trimesh.Trimesh(np.asarray(vertices, float) @ up[:3, :3].T, faces, process=False)
-                scene.add_geometry(mesh, node_name=n, geom_name=n + " mesh", transform=up @ np.asarray(matrix, float) @ up.T)
-        raw = scene.export(file_type="glb") if scene.geometry else GLB_EMPTY
+                scene.add_geometry(mesh, node_name=f"{k}#{n}", geom_name=f"{k} mesh", transform=up @ np.asarray(matrix, float) @ up.T)
+        raw = _named(scene.export(file_type="glb")) if scene.geometry else GLB_EMPTY
         with open(a["path"], "wb") as f:
             f.write(raw)
         return {"text": f"Exported {len(a['objects'])} object(s) to {a['path']}",
