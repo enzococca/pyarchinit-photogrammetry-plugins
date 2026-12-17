@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 
 import numpy as np
 import pytest
@@ -322,6 +323,93 @@ def test_the_whole_tower_from_its_foot(session, blender):
     leaning(blender)
     run(session, "build", tool="solid", arguments={"name": "Torre", "outline": "US12", "z": [0, 6], "batter": 8}, epoch="Fase II")
     assert radius(built(blender)[0], 0) == pytest.approx(5, abs=0.01) and radius(built(blender)[0], 6) == pytest.approx(5 - 6 * np.tan(np.radians(8)), abs=0.02)
+
+
+def uneven(blender, plan=None, by=0.025, **more):
+    """US12 becomes what a survey gives of a wall on that ``plan``: its outline is rough."""
+    from test_recon_regular import TOWER as OVAL
+    from test_recon_regular import rough
+
+    plan = OVAL if plan is None else plan
+    put(blender, "US12", found := rough(plan, by, **more), 0, 1.5)
+    return plan, found
+
+
+def marks(blender):
+    return [s["args"]["props"]["ppg_regular"] for s in blender.sent if s["op"] == "object" and s["args"]["action"] == "custom_props" and "ppg_regular" in s["args"].get("props", {})]
+
+
+def test_the_plan_of_a_unit_is_made_regular(session, blender):
+    """Walls are regular: the noise of a survey would go up the whole height, as flutes."""
+    from test_recon_batter import leans
+
+    plan, found = uneven(blender)
+    answer = run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US12", "z": [1.5, 4.5]}, epoch="Fase II")
+    mesh, sides = solid(built(blender)), leans(built(blender), 2e-5)
+    assert mesh.is_watertight and mesh.volume == pytest.approx(3 * plan.area, rel=0.015)
+    assert len(sides) < 72 + 2 * 45  # of the curves; the outline has some hundreds
+    note = next(n for n in answer["notes"] if "regolarizzata" in n)
+    worst, mean = map(float, marks(blender)[0].split())
+    assert f"scarto massimo {math.ceil(worst * 100)} cm" in note and 0.02 < worst < 0.1 and 0 < mean < 0.03 and "«Rialzo»" in note
+
+
+def test_the_plan_as_it_is_when_asked(session, blender):
+    plan, found = uneven(blender)
+    answer = run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US12", "z": [1.5, 4.5], "regular": False}, epoch="Fase II")
+    assert not answer.get("notes") and not marks(blender) and solid(built(blender)).volume == pytest.approx(3 * found.area, rel=2e-3)
+
+
+def test_a_regular_battered_tower(session, blender):
+    """The plan at the top of the remains, regular, then with the lean: every side of the outer curve has the same."""
+    from test_recon_batter import leans
+    from test_recon_regular import TOWER as OVAL
+
+    uneven(blender)
+    run(session, "build", tool="solid", arguments={"name": "Torre", "outline": "US12", "z": [1.5, 6], "batter": 7}, epoch="Fase II")
+    found = leans(built(blender), 2e-5)
+    assert solid(built(blender)).is_watertight and {round(k) for k in found} == {0, 7} and 60 <= sum(k > 6.9 for k in found) <= 80
+    rooms = sum(Polygon(r).area for r in OVAL.interiors)
+    areas = [Polygon(OVAL.exterior).buffer(-h * math.tan(math.radians(7))).area - rooms for h in (0, 2.25, 4.5)]
+    assert solid(built(blender)).volume == pytest.approx(4.5 / 6 * (areas[0] + 4 * areas[1] + areas[2]), rel=0.03)
+
+
+def test_a_plan_with_no_regular_shape(session, blender):
+    """By itself it stays as it is, and it is said; when it is asked, it is refused."""
+    uneven(blender, disc(1.5, 72), 0.2, within=0.3)
+    call = {"name": "Rialzo", "outline": "US12", "z": [1.5, 4.5]}
+    error = session.run("build", {"tool": "solid", "arguments": {**call, "regular": True}})["error"]
+    assert "regular" in error and "US12" in error
+    answer = run(session, "build", tool="solid", arguments=call)
+    assert any("com'è" in n for n in answer["notes"]) and not marks(blender)
+
+
+def test_regular_is_for_plans_of_walls(session, blender):
+    """The corners the model gives are those it wants, a surface lies where the layer was, and what is regular is not touched."""
+    from test_recon_regular import rough
+
+    corners = np.round(shapely.get_coordinates(rough(rectangle(0, 0, 4, 1), 0.02))[:-1], 3).tolist()
+    for name, outline in (("Dato", corners), ("Netto", "US12")):
+        assert not run(session, "build", tool="solid", arguments={"name": name, "outline": outline, "z": [0.8, 2]}).get("notes")
+    assert not marks(blender)
+    run(session, "build", tool="solid", arguments={"name": "Chiesto", "outline": corners, "z": [0.8, 2], "regular": True})
+    assert len(marks(blender)) == 1 and len(steps(blender)[-2]["args"]["verts"]) == 8
+    run(session, "build", tool="solid", arguments={"name": "Tondo", "ring": {"centre": [0, 0], "inner": 2, "outer": 3, "from": 0, "to": 360}, "z": [0, 1], "regular": True})
+    assert "true o false" in session.run("build", {"tool": "solid", "arguments": {"name": "X", "outline": "US12", "z": [0.8, 2], "regular": "si"}})["error"]
+
+
+def test_the_card_tells_how_far_the_regular_plan_is(session, blender):
+    from ppg_blender_em.recon import Ledger
+
+    uneven(blender)
+    call = {"completes": ["1.US12"], "method": "prova", "epoch": "Fase II"}
+    run(session, "build", tool="batch", epoch="Fase II", arguments={"steps": [
+        {"op": "solid", "args": {"name": n, "outline": "US12", "z": z, **more}} for n, z, more in (("Sotto", [1.5, 3], {}), ("Sopra", [3, 4], {"regular": False}))]})
+    said = run(session, "recon_propose", name="Torre", **call)
+    worst, mean = map(float, marks(blender)[0].split())
+    assert said["regular"] == {"greatest_m": worst, "mean_m": mean}
+    assert Ledger(blender.folders).all()[-1].regular == [worst, mean]
+    said = run(session, "recon_propose", name="Torre", objects=["Sopra"], **call)
+    assert "regular" not in said and Ledger(blender.folders).all()[-1].regular == []
 
 
 def test_a_ring_with_batter(session, blender):

@@ -456,10 +456,11 @@ def test_retouch_does_not_hold_the_window(pane, monkeypatch):
 def test_a_proposal_says_everything_on_its_card(pane):
     pane.opened()
     key = pane.propose("Muro", name="Merlatura", measures={"height_m": 3, "box_footprint_m2": 2, "approximate": "Muro"},
-                       method="Altezza per confronto con il muro est")
+                       method="Altezza per confronto con il muro est", regular={"greatest_m": 0.0512, "mean_m": 0.0134})
     shown = said(pane.card(key))
     for text in ("Merlatura", "1.USVs1", "Completa: 1.USM2", "Altezza circa 3 m", "ingombro circa 2 m²", "volume non misurato",
-                 "Altezza per confronto con il muro est", "Alza il muro", "Età romana"):
+                 "Altezza per confronto con il muro est", "Alza il muro", "Età romana",
+                 "Pianta regolarizzata, scarto massimo 6 cm, medio 2 cm dai resti"):
         assert text in shown, text
     assert pane.card(key).c_area.currentText() == "1" and pane.card(key).c_area.count() == 1
     ledger = Ledger(pane.plugin.folders(pane.chunk))

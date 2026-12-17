@@ -34,7 +34,7 @@ from .emjson import Epoch, Matrix, Unit, _parsed
 from .inbox import world_of
 from .mcp_client import _without_folders
 from .recon import TYPES, Ledger, live, propose
-from .recon_guard import (CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, NUM, OBJECT, RECON, Refused,
+from .recon_guard import (CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, NUM, OBJECT, RECON, REGULAR, Refused,
                           absent, fields, guard, inspected, judge, marked, matches, meant, read_scene, reserved, said, tidy, with_shapes)
 from .recon_originals import MARKS, of_another, originals, refuse_unsure
 from .texts import t
@@ -50,7 +50,7 @@ STEP = "ppg_step"  # custom property of PPG Ricostruzioni: the last build
 _DEAD = re.compile(r"no (reachable )?Blender|Lost the connection to Blender|no instance with pid", re.IGNORECASE)
 _HIDDEN = re.compile(r"shift|epsg|geo_?position|(^|_)crs(_|$)", re.IGNORECASE)  # where the scene lies on Earth
 # the custom properties that serve the live link, not the reader
-_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original", "called", "number")}
+_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original", "called", "number", "regular")}
 
 
 def _dead() -> Refused:
@@ -869,6 +869,9 @@ class LiveSession:
         proposal = {"name": arguments["name"].strip(), "type": kind, "part": part, "later": arguments.get("later"), "epoch": ref(epoch),
                     "completes": completes, "rests_on": rests_on, "method": arguments["method"].strip(), "objects": names,
                     "measures": self._measures(names)}
+        uneven = [found for n in names if (found := _off(known[n]["props"].get(REGULAR)))]
+        if uneven:
+            proposal["regular"] = dict(zip(("greatest_m", "mean_m"), max(uneven)))
         taken = self.propose({**proposal, "deleted": sorted(self._deleted - {*known}), "built_in": ref(built), "collections": sorted({c for n in names for c in known[n]["collections"]})})
         if "error" in taken:
             return {"error": taken["error"]}
@@ -956,6 +959,15 @@ class LiveSession:
         return out
 
 
+def _off(text) -> tuple[float, float] | None:
+    """What the mark of a solid says of its plan, made regular: the greatest and the mean distance from the remains."""
+    try:
+        greatest, mean = map(float, str(text or "").split())
+    except ValueError:
+        return None
+    return (greatest, mean) if np.isfinite([greatest, mean]).all() else None
+
+
 # -- the tools offered -----------------------------------------------------------------------------
 
 _LIMIT = f"You write only in the collection '{RECON}' (one child collection per epoch) and in '{CONTEXT}'; proxies, survey, " \
@@ -1015,7 +1027,8 @@ def _offered() -> list[tuple[str, str, dict]]:
          "tool and its arguments (objects is always a list of names; prefer solid to a list of faces):\n"
          "- solid: a closed solid by its measures, the way to make walls, towers, curved walls and arches. name and one of: outline (the name "
          "of the proxy of a unit, for the plan it has - its rooms stay open and all its stretches rise -, or a list of [x, y], for a plan without "
-         "holes) with z [bottom, top]; batter for walls that lean: how many degrees from the vertical the outer faces go into the wall going up, "
+         "holes) with z [bottom, top]; the plan of a unit is made regular by itself - straight sides, true curves, without the noise of the survey - and "
+         "notes say how far that is from the remains: regular=false to keep every bump; batter for walls that lean: how many degrees from the vertical the outer faces go into the wall going up, "
          "or [outer, inner] when those of the rooms lean too (a negative number leans out of the wall: a room closes going up; of a straight wall all the faces are outer); to go on as "
          "the remains do give their name as outline and the outer_deg of plan as batter; ring {centre [x, y], inner, outer, from, "
          "to} with z, and batter if it leans - radii in metres at the bottom, degrees anticlockwise from x: what is missing of a wall standing from 35 to 250 goes from 250 to 395; "

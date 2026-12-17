@@ -16,14 +16,14 @@ from ppg_blender_em import recon_batter, recon_shapes
 TAN = lambda degrees: math.tan(math.radians(degrees))  # noqa: E731
 
 
-def leans(shape) -> list[float]:
+def leans(shape, plane=1e-6) -> list[float]:
     """How much each face that is not level leans: more than zero when it looks up, as that of a wall thinner at the top."""
     v, out = np.asarray(shape[0]), []
     for face in shape[1]:
         a, b, c = (v[k] for k in face[:3])
         normal = np.cross(b - a, c - a)
         normal /= np.linalg.norm(normal)
-        assert np.abs((v[face] - a) @ normal).max() < 1e-6  # plane
+        assert np.abs((v[face] - a) @ normal).max() < plane
         if abs(normal[2]) < 0.99:
             out.append(math.degrees(math.asin(normal[2])))
     return out

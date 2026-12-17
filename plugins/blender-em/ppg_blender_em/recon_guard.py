@@ -27,13 +27,14 @@ import numpy as np
 import shapely
 from shapely.geometry import MultiPolygon, Polygon
 
-from . import recon_batter, recon_shapes
+from . import recon_batter, recon_regular, recon_shapes
 from .texts import t
 
 RECON, CONTEXT = "PPG Ricostruzioni", "PPG Contesto ambientale"
 LIVE = ("PPG Proxy", "PPG Rilievo", "PPG Camere")  # COLLECTIONS of blender_live.py, which only Blender can import
 ILLUSTRATIVE = "illustrative"  # custom property of the objects of the context
 LINK = "ppg_"  # the custom properties by which the live link knows its objects, and these tools their own
+REGULAR = "ppg_regular"  # on a solid whose plan was made regular: the greatest and the mean distance from the remains, metres
 MADE = "ppg_made"  # on the materials made here, with their name: a copy made by the user has that of the first
 PAGE = 500  # rows asked at a time
 PAGES, SECONDS = 100, 90.0  # of one listing
@@ -486,7 +487,8 @@ _LEAN = _number(-60, 60)
 _BATTER = said(lambda v: _LEAN(v) or _list(_LEAN, 2, 2)(v), "i gradi dalla verticale delle facce esterne, o [esterne, interne], da -60 a 60",
                "the degrees from the vertical of the outer faces, or [outer, inner], from -60 to 60")
 # the shapes of the plugin, made of an object and its mesh: what takes the model many tries to list corner by corner
-SHAPES = {"solid": {"name": _ANY, "outline": _OUTLINE, "ring": _ANY, "arch": _ANY, "z": said(_list(NUM, 2, 2), "[base, sommità]", "[bottom, top]"), "batter": _BATTER},
+SHAPES = {"solid": {"name": _ANY, "outline": _OUTLINE, "ring": _ANY, "arch": _ANY, "z": said(_list(NUM, 2, 2), "[base, sommità]", "[bottom, top]"), "batter": _BATTER,
+                    "regular": said(_bool, "true o false", "true or false")},
           "surface": {"name": _ANY, "outline": _OUTLINE, "offset": NUM, "over": NAMES, "spacing": _number(0.01, 10)}}
 _SURFACE = {"base_color": COLOR, "metallic": UNIT, "roughness": UNIT, "emission": COLOR, "emission_strength": _number(0, 1000),
             "alpha": UNIT, "transmission": UNIT, "ior": _number(0, 10)}
@@ -617,6 +619,15 @@ def reserved(name: str) -> bool:
     return unicodedata.normalize("NFKC", name).strip().casefold() in {n.casefold() for n in (RECON, CONTEXT, *LIVE)}
 
 
+def _cm(metres: float) -> int | str:
+    return max(1, math.ceil(metres * 100 - 1e-6)) if math.isfinite(metres) else "-"
+
+
+def far_off(greatest: float, mean: float) -> str:
+    """In words, how far a plan made regular is from the remains."""
+    return t("scarto massimo {0} cm, medio {1} cm dai resti", "at most {0} cm from the remains, {1} cm on average").format(_cm(greatest), _cm(mean))
+
+
 class _Judge:
     def __init__(self, scene: dict, into: str | None, outline: Callable[[str, float | None], tuple] | None = None):
         self.outline = outline
@@ -629,6 +640,8 @@ class _Judge:
         self.listed = frozenset(self.objects)
         self.after: list[dict] = []  # what marks the result of the step, right after it
         self.added = 0  # triangles
+        self.evened: dict[bytes, recon_regular.Found] = {}  # the plans made regular: a batch may build many solids on one
+        self.off: tuple[float, float] | None = None  # of the plan of the solid being made, when it was made regular
 
     # -- names ---------------------------------------------------------------------------------
 
@@ -800,19 +813,24 @@ class _Judge:
             self.after = []
             args = getattr(self, "do_" + op)(args)
             self.plan.steps += [{"op": op, "args": args, **({"step": number} if k == told else {})}, *self.after]
+        if tool in SHAPES and self.off:
+            self.plan.steps.append({"op": "object", "args": {"action": "custom_props", "objects": [arguments["name"]],
+                                                              "props": {REGULAR: " ".join(f"{v:.4f}" for v in self.off)}}})
+        self.off = None
 
     # -- shapes --------------------------------------------------------------------------------
 
-    def flat(self, outline, what: str, z: float | None = None) -> tuple[Polygon | MultiPolygon, float | None]:
+    def flat(self, outline, what: str, z: float | None = None, args: dict | None = None) -> tuple[Polygon | MultiPolygon, float | None]:
         """The outline of a shape and the height it is of: the plan of a unit, with its rooms and all its stretches - what it covers
-        or, for a solid that starts at ``z``, that of what stands there -, or the points given."""
+        or, for a solid that starts at ``z``, that of what stands there, made :meth:`even` as its ``args`` ask -, or the points given."""
         if outline is None:
             raise Refused(t("{0}: manca «outline»", "{0}: 'outline' is missing").format(what))
         if isinstance(outline, str):
             if self.outline is None:
                 raise Refused(t("La pianta di «{0}» non si legge", "The plan of '{0}' cannot be read").format(outline[:80]))
             plan, at = self.outline(outline, z)
-            out = recon_shapes.tidy(recon_shapes.simple(plan, min(MAX_CORNERS, 200 * sum(1 + len(p.interiors) for p in shapely.get_parts(plan)))))
+            plan = self.even(plan, args, at is not None) if args else plan
+            out = plan if self.off and recon_shapes.corners(plan) <= MAX_CORNERS else recon_shapes.tidy(recon_shapes.simple(plan, min(MAX_CORNERS, 200 * sum(1 + len(p.interiors) for p in shapely.get_parts(plan)))))
             if recon_shapes.corners(out) > MAX_CORNERS or not out.is_valid:
                 raise Refused(t("{0}: la pianta di «{1}» è in troppi pezzi: dai in «outline» i vertici del tratto che serve",
                                 "{0}: the plan of '{1}' is in too many pieces: give in 'outline' the corners of the stretch needed").format(what, outline[:80]))
@@ -824,7 +842,33 @@ class _Judge:
         if not polygon.is_valid or not polygon.area:
             raise Refused(t("{0}: «outline» si incrocia o non ha area: dai i vertici in ordine, uno dopo l'altro lungo il bordo",
                             "{0}: 'outline' crosses itself or has no area: give the corners in order, one after the other along the edge").format(what))
-        return recon_shapes.tidy(polygon), z
+        polygon = recon_shapes.tidy(polygon)
+        return self.even(polygon, args, False) if args else polygon, z
+
+    def even(self, plan, args: dict, wall: bool):
+        """``plan`` with the regular shape of its walls, which the noise of a survey hides: by itself for the plan of remains that stand
+        (``wall``), else when ``regular`` is asked. Asked for and not found, it is refused."""
+        asked = args.get("regular")
+        if asked is False or not (asked or wall):
+            return plan
+        try:
+            found = self.evened.get(plan.wkb) or self.evened.setdefault(plan.wkb, recon_regular.regular(plan))
+        except recon_regular.Irregular as exc:
+            if asked:
+                raise Refused(t("solid: la pianta di «{0}» non ha una forma regolare abbastanza vicina ai resti (la migliore ne sta fino a {1} cm): senza «regular» "
+                                "resta com'è, oppure di' tu la forma, con «ring» o coi vertici, e che è un'ipotesi",
+                                "solid: the plan of '{0}' has no regular shape near enough to the remains (the best is up to {1} cm from them): without 'regular' it stays as it "
+                                "is, or say the shape yourself, with 'ring' or with its corners, and that it is a guess").format(
+                    args["outline"][:80] if isinstance(args["outline"], str) else args.get("name"), _cm(exc.greatest))) from exc
+            self.plan.notes.append(t("«{0}»: la pianta è com'è nei resti, nessuna forma regolare è abbastanza vicina",
+                                     "'{0}': the plan is as it is in the remains, no regular shape is near enough").format(args.get("name")))
+            return plan
+        if found.greatest:
+            self.off = found.greatest, found.mean
+            self.plan.notes.append(t("«{0}»: pianta regolarizzata, {1}: dillo all'utente; regular=false la lascia com'è nei resti",
+                                     "'{0}': the plan was made regular, {1}: tell the user; regular=false leaves it as it is in the remains")
+                                   .format(args.get("name"), far_off(*self.off)))
+        return found.plan
 
     @staticmethod
     def mesh(name, shape) -> list[tuple[str, dict]]:
@@ -861,7 +905,7 @@ class _Judge:
         if z is not None and z[1] - z[0] < recon_shapes.MIN - 1e-9:
             raise thin
         if curve == "outline":
-            flat, at = self.flat(args["outline"], "solid", z[0])
+            flat, at = self.flat(args["outline"], "solid", z[0], args)
             if not recon_shapes.thick(flat):
                 raise thin
             return self.walls(args.get("name"), recon_shapes.prism(*self.leaning(args, flat, z, at, batter)))

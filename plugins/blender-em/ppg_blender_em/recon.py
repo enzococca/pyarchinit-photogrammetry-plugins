@@ -117,6 +117,7 @@ class Proposal:
     replaced_by: str = ""
     left: list[str] = field(default_factory=list)
     form: dict = field(default_factory=dict)
+    regular: list[float] = field(default_factory=list)  # the greatest and the mean distance, metres, of the plans made regular from the remains
 
     @property
     def to_choose(self) -> list[str]:
@@ -181,6 +182,8 @@ def _proposal(row) -> Proposal:
     def named(value) -> bool:
         return isinstance(value, dict) and all(isinstance(value.get(k), str) for k in ("id", "name"))
 
+    if not isinstance(p.regular, list) or len(p.regular) not in (0, 2) or not all(isinstance(v, (int, float)) for v in p.regular):
+        raise TypeError("a field of an unexpected type")
     if not texts([p.id, p.name, p.node_type, p.state, p.node_id, p.unit, p.site, p.graph_id, p.overlay, p.request, p.method, p.provider,
                   p.model, p.created, p.replaced_by]) or not all(map(texts, (p.objects, p.collections, p.warnings, p.left))) or \
             not all(isinstance(x, list) and all(map(named, x)) for x in (p.completes, p.rests_on)) or \
@@ -620,7 +623,7 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
                      measures.get("volume_m3"), measures.get("height_m"), measures.get("box_footprint_m2"), method=given.get("method", ""),
                      later=bool(kept.get("later") if given.get("later") is None else given["later"]),
                      collections=list(given.get("collections") or []), approximate=bool(measures.get("approximate")),
-                     unit=old[0].unit if old else "")
+                     unit=old[0].unit if old else "", regular=[given["regular"][k] for k in ("greatest_m", "mean_m")] if given.get("regular") else [])
         _check(p)
         p.left = [n for n in dict.fromkeys(n for x in old for n in (*x.left, *x.objects)) if n not in mine and n not in deleted and
                   not any(n in x.objects for x in standing if x not in old)]
@@ -745,7 +748,8 @@ def _document(p: Proposal, epoch: Epoch, units: dict[str, str]) -> dict:
     parameters = {"method": p.method, "type": p.node_type, "part": p.part, "later": p.later, "epoch": epoch.name,
                   "completes": [units.get(u["id"], u["name"]) for u in p.completes], "rests_on": [units.get(u["id"], u["name"]) for u in p.rests_on],
                   "objects": p.objects, "volume_m3": p.volume, "height_m": p.height, "box_footprint_m2": p.footprint,
-                  "approximate": p.approximate or None}
+                  "approximate": p.approximate or None,
+                  "regular_plan": {"greatest_m": p.regular[0], "mean_m": p.regular[1]} if p.regular else None}
     data = {"request": p.request, "provider": p.provider, "model": model_name(p.model), "date": p.created, "acquired": p.created[:10],
             "content_nature": "2d_object", "parameters": {k: v for k, v in parameters.items() if v is not None}}
     who = " ".join(x for x in (p.provider, model_name(p.model)) if x)
