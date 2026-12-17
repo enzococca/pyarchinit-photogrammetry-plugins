@@ -197,7 +197,7 @@ def test_what_is_sent_says_whether_it_is_a_reconstruction(live, tmp_path, monkey
     from unittest.mock import MagicMock
 
     class Obj(dict):
-        type, select_get, select_set = "MESH", lambda self: False, lambda self, on: None
+        type, select_get, select_set, hide_get = "MESH", lambda self: False, lambda self, on: None, lambda self: False
 
         def __init__(self, name):
             super().__init__()
