@@ -4,12 +4,15 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import threading
+from collections import Counter
 from dataclasses import replace
 
 import pytest
 
 from ppg_blender_em import emjson, recon, scene
+from ppg_blender_em.build import LATER, SAME_TIME
 from ppg_blender_em.recon import AmbiguousArea, Ledger, Proposal, ReconError, accept, choose, next_name, overlay_path, withdraw
 
 CONTEXT = "PPG Contesto ambientale"
@@ -327,6 +330,7 @@ def test_a_graph_with_another_id(em, folders):
     b'{"graphs": {"Prova": {"nodes": [{"id": "x", "node_type": ["USVs"]}]}}}', b'{"graphs": {"Prova": {"nodes": [{"id": ["x"], "node_type": "USVs"}]}}}',
     b'{"graphs": {"Prova": {"nodes": [{"id": "x", "node_type": "USVs", "data": {"completes": [{}]}}]}}}',
     b'{"graphs": {"Prova": {"nodes": [{"id": "x", "node_type": "USVs", "data": {"completes": [{"id": "n12", "name": 3}]}}]}}}',
+    b'{"graphs": {"Prova": {"nodes": [{"id": "x", "node_type": "USVs", "data": {"rests_on": ["n12"]}}]}}}',
     b'{"graphs": {"Prova": {"nodes": [{"id": "x", "node_type": "USVs", "data": [1]}]}}}',
     b'{"graphs": {"Prova": {"edges": [{"source": ["x"], "target": "n12", "edge_type": "is_after"}]}}}',b'{"header": {"format": "em.json"', b"\xff\xfe\x00", b"[]", b'{"graphs": {"Prova": {"nodes": 3}}}',
                                     b'{"header": {"format": "altro"}, "graphs": {}}'])
@@ -475,12 +479,10 @@ def test_no_write_closes_a_cycle(em, folders):
     g["edges"] += [{"id": "a", "edge_type": "has_first_epoch", "source": third, "target": "e3"},
                    {"id": "b", "edge_type": "overlies", "source": "n12", "target": third}]
     em.write_text(json.dumps(doc), encoding="utf-8")
-    before = overlay_path(em).read_bytes()
-    with pytest.raises(ReconError, match="ciclo"):
-        accept(p, emjson.load(em), folders)
-    assert overlay_path(em).read_bytes() == before and Ledger(folders).get(p.id).state == "proposed"
-    with pytest.raises(ReconError, match="ciclo"):  # and the assistant is told at once
-        proposed(em, folders, epoch=SECOND)
+    second = accept(p, emjson.load(em), folders)
+    assert links(em, second) == {("is_after", "n12"), ("has_first_epoch", "e2")} and ("is_after", third, second) not in edges(em)
+    assert len(p.warnings) == 1 and "1.USVs1" in p.warnings[0] and "1.US12" in p.warnings[0]
+    assert proposed(em, folders, epoch=SECOND).warnings == p.warnings  # and the assistant is told at once
 
 
 def add(em, *more, without_epoch=(), **nodes):
@@ -511,22 +513,26 @@ def test_a_unit_without_an_epoch_is_of_the_time_of_one_phase_only(em, folders, t
     if through:
         add(em, (through, "n12", "n14"), n14="1.US14")
         other = {"id": "n14", "name": "1.US14"}
-    first = accepted(em, folders)
-    p = proposed(em, folders, epoch=SECOND, completes=[other])
+    second = accepted(em, folders, epoch=SECOND)
+    p = proposed(em, folders, completes=[other])  # before the second
     assert len(p.warnings) == 1 and other["name"] in p.warnings[0] and "1.USVs1" in p.warnings[0]
-    second = accept(p, emjson.load(em), folders)
-    wanted = {("has_first_epoch", "e2")} | ({("is_after", first)} if not through else set())
-    assert links(em, second) == wanted
-    again = proposed(em, folders, name="Altro")  # of the same phase as the first: nothing to say
+    first = accept(p, emjson.load(em), folders)
+    assert links(em, first) == {("has_first_epoch", "e1")} and (("is_after", second, first) in edges(em)) == (not through)
+    again = proposed(em, folders, name="Altro", epoch=SECOND)  # of the same phase as the second: nothing to say
     assert again.warnings == []
     assert ("has_same_time", "n12") in links(em, accept(again, emjson.load(em), folders))
 
 
-def test_a_unit_without_an_epoch_equal_to_one_of_another_phase(em, folders):
-    add(em, ("equals", "n14", "n12"), n14="1.US14")
+def test_a_unit_without_an_epoch_with_contemporaries_all_earlier(em, folders):
+    add(em, ("equals", "n14", "n12"), ("bonded_to", "n15", "n13"), without_epoch=("n15",), n14="1.US14", n15="1.US15")
     p = proposed(em, folders, epoch=SECOND, completes=[{"id": "n14", "name": "1.US14"}])
-    assert len(p.warnings) == 1 and "1.US12" in p.warnings[0] and "Fase I" in p.warnings[0]
-    assert links(em, accept(p, emjson.load(em), folders)) == {("has_first_epoch", "e2")}
+    assert p.warnings == []
+    assert links(em, accept(p, emjson.load(em), folders)) == {("is_after", "n14"), ("has_first_epoch", "e2")}
+    add(em, ("equals", "n15", "n14"))  # of two phases: which one is not known
+    p = proposed(em, folders, epoch=THIRD, completes=[{"id": "n15", "name": "1.US15"}])
+    assert p.warnings == [] and ("is_after", "n15") in links(em, accept(p, emjson.load(em), folders))  # both earlier
+    p = proposed(em, folders, epoch=SECOND, completes=[{"id": "n15", "name": "1.US15"}])
+    assert len(p.warnings) == 1 and "1.US15" in p.warnings[0] and "Fase I»" in p.warnings[0]
 
 
 @pytest.mark.parametrize("through", [None, "has_same_time", "equals", "bonded_to", "equals reversed"])
@@ -539,10 +545,10 @@ def test_no_cycle_through_what_is_of_the_same_time(em, folders, through):
     else:
         kind, *back = through.split()
         add(em, (kind, "n14", "n12") if back else (kind, "n12", "n14"), ("overlies", "n14", third), n14="1.US14")
-    before = overlay_path(em).read_bytes()
-    with pytest.raises(ReconError, match="ciclo"):
-        proposed(em, folders)
-    assert overlay_path(em).read_bytes() == before
+    p = proposed(em, folders)
+    assert len(p.warnings) == 1 and "1.US12" in p.warnings[0] and "1.USVs1" in p.warnings[0]
+    first = accept(p, emjson.load(em), folders)
+    assert links(em, first) == {("has_first_epoch", "e1")} and ("is_after", third, first) in edges(em)
 
 
 def test_no_cycle_through_another_hypothesis(em, folders):
@@ -551,21 +557,105 @@ def test_no_cycle_through_another_hypothesis(em, folders):
     first = accepted(em, folders, rests_on=[{"id": "n14", "name": "1.US14"}])  # of the time of 1.US14 too
     in_pyarchinit(em, third, "1.USVs1", "e3")
     add(em, ("overlies", "n14", third))
-    with pytest.raises(ReconError, match="ciclo"):
-        proposed(em, folders, completes=[US12, {"id": first, "name": "1.USVs2"}])
-    with pytest.raises(ReconError, match="ciclo"):  # after the first, which is of the time of what is over the third
-        proposed(em, folders, epoch=SECOND)
+    p = proposed(em, folders, completes=[US12, {"id": first, "name": "1.USVs2"}])
+    assert len(p.warnings) == 2 and "1.USVs2" in p.warnings[1]  # 1.US12 too, which is of the time of the first
+    p = proposed(em, folders, epoch=SECOND)  # after the first, which is of the time of what is over the third
+    assert len(p.warnings) == 1 and "1.USVs1" in p.warnings[0]
+    second = accept(p, emjson.load(em), folders)
+    assert links(em, second) == {("is_after", "n12"), ("is_after", first), ("has_first_epoch", "e2")} and ("is_after", third, second) not in edges(em)
 
 
-def test_no_cycle_back_to_what_it_is_contemporary_with(em, folders):
-    """After 1.US12, that overlies 1.US13, which would be of its own time."""
-    add(em, ("overlies", "n12", "n13"))
-    with pytest.raises(ReconError, match="ciclo"):
-        proposed(em, folders, epoch=SECOND, completes=[US13], rests_on=[US12])
-    add(em, without_epoch=("n13",))  # no phase to contradict: it is before, whatever the form does not say
+@pytest.mark.parametrize("kind", ["overlies", "bonded_to"])
+@pytest.mark.parametrize("dated", [True, False])
+def test_no_cycle_back_to_what_it_is_contemporary_with(em, folders, kind, dated):
+    """After 1.US12, that overlies 1.US13, or is bonded to it: 1.US13 would be of its own time."""
+    add(em, (kind, "n12", "n13"), without_epoch=() if dated else ("n13",))
     p = proposed(em, folders, epoch=SECOND, completes=[US13], rests_on=[US12])
+    if kind == "bonded_to" and not dated:  # of the first phase, as 1.US12
+        assert p.warnings == [] and links(em, accept(p, emjson.load(em), folders)) == {("is_after", "n12"), ("is_after", "n13"), ("has_first_epoch", "e2")}
+        return
+    assert len(p.warnings) == 1 and "1.US13" in p.warnings[0] and "1.US12" in p.warnings[0]
+    assert links(em, accept(p, emjson.load(em), folders)) == {("is_after", "n12"), ("has_first_epoch", "e2")}
+
+
+def test_a_matrix_with_a_cycle_of_its_own(em, folders):
+    """The databases of PyArchInit have them: they say nothing against the hypothesis."""
+    add(em, ("overlies", "n12", "n14"), ("overlies", "n14", "n12"), ("overlies", "n12", "n13"), ("overlies", "n13", "n12"),
+        ("has_first_epoch", "n14", "e1"), n14="1.US14")
+    p = proposed(em, folders)
+    assert p.warnings == []
+    assert links(em, accept(p, emjson.load(em), folders)) == {("has_same_time", "n12"), ("has_first_epoch", "e1")}
+    p = proposed(em, folders, completes=[US12, {"id": "n14", "name": "1.US14"}])
+    assert len(p.warnings) == 1 and "1.US14" in p.warnings[0] and "1.US12" in p.warnings[0]
+    assert links(em, accept(p, emjson.load(em), folders)) == {("has_same_time", "n12"), ("has_first_epoch", "e1")}
+    p = proposed(em, folders, name="Altro", epoch=SECOND, completes=[US13], rests_on=[US12])
     assert len(p.warnings) == 1 and "1.US13" in p.warnings[0]
     assert links(em, accept(p, emjson.load(em), folders)) == {("is_after", "n12"), ("has_first_epoch", "e2")}
+
+
+def _steps_back(es, start, without):
+    """The units reached from ``start`` by the edges ``es``, and whether with a step back in time; never through ``without``."""
+    seen, todo = set(), [(start, False)]
+    while todo:
+        x, back = todo.pop()
+        if x == without or (x, back) in seen:
+            continue
+        seen.add((x, back))
+        for kind, a, b in es:
+            if kind in LATER:
+                todo += [(b, True)] * (a == x)
+            elif kind in SAME_TIME or kind == "has_same_time":
+                todo += [(b, back)] * (a == x) + [(a, back)] * (b == x)
+    return seen
+
+
+def test_any_matrix(tmp_path):
+    """Matrices at random, with cycles of their own and without: no hypothesis closes another, what is left out is said, and
+    only a later addition earlier than its unit is refused."""
+    phases, count = {"e1": "Fase I", "e2": "Fase II", "e3": "Fase III"}, Counter()
+    for seed in range(250):
+        r = random.Random(seed)
+        of = sorted(r.choice((1, 2, 3)) for _ in range(6))
+        em = write(tmp_path / str(seed), "Prova.em.json", {"Prova": [("1", str(i), k) for i, k in enumerate(of)]})
+        own = [("overlies", f"n{i}", f"n{j}") for i in range(6) for j in range(i) if r.random() < .25]
+        own += [(r.choice(("equals", "bonded_to")), f"n{i}", f"n{j}") for i in range(6) for j in range(i) if of[i] == of[j] and r.random() < .1]
+        if seed % 2:
+            own += [("cuts", f"n{j}", f"n{i}") for i in range(6) for j in range(i) if r.random() < .1]
+        add(em, *own, without_epoch=[f"n{i}" for i in range(6) if r.random() < .4])
+        cyclic = any((a, True) in _steps_back(own, a, None) for _, a, _ in own)
+        count["cyclic"] += cyclic
+        folders = scene.project_folders(emjson=em)
+        for _ in range(4):
+            matrix = emjson.load(em)
+            units, k, later = r.sample(matrix.units, r.choice((1, 1, 2, 3))), r.choice([*phases]), r.random() < .2
+            refs, cut = [{"id": u.id, "name": u.name} for u in units], r.randint(0, len(units))
+            ask = {"epoch": {"id": k, "name": phases[k]}, "completes": refs[:cut], "rests_on": refs[cut:], "later": later}
+            if later and any(u.epoch is not None and u.epoch.id > k for u in units):
+                with pytest.raises(ReconError, match="posteriore"):
+                    proposed(em, folders, **ask)
+                count["refused"] += 1
+                continue
+            p = proposed(em, folders, **ask)
+            node = accept(p, emjson.load(em), folders)
+            es = [e for e in edges(em)]
+            if not cyclic:
+                assert not any((a, True) in _steps_back(es, a, None) for _, a, _ in es), seed
+            ties = [(kind, a, b) for kind, a, b in es if node in (a, b)]
+            for one in ties:  # out by one relation and in by another
+                if one[2] == node and one[0] != "has_same_time":
+                    continue
+                reached = _steps_back(es, one[2] if one[1] == node else one[1], node)
+                for other in ties:
+                    if other != one and (other[0] == "has_same_time" or other[2] == node):
+                        x = other[2] if other[1] == node else other[1]
+                        went = one[0] == "is_after" or other[0] == "is_after"
+                        assert (x, True) not in reached and not (went and (x, False) in reached), (seed, one, other)
+            tied = {x for _, a, b in ties for x in (a, b)}
+            assert all(u.id in tied or any(u.name in w for w in p.warnings) for u in units), (seed, p.warnings)
+            assert ties or all("epoca" in w for w in p.warnings), (seed, p.warnings)  # the dates leave none, never a cycle
+            count["accepted"] += 1
+            count["left out"] += bool(p.warnings)
+    assert count["cyclic"] > 50 and count["refused"] > 10 and count["accepted"] > 800 and count["left out"] > 100, count
 
 
 def test_units_one_over_the_other_are_completed_together(em, folders):
@@ -603,6 +693,14 @@ def test_a_unit_found_again_by_its_name(em, folders):
     assert ("has_same_time", first, "uuid-12") in edges(em)
     node = next(n for n in overlay(em)["nodes"] if n["id"] == first)
     assert node["data"]["completes"] == [US12]
+
+
+def test_what_it_rests_on_found_again_by_its_name(em, folders):
+    node = accepted(em, folders, completes=[], rests_on=[US12])
+    em.write_text(em.read_text(encoding="utf-8").replace('"n12"', '"uuid-12"'), encoding="utf-8")
+    assert ("has_same_time", node, "uuid-12") in edges(em)
+    data = next(n for n in overlay(em)["nodes"] if n["id"] == node)["data"]
+    assert (data["completes"], data["rests_on"]) == ([], [US12])
 
 
 def test_phases_through_a_hypothesis(em, folders):
@@ -772,13 +870,24 @@ def bare(em, graph=None):
 
 def test_two_sites_with_one_overlay_do_not_show_each_other(tmp_path, caplog):
     """``A B`` and ``A_B`` are written ``A_B`` in the names of the files; their units do not say the site."""
-    one, other = write(tmp_path, "A B.em.json", {"A B": [("1", "12", 1)]}), write(tmp_path, "A_B.em.json", {"A_B|1": [("1", "12", 1)]})
+    one, other = write(tmp_path, "A B.em.json", {"A B": [("1", "12", 1)]}), write(tmp_path, "A_B.em.json", {"A_B|1": [("1", "13", 1)]})
     bare(one), bare(other)
     folders = scene.project_folders(emjson=one)
     assert overlay_path(one) == overlay_path(other)
-    a, b = accepted(one, folders), accepted(other, folders)
+    a, b = accepted(one, folders), accepted(other, folders, completes=[US13])
     assert emjson.load(one).unit(a) and emjson.load(one).unit(b) is None
     assert emjson.load(other).unit(b) and emjson.load(other).unit(a) is None and "another site" in caplog.text
+
+
+@pytest.mark.parametrize("said", [True, False])
+def test_the_units_it_names_tell_the_site(em, folders, caplog, said):
+    """The site under another name: its units are the same, and so are the hypotheses, also the one on another hypothesis."""
+    if not said:
+        bare(em)
+    node = accepted(em, folders, completes=[], rests_on=[US12])
+    on_it = accepted(em, folders, completes=[{"id": node, "name": "1.USVs1"}])
+    em.write_text(em.read_text(encoding="utf-8").replace('"Prova"', '"Prova nuova"'), encoding="utf-8")
+    assert emjson.load(em).unit(node) and emjson.load(em).unit(on_it) and "another site" not in caplog.text
 
 
 def test_the_site_said_later_is_the_same_site(em, folders):

@@ -17,8 +17,8 @@ em.json, and :func:`.emjson.load` adds it to the matrix. Per hypothesis it holds
 * ``is_after`` between the hypotheses on the same element in successive epochs;
 * a document, ``has_documentation``: the request, the provider and the model, the date, the parameters.
 
-:func:`withdraw` takes exactly that away. No relation written closes a cycle of time. Every
-writing reads the file again first, under one lock, and replaces it whole.
+:func:`withdraw` takes exactly that away. No relation written closes a cycle of time: one that would is left out, and the
+proposal says so. Every writing reads the file again first, under one lock, and replaces it whole.
 """
 from __future__ import annotations
 
@@ -425,7 +425,8 @@ def _back(starts: Iterable[tuple[str, bool]], earlier: dict[str, list[str]], sam
 
 def _relations(p: Proposal, matrix: Matrix) -> tuple[dict[str, str], list[str]]:
     """The relations of ``p``, whose epoch is chosen: ``{unit: edge type}`` from it, and the units that come after it.
-    Writes ``p.warnings``. Raises when the dates contradict the request, or when a cycle of time would close."""
+    Writes ``p.warnings``. Raises only when the dates contradict the request of a later addition: a relation that the
+    matrix contradicts - it may have cycles of its own - is left out and said, and one at least remains."""
     epoch = _epoch(matrix, p.epoch["id"], p.epoch["name"], p.graph_id)
     before, after, unknown = _phases(p, epoch, matrix)
     earlier, same = _in_time(matrix)
@@ -455,38 +456,47 @@ def _relations(p: Proposal, matrix: Matrix) -> tuple[dict[str, str], list[str]]:
             if p.later or _later(epoch, when):
                 links[u.id] = AFTER
                 continue
-            # a unit without an epoch is of one phase: that of what is of its time, the hypothesis accepted first too
-            other = None if when is not None else next(
-                (x for x, _ in sorted(_back([(u.id, False)], {}, same)) if phases.get(x) is not None and phases[x].id != epoch.id), None)
-            if other is None:
-                links[u.id] = SAME_TIME
-            else:
-                p.warnings.append(t("{0} non ha un'epoca ed è già contemporanea a {1} («{2}»): nessun rapporto di tempo con l'ipotesi",
-                                    "{0} has no epoch and is already contemporary with {1} ('{2}'): no relation of time with the hypothesis")
-                                  .format(u.name, matrix.unit(other).name, phases[other].name))
+            if when is None:  # of the phase of what is of its time, the hypotheses accepted before too
+                dated = {x: phases[x] for x, _ in sorted(_back([(u.id, False)], {}, same)) if phases.get(x) is not None}
+                if dated and all(_later(epoch, e) for e in dated.values()):
+                    links[u.id] = AFTER
+                    continue
+                other = next((x for x, e in dated.items() if e.id != epoch.id), None)
+                if other is not None:
+                    p.warnings.append(t("{0} non ha un'epoca ed è già contemporanea a {1} («{2}»): nessun rapporto di tempo con l'ipotesi",
+                                        "{0} has no epoch and is already contemporary with {1} ('{2}'): no relation of time with the hypothesis")
+                                      .format(u.name, matrix.unit(other).name, dated[other].name))
+                    continue
+            links[u.id] = SAME_TIME
     if unknown:
         p.warnings.append(t("Le date delle epoche non dicono l'ordine tra l'ipotesi e {0}: nessun rapporto tra le fasi",
                             "The dates of the epochs do not say the order of the hypothesis and {0}: no relation between the phases")
                           .format(", ".join(unknown)))
     links.update(dict.fromkeys(before, AFTER))
 
-    # no cycle of time: from what it is linked to, going back, neither a unit that is after it nor, once gone back, one of its own time
-    later = [(x, True) for x, kind in links.items() if kind == AFTER]
-    reached = _back([*later, *((x, False) for x, kind in links.items() if kind == SAME_TIME)], earlier, same)
-    closes = [x for x in after if {(x, True), (x, False)} & reached]
-    past = [x for x, kind in links.items() if kind == SAME_TIME and (x, True) in reached]
-    if past:
-        after_them = _back(later, earlier, same)
-        closes += [x for x in past if phases.get(x) is not None and (x, True) in after_them]
-    if closes:
-        raise ReconError(t("«{0}» chiuderebbe un ciclo nella matrice: {1} non è anteriore all'ipotesi, ma è anteriore o contemporanea a ciò a cui si lega",
-                           "'{0}' would close a cycle in the matrix: {1} is not before the hypothesis, but is before or contemporary with what it is linked to")
-                         .format(p.name, matrix.unit(closes[0]).name))
-    for x in past:  # a wall and its footing completed together: of the time of the upper one
-        del links[x]
-        p.warnings.append(t("{0} nella matrice viene prima di un'altra unità legata all'ipotesi: il rapporto di contemporaneità non si scrive",
-                            "{0} comes before another unit linked to the hypothesis in the matrix: the relation of same time is not written")
-                          .format(matrix.unit(x).name))
+    # no cycle of time closes through the hypothesis, out of it by one relation and in by another: of the two the one of the
+    # same time is left out, else that of what comes after. A cycle that one relation alone meets is of the matrix
+    reach = {x: _back([(x, kind == AFTER)], earlier, same) for x, kind in links.items()}
+
+    def left_out(x: str, other: str) -> None:
+        p.warnings.append(t("Nella matrice {0} viene prima di {1}, o ne è contemporanea, e con l'ipotesi farebbe un ciclo: il suo rapporto non si scrive",
+                            "In the matrix {0} comes before {1}, or is contemporary with it, and would make a cycle with the hypothesis: its relation "
+                            "is not written").format(matrix.unit(x).name, matrix.unit(other).name))
+
+    for y in [*after]:
+        if (x := next((x for x, kind in links.items() if kind == AFTER and (y, True) in reach[x]), None)) is not None:
+            after.remove(y)
+            left_out(y, x)
+    for x in [x for x, kind in links.items() if kind == SAME_TIME]:
+        if (y := next((y for y in after if {(y, True), (y, False)} & reach[x]), None)) is not None:
+            del links[x]
+            p.warnings.append(t("Nella matrice {0} viene dopo {1}, o ne è contemporanea, che è posteriore all'ipotesi: il suo rapporto non si scrive",
+                                "In the matrix {0} comes after {1}, or is contemporary with it, which is after the hypothesis: its relation is not written")
+                              .format(matrix.unit(x).name, matrix.unit(y).name))
+    while found := next(((x, other) for x, kind in reversed(links.items()) if kind == SAME_TIME
+                         for other in links if other != x and (x, True) in reach[other]), None):
+        del links[found[0]]  # a wall and its footing completed together: of the time of the upper one
+        left_out(*found)
     p.warnings = list(dict.fromkeys(p.warnings))
     return links, after
 
@@ -633,7 +643,7 @@ def _unit(p: Proposal, matrix: Matrix, ledger: Ledger, doc: dict | None) -> tupl
     nid = p.node_id or str(uuid.uuid4())
     data = {"us": p.unit[len(_name(p.area, p.node_type, "")):], "area": p.area, "unita_tipo": p.node_type, "node_uuid": nid,
             "proposal": p.id, "part": p.part, "completes": [{"id": u.id, "name": u.name} for u in _linked(p, matrix, p.completes)],
-            "epoch": dict(p.epoch)}
+            "rests_on": [{"id": u.id, "name": u.name} for u in _linked(p, matrix, p.rests_on)], "epoch": dict(p.epoch)}
     site = next((u.data["sito"] for u in units if u.data.get("sito")), None)
     if site:
         data["sito"] = site

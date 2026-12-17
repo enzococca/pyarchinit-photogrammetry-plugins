@@ -287,9 +287,9 @@ def check_overlay(doc) -> None:
         rows(g, "edges", "edge_type", "source", "target")
         for n in rows(g, "nodes", "id", "node_type"):
             data = n.get("data") or {}
-            completes, epoch = (data.get("completes") or [], data.get("epoch") or {}) if isinstance(data, dict) else (None, None)
-            if not isinstance(completes, list) or not all(
-                    isinstance(x, dict) and isinstance(x.get("id"), str) and isinstance(x.get("name"), str) for x in completes) or not isinstance(epoch, dict):
+            if not isinstance(data, dict) or not isinstance(data.get("epoch") or {}, dict) or not all(
+                    isinstance(refs, list) and all(isinstance(x, dict) and isinstance(x.get("id"), str) and isinstance(x.get("name"), str) for x in refs)
+                    for refs in (data.get("completes") or [], data.get("rests_on") or [])):
                 raise EmJsonError(f"the data of {n['id']} of an unexpected shape")
 
 
@@ -320,6 +320,11 @@ def _site_of(graph_id: str) -> str:
     return graph_id.split("|")[0].strip()
 
 
+def _named(data: dict) -> list[dict]:
+    """The units a hypothesis completes or rests on, ``{"id", "name"}``."""
+    return [*(data.get("completes") or []), *(data.get("rests_on") or [])]
+
+
 def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: str) -> tuple[dict[str, str], dict[str, dict]]:
     """The units of the overlay ``added``, and their edges, into the ``graphs`` of an em.json just read. Returns the ids
     of the units of the overlay that the em.json has by now, with the id they have there, and the data of all of them."""
@@ -339,6 +344,20 @@ def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: s
                 called.add(_site_of(gid))
     sites.discard("")
 
+    everyone = {n["id"]: n.get("data") or {} for g in added.values() for n in rows(g, "nodes") if n["node_type"] in UNIT_TYPES}
+
+    def of_here(nid: str) -> bool:
+        """Whether the em.json has a unit that the hypothesis ``nid`` names, also through another hypothesis."""
+        seen, todo = set(), [nid]
+        while todo:
+            x = todo.pop()
+            if x in uuids or x in where:
+                return True
+            if x not in seen:
+                seen.add(x)
+                todo += [c["id"] for c in _named(everyone.get(x) or {})]
+        return False
+
     # the units: in the em.json by now, or still of the overlay only
     alias, own, all_data, left_out = {}, {}, {}, set()  # own: id -> (its graph in the overlay, node)
     for gid, g in added.items():
@@ -348,7 +367,7 @@ def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: s
                 left_out.add(nid)
                 continue
             said = str(data.get("sito") or "").strip()
-            if called and (said not in (sites or called) if said else _site_of(gid) not in sites | called):
+            if called and (said not in (sites or called) if said else _site_of(gid) not in sites | called) and not of_here(nid):
                 log.warning("%s: %s is of another site, left out", name, _text(n.get("name")))
                 left_out.add(nid)
                 continue
@@ -366,7 +385,7 @@ def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: s
         """The id in the em.json of the node ``nid`` of an edge; by the name those ``hypotheses`` have for it, when the ids changed."""
         if (found := alias.get(nid) or uuids.get(nid)) or nid in where:
             return found or nid
-        known = (c["name"] for h in hypotheses for c in (all_data.get(h) or {}).get("completes") or [] if c["id"] == nid)
+        known = (c["name"] for h in hypotheses for c in _named(all_data.get(h) or {}) if c["id"] == nid)
         return next((names[k] for name in known if (k := name.casefold()) in names), nid)
 
     links, near = [], {nid: [] for nid in own}
