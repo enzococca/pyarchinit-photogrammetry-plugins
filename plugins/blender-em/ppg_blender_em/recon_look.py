@@ -16,10 +16,13 @@ casting, does not come with the plugin).
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
+import warnings
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 import cv2
@@ -38,6 +41,10 @@ SAMPLE_PX = 12_000_000
 MARGIN_M = 0.3  # how far from the outline the face may lie: a drawing follows the top of a wall, and walls lean
 BEHIND_M, BEFORE_M = 0.35, 0.35  # the depth of the face: stones out of line, and nothing standing before it
 GRID_M = 0.015  # the grid on which holes, light and vegetation are judged
+LOW_MPP = 0.005  # coarser is offered, and said to be
+EDGE_M = 0.05  # how much nearer to another unit than to this one the surface is where it is of the other
+SLOPE = math.tan(math.radians(38))  # a surface that turns away from the face by more is no wall: earth that lies against it
+PAGES_BYTES = 600_000_000  # of the texture, in memory at once
 
 
 class _No(Exception):
@@ -47,16 +54,17 @@ class _No(Exception):
 @dataclass
 class Sample:
     """The main face of a unit: ``image`` RGB (the light evened out), ``mask`` where it is good masonry, ``mpp`` metres per
-    pixel both ways, ``shape`` "flat" or "round" (then unrolled at half its height), ``unit`` and ``chunk`` by name;
-    ``relief`` how far each pixel stands out of the face, in metres, None when not known. Without a sample ``reason`` says why."""
+    pixel both ways, ``shape`` "flat" or "round" (then unrolled at half the height of what is seen of it), ``unit`` by name;
+    ``relief`` how far each pixel stands out of the face, in metres, None when not known. Without a sample ``reason`` says why;
+    of one that is usable ``note`` says what is to be known of it: little detail."""
 
     image: np.ndarray
     mask: np.ndarray
     mpp: float
     shape: str = "flat"
     unit: str = ""
-    chunk: str = ""
     reason: str = ""
+    note: str = ""
     relief: np.ndarray | None = field(default=None, repr=False)
 
     @property
@@ -67,66 +75,96 @@ class Sample:
 # -- the faces of the unit ---------------------------------------------------------------------------------------------------------
 
 class _Outline:
-    """Where the unit is, from its proxy or its drawing in plan: a raster of the plan and a range of heights, about ``centre``.
-    ``shapes``: polygons of the plan, each a list of rings (the first, then its holes)."""
+    """Where a unit is, from the triangles ``tris`` (F, 3, 3, in the world) of its proxy or of the walls of its drawing."""
 
-    def __init__(self, shapes: list[list[np.ndarray]], zlo: float, zhi: float):
-        every = np.concatenate([s[0] for s in shapes])
-        lo, hi = every.min(0), every.max(0)
-        z = (zlo + zhi) / 2 if np.isfinite(zlo + zhi) else 0.0
-        self.centre, self.zlo, self.zhi = np.array([*(lo + hi) / 2, z]), zlo - z, zhi - z
+    def __init__(self, tris: np.ndarray, plan: list[list[np.ndarray]] | None = None):
+        lo, hi = tris.min((0, 1)), tris.max((0, 1))
+        self.centre = (lo + hi) / 2
+        self.tris, self.zlo, self.zhi = tris - self.centre, lo[2] - self.centre[2], hi[2] - self.centre[2]
+        lo, hi = lo[:2], hi[:2]
         self.lo, self.cell = lo - self.centre[:2] - 2 * MARGIN_M, max(0.02, float((hi - lo).max()) / 2000)
-        self.inside = np.zeros(np.ceil((hi - lo + 4 * MARGIN_M) / self.cell).astype(int)[::-1] + 1, np.uint8)
-        for rings in shapes:
-            cv2.fillPoly(self.inside, [np.round((r - self.centre[:2] - self.lo) / self.cell * 16).astype(np.int32) for r in rings], 1, cv2.LINE_8, 4)
+        inside = np.zeros(np.ceil((hi - lo + 4 * MARGIN_M) / self.cell).astype(int)[::-1] + 1, np.uint8)
+        for rings in plan or [[tri] for tri in tris[:, :, :2]]:
+            cv2.fillPoly(inside, [np.round((r - self.centre[:2] - self.lo) / self.cell * 16).astype(np.int32) for r in rings], 1, cv2.LINE_8, 4)
         r = int(np.ceil(MARGIN_M / self.cell))
-        self.near = cv2.dilate(self.inside, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+        self.near = cv2.dilate(inside, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
 
     def holds(self, p: np.ndarray) -> np.ndarray:
-        """Whether the points ``p`` (about ``centre``) are within the outline and its margin."""
+        """Whether the points ``p`` (about ``centre``) are within the outline and its margin: where to look for the faces."""
         ij = np.floor((p[:, :2] - self.lo) / self.cell)
         ok = (ij >= 0).all(1) & (ij < self.near.shape[::-1]).all(1) & (p[:, 2] >= self.zlo - 0.05) & (p[:, 2] <= self.zhi + 0.05)
         ij = np.where(ok[:, None], ij, 0).astype(np.int64)
         return ok & (self.near[ij[:, 1], ij[:, 0]] > 0)
 
-    def limits(self, frame: "_Flat") -> tuple[float, float, float, float]:
-        """``(u0, v0, u1, v1)`` of the unit on a flat face: the wall may go on beside it, and that is another unit."""
-        yx = np.argwhere(self.inside > 0)
-        xy = self.lo + (yx[:, ::-1] + 0.5) * self.cell
-        uvd = frame.coords(np.column_stack([xy, np.full(len(xy), frame.origin[2])]))
-        near = uvd[np.abs(uvd[:, 2]) < 2 * MARGIN_M]
-        near = near if len(near) else uvd
-        rise = frame.v[2]
-        return near[:, 0].min(), (self.zlo - frame.origin[2]) / rise, near[:, 0].max(), (self.zhi - frame.origin[2]) / rise
+    def span(self, frame) -> tuple[float, float, float, float]:
+        """``(u0, v0, u1, v1)`` of the unit on a face."""
+        uvd = frame.coords(self.tris).reshape(-1, 3)
+        return uvd[:, 0].min(), uvd[:, 1].min(), uvd[:, 0].max(), uvd[:, 1].max()
+
+    def mine(self, seen: "_Seen", others: list) -> np.ndarray:
+        """Where on the grid of ``seen`` the surface is of this unit: before or behind its body, nor farther from it than from the
+        front of another's. The layers dug away from a wall still fill the trench: their fronts are elsewhere."""
+        near, far = seen.depth(self.tris, 0), seen.depth(self.tris, 0, back=True)
+        gap = np.fmin(np.abs(seen.relief - near), np.abs(seen.relief - far))
+        gap = np.where(np.isfinite(gap), gap, 9).astype(np.float32)
+        own = gap < MARGIN_M + EDGE_M
+        for tris in others:
+            front = np.abs(seen.relief - seen.depth(tris - self.centre, 1))
+            theirs = (np.where(np.isfinite(front), front, 9) < EDGE_M) & (front + 0.03 < gap)
+            if theirs.any():
+                theirs = cv2.morphologyEx(theirs.astype(np.uint8), cv2.MORPH_CLOSE, _disc(0.06, seen.cell))
+                own &= cv2.dilate(theirs, _disc(0.03, seen.cell)) == 0
+        return own
 
 
 class _Drawn:
-    """Where the unit is, from its drawing on an elevation."""
+    """Where a unit is, from its drawing on an elevation, and ``upon`` it those of the smaller units drawn over it."""
 
-    zlo, zhi = -np.inf, np.inf
-
-    def __init__(self, entry: dict, geometry):
+    def __init__(self, entry: dict, geometry, upon: list):
         from pyarchinit_photogrammetry.engine import elevation_drawings as ed
 
-        self.frame = ed.frame_of(entry)
+        self.entry, self.frame = entry, ed.frame_of(entry)
         u0, v0, u1, v1 = geometry.bounds
         self.lo, self.cell = np.array([u0, v0]) - 0.1, max(0.01, max(u1 - u0, v1 - v0) / 2000)
         self.inside = np.zeros((int((v1 - v0 + 0.2) / self.cell) + 2, int((u1 - u0 + 0.2) / self.cell) + 2), np.uint8)
-        for g in getattr(geometry, "geoms", [geometry]):
-            rings = [np.round((np.asarray(r.coords)[:, :2] - self.lo) / self.cell).astype(np.int32) for r in (g.exterior, *g.interiors)]
-            cv2.fillPoly(self.inside, rings, 1)
-        mid = np.array([[(u0 + u1) / 2, (v0 + v1) / 2]])
-        self.centre = np.asarray(ed.world_of_uv(entry, mid, np.zeros(1))[0], float)
+        for value, shape in ((1, geometry), *((0, g) for g in upon)):
+            drawn = np.zeros_like(self.inside)
+            for g in getattr(shape, "geoms", [shape]):
+                rings = [np.round((np.asarray(r.coords)[:, :2] - self.lo) / self.cell).astype(np.int32) for r in (g.exterior, *g.interiors)]
+                cv2.fillPoly(drawn, rings, 1)
+            self.inside[drawn > 0] = value
+        self.corners = np.array([[u0, v0], [u1, v0], [u1, v1], [u0, v1], [(u0 + u1) / 2, (v0 + v1) / 2]])
+        self.centre = np.asarray(ed.world_of_uv(entry, self.corners[4:], np.zeros(1))[0], float)
+        self.near = cv2.dilate(self.inside, _disc(MARGIN_M, self.cell))
 
-    def holds(self, p: np.ndarray) -> np.ndarray:
+    def _at(self, p: np.ndarray, where: np.ndarray) -> np.ndarray:
         uvd = self.frame.coords(p + self.centre)
         ij = np.floor((uvd[:, :2] - self.lo) / self.cell)
-        ok = np.isfinite(uvd).all(1) & (ij >= 0).all(1) & (ij < self.inside.shape[::-1]).all(1) & (np.abs(uvd[:, 2]) < 1.0)
+        ok = np.isfinite(uvd).all(1) & (ij >= 0).all(1) & (ij < where.shape[::-1]).all(1) & (np.abs(uvd[:, 2]) < 1.0)
         ij = np.where(ok[:, None], ij, 0).astype(np.int64)
-        return ok & (self.inside[ij[:, 1], ij[:, 0]] > 0)
+        return ok & (where[ij[:, 1], ij[:, 0]] > 0)
 
-    def limits(self, frame):
-        return None
+    def holds(self, p: np.ndarray) -> np.ndarray:
+        return self._at(p, self.near)
+
+    def span(self, frame) -> tuple[float, float, float, float]:
+        from pyarchinit_photogrammetry.engine import elevation_drawings as ed
+
+        a, b = self.corners[:4], np.roll(self.corners[:4], -1, axis=0)
+        edge = np.concatenate([a + (b - a) * k for k in np.linspace(0, 1, 50)])
+        uvd = frame.coords(np.asarray(ed.world_of_uv(self.entry, edge, np.zeros(len(edge))), float) - self.centre)
+        return uvd[:, 0].min(), uvd[:, 1].min(), uvd[:, 0].max(), uvd[:, 1].max()
+
+    def mine(self, seen: "_Seen", others: list) -> np.ndarray:
+        """Where on the grid of ``seen`` the surface was drawn as this unit: who drew it saw what is there."""
+        return self._at(seen.points(), self.inside).reshape(seen.relief.shape)
+
+
+def _is(e: dict, unit) -> bool:
+    """Whether the proxy ``e`` is of ``unit``, by the fields of its form."""
+    return bool(e.get("us")) and _same(e["us"], unit.us) and _same(e.get("tipo") or "US", unit.tipo) and (
+        not e.get("area") or not unit.area or _same(e["area"], unit.area)) and (
+        not e.get("sito") or not unit.data.get("sito") or _same(e["sito"], unit.data["sito"]))
 
 
 def _proxy_of(chunk, unit) -> tuple[dict, Path] | None:
@@ -135,35 +173,98 @@ def _proxy_of(chunk, unit) -> tuple[dict, Path] | None:
     for e, f in there:
         if e.get("node_id") and e["node_id"] in (unit.id, unit.node_uuid):
             return e, f
-    for e, f in there:
-        if e.get("us") and _same(e["us"], unit.us) and _same(e.get("tipo") or "US", unit.tipo) and (
-                not e.get("area") or not unit.area or _same(e["area"], unit.area)) and (
-                not e.get("sito") or not unit.data.get("sito") or _same(e["sito"], unit.data["sito"])):
-            return e, f
-    return None
+    return next(((e, f) for e, f in there if _is(e, unit)), None)
+
+
+@lru_cache(maxsize=512)
+def _triangles(path: str, _size: int, _time: int) -> np.ndarray | None:
+    """The triangles of a proxy; None for a file that does not read or holds none."""
+    import trimesh
+
+    try:
+        mesh = trimesh.load(path, process=False, force="mesh")
+        tris = np.asarray(mesh.vertices, float)[np.asarray(mesh.faces, np.int64).reshape(-1, 3)]
+    except Exception as exc:  # noqa: BLE001 - whatever the reader makes of what is in it
+        log.info("%s: %s", Path(path).name, exc)
+        return None
+    return tris if len(tris) and np.isfinite(tris).all() else None
+
+
+def _proxy_triangles(path: Path) -> np.ndarray | None:
+    s = path.stat()
+    return _triangles(str(path), s.st_size, s.st_mtime_ns)
+
+
+def _walls_of(geometry) -> tuple[np.ndarray, list] | None:
+    """The upright faces round a drawing in plan and its rings; None when it does not say how high the unit is."""
+    polygons = [g for g in getattr(geometry, "geoms", [geometry]) if g.geom_type == "Polygon" and not g.is_empty]
+    if not polygons or not geometry.has_z:
+        return None
+    rings = [[np.asarray(r.coords, float) for r in (g.exterior, *g.interiors)] for g in polygons]
+    z = np.concatenate([r[:, 2] for g in rings for r in g])
+    lo, hi = float(z.min()), float(z.max())
+    if not np.isfinite(lo + hi) or hi - lo < 0.1:
+        return None
+    tris = []
+    for hole, r in ((k > 0, r) for g in rings for k, r in enumerate(g)):
+        a, b = r[:-1, :2], r[1:, :2]
+        x, y = (a - r[0, :2]).T, (b - r[0, :2]).T
+        if ((x[0] * y[1] - y[0] * x[1]).sum() < 0) != hole:
+            a, b = b, a  # the fronts look outwards, and into a hole
+        corners = [np.column_stack([q, np.full(len(q), h)]) for q, h in ((a, lo), (b, lo), (b, hi), (a, hi))]
+        tris += [np.stack([corners[i] for i in t], axis=1) for t in ((0, 1, 2), (0, 2, 3))]
+    return np.concatenate(tris), [[r[:, :2] for r in g] for g in rings]
+
+
+def _elsewhere(chunk, unit) -> list[np.ndarray]:
+    """The bodies of the other units of the chunk: what their proxies, or their drawings with heights, hold is not of ``unit``."""
+    own = _proxy_of(chunk, unit)
+    out = [_proxy_triangles(f) for e, f in _proxy_meshes(chunk) if (own is None or f != own[1]) and not _is(e, unit)]
+    from pyarchinit_photogrammetry.archaeo.stratigraphy import UnitPolygon
+
+    for d in ((chunk.meta or {}).get("drawings") or {}).get("units") or []:
+        try:
+            u = UnitPolygon.from_dict(d)
+            if not _is({"us": u.us, "tipo": u.tipo, "area": u.area, "sito": u.sito}, unit):
+                out.append((_walls_of(u.geometry) or (None,))[0])
+        except Exception:  # noqa: BLE001 - a drawing that does not read is of no unit
+            continue
+    return [tris for tris in out if tris is not None]
 
 
 def _where(chunk, unit):
     """The :class:`_Outline` (or :class:`_Drawn`) of ``unit``."""
-    found = _proxy_of(chunk, unit)
+    found, why = _proxy_of(chunk, unit), None
     if found is not None:
-        import trimesh
-
-        mesh = trimesh.load(str(found[1]), process=False, force="mesh")
-        v, f = np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int64)
-        if len(f):
-            return _Outline([[tri] for tri in v[f][:, :, :2]], float(v[:, 2].min()), float(v[:, 2].max()))
+        tris = _proxy_triangles(found[1])
+        if tris is not None:
+            return _Outline(tris)
+        why = t("il proxy {0} non si legge o è vuoto: calcolalo di nuovo", "the proxy {0} does not read or is empty: compute it again").format(found[1].name)
     drawn = drawn_unit(chunk, unit)
     if drawn is not None and not drawn.geometry.is_empty:
-        g = drawn.geometry
-        shapes = [[np.asarray(r.coords, float)[:, :2] for r in (x.exterior, *x.interiors)] for x in getattr(g, "geoms", [g]) if x.geom_type == "Polygon"]
-        if shapes:
-            return _Outline(shapes, -np.inf, np.inf)
+        body = _walls_of(drawn.geometry)
+        if body is not None:
+            return _Outline(*body)
+        why = why or t("l'unità {0} è disegnata solo in pianta, senza quote: calcola prima il suo proxy",
+                       "the unit {0} is drawn in plan only, without heights: compute the proxy first").format(unit.name)
     on = elevation_unit(chunk, unit)
     if on is not None and not on[1]["geometry"].is_empty:
-        return _Drawn(on[0], on[1]["geometry"])
-    raise _No(t("l'unità {0} non ha né un proxy né un disegno in questo chunk: non si sa dov'è sul modello",
-                "the unit {0} has neither a proxy nor a drawing in this chunk: where it is on the model is not known").format(unit.name))
+        return _Drawn(on[0], on[1]["geometry"], _upon(chunk, *on))
+    raise _No(why or t("l'unità {0} non ha né un proxy né un disegno in questo chunk: non si sa dov'è sul modello",
+                       "the unit {0} has neither a proxy nor a drawing in this chunk: where it is on the model is not known").format(unit.name))
+
+
+def _upon(chunk, entry: dict, row: dict) -> list:
+    """The smaller units drawn on the same elevation: where they lie on this one - a repair, the filling of a door - they are seen."""
+    from pyarchinit_photogrammetry.engine import elevation_drawings as ed
+
+    mine, out = row["geometry"], []
+    for r in ed.drawings(chunk, entry["id"])["units"]:
+        g = r.get("geometry")
+        if g is not None and not g.is_empty and (r.get("us"), r.get("area"), r.get("tipo")) != (row.get("us"), row.get("area"), row.get("tipo")) \
+                and g.area < mine.area and g.intersects(mine):
+            out.append(g)
+    return out
 
 
 @dataclass
@@ -188,13 +289,15 @@ def _faces(chunk, where, check) -> _Faces:
     model, first = chunk.product_path("model"), chunk.product_path("model_textured")
     if model is None or not model.exists() or first is None or first.suffix.lower() == ".obj":
         raise _No(none)
-    names = texture_files_of(model)
-    pages = [first.parent / n for n in names] if len(names) > 1 else [first]
+    broken = t("il modello {0} non si legge (il file è incompleto?): costruiscilo di nuovo",
+               "the model {0} cannot be read (is the file cut short?): build it again").format(model.name)
     try:
+        names = texture_files_of(model)
         mesh = PlyMesh(model)
-    except (ValueError, KeyError, OSError) as exc:
-        log.info("%s: not a textured model (%s)", model.name, exc)
-        raise _No(none) from exc
+    except Exception as exc:  # noqa: BLE001 - whatever is in the file
+        log.info("%s: %s", model.name, exc)
+        raise _No(broken) from exc
+    pages = [first.parent / n for n in names] if len(names) > 1 else [first]
     coords = next((n for n in ("texcoord", "texcoords") if n in mesh.face_dtype.names and mesh.face_dtype[n].shape == (6,)), None)
     if coords is None:
         raise _No(none)
@@ -208,6 +311,8 @@ def _faces(chunk, where, check) -> _Faces:
         check()
         part = mesh._faces[a:a + block]
         f = np.array(part[mesh.index_field], np.int64)
+        if len(f) and (f.min() < 0 or f.max() >= mesh.n_vertices):
+            raise _No(broken)
         keep = np.nonzero(near[f].any(axis=1))[0]
         index.append(f[keep])
         uv.append(np.array(part[coords][keep], np.float64).reshape(-1, 3, 2))
@@ -219,6 +324,8 @@ def _faces(chunk, where, check) -> _Faces:
     xyz = chunk.to_world(mesh.xyz(used)) - where.centre
     del mesh  # the file is mapped: Windows replaces no file that is
     ok = np.isfinite(uv).all((1, 2)) & (page >= 0) & (page < len(pages))
+    out = ((uv < -1e-6) | (uv > 1 + 1e-6)).any((1, 2))  # the picture laid again beside itself
+    uv[out] -= np.floor(uv[out].mean(1))[:, None]
     return _Faces(where.centre, xyz[inverse.reshape(-1, 3)][ok], uv[ok], page[ok], pages)
 
 
@@ -241,6 +348,10 @@ class _Flat:
     def coords(self, p: np.ndarray) -> np.ndarray:
         q = p - self.origin
         return np.stack([q @ self.u, q @ self.v, q @ self.normal], axis=-1)
+
+    def points(self, u: np.ndarray, v: np.ndarray, d: np.ndarray) -> np.ndarray:
+        """The way back of :meth:`coords`."""
+        return self.origin + u[:, None] * self.u + v[:, None] * self.v + d[:, None] * self.normal
 
     def fold(self, u: np.ndarray) -> np.ndarray:
         return np.ones(len(u), bool)
@@ -270,6 +381,16 @@ class _Round:
         s = np.interp(np.mod(th - self.cut, 2 * np.pi), self.angles, self.run)
         d = (np.hypot(x, y) - self.radius(th, z)) / self.rise
         return np.stack([s if self.side > 0 else self.girth - s, (z - self.mid) * self.rise, d * self.side], axis=-1)
+
+    def points(self, u: np.ndarray, v: np.ndarray, d: np.ndarray) -> np.ndarray:
+        th = self.cut + np.interp(u if self.side > 0 else self.girth - u, self.run, self.angles)
+        z = self.mid + v / self.rise
+        r = self.radius(th, z) + d * self.side * self.rise
+        return np.column_stack([self.axis[0] + r * np.cos(th), self.axis[1] + r * np.sin(th), z])
+
+    def at(self, mid: float) -> "_Round":
+        """The same wall unrolled at another height: there its widths are true."""
+        return _Round(self.axis, self.r0, self.lean, self.a, self.b, self.side, mid, self.cut)
 
     def facing(self, p: np.ndarray) -> np.ndarray:
         """The unit vectors, in plan, out of the face towards the viewer at ``p``."""
@@ -495,24 +616,55 @@ def _weights(tri: np.ndarray, x: np.ndarray, y: np.ndarray, det: np.ndarray) -> 
 
 
 class _Pages:
-    """The pages of the texture, read when they are needed. A page is kept while the unit is looked at."""
+    """The pages of the texture, read when they are needed and kept while they are few (:data:`PAGES_BYTES`)."""
 
     def __init__(self, files: list[Path]):
-        self.files, self.read = files, {}
+        self.files, self.read, self.sizes = files, OrderedDict(), {}
+
+    def _no(self, k: int, exc=None) -> _No:
+        path = self.files[k]
+        if exc is not None:
+            log.info("%s: %s", path.name, exc)
+        if not path.exists():
+            return _No(t("manca il file {0} della texture del modello: costruiscila di nuovo", "the file {0} of the texture of the model is missing: build it again").format(path.name))
+        return _No(t("la texture {0} del modello non si legge: costruiscila di nuovo", "the texture {0} of the model cannot be read: build it again").format(path.name))
+
+    def size(self, k: int) -> tuple[int, int]:
+        """Width and height of a page, from its header."""
+        if k not in self.sizes:
+            from PIL import Image
+
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")  # a large page is no bomb
+                    with Image.open(self.files[k]) as im:
+                        self.sizes[k] = im.size
+            except Exception as exc:  # noqa: BLE001 - whatever is in the file
+                raise self._no(k, exc) from exc
+        return self.sizes[k]
 
     def __getitem__(self, k: int) -> np.ndarray:
         if k not in self.read:
-            raw = self.files[k]
-            image = cv2.imdecode(np.fromfile(str(raw), np.uint8), cv2.IMREAD_COLOR) if raw.exists() else None  # a path with accents on Windows
+            w, h = self.size(k)
+            while self.read and sum(p.nbytes for p in self.read.values()) + 3 * w * h > PAGES_BYTES:
+                self.read.popitem(last=False)
+            try:
+                data = np.fromfile(str(self.files[k]), np.uint8)  # a path with accents on Windows
+                image = cv2.imdecode(data, cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+            except (cv2.error, OSError, MemoryError) as exc:
+                raise self._no(k, exc) from exc
             if image is None:
-                raise _No(t("la texture del modello non si legge: costruiscila di nuovo", "the texture of the model cannot be read: build it again"))
+                raise self._no(k)
             self.read[k] = image
+        self.read.move_to_end(k)
         return self.read[k]
 
     def colours(self, k: int, u: np.ndarray, v: np.ndarray) -> np.ndarray:
         """The colours (N, 3), BGR, at the texture coordinates ``u``, ``v`` of the page ``k``."""
         page = self[k]
         h, w = page.shape[:2]
+        if u.min() < -1e-6 or u.max() > 1 + 1e-6 or v.min() < -1e-6 or v.max() > 1 + 1e-6:
+            u, v = np.mod(u, 1), np.mod(v, 1)
         x, y = np.clip(u * w - 0.5, 0, w - 1), np.clip((1 - v) * h - 0.5, 0, h - 1)
         x0, y0 = int(x.min()), int(y.min())
         part = page[y0:int(y.max()) + 2, x0:int(x.max()) + 2]
@@ -539,18 +691,59 @@ def _picture(f: _Faces, frame, window, mpp: float, pages: _Pages, check) -> tupl
     image, relief = np.zeros((shape[0] * shape[1], 3), np.uint8), np.full(shape[0] * shape[1], np.nan, np.float32)
     at = np.nonzero(seen >= 0)[0]
     face = keep[seen[at]]
-    for s in range(0, len(at), 2_000_000):
-        check()
-        i, k = at[s:s + 2_000_000], face[s:s + 2_000_000]
-        y, x = np.divmod(i, shape[1])
-        l1, l2 = _weights(px[k], x, y, turn[k])
-        share = np.column_stack([1 - l1 - l2, l1, l2])
-        relief[i] = (d[k] * share).sum(1)
-        uv = (f.uv[k] * share[..., None]).sum(1)
-        for p in np.unique(f.page[k]):
-            of = f.page[k] == p
-            image[i[of]] = pages.colours(int(p), uv[of, 0], uv[of, 1])
+    for p in np.unique(f.page[face]).tolist():  # a page at a time: they are large
+        mine = np.nonzero(f.page[face] == p)[0]
+        for s in range(0, len(mine), 2_000_000):
+            check()
+            i, k = at[mine[s:s + 2_000_000]], face[mine[s:s + 2_000_000]]
+            y, x = np.divmod(i, shape[1])
+            l1, l2 = _weights(px[k], x, y, turn[k])
+            share = np.column_stack([1 - l1 - l2, l1, l2])
+            relief[i] = (d[k] * share).sum(1)
+            uv = (f.uv[k] * share[..., None]).sum(1)
+            image[i] = pages.colours(p, uv[:, 0], uv[:, 1])
     return image.reshape(*shape, 3), (seen >= 0).reshape(shape), relief.reshape(shape)
+
+
+class _Seen:
+    """The surface of a face on the grid it is judged on: how far it stands out (``relief``, NaN where there is none), ``corner``
+    ``(u0, v1)`` and ``cell`` metres."""
+
+    def __init__(self, frame, corner: tuple[float, float], relief: np.ndarray, cell: float, check):
+        self.frame, self.corner, self.relief, self.cell, self.check = frame, corner, relief, cell, check
+
+    def points(self) -> np.ndarray:
+        """The middle of every cell, on the surface (about the middle of the unit)."""
+        h, w = self.relief.shape
+        v, u = np.mgrid[0:h, 0:w]
+        return self.frame.points(self.corner[0] + (u.ravel() + 0.5) * self.cell, self.corner[1] - (v.ravel() + 0.5) * self.cell, np.nan_to_num(self.relief).ravel())
+
+    def depth(self, tris: np.ndarray, front: bool, back: bool = False) -> np.ndarray:
+        """How far the body ``tris`` stands out on the grid, its nearest face (``back``: its farthest), NaN where it is not;
+        ``front``: of the faces that look at us only."""
+        uvd = self.frame.coords(tris)
+        px = np.stack([(uvd[..., 0] - self.corner[0]) / self.cell - 0.5, (self.corner[1] - uvd[..., 1]) / self.cell - 0.5], axis=-1)
+        a, b, c = px[:, 0], px[:, 1], px[:, 2]
+        turn = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0])
+        shape, out = self.relief.shape, np.full(self.relief.size, np.nan, np.float32)
+        keep = np.nonzero(((turn < 0) if front else (turn != 0)) & self.frame.fold(uvd[..., 0]) & (px.max(1) >= 0).all(1) & (px.min(1) < shape[::-1]).all(1))[0]
+        if len(keep):
+            d = uvd[keep][..., 2]
+            seen = _raster(px[keep], -d if back else d, shape, self.check)
+            at = np.nonzero(seen >= 0)[0]
+            k = seen[at]
+            l1, l2 = _weights(px[keep][k], *np.divmod(at, shape[1])[::-1], turn[keep][k])
+            out[at] = d[k, 0] * (1 - l1 - l2) + d[k, 1] * l1 + d[k, 2] * l2
+        return out.reshape(shape)
+
+    def steep(self) -> np.ndarray:
+        """Where the surface, smoothed over a stone, turns away from the face: earth that slopes down before a wall."""
+        there = np.isfinite(self.relief)
+        if not there.any() or min(self.relief.shape) < 3:
+            return np.zeros(self.relief.shape, bool)
+        soft = _among(np.nan_to_num(self.relief), there, 0.06 / self.cell)
+        dy, dx = np.gradient(soft, self.cell)
+        return cv2.dilate((there & (np.hypot(dx, dy) > SLOPE)).astype(np.uint8), _disc(0.07, self.cell)) > 0
 
 
 def _texel(f: _Faces, frame, pages: _Pages) -> float:
@@ -558,7 +751,8 @@ def _texel(f: _Faces, frame, pages: _Pages) -> float:
     uvd = frame.coords(f.xyz)
     e1, e2 = uvd[:, 1, :2] - uvd[:, 0, :2], uvd[:, 2, :2] - uvd[:, 0, :2]
     surface = np.where(frame.fold(uvd[..., 0]), e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0], 0)  # the faces that look away: negative
-    sizes = np.array([pages[k].shape[1::-1] if (f.page == k).any() else (1, 1) for k in range(len(pages.files))], float)
+    there = set(np.unique(f.page).tolist())
+    sizes = np.array([pages.size(k) if k in there else (1, 1) for k in range(len(pages.files))], float)
     q = f.uv * sizes[f.page][:, None, :]
     g1, g2 = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
     drawn = np.abs(g1[:, 0] * g2[:, 1] - g1[:, 1] * g2[:, 0])
@@ -608,10 +802,12 @@ def _scaled(x: np.ndarray, by: float) -> np.ndarray:
 
 @dataclass
 class _Judged:
-    """On a grid of ``cell`` metres: where there is a surface, vegetation, deep shadow, good masonry, and the light on it."""
+    """On a grid of ``cell`` metres: where there is a surface (``there``) and it is of the unit (``mine``), vegetation, deep
+    shadow, good masonry, and the light on it."""
 
     cell: float
     there: np.ndarray
+    mine: np.ndarray
     plants: np.ndarray
     dark: np.ndarray
     good: np.ndarray
@@ -630,7 +826,8 @@ def _among(x: np.ndarray, mask: np.ndarray, sigma: float) -> np.ndarray:
     return cv2.GaussianBlur(x.astype(np.float32) * m, (0, 0), sigma) / np.maximum(w, 1e-4)
 
 
-def _judge(image: np.ndarray, there: np.ndarray, mpp: float) -> _Judged:
+def _judge(image: np.ndarray, there: np.ndarray, mpp: float, mine) -> _Judged:
+    """``mine(cells)``: where on the grid, of so many pixels a cell, the surface is of the unit."""
     by = max(1, int(round(GRID_M / mpp)))
     m = there.astype(np.float32)
     share = _shrunk(m, by)
@@ -645,18 +842,19 @@ def _judge(image: np.ndarray, there: np.ndarray, mpp: float) -> _Judged:
     odd = cv2.blur(((green | blue) & there).astype(np.float32), (max(3, int(0.06 / cell) | 1),) * 2)
     plants = cv2.dilate((odd > 0.4).astype(np.uint8), _disc(0.04, cell)) > 0
     light = np.log(np.maximum(0.114 * b + 0.587 * g + 0.299 * r, 2.0))
-    stone = there & ~plants
+    own = there & mine(by)
+    stone = own & ~plants
     wide = _among(light, stone, 0.15 / cell)  # over more than a stone: a dark stone is no shadow
     dark = np.zeros_like(there)
     if stone.sum() > 50:
         lit = np.percentile(wide[stone], 85)
-        dark = there & (wide < max(math.log(42.0), lit - math.log(1.0 / 0.5)))
+        dark = own & (wide < max(math.log(42.0), lit - math.log(1.0 / 0.5)))
         dark = cv2.morphologyEx(dark.astype(np.uint8), cv2.MORPH_OPEN, _disc(0.06, cell))
         dark = cv2.dilate(dark, _disc(0.12, cell)) > 0 if dark.any() else dark > 0
     good = stone & ~dark
     good = cv2.copyMakeBorder(good.astype(np.uint8), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
     good = cv2.erode(good, _disc(0.02, cell))[1:-1, 1:-1] > 0  # the rim of a hole, of a leaf
-    return _Judged(cell, there, plants & there, dark, good, _gain(light, good, cell))
+    return _Judged(cell, there, own, plants & own, dark, good, _gain(light, good, cell))
 
 
 def _gain(light: np.ndarray, good: np.ndarray, cell: float) -> np.ndarray:
@@ -703,6 +901,9 @@ def _why(j: _Judged) -> str:
     """Why there is no room for a sample on a face: what there would be room without."""
     if not _room(j.there, j.cell):
         return _small()
+    if not _room(j.mine, j.cell):
+        return t("dove sta l'unità il modello mostra altro (terra in pendenza, un'altra unità): della sua parete ne servono almeno {0} × {0} m",
+                 "where the unit is the model shows something else (earth that slopes, another unit): at least {0} x {0} m of its wall are needed").format(number(SMALLEST_M))
     if j.dark.sum() > j.plants.sum():
         return t("la parete è in ombra profonda nelle fotografie: servono almeno {0} × {0} m in luce",
                  "the wall is in deep shadow in the photographs: at least {0} x {0} m in the light are needed").format(number(SMALLEST_M))
@@ -722,6 +923,7 @@ class _Look:
     texel: float
     judged: _Judged
     corner: tuple[float, float]  # u0, v1 of the judged grid
+    detail: float = 0.0  # metres: what the photographs really show, if the texture is larger than they are
 
 
 def _bounds(f: _Faces, frame, where) -> tuple[float, float, float, float]:
@@ -731,52 +933,108 @@ def _bounds(f: _Faces, frame, where) -> tuple[float, float, float, float]:
         raise _No(_small())
     u0, v0 = np.percentile(on[:, :2], 0.05, axis=0) - 0.01
     u1, v1 = np.percentile(on[:, :2], 99.95, axis=0) + 0.01
-    unit = where.limits(frame) if frame.shape == "flat" else None
-    if unit is not None:
-        u0, v0, u1, v1 = max(u0, unit[0]), max(v0, unit[1]), min(u1, unit[2]), min(v1, unit[3])
-    elif frame.shape == "round":
-        v0, v1 = max(v0, (where.zlo - frame.mid) * frame.rise), min(v1, (where.zhi - frame.mid) * frame.rise)
+    unit = where.span(frame)
+    u0, v0, u1, v1 = max(u0, unit[0] - EDGE_M), max(v0, unit[1] - EDGE_M), min(u1, unit[2] + EDGE_M), min(v1, unit[3] + EDGE_M)
     if u1 - u0 < SMALLEST_M * 0.9 or v1 - v0 < SMALLEST_M * 0.9:
         raise _No(_small())
     return float(u0), float(v0), float(u1), float(v1)
 
 
+def _seen(f: _Faces, frame, window, mpp: float, where, others: list, pages: _Pages, check):
+    """The face in ``window``, its colours, where there are any, how far it stands out, and what of it is good."""
+    image, there, relief = _picture(f, frame, window, mpp, pages, check)
+    return image, there, relief, _judge(image, there, mpp, _mine(frame, window, relief, mpp, where, others, check))
+
+
+def _mine(frame, window, relief: np.ndarray, mpp: float, where, others: list, check):
+    """For :func:`_judge`: where the surface is of the unit, and no earth lying against it."""
+    def cells(by: int) -> np.ndarray:
+        there = np.isfinite(relief)
+        share = _shrunk(there.astype(np.float32), by)
+        rel = np.where(share > 0.3, _shrunk(np.where(there, relief, 0).astype(np.float32), by) / np.maximum(share, 1e-3), np.nan)
+        seen = _Seen(frame, (window[0], window[3]), rel, by * mpp, check)
+        return where.mine(seen, others) & ~seen.steep()
+
+    return cells
+
+
 def _look(chunk, unit, check) -> _Look:
-    """The best face of the unit, seen quickly: the first that has room for a sample. Raises :class:`_No`."""
-    where = _where(chunk, unit)
+    """The best face of the unit, seen quickly: the one with most good masonry. Raises :class:`_No`."""
+    where, others = _where(chunk, unit), _elsewhere(chunk, unit)
     f = _faces(chunk, where, check)
     pages = _Pages(f.pages)
-    first: _No | None = None
+
+    def quick(frame) -> _Look:
+        u0, v0, u1, v1 = window = _bounds(f, frame, where)
+        texel = _texel(f, frame, pages)
+        _fine_enough(texel)
+        mpp = max(GRID_M, (u1 - u0) / 4000, (v1 - v0) / 2000)
+        fine = max(1, min(3, int(mpp / texel)))  # a pixel of the grid is the mean of a few of the texture
+        *_, judged = _seen(f, frame, window, mpp / fine, where, others, pages, check)
+        if not _room(judged.good, judged.cell):
+            raise _No(_why(judged))
+        return _Look(f, frame, pages, texel, judged, (u0, v1))
+
+    first, best, most = None, None, 0.0
     for frame in _frames(f):
         check()
         try:
-            u0, v0, u1, v1 = window = _bounds(f, frame, where)
-            texel = _texel(f, frame, pages)
-            if texel > COARSEST_MPP * 1.05:
-                raise _No(t("le fotografie hanno troppo poco dettaglio: {0} mm per pixel, ne servono al più {1}",
-                            "the photographs have too little detail: {0} mm per pixel, {1} at most are needed").format(
-                                number(texel * 1000, 0), number(COARSEST_MPP * 1000, 0)))
-            mpp = max(GRID_M, (u1 - u0) / 4000, (v1 - v0) / 2000)
-            fine = max(1, min(3, int(mpp / texel)))  # a pixel of the grid is the mean of a few of the texture
-            image, there, _ = _picture(f, frame, window, mpp / fine, pages, check)
-            judged = _judge(image, there, mpp / fine)
-            if _room(judged.good, judged.cell):
-                return _Look(f, frame, pages, texel, judged, (u0, v1))
-            raise _No(_why(judged))
+            look = quick(frame)
         except _No as exc:
             first = first or exc
-    raise first or _No(_small())
+            continue
+        area = float(look.judged.good.sum()) * look.judged.cell ** 2
+        if area > most:
+            best, most = look, area
+        if first is None and best is look and area > 0.6 * look.judged.there.sum() * look.judged.cell ** 2:
+            break  # the face with most surface, mostly good: no other has more
+        first = first or _No(_small())
+    if best is None:
+        raise first or _No(_small())
+    if best.frame.shape == "round" and abs(best.frame.lean) > 0.005:  # true widths where it is sampled, not at half the height of the tower
+        r0, r1, c0, c1 = _most(best.judged.good, best.judged.cell, WINDOW_M)
+        rows = best.judged.good[r0:r1, c0:c1].sum(1)
+        v = best.corner[1] - (r0 + (rows * (np.arange(len(rows)) + 0.5)).sum() / rows.sum()) * best.judged.cell
+        best = quick(best.frame.at(best.frame.mid + float(v) / best.frame.rise))
+    best.detail = _detail(best, check)
+    _fine_enough(best.detail)
+    return best
+
+
+def _fine_enough(mpp: float) -> None:
+    if mpp > COARSEST_MPP * 1.05:
+        raise _No(t("le fotografie hanno troppo poco dettaglio: {0} mm per pixel, ne servono al più {1}",
+                    "the photographs have too little detail: {0} mm per pixel, {1} at most are needed").format(
+                        number(mpp * 1000, 0), number(COARSEST_MPP * 1000, 0)))
+
+
+def _note(mpp: float) -> str:
+    return t("dettaglio basso: {0} mm per pixel", "little detail: {0} mm per pixel").format(number(mpp * 1000, 0)) if mpp > LOW_MPP * 1.1 else ""
+
+
+def _detail(look: _Look, check) -> float:
+    """The size in metres of the smallest thing the photographs show on the good masonry, on a piece of it at the scale of the
+    texture."""
+    r0, r1, c0, c1 = _most(look.judged.good, look.judged.cell, (2.5, 2.5))
+    u0, v1, cell = *look.corner, look.judged.cell
+    image, there, _ = _picture(look.faces, look.frame, (u0 + c0 * cell, v1 - r1 * cell, u0 + c1 * cell, v1 - r0 * cell), look.texel, look.pages, check)
+    good = cv2.resize(look.judged.good[r0:r1, c0:c1].astype(np.uint8), there.shape[::-1], interpolation=cv2.INTER_NEAREST) > 0
+    return look.texel * _blown_up(image, there & good)
+
+
+def _most(good: np.ndarray, cell: float, size_m: tuple[float, float]) -> tuple[int, int, int, int]:
+    """The window ``(row, row, column, column)`` of at most ``size_m`` (width, height) with most of what is good."""
+    h, w = (min(n, int(m / cell)) for n, m in zip(good.shape, size_m[::-1]))
+    s = cv2.integral(good.astype(np.uint8)).astype(np.int64)
+    r, c = np.unravel_index((s[h:, w:] - s[:-h, w:] - s[h:, :-w] + s[:-h, :-w]).argmax(), (good.shape[0] - h + 1, good.shape[1] - w + 1))
+    return int(r), int(r) + h, int(c), int(c) + w
 
 
 def _stretch(look: _Look) -> tuple[float, float, float, float]:
     """The window ``(u0, v0, u1, v1)`` of the face to sample: all of it, or where most of a long wall is good."""
-    good, cell = look.judged.good, look.judged.cell
-    size = [min(n, int(m / cell)) for n, m in zip(good.shape, WINDOW_M[::-1])]
-    s = cv2.integral(good.astype(np.uint8)).astype(np.int64)
-    h, w = size
-    r, c = np.unravel_index((s[h:, w:] - s[:-h, w:] - s[h:, :-w] + s[:-h, :-w]).argmax(), (good.shape[0] - h + 1, good.shape[1] - w + 1))
-    u0, v1 = look.corner
-    return u0 + c * cell, v1 - (r + h) * cell, u0 + (c + w) * cell, v1 - r * cell
+    r0, r1, c0, c1 = _most(look.judged.good, look.judged.cell, WINDOW_M)
+    (u0, v1), cell = look.corner, look.judged.cell
+    return u0 + c0 * cell, v1 - r1 * cell, u0 + c1 * cell, v1 - r0 * cell
 
 
 def _filled(image: np.ndarray, there: np.ndarray, want: np.ndarray, mpp: float) -> np.ndarray:
@@ -799,21 +1057,21 @@ def sample(chunk, unit, progress=None) -> Sample:
     from pyarchinit_photogrammetry.core.progress import as_progress
 
     progress = as_progress(progress)
-    name, label = str(getattr(unit, "name", "")), str(getattr(chunk, "label", "") or "")
+    name = str(getattr(unit, "name", ""))
     try:
         progress(0.0, t("Muratura di {0}: la parete sul modello", "Masonry of {0}: the wall on the model").format(name))
-        look = _look(chunk, unit, progress.check)
+        look, where, others = _look(chunk, unit, progress.check), _where(chunk, unit), _elsewhere(chunk, unit)
         progress(0.45, t("Muratura di {0}: la parete di fronte", "Masonry of {0}: the wall straight on").format(name))
-        out = _sample(look, progress.check)
+        out = _sample(look, where, others, progress.check)
     except _No as exc:
         progress(1.0)
-        return Sample(np.zeros((1, 1, 3), np.uint8), np.zeros((1, 1), bool), FINEST_MPP, unit=name, chunk=label, reason=str(exc))
-    out.unit, out.chunk = name, label
+        return Sample(np.zeros((1, 1, 3), np.uint8), np.zeros((1, 1), bool), FINEST_MPP, unit=name, reason=str(exc))
+    out.unit, out.note = name, _note(look.detail)
     progress(1.0)
     return out
 
 
-def _sample(look: _Look, check) -> Sample:
+def _sample(look: _Look, where, others: list, check) -> Sample:
     window = _stretch(look)
     u0, v0, u1, v1 = window
     mpp = max(look.texel, FINEST_MPP, math.sqrt((u1 - u0) * (v1 - v0) / SAMPLE_PX))
@@ -822,7 +1080,7 @@ def _sample(look: _Look, check) -> Sample:
         fine -= 1
     image, there, relief = _picture(look.faces, look.frame, window, mpp / fine, look.pages, check)
     look.pages.read.clear()
-    by = max(fine, _blown_up(image, there))
+    by = max(fine, look.detail / (mpp / fine))
     if by > 1:
         m = there.astype(np.float32)
         wide, share = image.shape[1], _scaled(m, by)
@@ -831,7 +1089,8 @@ def _sample(look: _Look, check) -> Sample:
         there = share > 0.5
         mpp *= wide / fine / image.shape[1]
     check()
-    judged = _judge(image, there, mpp)
+    window = u0, v1 - image.shape[0] * mpp, u1, v1
+    judged = _judge(image, there, mpp, _mine(look.frame, window, np.where(there, relief, np.nan).astype(np.float32), mpp, where, others, check))
     if not _room(judged.good, judged.cell):
         raise _No(_why(judged))
     size = image.shape[1], image.shape[0]
@@ -858,24 +1117,28 @@ def _stamp(chunk, unit) -> tuple:
 
     files = [p for p in (chunk.product_path("model"), chunk.product_path("model_textured")) if p is not None]
     if files and files[0].exists():
-        files += [files[0].parent / n for n in texture_files_of(files[0])]
-    proxy = _proxy_of(chunk, unit)
-    files += [proxy[1]] if proxy else []
-    drawn = None if proxy else drawn_unit(chunk, unit)
-    on = None if proxy or drawn is not None else elevation_unit(chunk, unit)
-    shape = drawn.geometry.wkb if drawn is not None else on[1]["geometry"].wkb if on is not None else b""
+        try:
+            files += [files[0].parent / n for n in texture_files_of(files[0])]
+        except Exception:  # noqa: BLE001 - a file that is no model: :func:`_faces` says so
+            pass
+    files += [f for _, f in _proxy_meshes(chunk)]  # the others too: what is of them is not of the unit
+    on = elevation_unit(chunk, unit)
+    drawn = [repr(((chunk.meta or {}).get("drawings") or {}).get("units"))]
+    if on is not None:
+        from pyarchinit_photogrammetry.engine import elevation_drawings as ed
+
+        drawn += [repr(on[0].get("frame")), *(g.wkt for r in ed.drawings(chunk, on[0]["id"])["units"] if (g := r.get("geometry")) is not None)]
     stats = tuple((str(p), p.stat().st_size, p.stat().st_mtime_ns) if p.exists() else (str(p), 0, 0) for p in files)
-    return stats, np.asarray(chunk.transform).tobytes(), shape, unit.name, t("it", "en")
+    return stats, np.asarray(chunk.transform).tobytes(), hashlib.sha1("\n".join(drawn).encode()).hexdigest(), unit.name, t("it", "en")
 
 
 def usable(chunk, unit) -> tuple[bool, str]:
-    """Whether :func:`sample` finds good masonry on ``unit``, and why not. The first time it takes a second or two for a large
+    """Whether :func:`sample` finds good masonry on ``unit``, and why not, or what is to be known of it ("dettaglio basso"). The first time it takes a second or two for a large
     model (it reads the texture); asked again about the same files it answers at once."""
     key = _stamp(chunk, unit)
     if key not in _KNOWN:
         try:
-            _look(chunk, unit, lambda: None)
-            _KNOWN[key] = True, ""
+            _KNOWN[key] = True, _note(_look(chunk, unit, lambda: None).detail)
         except _No as exc:
             _KNOWN[key] = False, str(exc)
         while len(_KNOWN) > 256:

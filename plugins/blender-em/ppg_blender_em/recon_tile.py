@@ -41,7 +41,6 @@ class Tile:
     mpp: float
     course: float | None = None
     unit: str = ""
-    chunk: str = ""
     cuts: np.ndarray | None = field(default=None, repr=False)
 
     @property
@@ -306,7 +305,7 @@ def tile(sample: Sample, seed, size_m=None) -> Tile:
     shape = min(TILE_PX // f, max(1, round(rows / mpp / f))), min(TILE_PX // f, max(1, round(width / mpp / f)))
     laid, cuts = _laid(image, good, mpp, course, f, shape, rng)
     laid = _level(laid, mpp)
-    return Tile(laid, _height(laid, mpp, _sunk(sample)), float(mpp), course, sample.unit, sample.chunk, cuts)
+    return Tile(laid, _height(laid, mpp, _sunk(sample)), float(mpp), course, sample.unit, cuts)
 
 
 CANDIDATES = 48
@@ -529,17 +528,17 @@ def _height(image: np.ndarray, mpp: float, sign: float) -> np.ndarray:
 
 def save(tile: Tile, folders: Folders, unit) -> Path:
     """``tile`` in ``RB/looks`` of the EM project: ``<unit>-<sha>.jpg``, its height map beside it (PNG, 16 bits) and a json that
-    says the unit, the chunk, the scale and the date. No coordinates and no paths in them. The same tile is written once.
+    says the unit, the scale and the date. No coordinates, no paths and no name of the project in them. The same tile is written once.
     Returns the path of the picture."""
     folder = folders.survey / "looks"
     name = str(getattr(unit, "name", "") or tile.unit)
-    stem = _UNSAFE.sub("_", name).strip(" ._") or "muratura"
-    sha = hashlib.sha256(tile.image.tobytes() + tile.height.tobytes() + repr((tile.image.shape, tile.mpp)).encode()).hexdigest()[:8]
+    stem = _UNSAFE.sub("_", name).encode("utf-8")[:60].decode("utf-8", "ignore").strip(" ._") or "muratura"
+    sha = hashlib.sha256(tile.image.tobytes() + tile.height.tobytes() + repr((tile.image.shape, tile.mpp, name)).encode()).hexdigest()[:8]
     path = folder / f"{stem}-{sha}.jpg"
     relief, said = folder / f"{stem}-{sha}-h.png", path.with_suffix(".json")
     if path.exists() and relief.exists() and said.exists():
         return path
-    info = {"unit": name, "chunk": tile.chunk, "metres_per_pixel": tile.mpp, "width_m": round(tile.width_m, 4), "height_m": round(tile.height_m, 4),
+    info = {"unit": name, "metres_per_pixel": tile.mpp, "width_m": round(tile.width_m, 4), "height_m": round(tile.height_m, 4),
             "course_m": round(tile.course, 4) if tile.course else None, "height_map": relief.name,
             "height_map_is": "guessed from light and dark, for a light relief only", "date": datetime.now(timezone.utc).isoformat(timespec="seconds")}
     tall = np.round(tile.height * 65535).astype(np.uint16)

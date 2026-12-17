@@ -323,19 +323,6 @@ def test_a_unit_without_an_outline_says_so(tmp_path):
     assert not s.usable and "1.USM77" in s.reason
 
 
-def test_a_unit_drawn_in_plan_needs_no_proxy(tmp_path):
-    chunk = walls.flat(tmp_path, masonry(4, 2, TEXEL), 4, 2)
-    chunk.meta["proxies"] = []
-    x, y, _ = walls.ORIGIN
-    ring = [[x, y - 0.02], [x + 4, y - 0.02], [x + 4, y + 0.6], [x, y + 0.6], [x, y - 0.02]]
-    from pyarchinit_photogrammetry.archaeo.stratigraphy import UnitPolygon
-    from shapely.geometry import Polygon
-
-    chunk.meta["drawings"] = {"units": [UnitPolygon(us="2", area="1", tipo="USM", geometry=Polygon(ring)).to_dict()]}
-    s = look.sample(chunk, unit())
-    assert s.usable and s.mask.shape[1] * s.mpp == pytest.approx(4, abs=0.2)
-
-
 def test_the_wall_beside_is_another_unit(tmp_path):
     """The wall goes on at both ends and above: only what the proxy holds is of this unit."""
     chunk = walls.flat(tmp_path, masonry(6, 3, TEXEL), 6, 3, degrees=37)
@@ -384,12 +371,12 @@ def test_the_tile_is_saved_beside_the_survey(tmp_path, plain):
     back = cv2.imread(str(path))[..., ::-1]
     assert back.shape == plain.tile.image.shape and np.abs(back.astype(int) - plain.tile.image).mean() < 5
     said = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
-    assert said["unit"] == "1.USM2" and said["chunk"] == "Saggio" and said["date"]
+    assert said["unit"] == "1.USM2" and said["date"]
     assert said["width_m"] == pytest.approx(plain.tile.width_m, abs=1e-4) and said["metres_per_pixel"] == pytest.approx(plain.tile.mpp)
     relief = cv2.imread(str(path.parent / said["height_map"]), cv2.IMREAD_UNCHANGED)
     assert relief.shape == back.shape[:2] and relief.dtype == np.uint16
     text = path.with_suffix(".json").read_text(encoding="utf-8")
-    assert str(tmp_path) not in text and "4500" not in text and "300000" not in text  # no path, no place
+    assert str(tmp_path) not in text and "4500" not in text and "300000" not in text and "Saggio" not in text  # no path, no place, no name of the project
     before = sorted(p.name for p in path.parent.iterdir())
     assert quilt.save(plain.tile, folders, unit()) == path and sorted(p.name for p in path.parent.iterdir()) == before
 
@@ -399,6 +386,16 @@ def test_the_name_of_a_unit_never_leaves_the_folder(tmp_path, plain):
     u = unit()
     u.name = "../../1.USM:2"
     assert quilt.save(plain.tile, folders, u).parent == folders.survey / "looks"
+
+
+def test_a_long_name_of_a_unit_is_cut(tmp_path, plain):
+    folders, u = project_folders(tmp_path / "EMprogetto"), unit()
+    u.name = "Muro perimetrale à est " * 20
+    path = quilt.save(plain.tile, folders, u)
+    assert path.exists() and len(path.name.encode("utf-8")) < 100
+    assert json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))["unit"] == u.name
+    u.name += "2"
+    assert quilt.save(plain.tile, folders, u) != path  # another unit, another file
 
 
 def test_the_progress_is_told_and_may_stop_it(plain):

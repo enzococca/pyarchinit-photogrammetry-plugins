@@ -244,3 +244,76 @@ def two_tone(tile) -> float:
     inside = cv2.dilate(joints, np.ones((2 * d + 1,) * 2, np.uint8)) < 12
     steps = [np.abs(np.roll(g, d, axis) - np.roll(g, -d, axis)).mean(axis=2) for axis in (0, 1)]
     return float((tile.cuts & inside & (np.maximum(*steps) > 15)).sum() * tile.mpp / (tile.width_m * tile.height_m))
+
+
+# -- more than one wall ------------------------------------------------------------------------------------------------------------
+
+EARTH = np.array([232.0, 96.0, 40.0])  # a red no stone here has: what is of it in a sample came in by mistake
+
+
+def earth(width: float, height: float, texel: float, seed: int = 9) -> np.ndarray:
+    shape = int(round(height / texel)), int(round(width / texel))
+    return np.clip(EARTH * (1 + 0.12 * noise(shape, 0.04 / texel, np.random.default_rng(seed)))[..., None], 0, 255)
+
+
+def red(sample) -> float:
+    """The share of what a sample holds good that is :data:`EARTH`."""
+    r, g, b = sample.image[sample.mask].astype(float).T
+    return float(((r > 1.7 * g) & (r > 2.2 * b)).mean())
+
+
+def upright(x: float, y: float, z: float, degrees: float = 0.0):
+    """Where a wall that starts at ``x``, ``y``, ``z`` and goes ``degrees`` from the east is, for :func:`site`."""
+    a = np.radians(degrees)
+    return lambda u, v: np.column_stack([x + u * np.cos(a), y + u * np.sin(a), z + v])
+
+
+def site(tmp_path, patches, proxy, others=(), step: float = 0.05, rough: float = 0.004, **kw):
+    """A chunk of several surfaces, ``(where(u, v) -> xyz, width, height, picture)``, each on a page of the texture of its own;
+    ``others``: the proxies of other units, ``(us, tipo, (vertices, faces))``."""
+    from pyarchinit_photogrammetry.io.mesh_ply import read_mesh, write_mesh, write_mesh_ply
+
+    vs, fs, uvs, pages, n = [], [], [], [], 0
+    for k, (where, width, height, _) in enumerate(patches):
+        us, up = np.linspace(0, width, int(round(width / step)) + 1), np.linspace(0, height, int(round(height / step)) + 1)
+        f, uv = grid(us, up, lambda u, v: np.column_stack([u / width, v / height]))
+        U, V = np.meshgrid(us, up)
+        p = where(U.ravel(), V.ravel())
+        vs.append(p + np.random.default_rng(k).normal(0, rough, p.shape))
+        fs.append(f + n)
+        uvs.append(uv)
+        pages.append(np.full(len(f), k, np.int32))
+        n += len(p)
+    chunk = chunk_of(tmp_path, np.vstack(vs), np.vstack(fs), np.vstack(uvs), patches[0][3], proxy, **kw)
+    names = ["model_texture.jpg"] + [f"model_texture_{k}.jpg" for k in range(1, len(patches))]
+    for name, patch in zip(names, patches):
+        cv2.imwrite(str(chunk.data_dir / name), np.clip(patch[3], 0, 255).astype(np.uint8)[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 95])
+    mesh = read_mesh(chunk.product_path("model"))
+    mesh.set_texture_files(names)
+    mesh.texnumber = np.concatenate(pages)
+    write_mesh(chunk.product_path("model"), mesh)
+    for us, tipo, (pv, pf) in others:
+        write_mesh_ply(chunk.data_dir / "proxies" / f"{tipo}{us}.ply", np.asarray(pv, float) + ORIGIN, pf, double=True)
+        chunk.meta["proxies"].append({"name": f"{tipo}{us}", "us": us, "area": "1", "tipo": tipo, "sito": "Scavo", "file": f"proxies/{tipo}{us}.ply"})
+    return chunk
+
+
+def in_plan(chunk, ring, us: str = "2", tipo: str = "USM") -> None:
+    """The unit drawn in plan, its corners in metres about :data:`ORIGIN` (with heights: ``(x, y, z)``)."""
+    from pyarchinit_photogrammetry.archaeo.stratigraphy import UnitPolygon
+    from shapely.geometry import Polygon
+
+    there = chunk.meta.setdefault("drawings", {}).setdefault("units", [])
+    ring = [tuple(np.asarray(p, float) + ORIGIN[:len(p)]) for p in ring]
+    there.append(UnitPolygon(us=us, area="1", tipo=tipo, geometry=Polygon(ring)).to_dict())
+
+
+def on_elevation(chunk, polygons) -> None:
+    """Units drawn on an elevation along the south face of a wall: ``{us: corners (u, v)}``."""
+    from pyarchinit_photogrammetry.archaeo.stratigraphy import units_from_polygons
+    from pyarchinit_photogrammetry.engine import elevation_drawings as ed
+
+    chunk.meta["elevations"] = [{"id": "e1", "label": "Prospetto", "crs": chunk.crs, "orthophoto": "elevations/e1/o.tif", "relief": "elevations/e1/r.tif",
+                                 "frame": {"kind": "plane", "origin": ORIGIN.tolist(), "u_axis": [1.0, 0.0, 0.0], "v_axis": [0.0, 0.0, 1.0]}}]
+    for us, ring in polygons.items():
+        assert ed.add_units(chunk, "e1", units_from_polygons([ring], "USM", {"us": us, "area": "1"}, sito="Scavo")) == 1
