@@ -5,9 +5,10 @@ import json
 
 import numpy as np
 import pytest
+import shapely
 import trimesh
 from fake_blender import FakeBlender, box
-from shapely.geometry import Point, Polygon
+from shapely.geometry import MultiPolygon, Point, Polygon
 from shapely.geometry import box as rectangle
 
 from ppg_blender_em import recon_guard, recon_shapes, recon_tools, scene
@@ -47,6 +48,64 @@ def triangles(v, face):
 def test_a_prism_is_closed_and_looks_outwards(outline):
     mesh = solid(recon_shapes.prism(outline, 1.0, 3.0))
     assert mesh.is_watertight and mesh.volume == pytest.approx(8.0) and mesh.bounds.tolist() == [[0, 0, 1], [3, 2, 3]]
+
+
+def disc(radius, n=64, centre=(6, 6)):
+    k = np.radians(np.arange(n) * 360 / n)
+    return Polygon(np.column_stack([np.cos(k), np.sin(k)]) * radius + centre)
+
+
+ROOM = rectangle(0, 0, 6, 5).difference(rectangle(0.6, 0.6, 5.4, 4.4))  # a closed room: the walls cover 11.76 of its 30 square metres
+PLANS = {
+    "room": (ROOM, 1),
+    "round tower": (disc(3).difference(disc(2.4)), 1),
+    "wall in two stretches": (MultiPolygon([rectangle(0, 0, 2, 0.6), rectangle(3, 0, 5, 0.6)]), 2),
+    "a room and a wall": (MultiPolygon([ROOM, rectangle(8, 0, 9, 3)]), 2),
+    "tower with inner walls": (disc(3).difference(disc(2.4)).union(rectangle(5.8, 3.3, 6.2, 8.7)).union(rectangle(3.3, 5.8, 8.7, 6.2)), 1),
+    "rooms that meet at a corner": (rectangle(0, 0, 4, 4).difference(rectangle(1, 1, 2, 2)).difference(rectangle(2, 2, 3, 3)), 1),
+    "a hole that touches the edge": (Polygon([(0, 0), (4, 0), (4, 4), (0, 4)], [[(2, 0), (3, 2), (1, 2)]]), 1),
+}
+
+
+@pytest.mark.parametrize("what", PLANS)
+def test_a_prism_keeps_rooms_and_stretches(what):
+    """Each stretch a closed solid of its own, the holes open, the faces flat."""
+    plan, bodies = PLANS[what]
+    v, f = recon_shapes.prism(plan, 1.0, 3.0)
+    mesh = solid((v, f))
+    assert mesh.is_watertight and mesh.is_winding_consistent and mesh.volume == pytest.approx(2 * plan.area, rel=1e-3)
+    assert len(mesh.split(only_watertight=True)) == bodies
+    level = np.asarray(v)
+    for face in f:
+        z = level[face][:, 2]
+        assert len({*z}) == 1 or len(face) == 4 and sorted(z) == [1, 1, 3, 3]  # caps level, sides upright
+
+
+def test_a_prism_of_any_plan_is_closed():
+    """Rooms of any shape, with corners on one line, in pieces."""
+    rng = np.random.default_rng(3)
+    for _ in range(60):
+        around = np.sort(rng.uniform(0, 2 * np.pi, 24))
+        plan = Polygon(np.column_stack([np.cos(around), np.sin(around)]) * rng.uniform(3, 6, (24, 1))).buffer(0)
+        for x, y, a, b in zip(*rng.integers(-4, 4, (2, 6)), *rng.integers(1, 4, (2, 6))):
+            plan = plan.difference(rectangle(x, y, x + a / 2, y + b / 2))
+        mesh = solid(recon_shapes.prism(plan, 0.0, 1.0))
+        assert mesh.is_watertight and mesh.volume == pytest.approx(plan.area, rel=2e-3)
+
+
+def test_a_surface_keeps_its_holes():
+    """Also a hole smaller than a cell."""
+    plan = MultiPolygon([ROOM.difference(rectangle(0.22, 0.22, 0.28, 0.28)), rectangle(8, 0, 9, 3)])
+    v, f = recon_shapes.sheet(plan, 0.2)
+    assert sum(Polygon(np.asarray(v)[face][:, :2]).area for face in f) == pytest.approx(plan.area)
+
+
+def test_the_cells_of_a_surface_are_counted_before_they_are_made():
+    for shape in (rectangle(0, 0, 1e6, 0.01), rectangle(0, 0, 1e6, 1e6), rectangle(0, 0, 3, 3)):
+        spacing = recon_shapes.cell(shape, 0.01)
+        x0, y0, x1, y1 = shape.bounds
+        assert np.ceil((x1 - x0) / spacing) * np.ceil((y1 - y0) / spacing) <= recon_shapes.CELLS
+    assert recon_shapes.cell(rectangle(0, 0, 3, 3), 0.05) == 0.05
 
 
 @pytest.mark.parametrize("start, end", [(140, 380), (0, 360), (-90, 90)])
@@ -98,6 +157,22 @@ def test_what_is_not_round_has_no_circle(shape):
     assert recon_shapes.circle(shape) is None
 
 
+def test_the_plan_tells_rooms_and_stretches():
+    def told(plan):
+        v, f = recon_shapes.prism(plan, 0.0, 1.0)
+        return recon_shapes.plan(v, [t for face in f for t in triangles(np.asarray(v), face)])
+
+    room = told(ROOM)
+    assert room["area_m2"] == 11.76 and len(room["outline"]) == 4 and [len(h) for h in room["holes"]] == [4] and "parts" not in room
+    tower = told(PLANS["round tower"][0])
+    assert tower["circle"]["inner_radius"] == pytest.approx(2.4, abs=0.02) and len(tower["holes"]) == 1
+    both = told(PLANS["a room and a wall"][0])
+    assert both["area_m2"] == 14.76 and "outline" not in both
+    assert [(p["area_m2"], len(p["outline"]), len(p.get("holes", ()))) for p in both["parts"]] == [(11.76, 4, 1), (3.0, 4, 0)]
+    curved = told(MultiPolygon([arc(2.0, 2.5, 20, 100), arc(2.0, 2.5, 150, 250)]))
+    assert all(p["circle"]["centre"] == pytest.approx([4, 7], abs=0.05) for p in curved["parts"])
+
+
 def test_the_outline_is_short_and_true():
     steps = [(x, y) for k in range(400) for x, y in ((k / 100, (k // 3) / 1000), ((k + 1) / 100, (k // 3) / 1000))]
     rough = Polygon([*steps, (4, 2), (0, 2)])
@@ -110,7 +185,6 @@ def test_the_outline_is_short_and_true():
 @pytest.fixture
 def blender(tmp_path):
     blender, folders = FakeBlender(), scene.project_folders(root=tmp_path)
-    import shapely
 
     def proxy(name, polygon, low, high):
         v, f = recon_shapes.prism(shapely.get_coordinates(polygon.exterior)[:-1], low, high)
@@ -169,6 +243,53 @@ def test_the_plan_is_where_the_proxy_stands(session, blender):
     assert "section" in session.run("build", {"tool": "solid", "arguments": {"name": "A", "outline": "US12", "z": [0.8, 2]}})["error"]
 
 
+def put(blender, name, plan, low, high):
+    """The proxy ``name`` with another plan."""
+    v, f = recon_shapes.prism(plan, low, high)
+    f = np.asarray([t for face in f for t in triangles(np.asarray(v), face)])
+    scene.write_proxy_glb(blender.folders.proxies / f"{name}.glb", name, np.asarray(v), f, (0, 0, 0))
+    blender.shapes[name] = np.asarray(v, float), f, np.eye(4)
+
+
+@pytest.mark.parametrize("what", PLANS)
+def test_a_wall_raised_keeps_the_rooms_of_the_remains(session, blender, what):
+    plan, bodies = PLANS[what]
+    put(blender, "US12", plan, 0, 0.8)
+    run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US12", "z": [0.8, 2.8]}, epoch="Fase II")
+    _, geometry, _ = steps(blender)
+    mesh = solid((geometry["args"]["verts"], geometry["args"]["faces"]))
+    assert mesh.is_watertight and mesh.volume == pytest.approx(2 * plan.area, rel=2e-3) and len(mesh.split()) == bodies
+
+
+def test_a_surface_in_two_stretches(session, blender):
+    plan = PLANS["a room and a wall"][0]
+    put(blender, "US12", plan, 0, 0.8)
+    run(session, "build", tool="surface", arguments={"name": "Piano", "outline": "US12"}, epoch="Fase II")
+    v, f = (steps(blender)[1]["args"][k] for k in ("verts", "faces"))
+    assert sum(Polygon(np.asarray(v)[face][:, :2]).area for face in f) == pytest.approx(plan.area, rel=0.01)
+
+
+def test_a_large_surface_says_its_cells(session, blender):
+    said = run(session, "build", tool="surface", arguments={"name": "Piano", "outline": [[0, 0], [90, 0], [90, 90], [0, 90]]}, epoch="Fase II")
+    assert "0.05" in said["notes"][0] and len(steps(blender)[1]["args"]["faces"]) <= recon_shapes.CELLS
+
+
+def test_repeated_corners_are_dropped(session, blender):
+    outline = [[0, 0], [0, 0], [2, 0], [2, 0.0004], [2, 1], [0, 1], [0, 0]]
+    run(session, "build", tool="solid", arguments={"name": "A", "outline": outline, "z": [0, 1]})
+    assert len(steps(blender)[1]["args"]["verts"]) == 8
+
+
+def test_an_outline_of_many_corners(session, blender):
+    def call(n):
+        return {"tool": "solid", "arguments": {"name": f"A{n}", "outline": shapely.get_coordinates(disc(5, n).exterior)[:-1].tolist(), "z": [0, 1]}}
+
+    assert "error" not in session.run("build", call(1000))
+    for n in (1001, 6000):
+        error = session.run("build", call(n))["error"]
+        assert str(n) in error and "1000" in error
+
+
 def test_a_solid_on_the_plan_of_a_unit(session, blender):
     said = run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US12", "z": [0.8, 2.4]}, epoch="Fase II")
     create, geometry, shade = steps(blender)
@@ -199,8 +320,6 @@ def test_a_surface_follows_the_survey(session, blender):
 def test_the_edge_of_a_surface_is_not_in_steps(session, blender):
     """The proxy of a layer comes from the cells of a DEM: its slanting sides are stairs."""
     cells = [(x, y) for x in np.arange(0, 4, 0.1) for y in np.arange(0, 4, 0.1) if y < 1 + 0.5 * x]
-    import shapely
-
     stairs = shapely.union_all([rectangle(x, y, x + 0.1, y + 0.1) for x, y in cells], grid_size=1e-6)
     v, f = recon_shapes.prism(shapely.get_coordinates(stairs.exterior)[:-1], 0, 0.5)
     f = np.asarray([t for face in f for t in triangles(np.asarray(v), face)])
@@ -238,6 +357,12 @@ def test_a_surface_off_the_survey_is_said(session, blender, monkeypatch):
     ("solid", {"name": "A", "ring": {"centre": [0, 0], "inner": 2, "outer": 1, "from": 0, "to": 90}, "z": [0, 1]}, "outer"),
     ("solid", {"name": "A", "arch": {"centre": [0, 0, 0], "inner": 1, "outer": 2, "along": [0, 0], "depth": 1}}, "along"),
     ("surface", {"name": "A", "outline": "US12", "over": ["US13", "nessuno"]}, "nessuno"),
+    ("solid", {"name": "A", "outline": "US12", "z": [1, 1.0005]}, "1 mm"),
+    ("solid", {"name": "A", "outline": [[0, 0], [3, 0], [3, 0.0005]], "z": [0, 1]}, "1 mm"),
+    ("solid", {"name": "A", "ring": {"centre": [0, 0], "inner": 2, "outer": 2.0005, "from": 0, "to": 90}, "z": [0, 1]}, "1 mm"),
+    ("solid", {"name": "A", "ring": {"centre": [0, 0], "inner": 2, "outer": 3, "from": 0, "to": 0.01}, "z": [0, 1]}, "1 mm"),
+    ("solid", {"name": "A", "arch": {"centre": [0, 0, 0], "inner": 1, "outer": 1.0005, "along": [1, 0], "depth": 1}}, "1 mm"),
+    ("batch", {"steps": [{"op": "solid", "args": {"name": f"A{k}", "outline": "US12", "z": [1, 2]}} for k in range(70)]}, "200"),
 ])
 def test_shapes_that_cannot_be_made(session, blender, tool, arguments, says):
     assert says in session.run("build", {"tool": tool, "arguments": arguments})["error"] and not blender.sent

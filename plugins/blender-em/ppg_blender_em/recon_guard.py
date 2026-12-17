@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
-from shapely.geometry import Polygon
+from shapely.geometry import MultiPolygon, Polygon
 
 from . import recon_shapes
 from .texts import t
@@ -37,7 +37,8 @@ LINK = "ppg_"  # the custom properties by which the live link knows its objects,
 MADE = "ppg_made"  # on the materials made here, with their name: a copy made by the user has that of the first
 PAGE = 500  # rows asked at a time
 PAGES, SECONDS = 100, 90.0  # of one listing
-MAX_STEPS = 100  # of one build: the server takes 200 and the tools add their own
+MAX_STEPS = 100  # of one build: the server takes 200 and the tools add their own - a solid is three, and about 60 of them fit
+MAX_CORNERS = 1000  # of an outline, and of a face
 MAX_FACES = 2_000_000  # triangles a build may add, by a generous estimate; copies do not count
 INSPECTS = 150  # names looked up in one call
 NAME_BYTES = 63  # of a name in Blender
@@ -477,7 +478,7 @@ MESH_EDIT = {op: {"objects": NAMES, **more} for op, more in {
     "set_face_material": {"material": _ANY, **_PART}, "set_sharp": {"angle": POS, "mode": _one("clear"), **_PART},
 }.items()}
 _FLAT = said(lambda v: VEC2(v) or VEC3(v), "[x, y]", "[x, y]")
-_OUTLINE = said(lambda v: _text(v) or _list(_FLAT, 3, 5000)(v), "il nome del proxy di un'unità o un elenco di [x, y]; un cerchio o un suo tratto va in «ring», un arco in «arch»",
+_OUTLINE = said(lambda v: _text(v) or _list(_FLAT, 3, 10**6)(v), "il nome del proxy di un'unità o un elenco di [x, y]; un cerchio o un suo tratto va in «ring», un arco in «arch»",
                  "the name of the proxy of a unit or a list of [x, y]; a circle or a stretch of one goes in 'ring', an arch in 'arch'")
 _TURN = {"inner": _number(0.001), "outer": _number(0.001), "from": NUM, "to": NUM}
 _CURVES = {"ring": {"centre": _FLAT, **_TURN}, "arch": {"centre": VEC3, "along": _FLAT, "depth": _number(0.001), **_TURN}}
@@ -598,6 +599,7 @@ class Plan:
     names: list[str] = field(default_factory=list)  # the new objects: free in the whole file, or they are not these
     renamed: dict[str, str] = field(default_factory=dict)  # new name -> the one in the listing
     objects: dict[str, dict] = field(default_factory=dict)  # after the steps
+    notes: list[str] = field(default_factory=list)  # what is not as it was asked, for the model and the user
 
 
 def reserved(name: str) -> bool:
@@ -786,19 +788,27 @@ class _Judge:
 
     # -- shapes --------------------------------------------------------------------------------
 
-    def flat(self, outline, what: str) -> Polygon:
-        """The outline of a shape: the plan of a unit, or the points given."""
+    def flat(self, outline, what: str) -> Polygon | MultiPolygon:
+        """The outline of a shape: the plan of a unit, with its rooms and all its stretches, or the points given."""
         if outline is None:
             raise Refused(t("{0}: manca «outline»", "{0}: 'outline' is missing").format(what))
         if isinstance(outline, str):
             if self.outline is None:
                 raise Refused(t("La pianta di «{0}» non si legge", "The plan of '{0}' cannot be read").format(outline[:80]))
-            return recon_shapes.simple(self.outline(outline), 200)
+            plan = self.outline(outline)
+            out = recon_shapes.tidy(recon_shapes.simple(plan, min(MAX_CORNERS, 200 * sum(1 + len(p.interiors) for p in shapely.get_parts(plan)))))
+            if recon_shapes.corners(out) > MAX_CORNERS or not out.is_valid:
+                raise Refused(t("{0}: la pianta di «{1}» è in troppi pezzi: dai in «outline» i vertici del tratto che serve",
+                                "{0}: the plan of '{1}' is in too many pieces: give in 'outline' the corners of the stretch needed").format(what, outline[:80]))
+            return out
+        if len(outline) > MAX_CORNERS:
+            raise Refused(t("{0}: «outline» ha {1} vertici, al massimo sono {2}: tieni quelli che fanno la forma",
+                            "{0}: 'outline' has {1} corners, at most {2}: keep those that make the shape").format(what, len(outline), MAX_CORNERS))
         polygon = Polygon([p[:2] for p in outline])
         if not polygon.is_valid or not polygon.area:
             raise Refused(t("{0}: «outline» si incrocia o non ha area: dai i vertici in ordine, uno dopo l'altro lungo il bordo",
                             "{0}: 'outline' crosses itself or has no area: give the corners in order, one after the other along the edge").format(what))
-        return polygon
+        return recon_shapes.tidy(polygon)
 
     @staticmethod
     def mesh(name, shape) -> list[tuple[str, dict]]:
@@ -823,9 +833,15 @@ class _Judge:
                 raise Refused(t("solid arch: l'altezza è quella del centro (centre), senza «z»", "solid arch: the height is that of centre, without 'z'"))
         elif z is None or z[0] >= z[1]:
             raise Refused(t("solid: «z» vuole [base, sommità], la base più in basso", "solid: 'z' wants [bottom, top], the bottom lower"))
+        thin = Refused(t("solid: un solido di meno di 1 mm non si fa: controlla le misure, sono in metri",
+                         "solid: a solid of less than 1 mm is not made: check the measures, they are in metres"))
+        if z is not None and z[1] - z[0] < recon_shapes.MIN - 1e-9:
+            raise thin
         if curve == "outline":
-            ends = shapely.get_coordinates(self.flat(args["outline"], "solid").exterior)[:-1]
-            return self.walls(args.get("name"), recon_shapes.prism(ends, *z))
+            flat = self.flat(args["outline"], "solid")
+            if not recon_shapes.thick(flat):
+                raise thin
+            return self.walls(args.get("name"), recon_shapes.prism(flat, *z))
         what = f"solid {curve}"
         given = fields(args[curve], _CURVES[curve], what)
         missing = [k for k in _CURVES[curve] if k not in given and not (curve == "arch" and k in ("from", "to"))]
@@ -837,6 +853,8 @@ class _Judge:
         end += 360 * math.ceil((start - end) / 360) if end < start else 0  # from 300 to 60 goes through 0
         if not 0 < end - start <= 360:
             raise Refused(t("{0}: da «from» a «to» vanno al più 360 gradi", "{0}: from 'from' to 'to' are at most 360 degrees").format(what))
+        if min(outer - inner, math.radians(end - start) * outer) < recon_shapes.MIN - 1e-9:
+            raise thin
         if curve == "ring":
             return self.walls(args.get("name"), recon_shapes.ring(given["centre"], inner, outer, start, end, *z))
         along = given["along"][:2]
@@ -856,9 +874,13 @@ class _Judge:
         if isinstance(args["outline"], str):  # the proxy of a layer is made of the cells of a DEM: its slanting sides are stairs
             flat = flat.simplify(2 * spacing)
         flat = flat.buffer(-0.001, join_style="mitre")  # on the very edge there may be nothing below
-        if flat.geom_type != "Polygon" or flat.is_empty:
+        if flat.is_empty:
             raise Refused(t("surface: «outline» è troppo stretto", "surface: 'outline' is too narrow"))
-        shape = recon_shapes.sheet(flat, spacing)
+        cell = recon_shapes.cell(flat, spacing)
+        if cell > 1.01 * spacing:
+            self.plan.notes.append(t("«{0}»: l'area è grande e le celle sono di {1:.2f} m invece di {2:g}",
+                                     "'{0}': the area is large and the cells are of {1:.2f} m instead of {2:g}").format(name, cell, spacing))
+        shape = recon_shapes.sheet(flat, cell)
         return [*self.mesh(name, shape), ("object", {"action": "drape", "objects": [name], "surface": over, "mode": "vertex_project",
                                                      "offset": args.get("offset", 0)})]
 

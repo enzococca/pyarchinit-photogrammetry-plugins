@@ -711,7 +711,8 @@ class LiveSession:
         build = _Build(f"{self._token}-{self._count}", mark, self._turn, list(self.turn_objects))
         steps.append({"op": "set", "args": {"target": f"collection:{RECON}", "values": {f'["{STEP}"]': build.mark}}})
         if len(steps) > 200:
-            raise Refused(t("Troppi passi in una costruzione sola: dividila", "Too many steps in one build: split it"))
+            raise Refused(t("Troppi passi in una costruzione sola ({0} con quelli che aggiunge il plugin, al massimo 200; un solid ne vale 3): dividila",
+                            "Too many steps in one build ({0} with those the plugin adds, at most 200; a solid is 3 of them): split it").format(len(steps)))
         call = {"steps": steps, "atomic": True, "label": "PPG assistant"}
         if revision is not None:
             call["expected_revision"] = revision
@@ -750,8 +751,10 @@ class LiveSession:
                                     "'{0}': {1} points have no survey below them and were left out of place: make it again with an outline all on the "
                                     "survey").format(*m) for m in off]
         under = [n for s in plan.steps if s["op"] == "object" and s["args"].get("action") == "drape" and s["args"].get("offset", 0) < 0 for n in s["args"]["objects"]]
+        if plan.notes:
+            answer["notes"] = plan.notes
         if under:
-            answer["notes"] = [t("«{0}» sta sotto il rilievo, che la copre: di' all'utente che per vederla deve nascondere in Blender il rilievo e "
+            answer["notes"] = [*plan.notes, t("«{0}» sta sotto il rilievo, che la copre: di' all'utente che per vederla deve nascondere in Blender il rilievo e "
                                  "i proxy che le stanno sopra (l'occhio nell'elenco degli oggetti)",
                                  "'{0}' is under the survey, which covers it: tell the user that to see it they have to hide in Blender the survey and "
                                  "the proxies above it (the eye in the list of the objects)").format(", ".join(under))]
@@ -972,8 +975,8 @@ def _offered() -> list[tuple[str, str, dict]]:
                   "epoch": {**text, "description": "only what belongs to this epoch"}, "offset": {"type": "integer", "minimum": 0}})),
         ("measure",
          "Measure in Blender, changing nothing. action: plan (the proxies of units in objects: outline seen from above as [x, y] corners, "
-         "z [bottom, top], area and, for a round or curved wall, its circle: centre, inner and outer radius, from which to which degree it "
-         "stands, anticlockwise from x: start from this), bounds (boxes of objects), distance (first two objects), raycast (origin, "
+         "z [bottom, top], area, holes - the rooms inside the walls - and, for a round or curved wall, its circle: centre, inner and outer radius, from "
+         "which to which degree it stands, anticlockwise from x; remains in separate stretches come as parts, each with its own: start from this), bounds (boxes of objects), distance (first two objects), raycast (origin, "
          "direction or rays), nearest (points), surface_sample (heights of a surface on a grid), section (cut by the plane through "
          "origin of normal direction), overlaps, islands, placement (objects on ground), check (closed mesh, volume with "
          "profile=print), camera_pick. Measure the remains before you build on them.",
@@ -999,8 +1002,9 @@ def _offered() -> list[tuple[str, str, dict]]:
          f"Build or change a reconstruction in Blender. {_LIMIT} A call that touches anything else is refused whole.\n"
          "tool and its arguments (objects is always a list of names; prefer solid to a list of faces):\n"
          "- solid: a closed solid by its measures, the way to make walls, towers, curved walls and arches. name and one of: outline (the name "
-         "of the proxy of a unit, for the plan it has, or a list of [x, y]) with z [bottom, top]; ring {centre [x, y], inner, outer, from, "
-         "to} with z - radii in metres, degrees anticlockwise from x: what is missing of a wall standing from 30 to 250 goes from 250 to 390; "
+         "of the proxy of a unit, for the plan it has - its rooms stay open and all its stretches rise -, or a list of [x, y], for a plan without "
+         "holes) with z [bottom, top]; ring {centre [x, y], inner, outer, from, "
+         "to} with z - radii in metres, degrees anticlockwise from x: what is missing of a wall standing from 35 to 250 goes from 250 to 395; "
          "arch {centre [x, y, z], inner, outer, along [x, y], depth}: centre in the middle of the opening and of the depth, at the height of "
          "the springers; inner half the opening; along the direction from one springer to the other\n"
          "- surface: an ancient ground. name, outline as above, offset (metres from the survey, negative is lower), over (default the survey)\n"
@@ -1012,9 +1016,9 @@ def _offered() -> list[tuple[str, str, dict]]:
          "of a modifier: it is only read\n"
          '- set: target "object:Name", "material:Name" or objects["Name"].modifiers["Name"]; values\n'
          "- material: action set (name, base_color, roughness, metallic, alpha, objects), assign (name, objects), replace; no image files\n"
-         "- batch: steps [{op: one of the tools above or measure, args: its arguments}], at most 100, all or nothing. Prefer it. Example: "
+         "- batch: steps [{op: one of the tools above or measure, args: its arguments}], at most 100, about 60 when they are solids, all or nothing. Prefer it. Example: "
          '{"tool": "batch", "epoch": "...", "arguments": {"steps": [{"op": "solid", "args": {"name": "Wall", "outline": "1.USM7", '
-         '"z": [0.5, 3]}}, {"op": "object", "args": {"action": "rename", "objects": ["Old"], "name": "New"}}]}}\n'
+         '"z": [0.35, 2.7]}}, {"op": "object", "args": {"action": "rename", "objects": ["Old"], "name": "New"}}]}}\n'
          "A height the user gives from the base counts from the bottom of the remains, not from their top; only the lost part starts where "
          "the remains end.\n"
          "Every new object needs a new name of its own; to delete and create the same name in one batch is refused. Materials: you edit "

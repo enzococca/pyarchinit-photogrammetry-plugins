@@ -9,11 +9,14 @@ import math
 
 import numpy as np
 import shapely
-from shapely.geometry import Polygon
+from shapely.geometry import MultiPolygon, Polygon
 
 STEP = 5.0  # degrees of one side of a curve
 CELLS = 10_000  # of a surface, at most
 CORNERS = 60  # of an outline told to the model
+PIECES = 8  # holes, and stretches, told to the model
+MIN = 0.001  # metres: what is thinner is no wall, what is shorter no side
+SPECK = 1e-4  # square metres: what is smaller in a plan is of how it was made
 
 Shape = tuple[list[list[float]], list[list[int]]]
 
@@ -25,12 +28,60 @@ def _loops(lower: np.ndarray, upper: np.ndarray) -> Shape:
     return np.concatenate([lower, upper]).tolist(), [[*range(n)][::-1], [*range(n, 2 * n)], *sides]
 
 
-def prism(outline, low: float, high: float) -> Shape:
-    """The solid on ``outline`` (x, y) between two heights."""
-    flat = np.asarray(outline, float)
-    if not shapely.LinearRing(flat).is_ccw:
-        flat = flat[::-1]
-    return _loops(*(np.column_stack([flat, np.full(len(flat), z)]) for z in (low, high)))
+def _corners(ring) -> np.ndarray:
+    """The corners of a ring, without those repeated, or so near the one before that they make no side."""
+    flat = shapely.get_coordinates(ring)[:-1]
+    out = [flat[0]]
+    for p in flat[1:]:
+        if np.hypot(*(p - out[-1])) >= MIN:
+            out.append(p)
+    while len(out) > 3 and np.hypot(*(out[-1] - out[0])) < MIN:
+        out.pop()
+    return np.array(out)
+
+
+def tidy(plan):
+    """``plan`` without repeated corners; a stretch, or a hole, that has no three corners apart is not there."""
+    parts = [Polygon(ends, [r for r in map(_corners, p.interiors) if len(r) > 2]) for p in shapely.get_parts(plan)
+             if len(ends := _corners(p.exterior)) > 2]
+    return parts[0] if len(parts) == 1 else MultiPolygon(parts)
+
+
+def _body(part: Polygon, low: float, high: float) -> Shape:
+    """One stretch of a plan between two heights. A face of Blender has no holes: a plan with rooms is divided into triangles,
+    with no corner that the sides do not have."""
+    part = shapely.orient_polygons(part)
+    rings = [shapely.get_coordinates(r)[:-1] for r in (part.exterior, *part.interiors)]
+    flat = np.concatenate(rings)
+    lower, upper = (np.column_stack([flat, np.full(len(flat), z)]) for z in (low, high))
+    if len(rings) == 1:
+        return _loops(lower, upper)
+    n, at = len(flat), {tuple(p): k for k, p in enumerate(flat.tolist())}
+    caps = [[at[tuple(p)] for p in shapely.get_coordinates(t)[:3].tolist()]
+            for t in shapely.get_parts(shapely.orient_polygons(shapely.constrained_delaunay_triangles(part)))]
+    sides, first = [], 0
+    for ring in rings:  # the plan on the left of each: the sides look away from it
+        k = [*range(first, first + len(ring))]
+        sides += [[a, b, n + b, n + a] for a, b in zip(k, k[1:] + k[:1])]
+        first += len(ring)
+    return np.concatenate([lower, upper]).tolist(), [*(t[::-1] for t in caps), *([n + a for a in t] for t in caps), *sides]
+
+
+def prism(plan, low: float, high: float) -> Shape:
+    """The solid on ``plan`` - a polygon with its holes, several of them, or the corners (x, y) of one - between two heights:
+    a closed body for each stretch."""
+    verts, faces = [], []
+    todo = [*shapely.get_parts(plan if isinstance(plan, shapely.Geometry) else Polygon(plan))]
+    while todo:
+        part = todo.pop(0)
+        if part.interiors and not shapely.MultiLineString([part.exterior, *part.interiors]).is_simple:
+            # where two rings touch the solid has no thickness, and would not be closed: opened there by a hair
+            todo = [*shapely.get_parts(part.buffer(-1e-4, join_style="mitre")), *todo]
+            continue
+        v, f = _body(part, low, high)
+        faces += [[len(verts) + k for k in face] for face in f]
+        verts += v
+    return verts, faces
 
 
 def _band(inner: float, outer: float, start: float, end: float) -> tuple[np.ndarray, np.ndarray, bool]:
@@ -78,30 +129,45 @@ def arch(centre, inner: float, outer: float, start: float, end: float, along, de
     return _ring(a, b, whole, at)
 
 
-def sheet(polygon: Polygon, spacing: float) -> Shape:
-    """A flat surface within ``polygon``, at height 0 and looking up, in cells of ``spacing`` to be laid on the ground."""
+def cell(polygon, spacing: float) -> float:
+    """The side of the cells of :func:`sheet`: ``spacing``, or more when they would be more than CELLS. Nothing is made to count them."""
     x0, y0, x1, y1 = polygon.bounds
     spacing = max(spacing, math.sqrt((x1 - x0) * (y1 - y0) / CELLS))
-    xs, ys = (np.arange(a, b + spacing, spacing) for a, b in ((x0, x1), (y0, y1)))
+    while math.ceil((x1 - x0) / spacing) * math.ceil((y1 - y0) / spacing) > CELLS:
+        spacing *= 1.02
+    return spacing
+
+
+def sheet(polygon, spacing: float) -> Shape:
+    """A flat surface within ``polygon`` (or several), at height 0 and looking up, in cells of ``spacing`` to be laid on the ground."""
+    spacing = cell(polygon, spacing)
+    x0, y0, x1, y1 = polygon.bounds
+    xs, ys = (a + spacing * np.arange(math.ceil((b - a) / spacing) + 1) for a, b in ((x0, x1), (y0, y1)))
     cells = shapely.box(*(g.ravel() for g in np.meshgrid(xs[:-1], ys[:-1])), *(g.ravel() for g in np.meshgrid(xs[1:], ys[1:])))
     shapely.prepare(polygon)
     inside = shapely.contains_properly(polygon, cells)
-    parts = [*cells[inside], *shapely.intersection(cells[~inside], polygon)]
+    parts = [*cells[inside], *shapely.get_parts(shapely.intersection(cells[~inside], polygon))]
     at: dict[tuple, int] = {}
     faces = []
-    for part in shapely.get_parts(parts):
+    for part in parts:
         if part.geom_type != "Polygon" or part.area < 1e-9 * spacing**2:
             continue
-        ends = shapely.get_coordinates(shapely.orient_polygons(part).exterior)[:-1]
-        face = [at.setdefault((round(x, 6), round(y, 6)), len(at)) for x, y in ends]
-        face = [*dict.fromkeys(face)]
-        if len(face) > 2:
-            faces.append(face)
+        for piece in shapely.get_parts(shapely.constrained_delaunay_triangles(part)) if part.interiors else [part]:
+            ends = shapely.get_coordinates(shapely.orient_polygons(piece).exterior)[:-1]
+            face = [at.setdefault((round(x, 6), round(y, 6)), len(at)) for x, y in ends]
+            face = [*dict.fromkeys(face)]
+            if len(face) > 2:
+                faces.append(face)
     return [[x, y, 0.0] for x, y in at], faces
 
 
-def footprint(vertices, faces) -> Polygon | None:
-    """What a solid covers seen from above: its largest part, None when it covers nothing."""
+def thick(polygon) -> bool:
+    """Whether a plan is at least MIN wide somewhere."""
+    return not polygon.buffer(-MIN / 2 + 1e-9).is_empty
+
+
+def footprint(vertices, faces) -> Polygon | MultiPolygon | None:
+    """What a solid covers seen from above, with its holes and all its stretches, the largest first; None when it covers nothing."""
     triangles = np.asarray(vertices, float)[np.asarray(faces, np.int64)][:, :, :2]
     a, b = triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
     triangles = triangles[np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) > 1e-9]
@@ -109,15 +175,29 @@ def footprint(vertices, faces) -> Polygon | None:
         return None
     whole = shapely.union_all(shapely.polygons(triangles), grid_size=1e-4)
     whole = whole.buffer(0.001, join_style="mitre").buffer(-0.001, join_style="mitre")  # the slits the grid leaves between two triangles
-    out = max(shapely.get_parts(whole), key=lambda p: p.area, default=None)
-    return Polygon(out.exterior, [r for r in out.interiors if Polygon(r).area > 1e-4]) if out else None
+    parts = [Polygon(p.exterior, [r for r in p.interiors if Polygon(r).area > SPECK]) for p in shapely.get_parts(whole) if p.area > SPECK and thick(p)]
+    parts.sort(key=lambda p: -p.area)
+    return (parts[0] if len(parts) == 1 else MultiPolygon(parts)) if parts else None
 
 
-def simple(polygon: Polygon, corners: int = CORNERS) -> Polygon:
-    """``polygon`` with no more than ``corners`` corners, as near to it as that allows."""
-    out, tolerance = polygon.simplify(0.001), 0.002
-    while len(out.exterior.coords) - 1 > corners:
-        out, tolerance = polygon.simplify(tolerance), tolerance * 1.5
+def corners(polygon) -> int:
+    """How many corners a plan has, holes and stretches included."""
+    return int(shapely.get_num_coordinates(polygon)) - _rings(polygon)
+
+
+def _rings(polygon) -> int:
+    return sum(1 + len(p.interiors) for p in shapely.get_parts(polygon))
+
+
+def simple(polygon, most: int = CORNERS):
+    """``polygon`` with no more than ``most`` corners, as near to it as that allows; with more when it has too many holes and
+    stretches for that, as none of them is lost."""
+    out, tolerance, size = polygon.simplify(0.001), 0.002, math.hypot(polygon.bounds[2] - polygon.bounds[0], polygon.bounds[3] - polygon.bounds[1])
+    while corners(out) > most and tolerance < size:
+        found = polygon.simplify(tolerance)
+        if found.is_valid and _rings(found) == _rings(polygon):
+            out = found
+        tolerance *= 1.5
     return out
 
 
@@ -186,17 +266,27 @@ def _round(values) -> list[float]:
     return [round(float(v), 3) for v in values]
 
 
+def _told(polygon: Polygon, most: int) -> dict:
+    """A stretch of a plan: its outline, its holes, the circle of a curved wall."""
+    short = [[_round(p) for p in shapely.get_coordinates(simple(Polygon(r), most).exterior)[:-1]] for r in (polygon.exterior, *polygon.interiors)]
+    found = circle(polygon)
+    return {"outline": short[0], **({"holes": short[1:1 + PIECES]} if short[1:] else {}),
+            **({"holes_left_out": len(short) - 1 - PIECES} if len(short) - 1 > PIECES else {}), **({"circle": found} if found else {})}
+
+
 def plan(vertices, faces) -> dict | None:
-    """What the model is told of a solid seen from above: outline, heights, area, the circle of a curved wall."""
+    """What the model is told of a solid seen from above: heights, area, outline and holes - of each of its ``parts`` when it is in
+    several -, the circle of a curved wall."""
     polygon = footprint(vertices, faces)
     if polygon is None:
         return None
     z = np.asarray(vertices, float)[np.unique(faces), 2]
-    short = simple(polygon)
-    out = {"z": _round([z.min(), z.max()]), "area_m2": round(polygon.area, 3),
-           "outline": [_round(p) for p in shapely.get_coordinates(short.exterior)[:-1]]}
-    found = circle(polygon)
-    return {**out, "circle": found} if found else out
+    parts = shapely.get_parts(polygon)
+    out = {"z": _round([z.min(), z.max()]), "area_m2": round(polygon.area, 3)}
+    if len(parts) == 1:
+        return {**out, **_told(parts[0], CORNERS if not parts[0].interiors else CORNERS // 2)}
+    return {**out, "parts": [{"area_m2": round(p.area, 3), **_told(p, CORNERS // 3)} for p in parts[:PIECES]],
+            **({"parts_left_out": len(parts) - PIECES} if len(parts) > PIECES else {})}
 
 
-__all__ = ["arch", "circle", "footprint", "plan", "prism", "ring", "sheet", "simple"]
+__all__ = ["arch", "cell", "circle", "corners", "footprint", "plan", "prism", "ring", "sheet", "simple", "thick", "tidy"]
