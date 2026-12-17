@@ -116,9 +116,9 @@ def _stones_first(plugin, v: dict) -> bool:
     if answer is None:
         return False
     if answer == 2:
-        raise NotReady(t("Disegna le pietre sul prospetto (Strumenti > Pietre (SAM), o il plugin Murature), poi "
+        raise NotReady(t("Disegna le pietre sul prospetto (strumento «Pietre» di SAM, o il plugin Murature), poi "
                          "torna a Proposte...: le lesioni sui giunti fra due pietre non saranno proposte.",
-                         "Draw the stones on the elevation (Tools > Stones (SAM), or the Masonry plugin), then come "
+                         "Draw the stones on the elevation (SAM's \"Stones\" tool, or the Masonry plugin), then come "
                          "back to Proposals...: the cracks on joints between two stones will not be proposed."))
     if answer == 1:
         got = plugin._ask(t("Apertura massima", "Largest opening"), [

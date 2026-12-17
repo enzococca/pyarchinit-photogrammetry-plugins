@@ -64,11 +64,11 @@ def do_compare(plugin) -> None:
         Field("folder", t("Cartella (vuota: quella del confronto)", "Folder (empty: the comparison's own)"), "",
               kind="dir")],
         intro=t(f"A: {c['date']}  {c['name']}. Un rilievo in un altro chunk deve essere già allineato a questo "
-                f"(Flusso di lavoro > Allinea chunk): il plugin lo verifica con i marker sulla faccia (entro 1 cm) "
-                f"o con lo spostamento delle ortofoto (sotto 2 px) e rifiuta altrimenti.",
+                f"(«Allinea chunk» del menu Flusso di lavoro): il plugin lo verifica con i marker sulla faccia "
+                f"(entro 1 cm) o con lo spostamento delle ortofoto (sotto 2 px) e rifiuta altrimenti.",
                 f"A: {c['date']}  {c['name']}. A survey in another chunk must already be aligned with this one "
-                f"(Workflow > Align chunks): the plugin checks it with the markers on the face (within 1 cm) or "
-                f"with the shift of the orthophotos (under 2 px) and refuses otherwise."))
+                f"(\"Align chunks\" of the Workflow menu): the plugin checks it with the markers on the face "
+                f"(within 1 cm) or with the shift of the orthophotos (under 2 px) and refuses otherwise."))
     if v is None:
         return
     kind, key, cid_b = str(v["other"]).split(":", 2)

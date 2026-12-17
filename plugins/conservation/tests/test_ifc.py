@@ -280,7 +280,7 @@ def test_the_ifc_from_the_pane(tmp_path, monkeypatch):
         n = len(said)
         plugin._requested("ifc")
         assert len(said) == n
-        # File > Esporta > Conservazione (IFC 4.3)
+        # File > Esporta > Dai plugin > Conservazione (IFC 4.3)
         out = plugin._export_ifc(ch, tmp_path / "esportato.ifc")
         assert out == tmp_path / "esportato.ifc" and len(ifc43.read_back(out)["features"]) == 7
         assert not errors, errors

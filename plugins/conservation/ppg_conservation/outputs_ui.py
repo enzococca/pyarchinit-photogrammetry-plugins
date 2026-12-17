@@ -288,7 +288,8 @@ def qgis_entries(plugin):
 
 
 def export_plate(plugin, chunk, path, progress=None):
-    """*File > Esporta > Tavola della campagna (PDF)*: the campaign chosen in the pane, else the chunk's latest."""
+    """*File > Esporta > Dai plugin > Tavola della campagna (PDF)*: the campaign chosen in the pane, else the
+    chunk's latest."""
     from . import outputs, records
 
     cid = plugin.pane.campaign_id() if plugin.pane is not None else None
@@ -304,8 +305,8 @@ def export_plate(plugin, chunk, path, progress=None):
 
 
 def export_ifc(plugin, chunk, path, progress=None):
-    """*File > Esporta > Conservazione (IFC 4.3)*: the campaigns of the elevation chosen in the pane, else every
-    campaign of the chunk on a face (sections left out), the stand-in walls 0.5 m thick."""
+    """*File > Esporta > Dai plugin > Conservazione (IFC 4.3)*: the campaigns of the elevation chosen in the pane,
+    else every campaign of the chunk on a face (sections left out), the stand-in walls 0.5 m thick."""
     from . import ifc43, records
 
     eid = plugin.pane.elevation_id() if plugin.pane is not None else None

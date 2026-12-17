@@ -46,10 +46,10 @@ CRACK_SAME_SHARE = 0.2  # a crack of B with less than this share of its length n
 CRACK_LONGER = 0.02  # metres (and 5 %) more length = longer
 CRACK_WIDER = 0.5  # millimetres more opening = wider
 BLOCK = 512
-ALIGN_POINTER = ("Allinea prima i due rilievi con Flusso di lavoro > Allinea chunk (marker, camere o punti), poi rifai "
-                 "il prospetto del secondo.",
-                 "Align the two surveys first with Workflow > Align chunks (markers, cameras or points), then make the "
-                 "elevation of the second one again.")
+ALIGN_POINTER = ("Allinea prima i due rilievi con «Allinea chunk» del menu Flusso di lavoro (marker, camere o punti), "
+                 "poi rifai il prospetto del secondo.",
+                 "Align the two surveys first with \"Align chunks\" of the Workflow menu (markers, cameras or points), "
+                 "then make the elevation of the second one again.")
 CRACK_STATES = {"new": ("nuova", "new"), "longer": ("più lunga", "longer"), "wider": ("più larga", "wider"),
                 "longer_wider": ("più lunga e più larga", "longer and wider"), "same": ("invariata", "unchanged"),
                 "gone": ("non più vista", "not seen again")}
