@@ -16,6 +16,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+import studio
 
 from ppg_blender_em import mcp_client, server
 from ppg_blender_em.mcp_client import McpClient
@@ -285,6 +286,7 @@ if os.path.exists({fail!r}):
 def release(monkeypatch, tmp_path):
     """A release folder on disk in place of GitHub's, for a Mac; ``release(members)`` writes its archive
     (the good one without ``members``) and pins its digest."""
+    studio.isolate(tmp_path / "alone", monkeypatch.setenv)  # the server says it opens a Blender
     if os.name == "nt":
         pytest.skip("the fake server is a script")
     _computer(monkeypatch, "darwin", "arm64")
