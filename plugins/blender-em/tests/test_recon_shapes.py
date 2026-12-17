@@ -365,6 +365,19 @@ def test_a_batter_that_is_none(session, blender):
     assert not blender.sent
 
 
+def test_a_solid_made_again_under_its_name(session, blender):
+    """A model told only that the name is taken changed the corners by hand, and put the tower elsewhere."""
+    again = {"op": "solid", "args": {"name": "Torre", "outline": "US12", "z": [0.8, 4]}}
+    run(session, "build", tool="solid", arguments={"name": "Torre", "outline": "US12", "z": [0, 4]}, epoch="Fase II")
+    take = {"op": "object", "args": {"action": "delete", "objects": ["Torre"]}}
+    for tool, arguments in (("solid", again["args"]), ("batch", {"steps": [take, again]})):
+        error = session.run("build", {"tool": tool, "arguments": arguments, "epoch": "Fase II"})["error"]
+        assert "Torre" in error and "delete" in error
+    run(session, "build", tool="object", arguments=take["args"])
+    assert run(session, "build", tool="solid", arguments=again["args"], epoch="Fase II")["created"] == ["Torre"]
+    assert "scegline un altro" in session.run("build", {"tool": "solid", "arguments": {**again["args"], "name": "US13"}})["error"]
+
+
 def test_a_surface_in_two_stretches(session, blender):
     plan = PLANS["a room and a wall"][0]
     put(blender, "US12", plan, 0, 0.8)

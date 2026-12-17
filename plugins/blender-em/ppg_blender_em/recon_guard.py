@@ -722,6 +722,10 @@ class _Judge:
 
     def free_name(self, name) -> str:
         name = self.new_name(name)
+        if name in self.listed and name not in self.plan.names and self.objects.get(name, {"writable": True}).get("writable"):
+            raise Refused(t("«{0}» c'è già: per rifarlo con lo stesso nome prima toglilo con una build a sé (object, action delete), poi costruiscilo di nuovo; "
+                            "se è un altro oggetto, dagli un altro nome", "'{0}' is already there: to make it again under the same name remove it first with a build of "
+                            "its own (object, action delete), then build it again; if it is another object, give it another name").format(name))
         if name in self.objects or name in self.listed or name in self.plan.names:
             raise Refused(t("Il nome «{0}» è già in uso, o lo era prima in questa costruzione: scegline un altro",
                             "The name '{0}' is already used, or was earlier in this build: choose another").format(name))
