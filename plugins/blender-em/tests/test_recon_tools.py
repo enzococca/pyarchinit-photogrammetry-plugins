@@ -1031,6 +1031,7 @@ def test_the_tools_offered(blender, built):
     assert by_name["scene"].run({})["objects"]
     assert refused(blender, by_name["build"].run({"tool": "object", "arguments": {"action": "delete", "objects": ["US12"]}}))
     assert "do not invent the relief" in by_name["build"].spec.description
+    assert "notes" not in by_name["build"].spec.description  # a key of the answer named beside the arguments: the model gave it as one
     assert "delete and create the same name in one batch" in by_name["build"].spec.description
 
 
