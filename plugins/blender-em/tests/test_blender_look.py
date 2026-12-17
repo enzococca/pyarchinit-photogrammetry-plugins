@@ -128,10 +128,46 @@ def test_what_is_looked_after_takes_no_step_of_undo(dig):
     key = "bpy.data.objects['Muro'].data['ppg_look_key']"
     first = dig.run(f"out = {key}")
     dig.run("bpy.data.objects['Muro'].data.vertices[7].co.z += .5; push('mine')")
+    dig.run("pass")  # it stands still from one look to the next
     assert dig.run(f"out = {key}") != first
     top = "max(v.co.z for v in bpy.data.objects['Muro'].data.vertices)"
     assert dig.run(f"undo(); out = {top}") == pytest.approx(0.5)
     assert dig.run(f"out = [{key}, worn('Muro')]") == [first, ["PPG aspetto Come 1.USM2"]]
+
+
+def test_a_shape_that_is_being_moved_is_laid_again_when_it_stands(dig):
+    dig.run("make('Muro', (4, .6, 1))")
+    dig.propose("Muro")
+    dig.show(True)
+    dig.run("""live["LAID"], laid = [], live["LOOKS"].look_map.laid
+live["LOOKS"].look_map.laid = lambda *a: live["LAID"].append(1) or laid(*a)""")
+    move = "bpy.data.objects['Muro'].location.x += .5; out = len(live['LAID'])"
+    assert [dig.run(move) for _ in range(4)] == [0, 0, 0, 0]  # at every look it was elsewhere
+    assert dig.run("out = len(live['LAID'])") == 0 and dig.run("out = len(live['LAID'])") == 1 and dig.run("out = len(live['LAID'])") == 1
+
+
+def test_a_rough_wall_does_not_stop_blender(dig):
+    """59 160 faces with three centimetres of noise, and 16 000 loose leaves: seconds, and only the first time."""
+    out = dig.run("""import time, numpy as np
+def mesh(name, co, faces):
+    m = bpy.data.meshes.new(name); m.from_pydata(co.tolist(), [], faces.tolist()); o = bpy.data.objects.new(name, m)
+    c = bpy.data.collections.get("PPG Ricostruzioni") or bpy.data.collections.new("PPG Ricostruzioni")
+    if c.name not in bpy.context.scene.collection.children: bpy.context.scene.collection.children.link(c)
+    c.objects.link(o)
+x, z = np.meshgrid(np.arange(291) * .05, np.arange(205) * .05); i = np.arange(x.size).reshape(x.shape); rng = np.random.default_rng(1)
+mesh("Ruvido", np.column_stack([x.ravel(), rng.normal(0, .03, x.size), z.ravel()]), np.stack([i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1]], -1).reshape(-1, 4))
+p = rng.uniform(0, 6, (16000, 1, 3)) + rng.normal(0, .2, (16000, 4, 3)); mesh("Foglie", p.reshape(-1, 3), np.arange(64000).reshape(-1, 4))
+plain = live["put_look"]
+live["TOOK"] = []
+def timed(scene):
+    t = time.perf_counter(); said = plain(scene); live["TOOK"].append(time.perf_counter() - t); return said
+live["put_look"] = timed""")
+    assert out is None
+    dig.propose("Ruvido", "Foglie")
+    dig.show(True)
+    took = dig.run("out = live['TOOK']")
+    assert max(took) < 4 and dig.run("out = worn('Ruvido') + worn('Foglie')") == ["PPG aspetto Come 1.USM2"] * 2
+    assert dig.run("out = live['TOOK'][-1]") < 0.3
 
 
 def test_the_copy_of_the_program_and_the_copies_of_the_user(dig):

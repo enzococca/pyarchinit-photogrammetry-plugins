@@ -379,18 +379,27 @@ def _write(mesh, name: str, values) -> None:
     layer.data.foreach_set("vector", np.asarray(values, np.float32).ravel())
 
 
+NONE = "-"  # after a key: what it stands for has no map
+SEEN: dict = {}  # by the name of an object, its shape and place at the last look
+
+
 def lay(obj, look: dict, signature: str, seed: str) -> bool:
-    """The map of ``look`` written on the mesh of ``obj``, when it is not there yet. Whether it was written."""
+    """The map of ``look`` written on the mesh of ``obj``, when it is not there yet. Whether it was written. One that is being moved
+    or changed keeps the map it has until it is found twice the same."""
     mesh = obj.data
     place = [round(v, 5) for row in obj.matrix_world for v in row]
-    said = [VERSION, look["kind"], look.get("course_m"), look.get("joint_m"), look.get("level_m"), signature, place, seed]
+    said = [VERSION, look["kind"], look.get("width_m"), look.get("course_m"), look.get("joint_m"), look.get("level_m"), signature, place, seed]
     key = hashlib.sha1(json.dumps(said).encode()).hexdigest()[:16]
-    if mesh.get(KEY) == key and mesh.attributes.get(MAP) is not None:
+    there, now = mesh.attributes.get(MAP) is not None, (signature, place)
+    before, SEEN[obj.name_full] = SEEN.get(obj.name_full, now), now
+    if mesh.get(KEY) == key + NONE or (there and mesh.get(KEY) == key):
+        return False
+    if before != now and mesh.get(KEY):
         return False
     n, faces = len(mesh.vertices), len(mesh.polygons)
     if not faces or faces > look_map.MOST:
         clean(mesh)
-        mesh[KEY] = key
+        mesh[KEY] = key + NONE
         return False
     co, lv, total = np.empty(n * 3, np.float64), np.empty(len(mesh.loops), np.int32), np.empty(faces, np.int32)
     mesh.vertices.foreach_get("co", co)
@@ -401,7 +410,12 @@ def lay(obj, look: dict, signature: str, seed: str) -> bool:
     flags = np.zeros((len(lv), 3))
     flags[:, 2] = 1.0
     if look["kind"] in (MASONRY, "palm"):
-        at, flags[:, :2] = _unrolled(shape, look, seed)
+        out = look_map.laid(shape, look, _seed(seed))
+        if out is None:
+            clean(mesh)
+            mesh[KEY] = key + NONE
+            return False
+        at, flags = out
     elif look["kind"] == "wood":
         at = look_map.grain(shape) + np.random.default_rng(_seed(seed)).uniform(0, 50, 3)
     else:
@@ -412,25 +426,6 @@ def lay(obj, look: dict, signature: str, seed: str) -> bool:
     mesh[KEY] = key
     mesh.update_tag()
     return True
-
-
-def _unrolled(shape, look: dict, seed: str):
-    uv, seam, strips = look_map.unroll(shape)
-    course = float(look.get("course_m") or 0.0)
-    joint, level = float(look.get("joint_m") or 0.0), float(look.get("level_m") or 0.0)
-    ring = look_map.arches(shape, uv, seam, course or 0.25) if look["kind"] == MASONRY else np.zeros(shape.n, bool)
-    rng = np.random.default_rng(_seed(seed))
-    wide, tall = float(look.get("width_m") or 10.0), float(look.get("height_m") or 10.0)
-    for k, strip in enumerate(strips):  # each strip of the wall its own stretch of the tile; up, by whole courses
-        corner = np.isin(shape.face, strip)
-        right, up = rng.uniform(0, wide), rng.uniform(0, tall)
-        if course:
-            up = round(up / course) * course
-        uv[corner] += [right, up]
-    turned = ring[shape.face]
-    uv[turned, 1] += joint
-    uv[~turned, 1] += joint - level
-    return np.column_stack([uv, np.zeros(len(uv))]), seam
 
 
 def clean(mesh) -> None:

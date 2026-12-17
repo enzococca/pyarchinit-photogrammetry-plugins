@@ -20,6 +20,7 @@ SMOOTH = math.cos(math.radians(50))  # faces that meet so are one curve
 CLOSE = 0.1  # metres: places so near round a corner are one
 MOST = 60_000  # faces; above, nothing is laid out
 PAIRS = 4_000_000
+MANY = 2000  # strips; above, a wall is no wall but scraps
 
 
 class Shape:
@@ -118,14 +119,16 @@ def unroll(shape: Shape) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
     u = (p * frame_u[shape.face]).sum(1) + at_u[shape.face]
     v = (p * frame_v[shape.face]).sum(1) + at_v[shape.face]
     seam = np.zeros((len(u), 2))
-    set_of, strips = root[shape.face], []
+    set_of = root[shape.face]
     low = {int(root[f]): (a + float(shift[f]), way) for f, a, way in closing}
-    for r in np.unique(root).tolist():
-        mine = set_of == r
-        start, way = low.get(r, (float(u[mine].min()), 0.0))
-        u[mine] -= start
-        seam[mine] = np.column_stack([u[mine], np.full(mine.sum(), way)])
-        strips.append(np.flatnonzero(root == r))
+    roots, strip = np.unique(root, return_inverse=True)  # every strip at once: a rough wall has thousands
+    strip = strip.reshape(-1)
+    start, way = np.full(len(roots), np.inf), np.zeros(len(roots))
+    np.minimum.at(start, strip[shape.face], u)
+    for k in np.flatnonzero(np.isin(roots, [*low])).tolist():
+        start[k], way[k] = low[int(roots[k])]
+    u -= start[strip[shape.face]]
+    seam[:, 1] = way[strip[shape.face]]
     # the faces of a curve that leans are cut a little askew: their corners meet halfway
     order = np.lexsort((u, set_of, shape.at))
     new = np.r_[True, (np.diff(shape.at[order]) != 0) | (np.diff(set_of[order]) != 0) | (np.diff(u[order]) > CLOSE)]
@@ -133,8 +136,28 @@ def unroll(shape: Shape) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
     mean = np.bincount(group, u[order]) / np.bincount(group)
     u[order] = mean[group]
     seam[:, 0] = u
-    strips.sort(key=lambda f: -shape.area[f].sum())
-    return np.column_stack([u, v]), seam, strips
+    largest = np.argsort(-np.bincount(strip, shape.area, len(roots)), kind="stable")
+    faces = np.split(np.argsort(strip, kind="stable"), np.cumsum(np.bincount(strip, minlength=len(roots)))[:-1])
+    return np.column_stack([u, v]), seam, [faces[k] for k in largest.tolist()]
+
+
+def laid(shape: Shape, look: dict, seed: int) -> tuple[np.ndarray, np.ndarray] | None:
+    """For each corner the place in the tile and ``(from the seam, the way round, 1)``, each strip on a stretch of the tile of its
+    own. None for masonry on more scraps than a wall has."""
+    uv, seam, strips = unroll(shape)
+    if look["kind"] == "masonry" and len(strips) > MANY:
+        return None
+    course, joint, level = (float(look.get(k) or 0.0) for k in ("course_m", "joint_m", "level_m"))
+    ring = arches(shape, uv, seam, course or 0.25) if look["kind"] == "masonry" else np.zeros(shape.n, bool)
+    move = np.random.default_rng(seed).uniform(0, 1, (len(strips), 2)) * [float(look.get("width_m") or 10.0), float(look.get("height_m") or 10.0)]
+    if course:  # up, by whole courses
+        move[:, 1] = np.round(move[:, 1] / course) * course
+    of = np.empty(shape.n, np.int64)
+    if strips:
+        of[np.concatenate(strips)] = np.repeat(np.arange(len(strips)), [len(x) for x in strips])
+    uv += move[of[shape.face]]
+    uv[:, 1] += joint - np.where(ring[shape.face], 0.0, level)
+    return np.column_stack([uv, np.zeros(len(uv))]), np.column_stack([seam, np.ones(len(uv))])
 
 
 def _spread(shape: Shape, pairs, middle, bend, root, done, frame_u, frame_v, at_u, at_v) -> None:

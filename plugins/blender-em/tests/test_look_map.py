@@ -144,6 +144,53 @@ def test_wood_follows_its_length():
     assert [round(float(x), 3) for x in np.ptp(g, axis=0)][0] == 4.0
 
 
+def rough(nu=290, nv=204, step=.05, noise=.03):
+    """The face of a wall as a survey gives it: 59 160 faces, three centimetres of noise."""
+    x, z = np.meshgrid(np.arange(nu + 1) * step, np.arange(nv + 1) * step)
+    i = np.arange(x.size).reshape(x.shape)
+    faces = np.stack([i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1]], -1).reshape(-1, 4)
+    return np.column_stack([x.ravel(), np.random.default_rng(1).normal(0, noise, x.size), z.ravel()]), faces
+
+
+def loose(n):
+    """Leaves here and there, none touching another."""
+    rng = np.random.default_rng(2)
+    unit = lambda v: v / np.linalg.norm(v, axis=1)[:, None]  # noqa: E731
+    at, a = rng.uniform(0, 6, (n, 3)), unit(rng.normal(size=(n, 3)))
+    b = unit(np.cross(a, rng.normal(size=(n, 3))))
+    return np.stack([at, at + a * .3, at + a * .3 + b * .05, at + b * .05], 1).reshape(-1, 3), np.arange(4 * n).reshape(-1, 4)
+
+
+LOOK = {"width_m": 6.0, "height_m": 4.0, "course_m": .25, "joint_m": 0.0, "level_m": 0.0}
+
+
+@pytest.mark.parametrize("kind", ["masonry", "palm"])
+@pytest.mark.parametrize("mesh", [rough(), loose(16_000), loose(look_map.MOST)], ids=["rough", "leaves", "many leaves"])
+def test_a_rough_mesh_does_not_stop_blender(mesh, kind):
+    import time
+
+    start = time.perf_counter()
+    s = shape(*mesh)
+    out = look_map.laid(s, {**LOOK, "kind": kind}, 7)
+    look_map.smoothed(s)
+    assert time.perf_counter() - start < 3
+    assert (out is None) == (kind == "masonry")  # stones on thousands of scraps are no wall: seen from three sides instead
+    if out is not None:
+        assert all(np.isfinite(x).all() for x in out)
+
+
+def test_the_strips_are_as_before():
+    """The same numbers as one strip at a time: each its own stretch of the tile, moved up by whole courses."""
+    s = shape(*prism(BOX, 3), 37)
+    uv, seam, strips = look_map.unroll(s)
+    at, flags = look_map.laid(s, {**LOOK, "kind": "masonry"}, 7)
+    rng = np.random.default_rng(7)
+    for strip in strips:
+        corner = np.isin(s.face, strip)
+        right, up = rng.uniform(0, 6), round(rng.uniform(0, 4) / .25) * .25
+        assert np.allclose(at[corner, :2], uv[corner] + [right, up]) and np.allclose(flags[corner, :2], seam[corner])
+
+
 def test_strange_meshes_do_not_raise():
     for co, faces in (([(0, 0, 0)] * 3, [[0, 1, 2]]), ([(0, 0, 0), (1, 0, 0), (2, 0, 0)], [[0, 1, 2]]),
                       ([(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1)], [[0, 1, 2, 3], [0, 1, 2, 3], [3, 2, 1, 0]])):
