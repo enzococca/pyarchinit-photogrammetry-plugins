@@ -3,14 +3,16 @@
 Every request starts from the same small trench, made here, in a Blender of its own with a window, through the tools the assistant of
 the program gives the model. A JSON for each model is written after every request: run again, it asks only what is not in it yet
 (or what failed for the service or for Blender, not for the model). With ``--control`` the trench and the requests are those of
-``recon_control.json``, which are not looked at to improve the tools: a tool that only suits the first trench fails there. ::
+``recon_control.json``: the tools were improved on the first trench, and one that only suits that fails here. The control is not wholly
+apart: two messages of the tools were mended after a failure seen on it (see ``about`` in it). ::
 
     export PPG_TEST_BLENDER=/path/to/blender PPG_TEST_BMCP=/path/to/rust-blender-mcp     # the program, with its bridge beside it
     PCSS_API_KEY=... python evaluation/run_recon.py --provider pcss --model Qwen4-35B-A3B --times 3
     ANTHROPIC_API_KEY=... python evaluation/run_recon.py --provider claude --model claude-opus-5-5
     python evaluation/run_recon.py --provider local --base-url http://localhost:1234/v1 --model qwen4
 
-The key is read from the environment, never from the keyring or from the command line; it is not handed to Blender and is not written.
+The key is read from the environment, never from the keyring or from the command line, and is not written. Blender and the server get
+neither it nor any other key, token or address of a service in the environment.
 Blender and the server see a home and a user folder of their own, in the folder of the work. Needs the program with the tools of plugins
 (``PYTHONPATH`` with its ``src`` and this plugin)."""
 from __future__ import annotations
@@ -40,6 +42,7 @@ import recon_score  # noqa: E402
 ORIGIN = (300000.0, 4500000.0, 100.0)  # of the trench, in the CRS of its chunk: made up
 KEYS = {"claude": "ANTHROPIC_API_KEY", "openai": "OPENAI_API_KEY", "pcss": "PCSS_API_KEY", "local": None}
 OWNER = "blender-em"
+_PRIVATE = re.compile(r"(KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS|BASE_URL)$")  # of the variables not for Blender and the server
 _PATH = re.compile(r"(?:/(?:Users|home|private|var|tmp|Volumes|root)/|[A-Za-z]:[\\/]+)[^\s\"'»”,;)]*")
 
 
@@ -295,7 +298,7 @@ def main(arguments=None) -> int:
     parser.add_argument("--base-url", default="", help="of a local or an OpenAI compatible service")
     parser.add_argument("--key-env", default="", help="the environment variable that holds the key, when it is not the usual one")
     parser.add_argument("--only", nargs="+", help="the ids of the requests to ask")
-    parser.add_argument("--control", action="store_true", help="the second trench, recon_control.json, never used to improve the tools")
+    parser.add_argument("--control", action="store_true", help="the second trench, recon_control.json: the tools were improved on the first, but for two messages mended on this")
     parser.add_argument("--times", type=int, default=1)
     parser.add_argument("--again", action="store_true", help="also what is already in the results")
     parser.add_argument("--language", choices=("it", "en"), default="it")
@@ -309,7 +312,9 @@ def main(arguments=None) -> int:
     if said.base_url and said.provider in ("claude", "pcss"):
         parser.error("--base-url is for a local or an OpenAI compatible service")  # the key goes to the service it is of
     variable = said.key_env or KEYS[said.provider]
-    key = os.environ.pop(variable, "").strip() if variable else ""  # popped: Blender and the server do not get it
+    key = os.environ.pop(variable, "").strip() if variable else ""
+    for name in [n for n in os.environ if _PRIVATE.search(n.upper())]:  # an ANTHROPIC_BASE_URL would also send the key there
+        del os.environ[name]
     if not key and variable:
         parser.error(f"the key of {said.provider} is read from the environment variable {variable}, which is empty")
 

@@ -1,7 +1,8 @@
 """The score of a reconstruction: its geometry against what was asked, and nothing else.
 
 A request is done when there are as many hypotheses as it asks for and each has the right height (``top`` and ``base``), the right
-``footprint`` (the area in excess and the area missing, over the area expected), is ``solid`` and ``empty`` where it must be (the
+``footprint`` (the area in excess and the area missing, over the area expected; for the part that is missing also what is built again
+over the remains), is ``solid`` and ``empty`` where it must be (the
 opening of an arch), and, for an ancient ground, the right ``surface``. The epoch and the type are said beside, not counted: in the
 program the user chooses them. Metres, in the frame of the trench (see ``recon_requests.json``)."""
 from __future__ import annotations
@@ -94,6 +95,8 @@ def _judge(expected: dict, built: Built, tolerance: dict, ground) -> dict:
     wanted, covered = plan(expected["footprint"]), _silhouette(v, f)
     remains = plan(expected["remains"]) if "remains" in expected else None
     over = covered.difference(wanted if remains is None else wanted.union(remains)).area
+    if remains is not None and built.part != "whole":  # built again over what stands: it would be counted twice
+        over += covered.intersection(remains.difference(wanted)).area
     short = wanted.difference(covered).area
     criteria["footprint"] = {"ok": bool((over + short) / wanted.area <= tolerance["footprint"]), "in_excess": round(over / wanted.area, 3),
                              "missing": round(short / wanted.area, 3)}

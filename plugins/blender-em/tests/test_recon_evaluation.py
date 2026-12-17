@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -82,10 +83,12 @@ GOOD = {
     "of voussoirs": ("round_arch", [given(arch())]),
     "the missing arc": ("complete_circle", [given(ring())]),
     "over the remains a little": ("complete_circle", [given(ring(130, 390))]),
+    "the whole ring, said so": ("complete_circle", [given(ring(0, 360), part="whole")]),
     "the ground lowered": ("ancient_surface", [given(ground(), kind="USVn")]),
     "in two phases": ("tower_two_phases", [given(block(*TOWER, 4, 6), "Fase II"), given(block(*TOWER, 1.2, 4))]),
 }
 WRONG = {  # and what is wrong in it
+    "the whole ring as the part that is missing": ("complete_circle", [given(ring(0, 360))], "footprint"),
     "too low": ("raise_wall", [given(block(*WALL, 0.8, 2.2))], "top"),
     "as high as the part added": ("raise_wall", [given(block(*WALL, 0.8, 3.2))], "top"),
     "too thick": ("raise_wall", [given(block(1, 1, 5, 1.8, 0.8, 2.4))], "footprint"),
@@ -264,6 +267,19 @@ def test_the_key_comes_from_the_environment_only(monkeypatch, capsys, arguments,
     assert says in said.err and "sk-1" not in said.out + said.err
 
 
+def test_blender_and_the_server_get_no_key(monkeypatch, capsys):
+    """Nor the address of a service, which would also send the key there."""
+    others = {"ANTHROPIC_API_KEY": "sk-2", "ANTHROPIC_AUTH_TOKEN": "sk-3", "OPENAI_API_KEY": "sk-4", "ANTHROPIC_BASE_URL": "http://127.0.0.1:9",
+              "OPENAI_BASE_URL": "http://127.0.0.1:9", "HF_TOKEN": "sk-5", "PCSS_API_KEY": "sk-6", "MIA": "sk-1"}
+    for name, value in {**others, "LANG_OF_TEST": "it"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("PPG_TEST_BLENDER", raising=False)
+    monkeypatch.setenv("PPG_BLENDER", sys.executable + "-x")
+    with pytest.raises(SystemExit):
+        run.main(["--provider", "pcss", "--model", "m", "--key-env", "MIA"])
+    assert "PPG_TEST_BLENDER" in capsys.readouterr().err and not {*others} & {*os.environ} and os.environ["LANG_OF_TEST"] == "it"
+
+
 def control_answers():
     """What is right for each request of the control trench."""
     from ppg_blender_em import recon_shapes
@@ -288,13 +304,32 @@ def test_the_control_has_right_answers():
             assert result["passed"] is (name == request["id"]), (request["id"], name, result)
 
 
+def measures(data):
+    """Every measure of the requests and of the remains, and what their texts say."""
+    def numbers(value):
+        if isinstance(value, (dict, list)):
+            for v in value.values() if isinstance(value, dict) else value:
+                yield from numbers(v)
+        elif isinstance(value, (int, float)):
+            yield abs(value)
+
+    out = {float(n.replace(",", ".")) for r in data["requests"] for n in re.findall(r"(?<!US )(?<!USM )\b\d+(?:[.,]\d+)?", r["it"] + " " + r["en"])}
+    shapes = [u["plan"] for u in data["scene"]["units"]] + [e["footprint"] for r in data["requests"] for e in r["expected"]]
+    for ring in (s["ring"] for s in shapes if "ring" in s):
+        out |= {ring["inner"], ring["outer"], round(ring["outer"] - ring["inner"], 3)}
+        out |= {a % 360 + k for a in (ring["from"], ring["to"]) for k in (0, 360)}
+    lengths = [u.get(k, []) for u in data["scene"]["units"] for k in ("z", "thickness")]
+    lengths += [e.get(k, []) for r in data["requests"] for e in r["expected"] for k in ("top", "base", "base_whole", "ground_offset")]
+    for e in (e for r in data["requests"] for e in r["expected"] if "solid" in e and "ring" not in e["footprint"]):
+        lengths.append(e["top"] - e["base"])
+    return (out | {*numbers(lengths)}) - {0.0, 1.0}
+
+
 def test_the_tools_do_not_tell_the_answers():
-    """The examples given to the model are not the measures of a request."""
-    said = " ".join(d + json.dumps(s) for _, d, s in recon_tools._offered())
-    numbers = {float(n) for n in re.findall(r"(?<![\w.])\d+(?:\.\d+)?", said)}
-    for data in (DATA, CONTROL):
-        rings = [e["footprint"]["ring"] for r in data["requests"] for e in r["expected"] if "ring" in e["footprint"]]
-        assert rings and not numbers & {a % 360 + k for g in rings for a in (g["from"], g["to"]) for k in (0, 360)}
+    """The examples given to the model are not the measures of a request: degrees, heights, radii, thicknesses."""
+    given = {float(n) for _, text, _ in recon_tools._offered() for n in re.findall(r"(?<![\w.])\d+(?:\.\d+)?", text)}
+    for data, some in ((DATA, {2.4, 2.5, 0.5, 30.0, 140.0, 380.0}), (CONTROL, {1.95, 1.4, 0.4, 25.0, 330.0, 560.0})):
+        assert some <= measures(data) and not given & measures(data)
 
 
 def test_the_trench_is_the_one_of_the_requests(tmp_path):
