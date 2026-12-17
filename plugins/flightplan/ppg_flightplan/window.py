@@ -582,9 +582,10 @@ class WindowPart:
             return compare.summary_line(rec), self._obtained_path(chunk, e) is not None
         stored = (project.peek(chunk).get("comparison") or {}).get(e["id"])
         if not [c for c in chunk.cameras if getattr(c, "enabled", True)]:
-            return t("Dopo il volo: aggiungi al chunk le foto del volo (File > Aggiungi foto), poi Confronta.",
-                     "After the flight: add the photos of the flight to the chunk (File > Add photos), then "
-                     "Compare."), False
+            return t("Dopo il volo: aggiungi al chunk le foto del volo («Aggiungi foto», menu Flusso di lavoro), poi "
+                     "Confronta.",
+                     "After the flight: add the photos of the flight to the chunk (\"Add photos\", Workflow "
+                     "menu), then Compare."), False
         if stored:
             return t("Da rifare: il piano, le foto, l'allineamento o il DEM sono cambiati dopo il confronto.",
                      "To do again: the plan, the photos, the alignment or the DEM changed after the comparison."), \
@@ -1317,9 +1318,10 @@ class WindowPart:
 
         chunk, e = self._need_plan()
         if not [c for c in chunk.cameras if getattr(c, "enabled", True)]:
-            raise ValueError(t("Il chunk non ha foto: aggiungi le foto del volo (File > Aggiungi foto), poi "
-                               "Confronta.", "The chunk has no photos: add the photos of the flight (File > Add "
-                               "photos), then Compare."))
+            raise ValueError(t("Il chunk non ha foto: aggiungi le foto del volo («Aggiungi foto», menu Flusso di "
+                               "lavoro), poi Confronta.",
+                               "The chunk has no photos: add the photos of the flight (\"Add photos\", Workflow "
+                               "menu), then Compare."))
         if max_distance is None and self.pane is not None:
             max_distance = float(self.pane.s_max_distance.value())
         max_distance = float(max_distance) if max_distance else None
