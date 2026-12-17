@@ -29,7 +29,8 @@ import cv2
 import numpy as np
 
 from .emjson import _same
-from .scene import _proxy_meshes, drawn_unit, elevation_unit
+from .scene import drawn_unit, elevation_unit
+from .scene import _proxy_meshes as _every_proxy
 from .texts import number, t
 
 log = logging.getLogger(__name__)
@@ -169,6 +170,12 @@ def _is(e: dict, unit) -> bool:
     return bool(e.get("us")) and _same(e["us"], unit.us) and _same(e.get("tipo") or "US", unit.tipo) and (
         not e.get("area") or not unit.area or _same(e["area"], unit.area)) and (
         not e.get("sito") or not unit.data.get("sito") or _same(e["sito"], unit.data["sito"]))
+
+
+def _proxy_meshes(chunk) -> list[tuple[dict, Path]]:
+    """The proxies of what was dug. Those of the hypotheses are not: their solids stand where the remains they complete are, and
+    accepting one would make every tile again."""
+    return [(e, f) for e, f in _every_proxy(chunk) if not e.get("virtual")]
 
 
 def _proxy_of(chunk, unit) -> tuple[dict, Path] | None:

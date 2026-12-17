@@ -149,6 +149,30 @@ def test_two_writers_of_the_manifest_do_not_undo_each_other(dig, monkeypatch):
     assert "looks" not in now and now["revision"] == before + 2  # Blender sees that it changed, whichever it read
 
 
+def test_accepting_a_hypothesis_leaves_the_masonry_as_it_was(dig):
+    """Its solid comes into the chunk flush with the face of the wall, whose own proxy is 8 cm behind: it is no body of another unit."""
+    from pyarchinit_photogrammetry.io.mesh_ply import write_mesh_ply
+
+    def solid(name, low, high):
+        v, f = walls.box(*low, *high)
+        write_mesh_ply(dig.chunk.data_dir / name, v + walls.ORIGIN, f, double=True)
+
+    own = dig.chunk.meta["proxies"][0]["file"]
+    solid(own, (0, 0.08, 0), (4, 0.6, 2))
+    p = dig.propose(completes=[{"id": "n2", "name": "1.USM2"}])
+    recon_aspect.set_aspect(dig.folders, recon_aspect.REALISTIC)
+    before = dig.export()["looks"]
+    assert before["proposals"][0]["look"] == "unit:n2"
+    tiles = recon_aspect._said(dig.folders)["tiles"]
+    recon.accept(p, dig.matrix(), dig.folders)
+    node = Ledger(dig.folders).get(p.id).node_id
+    solid("proxies/1.USVs1.ply", (0, 0, 0), (4, 0.6, 3))
+    dig.chunk.meta["proxies"].append({"name": "1.USVs1", "us": "1", "tipo": "USVs", "area": "1", "file": "proxies/1.USVs1.ply", "virtual": True, "node_id": node})
+    after = dig.export()["looks"]
+    assert after["proposals"][0]["look"] == "unit:n2" and after["materials"] == before["materials"]
+    assert recon_aspect._said(dig.folders)["tiles"] == tiles  # not made again either
+
+
 def test_a_tile_can_be_given_up(dig):
     from pyarchinit_photogrammetry.core.progress import Cancelled, Progress
 
