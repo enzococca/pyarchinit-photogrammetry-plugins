@@ -257,7 +257,7 @@ def test_modules_that_do_not_load_do_not_stop_the_link(dig):
     folder.mkdir()
     (folder / "look_map.py").write_text("")
     (folder / "blender_look.py").write_text("import modulo_che_non_esiste")
-    out = dig.run("live['__file__'], was = F, live.get('__file__'); out = [live['_beside']() is None, live['STATE']['log'][-1]]; live['__file__'] = was", F=str(folder / "blender_live.py"))
+    out = dig.run("live['__file__'], was = F, live.get('__file__'); out = [live['_beside']('look_map', 'blender_look') is None, live['STATE']['log'][-1]]; live['__file__'] = was", F=str(folder / "blender_live.py"))
     assert out[0] and "modulo_che_non_esiste" in out[1]
 
 

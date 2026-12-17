@@ -21,6 +21,8 @@ here by itself.
   they are, followed again by the link - instead of being imported a second time.
 * The hypotheses have two looks, *Ipotesi* and *Realistico*: the manifest says which is on and what each is made of, and
   ``blender_look.py``, beside this file, makes the materials and puts them on.
+* What the program asks through ``ppg_ask``, beside the manifest, is answered: whether the look is on, the picture of the view
+  (``blender_view.py``).
 * The cameras of the manifest go into ``PPG Camere``, with their pose, focal length, principal point
   and the undistorted photo behind each: looking through one, the proxies lie on the photo.
 
@@ -45,6 +47,7 @@ INBOX = "ppg_inbox"  # beside the manifest: what Blender sends back to the progr
 # run. Blender copies them with the object: a copy says the name and the number of its original
 PROPOSAL, ORIGINAL, CALLED, NUMBER = "ppg_proposal", "ppg_original", "ppg_called", "ppg_number"
 RUN = uuid.uuid4().hex[:8]
+ASK = "ppg_ask"  # beside the manifest: what the program asks, and the answers
 INTERVAL = 1.0  # seconds between two looks at the manifest
 STATE = {"manifest": "", "mtime": None, "revision": None, "live": True, "log": [], "detached": [],
          "counts": {}, "error": "", "hypotheses": [], "standing": [],
@@ -56,22 +59,23 @@ def log(text: str) -> None:
     print("[ppg]", text)
 
 
-def _beside():
-    """``blender_look.py``, from the folder of this file; None, and said, when it is not there (this file alone, pasted in the editor)."""
+def _beside(*modules: str):
+    """The last of the ``modules``, from the folder of this file; None, and said, when they are not there (this file alone, pasted in the
+    editor)."""
     here = [os.path.dirname(os.path.abspath(f)) for f in (globals().get("__file__"), *(t.filepath for t in getattr(bpy.data, "texts", ()))) if f]
-    folder = next((f for f in here if os.path.isfile(os.path.join(f, "blender_look.py"))), None)
+    folder = next((f for f in here if os.path.isfile(os.path.join(f, modules[-1] + ".py"))), None)
     if folder is None:
-        log("blender_look.py is not beside this script: the reconstructions keep the look they have")
+        log(f"{modules[-1]}.py is not beside this script: what it does is not done")
         return None
     import importlib
 
-    for name in ("look_map", "blender_look"):  # run again, after an update of the plugin
+    for name in modules:  # run again, after an update of the plugin
         sys.modules.pop(name, None)
     sys.path.insert(0, folder)
     try:
-        return importlib.import_module("blender_look")
+        return importlib.import_module(modules[-1])
     except Exception as exc:  # noqa: BLE001 - another version of Blender: the rest of the link goes on
-        log(f"blender_look.py does not load: {exc}. The reconstructions keep the look they have")
+        log(f"{modules[-1]}.py does not load: {exc}. What it does is not done")
         return None
     finally:
         sys.path.remove(folder)
@@ -574,20 +578,65 @@ def load_in_emtools(path: str) -> str:
         f"EMtools did not load {os.path.basename(emjson)}"
 
 
+def _asked() -> list[str]:
+    """The questions of the program that wait for an answer."""
+    folder = os.path.join(os.path.dirname(STATE.get("manifest") or ""), ASK)
+    try:
+        return sorted(os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".json")) if STATE.get("manifest") else []
+    except OSError:
+        return []
+
+
+def _answer(question: str) -> None:
+    """One of them: what it asks for is ready when the manifest written before it has been followed."""
+    stem = question[:-len(".json")]
+    with open(question, encoding="utf-8") as f:
+        asked = json.load(f)
+    os.remove(question)  # another Blender on the same project finds it no more
+    if float(asked.get("until") or 0) < time.time():
+        return
+    try:
+        if not STATE.get("live"):
+            said = {"error": "off"}
+        elif asked.get("what") == "look":
+            said = {"on": bool((STATE["put"] or {}).get("on")), "kept": STATE["said"]}
+        elif asked.get("what") == "picture" and VIEW is not None:
+            said = VIEW.picture(int(asked["size"]), stem + ".npy")
+        else:
+            said = {"error": f"{asked.get('what')}?"}
+    except Exception as exc:  # noqa: BLE001 - who asked says it
+        said = {"error": f"{type(exc).__name__}: {exc}"}
+    with open(stem + ".part", "w", encoding="utf-8") as f:
+        json.dump(said, f)
+    os.replace(stem + ".part", stem + ".out")
+
+
 def _tick():
-    """The timer: the manifest again when it changed (its modification time), or when the objects of a hypothesis went, or
-    came back: its proxy takes their place, or leaves it."""
+    """The timer: what the manifest says, then what the program asked before that."""
+    asked = _asked()
+    _follow_manifest()
+    for question in asked:
+        try:
+            _answer(question)
+        except Exception as exc:  # noqa: BLE001 - the timer must not die; who asked has gone, and its folder too
+            log(f"a question of the program was not answered: {exc}")
+    return INTERVAL
+
+
+def _follow_manifest() -> None:
+    """The manifest again when it changed (its modification time), or when the objects of a hypothesis went, or came back: its
+    proxy takes their place, or leaves it."""
     path = STATE.get("manifest")
     try:
         _follow()
     except Exception as exc:  # noqa: BLE001 - the timer must not die
         log(f"the objects of the hypotheses were not followed: {exc}")
     if not STATE.get("live") or not path:
-        return INTERVAL
+        return
     try:
         mtime = os.stat(path).st_mtime_ns
     except OSError:
-        return INTERVAL
+        return
     known = {r["proposal"] for r in STATE["hypotheses"] if r.get("proposal")}
     standing = [_standing(r, known) for r in STATE["hypotheses"]]
     if mtime != STATE.get("mtime") or standing != STATE["standing"]:
@@ -604,7 +653,6 @@ def _tick():
             put_look(bpy.context.scene)
         except Exception as exc:  # noqa: BLE001 - the timer must not die
             log(f"the look was not looked after: {exc}")
-    return INTERVAL
 
 
 def _redraw() -> None:
@@ -624,7 +672,8 @@ def start(path: str) -> None:
         bpy.app.timers.register(_tick, first_interval=0.1, persistent=True)
 
 
-LOOKS = _beside()
+LOOKS = _beside("look_map", "blender_look")
+VIEW = _beside("blender_view")
 
 
 # ---------------------------------------------------------------------- the panel (3D view, N)
