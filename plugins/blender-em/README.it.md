@@ -185,13 +185,19 @@ contano; un blocco costruito in filari sottili sì. Puoi accettarla lo stesso.
 **Muri a scarpa.** Ciò che si rialza parte dalla pianta della *sommità* dei resti, il livello più alto dove sono ancora interi, e non dal
 loro piede, che in un muro inclinato è più largo. Lì l'assistente legge di quanti gradi sono inclinate le facce esterne e quelle interne, dai
 contorni a nove altezze nei due terzi superiori - il crollo al piede resta fuori -, con la differenza fra un tratto e l'altro; su meno di
-30 cm di altezza, o se i tratti differiscono di più di 5 gradi, dice che la scarpa non si misura: dalla tu. Se le facce sono inclinate in modo diverso - una sola delle due di un muro dritto - dice da quanti gradi a quanti, perché una sola scarpa non le descrive. Puoi dare la scarpa che vuoi,
+30 cm di altezza, o se i tratti differiscono di più di 5 gradi, dice che la scarpa non si misura: dalla tu. Se le facce sono inclinate in modo diverso - una sola delle due di un muro dritto - dice da quanti gradi a quanti, perché una sola scarpa non le descrive. Non dà un numero neppure per una scarpa che cambia quanto è grande lei stessa, o che fa rientrare le facce
+meno di due maglie del rilievo. **Conta dove è disegnato il contorno dell'unità**: su di esso il programma ritaglia il proxy dal modello di elevazione. Disegnato al piede del muro,
+lascia le facce come sono nel rilievo; disegnato sul bordo della sommità, i lati sono quelli del taglio, verticali qualunque cosa faccia il muro, e la risposta dice che da lì non si leggono
+né scarpa né pendenza: dalle tu. Pilastrini e tratti di muro che finiscono sotto la sommità, o più sottili di 10 cm quando le facce sono inclinate, non sono nella pianta, e la risposta dice quanti sono. Puoi dare la scarpa che vuoi,
 per le facce esterne e per quelle interne: ogni faccia è piana e ha quell'inclinazione. Le facce interne sono quelle intorno
 a una stanza, o dal lato del centro di un cerchio: di un muro dritto isolato sono tutte esterne, anche le due testate, e si inclinano allo stesso modo. Le estremità di un tratto di cerchio restano a piombo. Se le facce si incontrassero prima della sommità chiesta, il solido non si fa e
 viene detta l'altezza a cui si ferma. Il contorno di un rilievo, fatto di lati di pochi centimetri, viene per questo semplificato, al più di 10 cm (meno in
 un muro sottile), e la risposta dice di quanto.
 
-**Torri che pendono.** Se una torre pende tutta intera, come dove ha ceduto il terreno, pendenza e scarpa vengono dette separate («pende di circa 7 gradi verso est; scarpa 5 gradi»; in un rilievo dall'alto, che non vede ciò che è a sbalzo, con un grado o due di errore), e ciò che vi si rialza sta diritto, come dicono la risposta e la scheda, a meno che tu non chieda che segua l'inclinazione.
+**Torri che pendono.** Se una torre pende tutta intera, come dove ha ceduto il terreno, pendenza e scarpa vengono dette separate («pende di circa 7 gradi verso est; scarpa 5 gradi»; in un rilievo dall'alto, che non vede ciò che è a sbalzo, con un grado o due di errore per le piante tonde, ovali e di un solo vano). Coi muri dritti - a L, a U, con più vani - ciò che si vede può essere pendenza o scarpa:
+allora non dà la scarpa, e dice da quanti a quanti gradi («pende fra 4 e 8 gradi verso est; dal rilievo non si distingue la pendenza dalla scarpa»). Ciò che vi si rialza sta diritto, come dicono la risposta e
+la scheda, anche quando dai le misure invece del nome dell'unità, a meno che tu non chieda che segua l'inclinazione: «falla pendere come i resti», o di tanti gradi verso una direzione, in gradi da nord in
+senso orario. A una domanda dell'assistente basta «sì», o «sì, come i resti»; un sì con dentro altro vale per l'altro.
 
 Un piano antico è steso sul rilievo alla distanza che dici. **Uno più basso del rilievo ne è coperto**, come dal proxy dello
 strato che ha sopra: per vederlo nascondili in Blender (l'occhio nell'elenco degli oggetti). Le ipotesi sono forme semplici di un solo
