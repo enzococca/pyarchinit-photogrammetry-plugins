@@ -194,9 +194,10 @@ form, the IFC, the web site and the 3D view of the program stay those of the hyp
 * *Little detail* means that the photographs show little from nearby; *small sample*, under about 3 m, that it may be seen to repeat.
 * **The reconstructed masonry is a little paler than that of the remains**, with a trace of the colour of the epoch: it is meant so, as in a
   restoration, for what is added to be told from what was found.
-* Plants, water and ground of the context have their material in the box *Environment*, in both looks; with *Hypothesis* it is muted.
+* Plants, water and ground of the context have their material in the box *Environment*, in both looks; with *Hypothesis* it is muted. What you
+  choose, *None* included, the assistant does not change, not even when it makes the object again; an object removed from Blender loses its own.
 * **Save a picture...** saves the 3D view of Blender as a PNG, 1600 or 3200 pixels along its longer side. In its corner is written *Hypothetical
-  reconstruction*, with the units, the look and the date; the same words are in the data of the file. There are no coordinates, folders, names
+  reconstruction*, with the units, how many other shapes not proposed are seen, the look and the date; the same words are in the data of the file. There are no coordinates, folders, names
   of people, nor your request. It replaces no file without asking.
 
 Limits of the realistic look:

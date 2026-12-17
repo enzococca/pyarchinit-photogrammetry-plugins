@@ -472,9 +472,7 @@ class Steps:
         """What objects of the environment are made of, None: nothing of these. As :meth:`set_look`."""
         now = self._now(now)
         self.session(now)
-        there = recon_aspect.context(now.folders)
-        recon_aspect.set_context(now.folders, dict.fromkeys(names, look))
-        return self._dress(now, progress, lambda: recon_aspect.set_context(now.folders, {n: there.get(n) for n in names}))
+        return self._dress(now, progress, recon_aspect.set_context(now.folders, dict.fromkeys(names, look)))
 
     def picture(self, size: int, path: Path, over: bool, progress, now: Project | None = None) -> None:
         """What Blender shows into ``path``, with its caption. It waits for Blender."""

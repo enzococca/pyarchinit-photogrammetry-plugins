@@ -345,10 +345,12 @@ class LiveSession:
         """What the pane shows of the scene: the objects that are in PPG Ricostruzioni (``there``) and which of them are not
         seen in the view (``unseen``), those that illustrate the environment (``context``), and whether these are ``hidden``;
         ``marks``, what the live link wrote on the originals, by object; ``copies``, the nodes of the proxies of
-        the program that are there. It waits for the assistant to finish."""
+        the program that are there. The materials of objects of the environment that are gone are dropped. It waits for the assistant to finish."""
         with self._held(patient=True):
             scene = self._listing()
             context = [n for n, o in scene["objects"].items() if o["context"]]
+            if context and self.folders is not None:  # with none, the file of Blender may be one that is still to be opened
+                recon_aspect.keep_context(self.folders, {*context, *self._deleted})  # what the assistant deletes it may be making again
             text = inspected(self._ask, [f"collection:{CONTEXT}"])[0][1] if CONTEXT in scene["collections"] else ""
             built = self._built(scene)
             there = [*built]
@@ -382,6 +384,8 @@ class LiveSession:
             found = {n: o for n, o in self._listing()["objects"].items() if o["context"]}
             mine = [n for n, o in found.items() if o["writable"]]
             self._delete(mine, "PPG context")
+            if self.folders is not None:
+                recon_aspect.keep_context(self.folders, {*found} - {*mine})
             return len(mine), len(found) - len(mine)
 
     def show_context(self, shown: bool) -> None:
@@ -750,7 +754,10 @@ class LiveSession:
         self.turn_objects = [n for n in dict.fromkeys(kept + created) if n in after]
         answer: dict = {"done": True, "created": created}
         if look and created and self.folders is not None:
-            recon_aspect.set_context(self.folders, dict.fromkeys(created, look))
+            recon_aspect.set_context(self.folders, dict.fromkeys(created, look), user=False)
+            if theirs := sorted({*created} & {*recon_aspect.chosen(self.folders)}):
+                answer["look"] = t("il materiale di questi l'ha scelto l'utente e resta quello: {0}",
+                                   "the user chose the material of these, and it stays: {0}").format(", ".join(theirs))
             self.dressed()
         places = {c for n in created for c in after[n]["collections"]}
         if len(places) == 1:

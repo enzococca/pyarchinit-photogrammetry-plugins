@@ -193,9 +193,10 @@ US, l'IFC, il sito web e la vista 3D del programma restano quelli dell'ipotesi.
 * *Dettaglio basso* vuol dire che le fotografie mostrano poco da vicino; *campione piccolo*, sotto i 3 m circa, che la ripetizione può vedersi.
 * **La muratura ricostruita è un po' più chiara di quella dei resti**, e ha una traccia del colore dell'epoca: è voluto, come in un
   restauro, perché ciò che è aggiunto si distingua da ciò che è stato trovato.
-* Piante, acqua e terreno del contesto hanno il loro materiale nel riquadro *Ambiente*, in tutti e due gli aspetti; con *Ipotesi* è smorzato.
+* Piante, acqua e terreno del contesto hanno il loro materiale nel riquadro *Ambiente*, in tutti e due gli aspetti; con *Ipotesi* è smorzato. Quello che
+  scegli tu, *Nessuno* compreso, l'assistente non lo cambia, nemmeno se rifà l'oggetto; un oggetto tolto da Blender perde il suo.
 * **Salva immagine...** salva la vista 3D di Blender in PNG, 1600 o 3200 pixel sul lato lungo. Nell'angolo c'è scritto *Ricostruzione
-  ipotetica*, con le unità, l'aspetto e la data; le stesse parole sono nei dati del file. Non ci sono coordinate, cartelle, nomi di
+  ipotetica*, con le unità, quante altre forme non proposte si vedono, l'aspetto e la data; le stesse parole sono nei dati del file. Non ci sono coordinate, cartelle, nomi di
   persone o la tua richiesta. Non sostituisce un file senza chiedere.
 
 Limiti dell'aspetto realistico:

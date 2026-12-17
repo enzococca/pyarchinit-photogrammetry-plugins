@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import replace
 
 from .recon import ACCEPTED, _LOCK, Ledger, Proposal, ReconError, _write, live
@@ -31,10 +32,12 @@ COLOR = "#E69F00"  # of a hypothesis whose epoch has none
 
 
 def _said(folders: Folders) -> dict:
-    """What ``recon.json`` says of the looks: ``on``, ``context`` ``{object: look}`` and ``tiles`` ``{unit: {file, of}}``."""
+    """What ``recon.json`` says of the looks: ``on``, ``context`` ``{object: look}``, ``chosen``, the objects of the context whose look,
+    or none, the user chose, and ``tiles`` ``{unit: {file, of}}``."""
     doc = Ledger(folders)._doc().get("looks")
     doc = doc if isinstance(doc, dict) else {}
     return {"on": REALISTIC if doc.get("on") == REALISTIC else HYPOTHESIS,
+            "chosen": [n for n in doc["chosen"] if isinstance(n, str)] if isinstance(doc.get("chosen"), list) else [],
             **{k: doc[k] if isinstance(doc.get(k), dict) else {} for k in ("context", "tiles")}}
 
 
@@ -68,13 +71,41 @@ def told(folders: Folders) -> bool:
     return bool((read_manifest(folders.base) or {}).get("looks"))
 
 
-def set_context(folders: Folders, looks: dict[str, str | None]) -> None:
-    """The materials of objects of the context, by their name in Blender; None: no longer one of these."""
+def set_context(folders: Folders, looks: dict[str, str | None], user: bool = True) -> Callable[[], None]:
+    """The materials of objects of the context, by their name in Blender; None: no longer one of these. What the ``user`` chose, None
+    too, the assistant does not change. Returns what takes it back."""
     for key in looks.values():
         if key is not None and key not in PALETTE:
             raise ValueError(key)
-    there = {**_said(folders)["context"], **looks}
-    _say(folders, context={k: v for k, v in sorted(there.items()) if v})
+    with _LOCK:
+        said = _said(folders)
+        before, chosen = said["context"], {*said["chosen"]}
+        looks = {n: k for n, k in looks.items() if user or n not in chosen}
+        _context(folders, {**before, **looks}, chosen | ({*looks} if user else set()))
+
+    def back() -> None:
+        with _LOCK:
+            now = _said(folders)
+            _context(folders, {**now["context"], **{n: before.get(n) for n in looks}}, ({*now["chosen"]} - {*looks}) | (chosen & {*looks}))
+
+    return back
+
+
+def _context(folders: Folders, looks: dict[str, str | None], chosen: set[str]) -> None:
+    _say(folders, context={n: k for n, k in sorted(looks.items()) if k}, chosen=sorted(chosen))
+
+
+def chosen(folders: Folders) -> list[str]:
+    """The objects of the context whose material, or none, the user chose."""
+    return _said(folders)["chosen"]
+
+
+def keep_context(folders: Folders, names) -> None:
+    """Only the materials of ``names``: the others are gone, and their name may be given to another object."""
+    with _LOCK:
+        said, names = _said(folders), {*names}
+        if ({*said["context"]} | {*said["chosen"]}) - names:
+            _context(folders, {n: k for n, k in said["context"].items() if n in names}, {*said["chosen"]} & names)
 
 
 def set_look(folders: Folders, proposal: str, key: str) -> None:
@@ -226,5 +257,5 @@ def update(chunk, folders: Folders, matrix, progress=None) -> dict:
         return {"left": left, "written": True}
 
 
-__all__ = ["HYPOTHESIS", "PALETTE", "REALISTIC", "aspect", "choices", "context", "key_of", "look_of", "name_of", "put_back", "section", "set_aspect",
-           "short", "set_context", "set_look", "told", "update"]
+__all__ = ["HYPOTHESIS", "PALETTE", "REALISTIC", "aspect", "choices", "chosen", "context", "keep_context", "key_of", "look_of", "name_of",
+           "put_back", "section", "set_aspect", "set_context", "set_look", "short", "told", "update"]

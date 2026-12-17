@@ -15,6 +15,7 @@ from test_recon_picture import answering, picture, seen
 
 from ppg_blender_em import recon_aspect, recon_ask, recon_link, recon_look, scene
 from ppg_blender_em.recon import Ledger
+from pyarchinit_photogrammetry.core.progress import Cancelled, Progress
 
 COARSE = "le fotografie hanno troppo poco dettaglio: 20 mm per pixel, ne servono al più 12"
 
@@ -252,6 +253,44 @@ def test_the_environment_has_its_materials_in_both_looks(dig):
     pick(rows["Palma (3)"], "Nessuno")
     dig.settle()
     assert dig.looks() == {}
+
+
+def test_a_choice_for_the_environment_given_up_is_not_the_user_s(dig):
+    """What the assistant gave is again the assistant's to change."""
+    dig.opened()
+    dig.blender.add("Palma", CONTEXT)
+    dig.blender.add("Pozzo", CONTEXT)
+    dig.propose("Muro")
+    realistic(dig)
+    recon_aspect.set_context(dig.folders, {"Palma": "palm"}, user=False)
+    recon_aspect.set_context(dig.folders, {"Pozzo": "earth"})
+    dig.section.look()
+    dig.settle()
+
+    def gives_up(now, progress=None):
+        raise Cancelled
+
+    dig.steps.follow_looks = gives_up
+    for name in ("Palma", "Pozzo"):
+        with pytest.raises(Cancelled):
+            dig.steps.set_context([name], "water", Progress())
+    assert recon_aspect.context(dig.folders) == {"Palma": "palm", "Pozzo": "earth"}
+    recon_aspect.set_context(dig.folders, {"Palma": "wood", "Pozzo": "wood"}, user=False)
+    assert recon_aspect.context(dig.folders) == {"Palma": "wood", "Pozzo": "earth"}
+
+
+def test_one_that_is_gone_leaves_the_manifest(dig):
+    dig.opened()
+    for name in ("Palma", "Falaj"):
+        dig.blender.add(name, CONTEXT)
+    dig.steps.set_context(["Palma"], "palm", Progress())
+    assert dig.looks()["context"] == {"Palma": "palm"}
+    del dig.blender.state["objects"]["Palma"]
+    dig.blender.push()
+    dig.section.look()
+    dig.settle()
+    dig.section.tick()
+    assert _wait(dig.qapp, lambda: dig.looks() == {})
 
 
 def test_what_the_assistant_gives_the_environment_reaches_blender(dig):

@@ -984,6 +984,43 @@ def test_the_surroundings_take_a_material_by_name(blender, session):
         assert "look" in session.run("build", call)["error"] and len(blender.sent) == count
 
 
+def test_the_material_the_user_chose_for_the_surroundings_stays(blender, session):
+    """Nessuno is a choice too. Only of the objects chosen: another palm is as the assistant says."""
+    from ppg_blender_em import recon_aspect
+
+    said = lambda: recon_aspect.context(session.folders)  # noqa: E731
+    make = lambda name: session.run("build", {"tool": "object", "arguments": {"action": "create", "kind": "cone", "name": name}, "context": True, "look": "palm"})  # noqa: E731
+    for name in ("Palma 1", "Palma 2", "Palma 3"):
+        make(name)
+    recon_aspect.set_context(session.folders, {"Palma 1": "wood", "Palma 2": None})
+    assert said() == {"Palma 1": "wood", "Palma 3": "palm"}
+    assert "error" not in build(session, "object", action="delete", objects=["Palma 1", "Palma 2", "Palma 3"])
+    blender.add("Pozzo", CONTEXT)
+    assert session.state()["context"] == ["Pozzo"]  # the pane looks in between: they are still to be made again
+    answer = make("Palma 1")
+    assert "Palma 1" in answer["look"] and "wood" not in answer["look"]
+    make("Palma 2")
+    assert "look" not in make("Palma 3") and said() == {"Palma 1": "wood", "Palma 3": "palm"}
+
+
+def test_the_materials_of_surroundings_that_are_gone_are_dropped(blender, session):
+    """The name may be given to another object. A scene without surroundings may be one that is still to be opened."""
+    from ppg_blender_em import recon_aspect
+
+    blender.collection(CONTEXT)
+    recon_aspect.set_context(session.folders, {"Palma": "palm", "Falaj": "water", "Pozzo": None})
+    session.state()
+    assert recon_aspect.context(session.folders) == {"Falaj": "water", "Palma": "palm"}
+    blender.add("Falaj", CONTEXT)
+    session.state()
+    assert recon_aspect.context(session.folders) == {"Falaj": "water"}
+    for name in ("Palma", "Pozzo"):  # others, with the same names
+        session.run("build", {"tool": "object", "arguments": {"action": "create", "kind": "cone", "name": name}, "context": True, "look": "earth"})
+    assert recon_aspect.context(session.folders) == {"Falaj": "water", "Palma": "earth", "Pozzo": "earth"}
+    session.empty_context()
+    assert recon_aspect.context(session.folders) == {}
+
+
 def test_the_measures_are_those_of_the_surface(blender, built):
     """As Blender 5.1 gives them: the bound_box of a subdivided mesh is its cage, with the loose vertices."""
     blender.cages["Muro"] = ((-4, -4, -4), (4, 4, 4))
