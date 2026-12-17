@@ -19,7 +19,7 @@ LOW = 0.30  # metres: on less than this no batter is measured
 ROUGH = 5.0  # degrees: faces that lean so differently have no batter
 SECTORS = 12  # of the way round the faces: how differently they lean
 STONE = 0.05  # square metres: less is a missing stone, or a lone one
-SURE = 1.6  # how much the lean of the whole may take from an error on the faces: more is told by too few directions
+SURE, TRUE, NOISE = 1.0, 1.5, 0.3  # degrees: how far off the lean of a whole may be, how far from it the faces, and how far they always are
 UPRIGHT = 0.02  # metres at every metre: what a survey from above gives of a face that overhangs is no more than this
 DIFFER, BEYOND = 2.0, 20.0  # degrees between two faces: less is the same batter, more is a face that has come away
 
@@ -233,21 +233,22 @@ class Faces(NamedTuple):
 
 def _faces(plan, circle=None) -> Faces:
     """The faces of ``plan``. ``circle(stretch)`` gives the circle of a curved wall, or None."""
-    parts = shapely.get_parts(shapely.orient_polygons(plan))
-    parts = [p for p in parts if p.area > STONE] or parts  # the bits of a rough top are no walls
+    parts = [Polygon(p.exterior, [r for r in p.interiors if Polygon(r).area > STONE]) for p in shapely.get_parts(shapely.orient_polygons(plan))]
+    parts = [p for p in parts if p.area > STONE] or parts  # the bits of a rough top are no walls, nor the gaps of its stones rooms
     step = max(0.02, sum(p.length for p in parts) / 900)
     out = []
     for part in parts:
         found = circle(part) if circle and not part.interiors else None
-        for k, ring in enumerate((part.exterior, *(r for r in part.interiors if Polygon(r).area > STONE))):
+        for k, ring in enumerate((part.exterior, *part.interiors)):
             at = np.arange(step / 2, ring.length, step)
             edge, before, after = (shapely.get_coordinates(shapely.line_interpolate_point(ring, (at + by) % ring.length)) for by in (0, -0.15, 0.15))
             along = after - before
             looks = np.column_stack([along[:, 1], -along[:, 0]]) / np.maximum(np.hypot(*along.T), 1e-9)[:, None]
             inner, ends = np.full(len(at), k > 0), np.zeros(len(at), bool)
             if found and "inner_radius" in found:
-                far = (np.hypot(*(edge - found["centre"]).T) - found["inner_radius"]) / (found["outer_radius"] - found["inner_radius"])
-                inner, ends = far < 0.5, np.abs(far - 0.5) <= 0.25
+                away = edge - found["centre"]
+                far = np.hypot(*away.T)
+                inner, ends = far < (found["inner_radius"] + found["outer_radius"]) / 2, np.abs((looks * away).sum(1)) < 0.8 * far
             out.append(Faces(edge, looks, np.full(len(at), k > 0), inner, ends))
     return Faces(*map(np.concatenate, zip(*out)))
 
@@ -345,18 +346,19 @@ def _leaning(found: Around) -> Lean | None:
         if upright and (rows.shape[1] < 4 or best and best[2]):
             continue  # of square rooms only the faces on two sides may be seen, too few for all: their inner ones are taken as upright
         seen, some = rates > UPRIGHT if hidden else np.full(len(rates), True), rows[:, [0, 2, 3]] if upright else rows
-        if np.linalg.matrix_rank(some[seen]) < some.shape[1] or np.diag(np.linalg.inv(some[seen].T @ some[seen]))[-2:].max() > SURE**2:
+        if np.linalg.matrix_rank(some[seen]) < some.shape[1]:
             continue
         ways = np.linalg.lstsq(some[seen], rates[seen], rcond=None)[0]
         told = some @ ways
         left = ((rates - (np.maximum(told, 0) if hidden else told))**2).sum()
-        if best is None or left < best[0] / 2:
+        error = max(np.sqrt(left / max(1, seen.sum() - some.shape[1])), np.radians(NOISE)) * np.sqrt(np.diag(np.linalg.inv(some[seen].T @ some[seen]))[-2:].max())
+        if error < np.radians(SURE) and (best is None or left < best[0] / 2):  # else too few directions tell it
             best = left, ways, hidden
     if best is None:
         return None
     left, ways, hidden = best
     degrees = float(np.degrees(np.arctan(np.hypot(*ways[-2:]))))
-    if degrees < DIFFER / 2 or left > 0.2 * off or np.degrees(np.sqrt(left / len(rates))) > ROUGH / 2:
+    if degrees < DIFFER / 2 or left > 0.1 * off or np.degrees(np.sqrt(left / len(rates))) > TRUE:
         return None
     return Lean(degrees, float(np.degrees(np.arctan2(ways[-1], ways[-2]))) % 360, hidden)
 
