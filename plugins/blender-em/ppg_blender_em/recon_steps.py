@@ -17,9 +17,10 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-from . import recon
+from . import recon, recon_aspect, recon_picture
 from .inbox import holders, pending
 from .recon import ACCEPTED, DISCARDED, PROPOSED, Ledger, Proposal, live
+from .recon_ask import ask
 from .recon_back import database, deliver, form_there, to_pyarchinit
 from .recon_guard import Refused, regularity
 from .recon_link import READY, Link
@@ -66,7 +67,9 @@ class Row:
     whether something of it can be selected in Blender, ``unsure`` whether an original is not known for sure; ``due``: what an accepted one still lacks (``geometry``, ``form``); ``form``: its form
     in PyArchInit, when it was written, and ``written`` what is known of it now: ``there``, ``gone``, ``elsewhere`` (the database
     connected is another one), "" when nobody looked. The choices are
-    ``(value, label)``, the value chosen beside them, None when there is none yet."""
+    ``(value, label)``, the value chosen beside them, None when there is none yet. With *Realistico* on, ``looks`` are the materials it
+    may have (:func:`.recon_aspect.choices`), None as long as the photographs are being looked at, ``look`` the one it has by its name and key, and ``plain`` why Blender shows
+    it without."""
 
     id: str
     title: str
@@ -89,6 +92,9 @@ class Row:
     areas: list[tuple] = field(default_factory=list)
     area: tuple | None = None
     later: bool = False
+    looks: list[dict] | None = None
+    look: tuple[str, str] | None = None
+    plain: str = ""
 
 
 def kinds() -> list[tuple[str, str]]:
@@ -136,6 +142,8 @@ class Steps:
         self._forms = threading.Lock()  # of these two: the look and the writing are in two threads
         self._seen: tuple[Path, dict] | None = None  # the EM project of the last look at Blender, and what there was
         self._refused: dict[str, str] = {}  # why the matrix of now refuses a pending one, by its id
+        self._looks: dict[tuple, tuple[list[dict], str]] = {}  # by the EM project and the proposal, its materials and the one it has
+        self._plain: dict[tuple, str] = {}  # by the same, why Blender shows it as a hypothesis though Realistico is on
 
     # -- Blender --------------------------------------------------------------------------------
 
@@ -143,6 +151,11 @@ class Steps:
         """Whether the Blender opened here is on another project than ``now``, the one of the chunk."""
         now = now or self.project()
         return self.link.base is not None and self.link.process is not None and (now is None or Path(now.folders.base) != self.link.base)
+
+    @property
+    def linked(self) -> bool:
+        """Whether the Blender of this project is there and answers."""
+        return self.link.state == READY and not self.elsewhere()
 
     def session(self, project: Project | None = None):
         """The session with the Blender of this project, with its matrix as it is now; raises when there is none."""
@@ -164,6 +177,7 @@ class Steps:
             return []
         session.request, session.provider, session.model = self._asked()
         session.propose = lambda given: self._record(session, given)
+        session.dressed = self._proposed
         return assistant_tools(session)
 
     def _record(self, session, given: dict) -> dict:
@@ -206,11 +220,18 @@ class Steps:
         now = self.project()
         if now is None:
             return []
-        seen, linked = self.seen, self.link.state == READY and not self.elsewhere()
+        seen, linked = self.seen, self.linked
         every = Ledger(now.folders).all()
         mine = [p for p in every if p.state in (PROPOSED, ACCEPTED) and self._here(p, now.matrix)]
         standing = {p.id: p.objects for p in every if live(p)}
-        return [self._row(p, now, seen, linked, standing) for p in sorted(mine, key=lambda p: p.state == ACCEPTED)]
+        rows = [self._row(p, now, seen, linked, standing) for p in sorted(mine, key=lambda p: p.state == ACCEPTED)]
+        if recon_aspect.aspect(now.folders) == recon_aspect.REALISTIC:
+            for row in rows:
+                key = Path(now.folders.base), row.id
+                row.looks, has = self._looks.get(key) or (None, "")
+                row.look = (recon_aspect.name_of(has, now.matrix), has) if has else None
+                row.plain = self._plain.get(key, "")
+        return rows
 
     @staticmethod
     def _here(p: Proposal, matrix) -> bool:
@@ -383,6 +404,85 @@ class Steps:
         """The objects of an accepted reconstruction, as they are now in Blender, into the inbox. It waits for Blender."""
         now = self._now(now)
         deliver(self.proposal(key, now), self.session(now), check)
+
+    # -- the looks ------------------------------------------------------------------------------
+
+    @property
+    def realistic(self) -> bool:
+        """Which of the two is on; a ledger that cannot be read, which :meth:`rows` says, is *Ipotesi*."""
+        now = self.project()
+        try:
+            return now is not None and recon_aspect.aspect(now.folders) == recon_aspect.REALISTIC
+        except Refused:
+            return False
+
+    def context_looks(self) -> dict[str, str]:
+        """The materials of the objects of the environment, by their name."""
+        now = self.project()
+        try:
+            return recon_aspect.context(now.folders) if now is not None else {}
+        except Refused:
+            return {}
+
+    def follow_looks(self, now: Project, progress=None) -> None:
+        """The materials each hypothesis may have, and in the manifest those they have: nothing to do with *Ipotesi* on and an
+        environment without materials. Not to be called in the thread of the interface: the photographs are looked at."""
+        on = recon_aspect.aspect(now.folders) == recon_aspect.REALISTIC
+        if not on and not recon_aspect.context(now.folders) and not recon_aspect.told(now.folders):
+            return
+        left = recon_aspect.update(now.chunk, now.folders, now.matrix, progress)["left"]
+        base = Path(now.folders.base)
+        for p in Ledger(now.folders).all() if on else ():
+            if live(p) and self._here(p, now.matrix):
+                rows = recon_aspect.choices(now.chunk, p, now.matrix)
+                self._looks[base, p.id] = rows, recon_aspect.look_of(now.chunk, p, now.matrix, rows)
+                self._plain[base, p.id] = left.get(p.id, "")
+
+    def _dress(self, now: Project, progress, back: Callable[[], None]) -> str:
+        """What was chosen, in Blender: returns what to say when it has not shown it yet. ``back``: takes the choice back, when it is
+        given up before Blender knew of it."""
+        try:
+            self.follow_looks(now, progress)
+        except BaseException:
+            back()
+            raise
+        progress(0.95, t("Aspetto Blender...", "Waiting for Blender..."))
+        try:
+            ask(now.folders, {"what": "look"}, progress.check)
+        except Refused as exc:
+            return t("L'aspetto è scelto, ma Blender non lo mostra ancora. {0}", "The look is chosen, but Blender does not show it yet. {0}").format(exc)
+        return ""
+
+    def set_aspect(self, realistic: bool, progress, now: Project | None = None) -> str:
+        """*Realistico* or *Ipotesi*, for the whole scene. Returns what to say, "" when Blender shows it. It waits for Blender."""
+        now = self._now(now)
+        self.session(now)
+        before = recon_aspect.aspect(now.folders)
+        recon_aspect.set_aspect(now.folders, recon_aspect.REALISTIC if realistic else recon_aspect.HYPOTHESIS)
+        return self._dress(now, progress, lambda: recon_aspect.set_aspect(now.folders, before))
+
+    def set_look(self, key: str, look: str, progress, now: Project | None = None) -> str:
+        """What a hypothesis is made of. Returns what to say, "" when Blender shows it. It waits for Blender."""
+        now = self._now(now)
+        self.session(now)
+        before = self.proposal(key, now)
+        recon_aspect.set_look(now.folders, key, look)
+        return self._dress(now, progress, lambda: recon_aspect.put_back(now.folders, before))
+
+    def set_context(self, names: list[str], look: str | None, progress, now: Project | None = None) -> str:
+        """What objects of the environment are made of, None: nothing of these. As :meth:`set_look`."""
+        now = self._now(now)
+        self.session(now)
+        return self._dress(now, progress, recon_aspect.set_context(now.folders, dict.fromkeys(names, look)))
+
+    def picture(self, size: int, path: Path, over: bool, progress, now: Project | None = None) -> None:
+        """What Blender shows into ``path``, with its caption. It waits for Blender."""
+        now = self._now(now)
+        self.session(now)
+        progress(0.1, t("Aspetto Blender...", "Waiting for Blender..."))
+        recon_picture.save(now.folders, Ledger(now.folders).all(), now.matrix, size, path, progress.check, over)
+
+    # -- the objects in Blender -----------------------------------------------------------------
 
     def retouch(self, key: str, now: Project | None = None) -> None:
         """Its objects selected and framed in Blender, for which it waits."""

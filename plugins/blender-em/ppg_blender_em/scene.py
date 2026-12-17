@@ -29,6 +29,7 @@ import math
 import os
 import re
 import tempfile
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -44,6 +45,7 @@ FORMAT = "ppg-blender-em"
 FORMAT_VERSION = 1
 # the colours of the proxies when the matrix gives no epoch colour (as the IFC export of the program)
 PALETTE = ["#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6"]
+WRITING = threading.RLock()  # the manifest has two writers, the export and the looks (recon_aspect.update): one at a time reads the looks and writes
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 
@@ -259,7 +261,8 @@ def export_project(chunk, folders: Folders, matrix: Matrix | None = None, survey
     ``written``, ``kept`` (unchanged), ``foreign`` (a file of the same name another program wrote or
     changed: left alone), ``removed`` (written here before, gone from the chunk), ``not_in_matrix``,
     ``ambiguous`` (``{proxy: candidates}``), ``unnamed`` (a unit name that cannot be a file name),
-    ``cameras`` (``{"written", "kept", "missing", "removed"}``), ``manifest``, ``shift``."""
+    ``cameras`` (``{"written", "kept", "missing", "removed"}``), ``looks`` (the hypotheses that could not take the
+    *Realistico* look and why, :mod:`.recon_aspect`), ``manifest``, ``shift``."""
     import trimesh
 
     progress = progress or (lambda *a: None)
@@ -376,16 +379,22 @@ def export_project(chunk, folders: Folders, matrix: Matrix | None = None, survey
     }
     if camera_records is not None:
         manifest["cameras"], manifest["resolution"] = camera_records, resolution
-    unchanged = ("revision", "written")
-    if old and {k: v for k, v in old.items() if k not in unchanged} == \
-            {k: v for k, v in manifest.items() if k not in unchanged}:
-        # nothing changed: the manifest stays as it was, and the live script has nothing to reload
-        report["manifest"], report["revision"] = path, int(old.get("revision") or 0)
-        return report
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding="utf-8")
-    _replace(tmp, path)
+    with WRITING:
+        looks, report["looks"] = _looks(chunk, folders, matrix, shift, lambda f, m: progress(0.95, m))
+        if looks:
+            manifest["looks"] = looks
+        old = read_manifest(folders.base) or {}  # its looks may be others by now, with a revision of their own
+        manifest["revision"] = int(old.get("revision") or 0) + 1
+        unchanged = ("revision", "written")
+        if old and {k: v for k, v in old.items() if k not in unchanged} == \
+                {k: v for k, v in manifest.items() if k not in unchanged}:
+            # nothing changed: the manifest stays as it was, and the live script has nothing to reload
+            report["manifest"], report["revision"] = path, int(old.get("revision") or 0)
+            return report
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding="utf-8")
+        _replace(tmp, path)
     report["manifest"] = path
     report["revision"] = manifest["revision"]
     progress(1.0, "manifest")
@@ -404,6 +413,18 @@ def _originals(folders: Folders, matrix: Matrix | None) -> dict[str, dict]:
         return {}
     here = matrix.aliases if matrix is not None else {}  # the unit may have come back from PyArchInit with an id of its own
     return out | {here[k]: v for k, v in out.items() if k in here}
+
+
+def _looks(chunk, folders: Folders, matrix: Matrix | None, shift, progress) -> tuple[dict, dict]:
+    """How the reconstructions are shown, for the live link (:func:`.recon_aspect.section`)."""
+    from .recon_aspect import section
+    from .recon_guard import Refused
+
+    try:
+        return section(chunk, folders, matrix, shift, progress)
+    except Refused as exc:
+        log.warning("the looks of the reconstructions are not in the manifest: %s", exc)
+        return {}, {}
 
 
 def drawn_unit(chunk, unit):

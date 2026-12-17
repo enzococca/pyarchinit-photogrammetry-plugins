@@ -194,7 +194,7 @@ thin wall), and the answer says by how much.
 
 An ancient ground is laid on the survey at the distance you say. **One lower than the survey is
 covered by it**, and by the proxy of the layer above: hide both in Blender (the eye in the list of the objects) to see it. The hypotheses
-are plain shapes of one colour, with no texture: they show what is supposed, not how it looked.
+are plain shapes, at first of one colour: they show what is supposed, not how it looked. See *Hypothesis or realistic* below.
 
 ### Hypotheses and illustrative context
 
@@ -206,6 +206,37 @@ the chunk or PyArchInit. In the pane they can be hidden or emptied.
 The virtual units are written in a file of their own, `<site>.recon.em.json`, beside the em.json of the site, which is not touched:
 PyArchInit and EMtools can write it again without losing them. A unit of the same time as the one it completes has the relation
 `has_same_time` in the matrix; the US form says it in words and not as *Si lega a* or *Uguale a*, which state a physical bond.
+
+### Hypothesis or realistic
+
+*Look*, in the pane, is for the whole scene. **Hypothesis**, the one it starts with, gives each reconstruction the colour of its
+epoch. **Realistic** shows it with the **masonry of the remains**: from the photographs of the model, on the best stretch of the unit it completes, the
+plugin makes a sample that repeats without seams and lays it on the hypothesis at its scale, with the courses level and at the height of the
+real ones. The first time it takes about ten seconds for each unit on a model of a million faces, and can be cancelled. Only how Blender shows the reconstructions changes: the matrix, the volumes, the US
+form, the IFC, the web site and the 3D view of the program stay those of the hypothesis.
+
+* **Material**, on the card, while *Realistic* is on: *As 1.USM2* for each unit it completes, then plaster, mud brick, wood, palm
+  leaves, ground, water. A unit without suitable photographs is listed but cannot be chosen, and the reason is below. The plugin starts from the first
+  masonry that can be used, else from plaster (from ground for a surface); the assistant may propose another, but your choice counts more and stays
+  when you accept, retouch or withdraw the hypothesis.
+* *Little detail* means that the photographs show little from nearby; *small sample*, under about 3 m, that it may be seen to repeat.
+* **The reconstructed masonry is a little paler than that of the remains**, with a trace of the colour of the epoch: it is meant so, as in a
+  restoration, for what is added to be told from what was found.
+* Plants, water and ground of the context have their material in the box *Environment*, in both looks; with *Hypothesis* it is muted. What you
+  choose, *None* included, the assistant does not change, not even when it makes the object again; an object removed from Blender loses its own.
+* **Save a picture...** saves the 3D view of Blender as a PNG, 1600 or 3200 pixels along its longer side. In its corner is written *Hypothetical
+  reconstruction*, with the units, how many other shapes not proposed are seen, the look and the date; the same words are in the data of the file. There are no coordinates, folders, names
+  of people, nor your request. It replaces no file without asking.
+
+Limits of the realistic look:
+
+* The outline stays that of the shape that was built: straight edges, no stones standing out.
+* On a round or oval wall that narrows towards the top the masonry is laid in bands of about a metre, each with its stones as wide as they should be
+  at its middle: in a tower of 4 m radius, 10 m high, with a batter of 10 %, a stone is at most about 2 % wider or narrower than it is (laid all together it would
+  be up to 14 %); these are computed, not measured on a picture.
+* Over 60,000 faces, or on a shape made of thousands of loose pieces, the masonry is projected from three sides: the courses do not go round the wall.
+* While you move or change an object the masonry moves with it; the courses go back to their height when it stands still.
+* A Ctrl+Z in Blender may take the scene back to the look before: the pane still says *Realistic*. Press *Hypothesis*, then *Realistic*, to put it on again.
 
 ### Privacy
 

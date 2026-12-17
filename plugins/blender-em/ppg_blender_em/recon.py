@@ -119,6 +119,7 @@ class Proposal:
     form: dict = field(default_factory=dict)
     doubts: list[str] = field(default_factory=list)  # of its shape, found when it was proposed: always among the warnings
     regular: list[dict] = field(default_factory=list)  # the uneven plans of the remains, made regular or left: see recon_guard.regularity
+    look: str = ""  # what it is shown made of in the Realistico look (:mod:`.recon_aspect`); "": as it comes
 
     @property
     def to_choose(self) -> list[str]:
@@ -186,7 +187,7 @@ def _proposal(row) -> Proposal:
     if not isinstance(p.regular, list) or not all(map(a_regularity, p.regular)):
         raise TypeError("a field of an unexpected type")
     if not texts([p.id, p.name, p.node_type, p.state, p.node_id, p.unit, p.site, p.graph_id, p.overlay, p.request, p.method, p.provider,
-                  p.model, p.created, p.replaced_by]) or not all(map(texts, (p.objects, p.collections, p.warnings, p.doubts, p.left))) or \
+                  p.model, p.created, p.replaced_by, p.look]) or not all(map(texts, (p.objects, p.collections, p.warnings, p.doubts, p.left))) or \
             not all(isinstance(x, list) and all(map(named, x)) for x in (p.completes, p.rests_on)) or \
             not (p.epoch is None or named(p.epoch)) or not (p.area is None or isinstance(p.area, str)) or not isinstance(p.chosen, dict) or \
             not (p.chosen.get("epoch") is None or named(p.chosen["epoch"])) or \
@@ -619,6 +620,8 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
                                    "{0}: already of the accepted reconstruction '{1}' ({2}). Withdraw that first, or build other objects").format(
                     ", ".join(n for n in mine if n in x.objects), x.name, x.unit))
         kept = _inherited(given, old)
+        look = next((x.chosen["look"] for x in old if x.chosen.get("look")), "")  # the user's, whatever the assistant says
+        kept |= {"look": look} if look else {}
         dropped = []
         p = Proposal("", given["name"], given.get("type") or kept.get("type") or TYPES[0],
                      given.get("epoch"), list(given.get("completes") or []),
@@ -626,7 +629,8 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
                      measures.get("volume_m3"), measures.get("height_m"), measures.get("box_footprint_m2"), method=given.get("method", ""),
                      later=bool(kept.get("later") if given.get("later") is None else given["later"]),
                      collections=list(given.get("collections") or []), approximate=bool(measures.get("approximate")),
-                     unit=old[0].unit if old else "", doubts=list(given.get("doubts") or []), regular=list(given.get("regular") or []))
+                     unit=old[0].unit if old else "", doubts=list(given.get("doubts") or []), regular=list(given.get("regular") or []),
+                     look=look or given.get("look") or next((x.look for x in old if x.look), ""))
         _check(p)
         p.left = [n for n in dict.fromkeys(n for x in old for n in (*x.left, *x.objects)) if n not in mine and n not in deleted and
                   not any(n in x.objects for x in standing if x not in old)]
@@ -667,9 +671,9 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
                 dropped.append(_no_longer("later", ""))
         p.warnings += dropped
         ledger.add(p, replacing=old)
-    said = {k: v["name"] if k == "epoch" else v for k, v in kept.items() if k != "graph_id"}
+    said = {k: v["name"] if k == "epoch" else v for k, v in kept.items() if k not in ("graph_id", "look")}
     return {"id": p.id, "unit": p.unit, "type": p.node_type, "epoch": p.epoch["name"] if p.epoch else None, "later": p.later,
-            "to_choose": p.to_choose, "warnings": p.warnings, **answer, **({"kept": said} if said else {})}
+            "to_choose": p.to_choose, "warnings": p.warnings, **({"look": p.look} if p.look else {}), **answer, **({"kept": said} if said else {})}
 
 
 def choose(proposal: Proposal, matrix: Matrix, folders: Folders, *, epoch: str | None = None, area: str | None = None,

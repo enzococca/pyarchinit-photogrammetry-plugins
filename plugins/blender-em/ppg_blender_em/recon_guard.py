@@ -36,6 +36,7 @@ LIVE = ("PPG Proxy", "PPG Rilievo", "PPG Camere")  # COLLECTIONS of blender_live
 ILLUSTRATIVE = "illustrative"  # custom property of the objects of the context
 LINK = "ppg_"  # the custom properties by which the live link knows its objects, and these tools their own
 REGULAR = "ppg_regular"  # on a solid whose plan was made regular, or was not because too much of it would move: see _Judge.even
+ASPECT = "PPG aspetto "  # the materials of the two looks (blender_look.py): the plugin's, not of the assistant
 MADE = "ppg_made"  # on the materials made here, with their name: a copy made by the user has that of the first
 PAGE = 500  # rows asked at a time
 PAGES, SECONDS = 100, 90.0  # of one listing
@@ -617,8 +618,9 @@ def with_shapes() -> None:
 
 
 def reserved(name: str) -> bool:
-    """Whether ``name`` is, or reads as, one of the collections of the plugin."""
-    return unicodedata.normalize("NFKC", name).strip().casefold() in {n.casefold() for n in (RECON, CONTEXT, *LIVE)}
+    """Whether ``name`` is, or reads as, one of the collections of the plugin, or a material of its looks."""
+    plain = unicodedata.normalize("NFKC", name).strip().casefold()
+    return plain in {n.casefold() for n in (RECON, CONTEXT, *LIVE)} or plain.startswith(ASPECT.casefold())
 
 
 def _cm(metres: float) -> int | str:
@@ -822,6 +824,9 @@ class _Judge:
     def material(self, name) -> str:
         if not isinstance(name, str) or name not in self.materials:
             raise Refused(t("Il materiale «{0}» non c'è", "There is no material '{0}'").format(str(name)[:80]))
+        if reserved(name):
+            raise Refused(t("«{0}» è un materiale del plugin, per l'aspetto realistico: lo mette e lo toglie l'utente",
+                            "'{0}' is a material of the plugin, for the realistic look: the user puts it on and takes it off").format(name))
         return name
 
     def own_material(self, name) -> str:
