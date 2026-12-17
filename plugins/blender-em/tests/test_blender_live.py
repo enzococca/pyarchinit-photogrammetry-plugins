@@ -17,9 +17,30 @@ from pathlib import Path
 
 import pytest
 from samples import emjson, project
+from studio import isolate
 
 from ppg_blender_em import blender, scene
 from ppg_blender_em import emjson as em
+
+
+@pytest.fixture(autouse=True)
+def apart(tmp_path_factory, monkeypatch):
+    """Even with its factory settings Blender writes into the user folder: the cache of the extensions and their Python."""
+    folder = tmp_path_factory.mktemp("apart")
+    isolate(folder, monkeypatch.setenv)
+    return folder
+
+
+def test_blender_keeps_out_of_the_user_folder(apart, tmp_path):
+    exe = _bpy_runner()
+    if exe is None:
+        pytest.skip("no Blender: PPG_TEST_BLENDER is a Blender or a Python with bpy")
+    script = tmp_path / "where.py"
+    script.write_text("import bpy\nprint('PPG_RESULT', [bpy.utils.user_resource(k) for k in ('CONFIG', 'SCRIPTS', 'EXTENSIONS', 'DATAFILES')])", encoding="utf-8")
+    said = subprocess.run([exe, *([] if Path(exe).name.startswith("python") else ["--background", "--factory-startup", "--python"]), str(script)],
+                          env=blender.environment(), capture_output=True, text=True, timeout=120).stdout
+    where = next(line for line in said.splitlines() if line.startswith("PPG_RESULT"))
+    assert where.count(str(apart)) == 4, where
 
 
 def _bpy_runner():
