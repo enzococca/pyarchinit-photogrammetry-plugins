@@ -76,6 +76,73 @@ def test_an_oval_tower_has_its_true_perimeter(top):
     assert np.allclose(uv[low, 1], 0)
 
 
+def leaning(a, b, height=10.0, batter=0.1, rings=10, first=0.0, last=360.0, n=96, inside=False):
+    """A tower ``a`` x ``b`` (the half axes at the foot) or a part of it, every course set back by ``batter`` as much as it rises."""
+    closed = last - first >= 360
+    t = np.radians(np.linspace(first, last, n, endpoint=not closed))
+    ring = np.column_stack([a * np.cos(t), b * np.sin(t)])
+    out = np.column_stack([b * np.cos(t), a * np.sin(t)])
+    out /= np.linalg.norm(out, axis=1)[:, None]
+    m = len(t)
+    co = np.vstack([np.column_stack([ring - out * batter * z, np.full(m, z)]) for z in np.linspace(0, height, rings + 1)])
+    faces = np.array([[r * m + k, r * m + (k + 1) % m, (r + 1) * m + (k + 1) % m, (r + 1) * m + k] for r in range(rings) for k in range(m if closed else m - 1)])
+    return co, faces[:, ::-1] if inside else faces
+
+
+def widths(s, uv) -> dict:
+    """By height: how wide on the shape is what is a metre wide in the tile, the least and the most round that level, with the taper
+    (:attr:`Shape.wide`) taken out."""
+    way = s.p[s.after] - s.p
+    level = np.abs(way[:, 2]) < 1e-9
+    true, drawn = np.linalg.norm(way, axis=1), np.abs(uv[s.after, 0] - uv[:, 0])
+    out = {}
+    for z in np.unique(np.round(s.p[level, 2], 6)):
+        here = level & (np.abs(s.p[:, 2] - z) < 1e-6)
+        wide = s.wide[s.face[here]]
+        ratio = true[here] / drawn[here] / (wide[:, 0] + wide[:, 1] * z)
+        out[float(z)] = float(ratio.min()), float(ratio.max())
+    return out
+
+
+@pytest.mark.parametrize("tower", [dict(a=4, b=4), dict(a=5, b=3.7), dict(a=5, b=3.7, rings=1), dict(a=4, b=4, batter=-.05), dict(a=4, b=4, inside=True),
+                                   dict(a=4, b=4, first=250, last=390), dict(a=5, b=3.7, first=20, last=200, rings=4), dict(a=4, b=4, batter=0.0)],
+                         ids=["round", "oval", "oval in one piece", "wider at the top", "a well", "what is missing", "half an oval", "upright"])
+@pytest.mark.parametrize("turn", [0, 33])
+def test_a_tower_that_leans_in_has_its_stones_even_at_every_level(tower, turn):
+    s = shape(*leaning(**tower), turn, (30, 40, 0))
+    uv, seam, strips = look_map.unroll(s)
+    assert len(strips) == 1 and np.allclose(uv[:, 1], s.p[:, 2])  # the courses level
+    by = widths(s, uv)
+    assert all(low > 0.97 and high < 1.03 for low, high in by.values()), by
+    lean = tower.get("batter", .1) * (1 if not tower.get("inside") else 1)
+    assert np.allclose(s.wide[:, 1], 0) == (lean == 0) and (s.wide[:, 1] <= 1e-9).all() == (lean >= 0)
+    closed = "first" not in tower
+    assert (seam[:, 1] > 15).all() if closed else (seam[:, 1] == 0).all()
+    across = np.abs(uv[s.after, 0] - uv[:, 0])
+    assert across.max() < 1.6  # no face runs across the whole tile where the ring closes
+
+
+def test_a_tower_with_a_door_and_a_broken_top():
+    co, faces = leaning(5, 3.7, rings=20)
+    c = co[faces].mean(1)
+    side = np.degrees(np.arctan2(c[:, 1], c[:, 0]))
+    keep = ~((np.abs(side - 40) < 12) & (c[:, 2] < 2.2)) & (c[:, 2] < 7 + 2 * np.sin(np.radians(3 * side)))
+    s = shape(co, faces[keep])
+    uv, _, strips = look_map.unroll(s)
+    by = widths(s, uv)
+    assert len(strips) == 1 and all(low > 0.95 and high < 1.05 for low, high in by.values()), by
+
+
+def test_a_square_tower_keeps_its_faces_as_they_are():
+    """Its sides are flat: there a metre is a metre, and the corners cut the stones."""
+    s = shape(*prism([(0, 0), (6, 0), (6, 6), (0, 6)], 10, .7), 20)
+    uv, _, _ = look_map.unroll(s)
+    sides = np.isin(s.face, range(4))
+    flat = np.abs((s.p[s.after] - s.p)[:, 2]) < 1e-9
+    drawn, true = np.abs(uv[s.after, 0] - uv[:, 0]), np.linalg.norm(s.p[s.after] - s.p, axis=1)
+    assert np.allclose(drawn[sides & flat], true[sides & flat], atol=.11) and np.allclose(s.wide, (1, 0))
+
+
 def test_the_top_lies_along_the_wall():
     s = shape(*prism(BOX, 3), 37)
     uv, _, _ = look_map.unroll(s)

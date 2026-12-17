@@ -20,6 +20,9 @@ SMOOTH = math.cos(math.radians(50))  # faces that meet so are one curve
 CLOSE = 0.1  # metres: places so near round a corner are one
 MOST = 60_000  # faces; above, nothing is laid out
 PAIRS = 4_000_000
+LEANS = 0.01  # |z| of the normals of a wall, above which it is not upright
+CURVED = 0.985  # how alike the ways along the faces of a wall are, 1 for a flat one; less, it goes round
+LEVELS, ROUND = 24, 720  # heights and places round it where a wall that leans is measured
 MANY = 2000  # strips; above, a wall is no wall but scraps
 
 
@@ -42,6 +45,8 @@ class Shape:
         cross = self.sum(np.cross(a, b)) * (-1 if turned else 1)
         size = np.linalg.norm(cross, axis=1)
         self.area, self.normal = size / 2, cross / np.maximum(size, 1e-12)[:, None]
+        # of each face, from unroll(): how many metres of the shape is a metre along the map, as ``(at the height 0, more for each metre up)``
+        self.wide = np.tile([1.0, 0.0], (self.n, 1))
 
     def sum(self, x: np.ndarray) -> np.ndarray:
         return np.add.reduceat(x, self.start, axis=0)
@@ -101,26 +106,37 @@ def unroll(shape: Shape) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
     along = _unit(np.column_stack([-n[:, 1], n[:, 0], np.zeros(len(n))]))  # to the right, as who stands before it sees it
     rise = np.cross(n, along)
     pairs, middle, bend = shape.edges()
-    sets, closing = _Union(shape.n), []
+    sets, closing, off = _Union(shape.n), [], []
     both = np.flatnonzero(walls[pairs].all(1))
     # the smoothest first: where a wall closes on itself the strip ends at its sharpest corner
     both = both[np.lexsort((np.round(middle[both, 1], 3), np.round(middle[both, 0], 3), -np.round(bend[both], 3)))]
-    for k in both.tolist():
-        (f, g), m = pairs[k].tolist(), middle[k]
-        gap = sets.join(f, g, float(m @ along[f] - m @ along[g]))
-        if gap is not None and abs(gap) > 0.2 and bend[k] > SMOOTH:
-            closing.append((f, float(m @ along[f]) - max(gap, 0.0), abs(gap)))
+    gaps = (middle[both] * (along[pairs[both, 0]] - along[pairs[both, 1]])).sum(1).tolist()
+    smooth = int((bend[both] > SMOOTH).sum())
+    for k, gap in zip(both[:smooth].tolist(), gaps):
+        f, g = pairs[k].tolist()
+        gap = sets.join(f, g, gap)
+        if gap is not None and abs(gap) > 0.02:
+            off.append((f, abs(gap)))
+            if abs(gap) > 0.2:
+                closing.append((f, float(middle[k] @ along[f]) - max(gap, 0.0), abs(gap)))
+    leaning, given, ends = _leaning(shape, walls, along, sets, off, pairs[both[:smooth]], bend[both[:smooth]], middle[both[:smooth]])
+    for k, gap in zip(both[smooth:].tolist(), gaps[smooth:]):
+        f, g = pairs[k].tolist()
+        if not (leaning[f] or leaning[g]):
+            sets.join(f, g, gap)
     root, shift = (np.array(x) for x in zip(*map(sets.find, range(shape.n)))) if shape.n else (np.zeros(0, int), np.zeros(0))
     root, done = np.where(walls, root, -1), walls.copy()
     frame_u, frame_v = along.copy(), np.where(walls[:, None], [0.0, 0.0, 1.0], rise)
     at_u, at_v = shift.astype(float), np.zeros(shape.n)
+    at_u = np.where(leaning, shape.sum(given) / shape.total - (shape.middle * along).sum(1), at_u)
     _spread(shape, pairs, middle, bend, root, done, frame_u, frame_v, at_u, at_v)
 
     u = (p * frame_u[shape.face]).sum(1) + at_u[shape.face]
     v = (p * frame_v[shape.face]).sum(1) + at_v[shape.face]
+    u = np.where(leaning[shape.face], given, u)
     seam = np.zeros((len(u), 2))
     set_of = root[shape.face]
-    low = {int(root[f]): (a + float(shift[f]), way) for f, a, way in closing}
+    low = {int(root[f]): (a + float(shift[f]), way) for f, a, way in closing} | {int(root[f]): (0.0, way) for f, way in ends}
     roots, strip = np.unique(root, return_inverse=True)  # every strip at once: a rough wall has thousands
     strip = strip.reshape(-1)
     start, way = np.full(len(roots), np.inf), np.zeros(len(roots))
@@ -158,6 +174,142 @@ def laid(shape: Shape, look: dict, seed: int) -> tuple[np.ndarray, np.ndarray] |
     uv += move[of[shape.face]]
     uv[:, 1] += joint - np.where(ring[shape.face], 0.0, level)
     return np.column_stack([uv, np.zeros(len(uv))]), np.column_stack([seam, np.ones(len(uv))])
+
+
+def _leaning(shape: Shape, walls, along, sets: _Union, off: list, pairs, bend, middle) -> tuple[np.ndarray, np.ndarray, list]:
+    """The walls that go round and lean: each level has another length, and laid face by face the stones would be wide here and narrow
+    there. Which faces are of one, how far along each of their corners is, and ``(a face, the way round)`` of each."""
+    leaning, given, ends = np.zeros(shape.n, bool), np.zeros(len(shape.lv)), []
+    root = np.array([sets.find(f)[0] for f in range(shape.n)], np.int64)
+    area = np.where(walls, shape.area, 0.0)
+    size = np.maximum(np.bincount(root, area, shape.n), 1e-12)
+    alike = np.hypot(*(np.bincount(root, area * along[:, k], shape.n) for k in (0, 1))) / size
+    lean = np.bincount(root, area * np.abs(shape.normal[:, 2]), shape.n) / size
+    if off:  # closed more than once, each time with another length
+        f, gap = np.array([x[0] for x in off]), np.array([x[1] for x in off])
+        way = np.zeros(shape.n)
+        np.maximum.at(way, root[f], gap)
+        other = np.minimum(gap, way[root[f]] - gap) > 0.02
+        lean[root[f[other]]] = 1.0
+    some = np.flatnonzero((np.bincount(root, walls, shape.n) > 5) & (alike < CURVED) & (lean > LEANS))
+    for r in some[np.argsort(-size[some])][:64].tolist():
+        mine = walls & (root == r)
+        on = np.flatnonzero(mine[pairs].all(1))
+        order = on[np.lexsort((np.round(middle[on, 1], 3), np.round(middle[on, 0], 3), np.round(bend[on], 3)))]
+        out = _round(shape, mine, along, middle[order[0], :2])
+        if out is None:
+            continue
+        corner = mine[shape.face]
+        given[corner], way, shape.wide[mine] = out
+        leaning |= mine
+        ends.append((r, way))
+    return leaning, given, ends
+
+
+def _round(shape: Shape, mine: np.ndarray, along: np.ndarray, edge: np.ndarray):
+    """A wall that goes round a middle: every level shared out evenly by its own length, on the length half way up. How far along each
+    corner is, the way round (0: it does not close) and :attr:`Shape.wide`; None when it goes round nothing. ``edge``: where it ends, if it closes."""
+    corner = np.flatnonzero(mine[shape.face])
+    p, after, face = shape.p[corner], shape.p[shape.after[corner]], shape.face[corner]
+    lo, hi = float(p[:, 2].min()), float(p[:, 2].max())
+    if hi - lo < 0.2:
+        return None
+    levels = lo + (hi - lo) * np.linspace(0.002, 0.998, LEVELS)
+    turn = lambda q, centre: np.arctan2(q[:, 1] - centre[1], q[:, 0] - centre[0])  # noqa: E731
+
+    def sides(centre) -> list:
+        """At each level where the faces begin and end round ``centre``, and how long they are there."""
+        out = []
+        for z in levels:
+            k = np.flatnonzero((p[:, 2] < z) != (after[:, 2] < z))
+            t = (z - p[k, 2]) / (after[k, 2] - p[k, 2])
+            q, f = p[k] + t[:, None] * (after[k] - p[k]), face[k]
+            first = np.flatnonzero(np.r_[f[1:] == f[:-1], False] & np.r_[True, f[1:] != f[:-1]][:len(f)]) if len(f) else np.zeros(0, int)
+            a, b = turn(q[first], centre), turn(q[first + 1], centre)
+            by = (b - a + math.pi) % (2 * math.pi) - math.pi
+            out.append((np.where(by < 0, b, a), np.abs(by), np.linalg.norm(q[first + 1] - q[first], axis=1)))
+        return out
+
+    def seen(cut, start: float, span: float) -> np.ndarray:
+        """Which places round it, ``ROUND`` from ``start``, have a face, at each level."""
+        at = (np.arange(ROUND) + 0.5) * span / ROUND
+        out = np.zeros((LEVELS, ROUND), int)
+        for row, (a, by, _) in zip(out, cut):
+            a = (a - start) % (2 * math.pi)
+            for a in (a, a - 2 * math.pi):
+                row += np.searchsorted(np.sort(a), at, "right") - np.searchsorted(np.sort(a + by), at, "right")
+        return out
+
+    middle = shape.middle[mine]
+    centre = (middle[:, :2] * shape.area[mine][:, None]).sum(0) / shape.area[mine].sum()
+    cut = sides(centre)
+    there = seen(cut, 0.0, 2 * math.pi).any(0)
+    closed = there.mean() > 0.97
+    if not closed:
+        centre, r, _ = _circle(p[:, :2])
+        if not 0 < r < 500:
+            return None
+        cut = sides(centre)
+        there = seen(cut, 0.0, 2 * math.pi).any(0)
+        if there.all() or not there.any():
+            return None
+    way = middle[:, :2] - centre
+    sense = way[:, 0] * along[mine, 1] - way[:, 1] * along[mine, 0]
+    if min(shape.area[mine][sense > 0].sum(), shape.area[mine][sense < 0].sum()) > 0.02 * shape.area[mine].sum():
+        return None  # it comes back on itself
+    if closed:
+        start, span = float(turn(edge[None], centre)[0]), 2 * math.pi
+    else:  # the longest stretch without a face is what is missing
+        a = np.sort(np.concatenate([x[0] for x in cut]) % (2 * math.pi))
+        b = np.concatenate([x[0] + x[1] for x in cut])
+        bins = np.flatnonzero(there)
+        hole = int(np.argmax(np.diff(np.r_[bins, bins[0] + ROUND])))
+        near = (bins[(hole + 1) % len(bins)] + 0.5) * 2 * math.pi / ROUND  # the first place with a face
+        back = lambda x: (x - near + math.pi) % (2 * math.pi) - math.pi  # noqa: E731
+        start = near + float(back(a).min() if len(bins) < ROUND / 2 else back(a)[np.abs(back(a)) < 0.2].min())
+        far = (bins[hole] + 0.5) * 2 * math.pi / ROUND
+        back = lambda x: (x - far + math.pi) % (2 * math.pi) - math.pi  # noqa: E731
+        end = far + float(back(b)[np.abs(back(b)) < 0.2].max())
+        span = (end - start) % (2 * math.pi)
+    grid = np.linspace(0, span, ROUND + 1)
+    length = np.full((LEVELS, ROUND), np.nan)
+    for row, (a, by, size) in zip(length, cut):
+        a, by = (a - start + 1e-6) % (2 * math.pi), np.maximum(by, 1e-9)
+        reached = [np.clip((grid[:, None] - q) / by, 0, 1) for q in (a, a - 2 * math.pi)]
+        total, turned = (sum(x @ much for x in reached) for much in (size, by))
+        cover = np.diff(turned) * ROUND / span  # how much of each place has a face, 2 where one is behind another
+        row[cover > 0.3] = (np.diff(total) / np.maximum(cover, 1e-9))[cover > 0.3]
+    for k in range(ROUND):  # a door, a broken top: as long as it is above or below
+        have = np.flatnonzero(np.isfinite(length[:, k]))
+        if 0 < len(have) < LEVELS:
+            length[:, k] = np.interp(np.arange(LEVELS), have, length[have, k])
+    none = ~np.isfinite(length[0])
+    if none.all():
+        return None
+    for row in length:
+        row[none] = np.interp(np.flatnonzero(none), np.flatnonzero(~none), row[~none])
+    size = length.sum(1)
+    share = np.column_stack([np.zeros(LEVELS), np.cumsum(length, 1)]) / size[:, None]
+    more, base = np.polyfit(levels, size, 1)
+    half = base + more * (lo + hi) / 2
+    if half <= 0:
+        return None
+    # every corner beside the middle of its face, so that one at the end is not taken for the beginning
+    number = np.cumsum(mine) - 1
+    at = (turn(middle, centre) - start) % (2 * math.pi)
+    if not closed:
+        at = np.where(at > math.pi + span / 2, at - 2 * math.pi, at)
+    at = at[number[face]]
+    at = at + (turn(p, centre) - start - at + math.pi) % (2 * math.pi) - math.pi
+    laps = np.floor(at / (2 * math.pi)) if closed else np.zeros(len(at))
+    x = np.clip((at - laps * 2 * math.pi) / span * ROUND, 0, ROUND - 1e-9)
+    y = np.clip((p[:, 2] - levels[0]) / (levels[-1] - levels[0]) * (LEVELS - 1), 0, LEVELS - 1 - 1e-9)
+    i, j = x.astype(int), y.astype(int)
+    x, y = x - i, y - j
+    u = laps + (share[j, i] * (1 - x) + share[j, i + 1] * x) * (1 - y) + (share[j + 1, i] * (1 - x) + share[j + 1, i + 1] * x) * y
+    if sense.sum() < 0:  # seen from within it goes the other way
+        u = 1 - u
+    return u * half, half if closed else 0.0, (base / half, more / half)
 
 
 def _spread(shape: Shape, pairs, middle, bend, root, done, frame_u, frame_v, at_u, at_v) -> None:
