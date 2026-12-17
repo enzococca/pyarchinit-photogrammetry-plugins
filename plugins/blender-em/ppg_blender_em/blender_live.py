@@ -26,6 +26,7 @@ Only bpy and the Python of Blender: nothing of pyarchinit-photogrammetry is impo
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -183,6 +184,19 @@ def set_shift(scene, manifest: dict) -> None:
                 scene.BL_epsg = str(manifest["epsg"])
 
 
+def _undo_step(message: str) -> None:
+    """Close an undo step on what the link has just changed: a timer makes none by itself, and the next undo
+    would take it back with the work of somebody else. Where the context allows none, the sync stands."""
+    try:
+        windows = list(getattr(bpy.context.window_manager, "windows", None) or [])
+        with bpy.context.temp_override(window=windows[0]) if windows else contextlib.nullcontext():
+            done = bpy.ops.ed.undo_push.poll() and "FINISHED" in bpy.ops.ed.undo_push(message=message)
+        if not done:
+            log("no undo step after the sync: Blender does not allow it now")
+    except Exception as exc:  # noqa: BLE001 - the objects are in place, with or without their step
+        log(f"no undo step after the sync: {exc}")
+
+
 def sync(path: str, scene=None) -> dict:
     """Bring the scene up to the manifest at ``path``. Returns what happened: ``imported``,
     ``updated``, ``kept``, ``removed``, ``detached`` (changed in Blender: left as they are)."""
@@ -195,7 +209,7 @@ def sync(path: str, scene=None) -> dict:
     base = os.path.dirname(os.path.abspath(path))
     have = managed(scene)
     done = {"imported": [], "updated": [], "kept": [], "removed": [], "detached": [], "adopted": []}
-    wanted = set()
+    wanted, left = set(), 0  # left: the objects detached now, and not by a sync before
     for record in manifest.get("objects") or []:
         rel, sha1 = record.get("file"), record.get("sha1") or ""
         if not rel:
@@ -214,6 +228,7 @@ def sync(path: str, scene=None) -> dict:
             done["adopted"].append(record.get("name") or rel)
             continue
         if any(_edited(o) for o in objs):
+            left += sum(not o.get("ppg_detached") for o in objs)
             for o in objs:
                 o["ppg_detached"] = True
             done["detached"].append(record.get("name") or rel)
@@ -245,6 +260,7 @@ def sync(path: str, scene=None) -> dict:
         if rel in wanted:
             continue
         if any(_edited(o) for o in objs):
+            left += sum(not o.get("ppg_detached") for o in objs)
             for o in objs:
                 o["ppg_detached"] = True
             done["detached"].append(objs[0].name)
@@ -258,6 +274,8 @@ def sync(path: str, scene=None) -> dict:
     changed = {k: v for k, v in done.items() if v and k not in ("kept", "cameras")}
     if changed:
         log(f"revision {manifest.get('revision')}: " + "; ".join(f"{k} {', '.join(v)}" for k, v in changed.items()))
+    if left or {*changed} - {"detached"} or any(done["cameras"].values()):
+        _undo_step("PPG: update from the program")
     return done
 
 
@@ -421,6 +439,7 @@ def _tick():
         except Exception as exc:  # noqa: BLE001 - the timer must not die
             STATE["error"] = str(exc)
             log(f"error: {exc}")
+            _undo_step("PPG: update from the program, interrupted")  # what was done before the error
         _redraw()
     return INTERVAL
 

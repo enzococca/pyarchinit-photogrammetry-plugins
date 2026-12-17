@@ -99,6 +99,79 @@ def test_the_environment_of_blender(monkeypatch):
     assert blender.environment({"PATH": "/usr/bin", "LD_LIBRARY_PATH": "/app"}) == {"PATH": "/usr/bin"}
 
 
+@pytest.fixture
+def live(monkeypatch):
+    """blender_live.py with a bpy that records its calls: what needs no Blender."""
+    import importlib.util
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    bpy = MagicMock()
+    bpy.types = SimpleNamespace(**{n: type(n, (), {}) for n in ("Operator", "Panel", "PropertyGroup")})
+    bpy.ops.ed.undo_push.return_value = {"FINISHED"}
+    bpy.context.window_manager.windows = [SimpleNamespace(screen=SimpleNamespace(areas=[]))]
+    monkeypatch.setitem(sys.modules, "bpy", bpy)
+    spec = importlib.util.spec_from_file_location("blender_live_alone", Path(blender.LIVE_SCRIPT))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _Scene(dict):
+    """A scene with one camera of the link and one object of it."""
+
+    def __init__(self, *objects):
+        super().__init__()
+        self.objects = list(objects)
+
+    def __bool__(self):  # as a scene of Blender, also without properties
+        return True
+
+
+def _camera(name="IMG_1"):
+    from unittest.mock import MagicMock
+
+    obj = MagicMock()
+    obj.get = {"ppg_camera": name}.get
+    return obj
+
+
+def _manifest(tmp_path, **more):
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps({"format": "ppg-blender-em", "objects": [], "cameras": [], **more}), encoding="utf-8")
+    return str(path)
+
+
+def test_a_sync_that_changes_something_is_one_undo_step(live, tmp_path):
+    """Or the undo of the assistant, and the user's, would take back the proxy just updated with what was done before."""
+    push = live.bpy.ops.ed.undo_push
+    live.sync(_manifest(tmp_path), _Scene())
+    assert not push.called  # nothing changed
+    live.sync(_manifest(tmp_path), _Scene(_camera()))
+    assert push.call_count == 1 and "PPG" in push.call_args.kwargs["message"]
+    assert live.bpy.context.temp_override.call_args.kwargs == {"window": live.bpy.context.window_manager.windows[0]}
+
+
+@pytest.mark.parametrize("failure", ["poll", "raises", "cancelled"])
+def test_a_context_without_undo_does_not_stop_the_sync(live, tmp_path, failure):
+    push = live.bpy.ops.ed.undo_push
+    if failure == "poll":
+        push.poll.return_value = False
+    elif failure == "raises":
+        push.side_effect = RuntimeError("context is incorrect")
+    else:
+        push.return_value = {"CANCELLED"}
+    done = live.sync(_manifest(tmp_path), _Scene(_camera()))
+    assert done["cameras"]["removed"] == 1 and any("undo" in line for line in live.STATE["log"])
+
+
+def test_a_sync_that_fails_half_way_still_closes_its_step(live, tmp_path, monkeypatch):
+    live.STATE["manifest"] = _manifest(tmp_path)
+    monkeypatch.setattr(live, "sync_cameras", lambda *a: 1 / 0)
+    assert live._tick() == live.INTERVAL
+    assert live.bpy.ops.ed.undo_push.call_count == 1 and "division" in live.STATE["error"]
+
+
 def test_the_live_script_in_blender(tmp_path):
     exe = _bpy_runner()
     if exe is None:
