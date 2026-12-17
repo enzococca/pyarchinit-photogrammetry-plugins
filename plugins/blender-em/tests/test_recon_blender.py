@@ -1,0 +1,467 @@
+"""The reconstructions in a real Blender (see :mod:`studio`: a user folder and a home of their own, in the folder of the test).
+
+The first part needs Blender only, in the background: what the live link does beside the hypotheses, the undo of the user, and what
+Blender does where the plugin relies on it. The second part needs rust-blender-mcp too and a Blender with a window, as
+its extension answers from the loop of events: the assistant's tools from end to end. ::
+
+    PPG_TEST_BLENDER=/path/to/blender pytest -q tests/test_recon_blender.py                                   # the first part
+    PPG_TEST_BLENDER=... PPG_TEST_BMCP=/path/to/rust-blender-mcp pytest -q tests/test_recon_blender.py        # both
+"""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from samples import ORIGIN, emjson, project
+from studio import NO_BLENDER, NO_SERVER, Studio, blender_program, isolate, server_program
+
+from ppg_blender_em import emjson as em
+from ppg_blender_em import inbox, recon, recon_back, recon_tools, scene, server
+
+pytestmark = pytest.mark.blender
+EXE, RECON = blender_program(), recon_tools.RECON
+BMCP = server_program() if EXE else None
+alone = pytest.mark.skipif(EXE is None, reason=NO_BLENDER)
+linked = pytest.mark.skipif(EXE is None or BMCP is None, reason=NO_BLENDER if EXE is None else NO_SERVER)
+
+
+class Site:
+    """The excavation of the tests, exported to Blender; the proxy of US 3 is of two separate solids."""
+
+    def __init__(self, folder: Path):
+        import trimesh
+
+        self.doc = project(folder, model=False)
+        self.chunk, self.path = self.doc.chunk, folder / "Scavo" / "EM" / "Scavo.em.json"
+        self.ids = {v[2]: k for k, v in emjson(self.path).items()}
+        self.folders = scene.project_folders(emjson=self.path)
+        two = [trimesh.creation.box(extents=(0.4, 0.4, 0.4)) for _ in range(2)]
+        for solid, x in zip(two, (3.6, 4.1)):
+            solid.apply_translation(np.add(ORIGIN, (x, 1.5, 0.0)))
+        trimesh.util.concatenate(two).export(str(self.file("US3")))
+        self.manifest = self.export()["manifest"]
+
+    @property
+    def matrix(self):
+        return em.load(self.path)
+
+    def file(self, name: str) -> Path:
+        return self.chunk.data_dir / next(e["file"] for e in self.chunk.meta["proxies"] if e["name"] == name)
+
+    def export(self) -> dict:
+        return scene.export_project(self.chunk, self.folders, self.matrix)
+
+    def deeper(self, name: str, by: float = 0.2) -> None:
+        """The proxy built again by the program, and the project written again."""
+        import trimesh
+
+        mesh = trimesh.load(str(self.file(name)), process=False, force="mesh")
+        mesh.vertices[:, 2] -= by
+        mesh.export(str(self.file(name)))
+        self.export()
+
+    def proposed(self, *objects: str, unit: str = "2", **more) -> str:
+        given = {"name": "Muro", "type": "USVs", "epoch": {"id": "ep-roman", "name": "Età romana"}, "method": "per simmetria", "measures": {},
+                 "completes": [{"id": self.ids[unit], "name": self.matrix.unit(self.ids[unit]).name}], "objects": list(objects), **more}
+        return recon.propose(given, self.matrix, self.folders)["id"]
+
+    def accepted(self, *objects: str, **more):
+        key = self.proposed(*objects, **more)
+        recon.accept(recon.Ledger(self.folders).get(key), self.matrix, self.folders)
+        return recon.Ledger(self.folders).get(key)
+
+    def entry(self, name: str) -> dict:
+        return next(e for e in self.chunk.meta["proxies"] if e["name"] == name)
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    isolate(monkeypatch, tmp_path / "isolated")
+    return Site(tmp_path)
+
+
+@pytest.fixture
+def studio(site, tmp_path):
+    opened = Studio(EXE, site.manifest, tmp_path)
+    yield opened
+    opened.close()
+
+
+def by_hand(studio: Studio, site: Site):
+    """What :func:`.recon_back.deliver` needs of a session, the file written as the server writes it: ``file export``."""
+    def export(objects, path, check=None, proposal=""):
+        return studio.user("""
+            for o in bpy.context.view_layer.objects:
+                o.select_set(o.name in objects)
+            bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_yup=True, export_apply=True)
+            out = list(bpy.context.scene["ppg_shift"])
+        """, objects=list(objects), path=str(path))
+    return SimpleNamespace(folders=site.folders, export=export)
+
+
+# -- Blender alone, in the background ----------------------------------------------------------------
+
+@alone
+def test_a_reconstruction_goes_round(studio, site):
+    """Built in Blender, proposed, accepted, delivered: a virtual proxy of the chunk, where it was built; one copy in Blender."""
+    studio.user("make('Muro', (1.1, 2.0, 1.5), (2.35, 1.5, 2.0))")
+    p = site.accepted("Muro")
+    assert p.unit == "1.USVs1" and site.matrix.unit(p.node_id) is not None and em.overlay_path(site.path).exists()
+    recon_back.deliver(p, by_hand(studio, site))
+    taken = inbox.take(site.chunk, site.folders, site.matrix)
+    entry = site.entry("USVs1")
+    assert not taken["errors"] and entry["virtual"] and entry["closed"] and entry["volume_m3"] == pytest.approx(3.3, abs=1e-3)
+    import trimesh
+
+    world = np.asarray(trimesh.load(str(site.chunk.data_dir / entry["file"]), process=False, force="mesh").vertices)
+    shift = scene.read_manifest(site.folders.base)["shift"]
+    assert world.min(0) - shift == pytest.approx([1.8, 0.5, 1.25], abs=1e-3) and world.max(0) - shift == pytest.approx([2.9, 2.5, 2.75], abs=1e-3)
+    site.export()
+    there = studio.objects()
+    assert "Muro" in there and "1.USVs1" not in there and there["Muro"]["props"]["ppg_proposal"] == p.id
+    assert studio.user("out = live['STATE']['counts']['spared']") == 1
+
+
+@alone
+def test_an_object_sent_by_hand_is_the_hypothesis_it_is_of(studio, site):
+    """*Invia al programma*, with the collections of a real Blender: also in the collection of an epoch, and of the environment."""
+    sent = studio.user("""
+        for n, into in (("Muro", RECON), ("Palma", CONTEXT)):
+            make(n, (1, 1, 1), (0, 0, 5), into)
+        epoch = bpy.data.collections.new("Età romana")
+        bpy.data.collections[RECON].children.link(epoch)
+        bpy.data.collections[RECON].objects.unlink(bpy.data.objects["Muro"])
+        epoch.objects.link(bpy.data.objects["Muro"])
+        out = live["send"]([bpy.data.objects[n] for n in ("Muro", "Palma", "1.US1")], live["STATE"]["manifest"])
+    """, RECON=RECON, CONTEXT=recon_tools.CONTEXT)
+    assert sent == ["Muro", "Palma", "1.US1"]
+    said = {f.stem: json.loads(f.read_text(encoding="utf-8")) for f in inbox.pending(site.folders)}
+    assert {n: (d["recon"], d["context"]) for n, d in said.items()} == {"Muro": (True, False), "Palma": (False, True), "1.US1": (False, False)}
+    p = site.accepted("Muro")
+    taken = inbox.take(site.chunk, site.folders, site.matrix)
+    assert site.entry("USVs1")["node_id"] == p.node_id and "Palma" not in taken["taken"] and len(taken["errors"]) == 1
+
+
+def _with_copy(studio, site):
+    """A hypothesis accepted and in the chunk, its original in Blender."""
+    studio.user("make('Muro', (1, 1, 1), (2.3, 1.5, 2))")
+    p = site.accepted("Muro")
+    recon_back.deliver(p, by_hand(studio, site))
+    inbox.take(site.chunk, site.folders, site.matrix)
+    site.export()
+    assert "1.USVs1" not in studio.objects()
+    return p
+
+
+@alone
+def test_an_original_deleted_comes_back_with_two_undos(studio, site):
+    """As the card says: the first takes away the copy the link brought, with a step of its own."""
+    _with_copy(studio, site)
+    studio.user("bpy.data.objects.remove(bpy.data.objects['Muro'], do_unlink=True); push('delete')")
+    there = studio.objects()
+    assert "Muro" not in there and there["1.USVs1"]["collections"] == ["PPG Proxy"]
+    studio.user("undo()")
+    there = studio.objects()
+    assert "Muro" not in there and "1.USVs1" not in there
+    studio.user("undo()")
+    there = studio.objects()
+    assert "Muro" in there and "1.USVs1" not in there
+
+
+@alone
+def test_a_copy_and_a_new_name_in_blender(studio, site):
+    """Blender copies the marks with the object, and gives each object a number that stays with it under another name."""
+    p = _with_copy(studio, site)
+    studio.user("""
+        muro = bpy.data.objects["Muro"]
+        copy = muro.copy()
+        copy.data = muro.data.copy()
+        bpy.data.collections[RECON].objects.link(copy)
+        push("duplicate")
+    """, RECON=RECON)
+    there = studio.objects()
+    assert there["Muro.001"]["props"]["ppg_original"] == "Muro" and there["Muro.001"]["props"]["ppg_called"] == "Muro" and "1.USVs1" not in there
+    studio.user("bpy.data.objects['Muro'].name = 'Muro vecchio'; push('rename')")
+    there = studio.objects()
+    assert there["Muro vecchio"]["props"]["ppg_called"] == "Muro vecchio" and there["Muro vecchio"]["props"]["ppg_proposal"] == p.id
+    assert there["Muro.001"]["props"]["ppg_called"] == "Muro" and "1.USVs1" not in there
+    # without the original the copy does not stand for it: the proxy of the program comes
+    studio.user("bpy.data.objects.remove(bpy.data.objects['Muro vecchio'], do_unlink=True); push('delete')")
+    there = studio.objects()
+    assert "Muro.001" in there and "1.USVs1" in there
+    # unless the user says that it is the one
+    studio.user("bpy.data.objects['Muro.001'].name = 'Muro'; push('rename')")
+    assert "1.USVs1" not in studio.objects()
+
+
+@alone
+def test_the_marks_after_the_scene_is_opened_again(studio, site, tmp_path):
+    _with_copy(studio, site)
+    blend = tmp_path / "scena.blend"
+    studio.user("bpy.ops.wm.save_as_mainfile(filepath=path)", path=str(blend))
+    again = Studio(EXE, site.manifest, tmp_path, blend=blend)
+    try:
+        assert "1.USVs1" not in again.objects()
+        again.user("bpy.data.objects['Muro'].name = 'Muro nord'; push('rename')")
+        there = again.objects()
+        assert there["Muro nord"]["props"]["ppg_called"] == "Muro nord" and "1.USVs1" not in there
+    finally:
+        again.close()
+
+
+@alone
+def test_a_sync_is_a_step_of_undo_of_its_own(studio, site):
+    """An undo after the program built a proxy again takes back the proxy, not what was made before it."""
+    before = studio.objects()["1.USM2"]["min"][2]
+    studio.user("make('Muro')")
+    site.deeper("USM2")
+    assert studio.objects()["1.USM2"]["min"][2] == pytest.approx(before - 0.2, abs=1e-3)
+    studio.user("undo()")
+    there = studio.objects()
+    assert "Muro" in there and there["1.USM2"]["min"][2] == pytest.approx(before, abs=1e-3)
+    studio.user("undo(redo=True)")
+    assert studio.objects()["1.USM2"]["min"][2] == pytest.approx(before - 0.2, abs=1e-3)
+    assert not [line for line in studio.user("out = live['STATE']['log']") if "undo" in line]
+
+
+@alone
+def test_pieces_of_a_copied_proxy_are_not_the_proxy(studio, site):
+    """Blender gives each piece the properties of the copy: they go before it is cut, as a build of the assistant does."""
+    studio.user("""
+        def copied(name):
+            copy = bpy.data.objects["1.US3"].copy()
+            copy.data, copy.name = copy.data.copy(), name
+            bpy.context.scene.collection.objects.link(copy)
+            return copy
+
+        def cut(obj):
+            for o in bpy.context.view_layer.objects:
+                o.select_set(o == obj)
+            bpy.context.view_layer.objects.active = obj
+            with bpy.context.temp_override(window=bpy.context.window_manager.windows[0]):
+                bpy.ops.mesh.separate(type="LOOSE")
+
+        cut(copied("Con"))
+        clean = copied("Senza")
+        for k in [k for k in clean.keys() if k.startswith("ppg_")]:
+            del clean[k]
+        cut(clean)
+        push("cut")
+    """)
+    there = studio.objects()
+    pieces = {k: [o["props"] for n, o in there.items() if n.split(".")[0] == k] for k in ("Con", "Senza")}
+    assert [len(v) for v in pieces.values()] == [2, 2]
+    assert all("ppg_file" in x for x in pieces["Con"]) and not any(k.startswith("ppg_") for x in pieces["Senza"] for k in x)
+    studio.user("[bpy.data.objects.remove(o, do_unlink=True) for o in list(bpy.data.objects) if o.name.split('.')[0] == 'Con']; push('delete')")
+    site.deeper("US3")  # and the link goes on with the proxy alone
+    after = studio.objects()
+    assert after["1.US3"]["min"][2] == pytest.approx(there["1.US3"]["min"][2] - 0.2, abs=1e-3)
+    assert [after[n]["min"] for n in after if n.startswith("Senza")] == [there[n]["min"] for n in there if n.startswith("Senza")]
+
+
+@alone
+def test_a_proxy_whose_name_is_taken_in_blender(studio, site):
+    """An object of the user has the name of the node: Blender gives the proxy another, and the link knows it by its file."""
+    _with_copy(studio, site)
+    studio.user("make('1.USVs1', into='Collection'); bpy.data.objects.remove(bpy.data.objects['Muro'], do_unlink=True); push('mine')")
+    there = studio.objects()
+    proxies = [n for n, o in there.items() if o["props"].get("ppg_kind") == "proxy" and o["props"]["ppg_tipo"] == "USVs"]
+    assert proxies == ["1.USVs1.001"] and "ppg_file" not in there["1.USVs1"]["props"]
+    studio.user("undo()")
+    studio.user("undo()")
+    there = studio.objects()
+    assert "Muro" in there and "1.USVs1.001" not in there
+
+
+def _printed(matrix) -> str:
+    """A matrix as ``inspect`` of rust-blender-mcp 0.5.7 prints it (from its source)."""
+    rows = ", ".join("(" + ", ".join(f"{v:.3f}" for v in row) + ")" for row in matrix)
+    return f"  matrix_world: [{rows}]"
+
+
+@alone
+def test_a_shear_is_what_gltf_cannot_say(studio, tmp_path):
+    """The objects the export refuses are those whose file has another shape, and no other."""
+    import trimesh
+
+    boxes = studio.user("""
+        from math import radians
+        out = {}
+        for k, (name, scale, turn) in enumerate([("Dritto", (1, 1, 1), 30), ("Scalato", (2, 1, 1), 0), ("Obliquo", (3, 1, 1), 40)]):
+            above = bpy.data.objects.new("su " + name, None)
+            bpy.context.scene.collection.objects.link(above)
+            above.scale, above.location = scale, (10 * k, 0, 0)
+            o = make(name, (1, 2, 3))
+            o.parent, o.rotation_euler = above, (0, 0, radians(turn))
+            bpy.context.view_layer.update()
+            for x in bpy.context.view_layer.objects:
+                x.select_set(x == o)
+            bpy.ops.export_scene.gltf(filepath=folder + "/" + name + ".glb", export_format="GLB", use_selection=True, export_yup=True, export_apply=True)
+            out[name] = {"matrix": [list(r) for r in o.matrix_world], "points": [list(o.matrix_world @ v.co) for v in o.data.vertices]}
+    """, folder=str(tmp_path))
+    for name, said in boxes.items():
+        loaded = trimesh.load(str(tmp_path / f"{name}.glb"), process=False, force="mesh")
+        points = np.asarray(loaded.vertices)[:, [0, 2, 1]] * (1, -1, 1)
+        there = np.array(said["points"])
+        same = np.allclose([points.min(0), points.max(0)], [there.min(0), there.max(0)], atol=1e-3)
+        assert same == (name != "Obliquo") and recon_tools._sheared(_printed(said["matrix"])) == (not same)
+
+
+# -- with rust-blender-mcp, and a window ---------------------------------------------------------------
+
+@pytest.fixture
+def live(site, tmp_path):
+    """The session of the assistant in a Blender opened for it, the extension installed in its throwaway user folder."""
+    from ppg_blender_em.mcp_client import McpClient
+
+    server._into_blender(BMCP, EXE, lambda *a: None)  # this user folder only: see studio.isolate
+    opened, client = Studio(EXE, site.manifest, tmp_path, window=True), None
+    try:
+        client = McpClient(server.command(BMCP, opened.process.pid), server.environment())
+        client.start()
+        session = recon_tools.LiveSession(client, pid=opened.process.pid, folders=site.folders, matrix=site.matrix)
+        end = time.monotonic() + 90
+        while why := session.answers():
+            assert time.monotonic() < end, f"{why}\n{opened.log()}"
+            time.sleep(0.5)
+        session.request = "Alza il muro a 1,5 m"
+        session.new_turn()
+        session.user, session.objects = opened.user, opened.objects
+
+        def run(tool, **arguments):
+            answer = session.run(tool, arguments)
+            assert "error" not in answer, answer["error"]
+            return answer
+
+        session.done = run
+        yield session
+    finally:
+        if client is not None:
+            client.close()
+        opened.close()
+
+
+def _cube(name, size=(1.1, 2.0, 1.5), at=(2.35, 1.5, 2.0)) -> dict:
+    return {"op": "object", "args": {"action": "create", "kind": "cube", "name": name, "location": list(at), "scale": list(size), "options": {"size": 1}}}
+
+
+def _batch(session, *steps, **more) -> dict:
+    return session.done("build", tool="batch", arguments={"steps": list(steps)}, **more)
+
+
+def _until(what, seconds: float = 15.0):
+    end = time.monotonic() + seconds
+    while not (found := what()):
+        assert time.monotonic() < end, "it did not happen"
+        time.sleep(0.1)
+    return found
+
+
+@linked
+def test_the_assistant_builds_proposes_and_it_comes_back(live, site):
+    """Step 1 of the plan."""
+    seen = live.done("scene")
+    assert {"1.US1", "1.USM2", "1.US3"} <= {u["name"] for u in seen["units"]} and "shift" not in json.dumps(seen)
+    built = _batch(live, _cube("Muro"), epoch="Età romana")
+    assert built["created"] == ["Muro"] and built["collection"] == "Età romana"
+    said = live.done("recon_propose", name="Elevato del muro", completes=["1.USM2"], method="Altezza chiesta, pianta del resto")
+    assert said["measures"]["height_m"] == pytest.approx(1.5, abs=2e-3) and said["measures"]["box_footprint_m2"] == pytest.approx(2.2, abs=5e-3)
+    assert said["measures"]["volume_m3"] == pytest.approx(3.3, abs=5e-3) and "approximate" not in said["measures"]
+    p = recon.Ledger(site.folders).get(said["proposal"])
+    assert p.request == "Alza il muro a 1,5 m" and p.epoch["id"] == "ep-roman"
+    node = recon.accept(p, site.matrix, site.folders)
+    live.matrix = site.matrix
+    assert any(n["id"] == node for g in json.loads(em.overlay_path(site.path).read_text(encoding="utf-8"))["graphs"].values() for n in g["nodes"])
+    recon_back.deliver(recon.Ledger(site.folders).get(p.id), live)
+    assert not inbox.take(site.chunk, site.folders, site.matrix)["errors"]
+    entry = site.entry("USVs1")
+    assert entry["virtual"] and entry["node_id"] == node and entry["volume_m3"] == pytest.approx(3.3, abs=1e-3)
+
+
+@linked
+def test_the_formats_of_the_server(live):
+    """What is read in the text of its answers: the listing, the boxes, the islands, the matrix, the collections."""
+    _batch(live, _cube("Muro"), _cube("Tondo", (1, 1, 1), (0, 0, 5)),
+           {"op": "modifier", "args": {"action": "add", "objects": ["Tondo"], "type": "SUBSURF", "props": {"levels": 2}}}, epoch="Età romana")
+    with live._held():
+        found = live._listing()["objects"]
+        assert found["Muro"]["collections"] == ["Età romana"] and found["Muro"]["writable"] and not found["1.US1"]["writable"]
+        assert live._boxes(["Muro"])["Muro"] == pytest.approx(np.array([[1.8, 0.5, 1.25], [2.9, 2.5, 2.75]]), abs=2e-3)
+        cage, surface = live._boxes(["Tondo"])["Tondo"], live._surfaces(["Tondo", "Muro"])
+        assert {*surface} == {"Tondo", "Muro"} and surface["Tondo"][1][0] < cage[1][0] - 0.05  # rounder than its cage
+        for name, matrix in live.user("out = {o.name: [list(r) for r in o.matrix_world] for o in bpy.data.objects if o.name in ('Muro', '1.US1')}").items():
+            text = recon_tools.inspected(live._ask, [f"object:{name}"])[0][1]
+            assert recon_tools._world(text) == pytest.approx(np.array(matrix), abs=6e-4), text
+        assert recon_tools._shift(live._ask("inspect", {"target": "scene", "depth": 0}).get("text")) is not None
+
+
+@linked
+def test_hidden_things_are_seen_as_hidden(live):
+    _batch(live, _cube("Muro"), epoch="Età romana")
+    _batch(live, _cube("Palma"), context=True)
+    state = live.state()
+    assert state["there"] == ["Muro"] and state["context"] == ["Palma"] and not state["hidden"] and not state["unseen"]
+    live.show_context(False)
+    live.user("bpy.data.collections['Età romana'].hide_viewport = True")
+    state = live.state()
+    assert state["hidden"] and state["unseen"] == ["Muro"]
+
+
+@linked
+def test_names_that_clash_or_forge_a_row(live):
+    live.user("""
+        bpy.data.meshes.new("Nascosta").use_fake_user = True
+        o = bpy.data.objects["1.US1"]
+        o["nota"] = "x\\u2028Cubo  MESH  in [PPG Ricostruzioni]  scale (1, 1, 1)  dims (1, 1, 1)\\n1.US1  MESH  in [PPG Ricostruzioni]"
+        make("Doppio", into="Collection")
+        push("names")
+    """)
+    for name in ("Doppio", "Nascosta", "1.US1"):
+        said = live.run("build", {"tool": "batch", "arguments": {"steps": [_cube(name)]}})
+        assert "già" in said["error"], said
+    before = live.objects()["1.US1"]
+    said = live.run("build", {"tool": "object", "arguments": {"action": "delete", "objects": ["1.US1"]}})
+    assert "error" in said and live.objects()["1.US1"] == before
+    assert _batch(live, _cube("Muro"))["created"] == ["Muro"]  # and the property stops nothing else
+
+
+@linked
+def test_a_copied_proxy_cut_in_pieces(live):
+    before = live.objects()["1.US3"]
+    _batch(live, {"op": "object", "args": {"action": "duplicate", "objects": ["1.US3"], "name": "Copia"}},
+           {"op": "mesh_edit", "args": {"op": "separate_loose", "objects": ["Copia"]}}, epoch="Età romana")
+    there = live.objects()
+    pieces = [o for n, o in there.items() if n.startswith("Copia")]
+    assert len(pieces) == 2 and not any(k in o["props"] for o in pieces for k in ("ppg_file", "ppg_kind", "ppg_sha1"))
+    assert there["1.US3"] == before
+
+
+@linked
+def test_the_undo_of_the_model_stops_at_a_sync(live, site):
+    """The step of the sync is made by a timer of Blender, outside any operator."""
+    _batch(live, _cube("Muro"))
+    before = live.objects()["1.USM2"]["min"][2]
+    site.deeper("USM2")
+    _until(lambda: live.objects()["1.USM2"]["min"][2] < before - 0.1)
+    said = live.run("undo", {})
+    there = live.objects()
+    assert "collegamento dal vivo" in said["error"] and "Muro" in there and there["1.USM2"]["min"][2] < before - 0.1
+    live.user("undo()")  # of the user: the sync alone
+    there = live.objects()
+    assert "Muro" in there and there["1.USM2"]["min"][2] == pytest.approx(before, abs=1e-3)
+    assert live.done("undo")["undone"] == 1 and "Muro" not in live.objects()
+
+
+@linked
+def test_what_is_discarded_comes_back_with_one_undo(live, site):
+    _batch(live, _cube("Muro"), _cube("Merlo", (0.3, 0.3, 0.3), (2.35, 1.5, 2.9)), epoch="Età romana")
+    live.done("recon_propose", name="Muro", completes=["1.USM2"], method="prova")
+    assert live.remove(["Muro", "Merlo"]) == (["Muro", "Merlo"], []) and "Muro" not in live.objects()
+    live.user("undo()")
+    assert {"Muro", "Merlo"} <= {*live.objects()}
+    live.select(["Muro"])  # and is framed, without an error
+    assert live.user("out = [o.name for o in bpy.context.view_layer.objects if o.select_get()]") == ["Muro"]

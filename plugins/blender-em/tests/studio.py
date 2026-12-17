@@ -1,0 +1,191 @@
+"""A real Blender on an EM project, for the tests: with a user folder and a home of its own, so that the settings, the
+extensions and the files of who runs them are neither read nor written.
+
+The live script runs as *Apri in Blender* runs it. Beside it runs this file, which does in Blender what a test writes for
+the user (:meth:`Studio.user`): Python left in a folder, the answer beside it. A Blender in the background has no loop of events and no timers: there this
+file takes their place and calls the timer of the live link itself, between one thing and the next; with a window the timers are Blender's.
+
+Nothing is installed but, in that throwaway user folder, the extension of rust-blender-mcp, when the tests are given a server.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import textwrap
+import time
+from pathlib import Path
+
+WAIT = 120.0  # seconds for Blender to come up, and for each answer
+
+
+def blender_program() -> str | None:
+    """The Blender to test with: only when one is named, as the tests start it."""
+    path = os.environ.get("PPG_TEST_BLENDER") or os.environ.get("PPG_BLENDER")
+    return path if path and os.path.isfile(path) and not Path(path).name.lower().startswith("python") else None
+
+
+def server_program() -> Path | None:
+    """The rust-blender-mcp named by PPG_TEST_BMCP, else the one the plugin has installed. Never installed from here."""
+    from ppg_blender_em import server
+
+    if named := os.environ.get("PPG_TEST_BMCP"):
+        return Path(named) if Path(named).is_file() else None
+    from pyarchinit_photogrammetry.plugins.manager import plugins_dir
+
+    return server.binary(plugins_dir() / "blender-em")
+
+
+NO_BLENDER = "no Blender: PPG_TEST_BLENDER is the program (a Python with bpy is not enough for these tests)"
+NO_SERVER = "no rust-blender-mcp: PPG_TEST_BMCP is the program, else it is the one installed from the pane of the plugin"
+
+
+def isolate(monkeypatch, folder: Path) -> None:
+    """From now on Blender, and the server, see ``folder`` as the home, and a user folder of Blender in it."""
+    for name, where in (("BLENDER_USER_RESOURCES", "blender"), ("HOME", "home"), ("USERPROFILE", "home"), ("XDG_DATA_HOME", "home/data"),
+                        ("XDG_CONFIG_HOME", "home/config"), ("XDG_CACHE_HOME", "home/cache"), ("APPDATA", "home/roaming"),
+                        ("LOCALAPPDATA", "home/local")):
+        (folder / where).mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv(name, str(folder / where))
+
+
+class Studio:
+    """Blender open on the ``manifest``; ``folder`` for the files of this class; ``window`` False: in the background."""
+
+    def __init__(self, exe: str, manifest: Path, folder: Path, window: bool = False, blend: Path | None = None):
+        from ppg_blender_em import blender
+
+        self.box, self._count = folder / f"user-{time.monotonic_ns()}", 0
+        self.box.mkdir(parents=True)
+        command = blender.command(exe, manifest, blend)
+        at = command.index("--python")
+        mode = [] if window else ["--background", "--factory-startup"]
+        command = [command[0], *mode, *command[1:at + 2], "--python", str(Path(__file__).resolve()), *command[at + 2:], "--studio", str(self.box)]
+        self._log = open(self.box / "log.txt", "wb")
+        self.process = subprocess.Popen(command, env=blender.environment(), stdin=subprocess.DEVNULL, stdout=self._log, stderr=subprocess.STDOUT,
+                                        close_fds=False, cwd=str(folder))
+        self.user("pass")
+
+    def log(self) -> str:
+        return (self.box / "log.txt").read_text(encoding="utf-8", errors="replace")[-4000:]
+
+    def user(self, code: str, **values):
+        """``code`` run in Blender, with ``live`` (the names of blender_live.py), ``bpy`` and the ``values``: what it leaves
+        in ``out``. In the background the live link looks at its manifest just before."""
+        self._count += 1
+        ask, answer = self.box / f"{self._count:03d}.json", self.box / f"{self._count:03d}.out"
+        part = ask.with_suffix(".part")
+        part.write_text(json.dumps({"code": textwrap.dedent(code), "values": values}), encoding="utf-8")
+        part.replace(ask)
+        end = time.monotonic() + WAIT
+        while not answer.exists():
+            if self.process.poll() is not None or time.monotonic() > end:
+                raise AssertionError(f"Blender did not answer ({self.process.poll()}):\n{self.log()}")
+            time.sleep(0.02)
+        said = json.loads(answer.read_text(encoding="utf-8"))
+        assert "error" not in said, said["error"]
+        return said["out"]
+
+    def objects(self) -> dict:
+        """The meshes of the scene: the box where they stand, the collection, the custom properties of the link."""
+        return self.user("out = meshes()")
+
+    def close(self) -> None:
+        self.process.terminate()
+        try:
+            self.process.wait(20)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+        self._log.close()
+
+
+# -- in Blender ------------------------------------------------------------------------------------
+
+def _meshes() -> dict:
+    import bpy
+
+    out = {}
+    for o in bpy.context.scene.objects:
+        if o.type == "MESH":
+            co = [o.matrix_world @ v.co for v in o.data.vertices] or [o.matrix_world.translation]
+            out[o.name] = {"min": [min(c[i] for c in co) for i in range(3)], "max": [max(c[i] for c in co) for i in range(3)],
+                           "collections": sorted(c.name for c in o.users_collection),
+                           "props": {k: v for k, v in o.items() if isinstance(v, (str, int, float, bool))}}
+    return out
+
+
+def _make(name: str, size=(1, 1, 1), at=(0, 0, 0), into: str = "PPG Ricostruzioni"):
+    """A box, as a step of undo of its own."""
+    import bpy
+
+    coll = bpy.data.collections.get(into) or bpy.data.collections.new(into)
+    if coll.name not in bpy.context.scene.collection.children:
+        bpy.context.scene.collection.children.link(coll)
+    mesh = bpy.data.meshes.new(name)
+    x, y, z = (v / 2 for v in size)
+    mesh.from_pydata([(a * x, b * y, c * z) for c in (-1, 1) for b in (-1, 1) for a in (-1, 1)], [],
+                     [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)])
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = at
+    coll.objects.link(obj)
+    _push(f"made {name}")
+    return obj
+
+
+def _push(message: str) -> None:
+    import bpy
+
+    with bpy.context.temp_override(window=bpy.context.window_manager.windows[0]):
+        bpy.ops.ed.undo_push(message=message)
+
+
+def _undo(redo: bool = False) -> None:
+    """Ctrl+Z."""
+    import bpy
+
+    with bpy.context.temp_override(window=bpy.context.window_manager.windows[0]):
+        (bpy.ops.ed.redo if redo else bpy.ops.ed.undo)()
+
+
+def _asked(box: Path) -> list[Path]:
+    return sorted(p for p in box.glob("*.json") if not p.with_suffix(".out").exists())
+
+
+def _answer(box: Path, live: dict) -> None:
+    import traceback
+
+    import bpy
+
+    for path in _asked(box):
+        ask = json.loads(path.read_text(encoding="utf-8"))
+        names = {"bpy": bpy, "live": live, "meshes": _meshes, "make": _make, "push": _push, "undo": _undo, "out": None, **ask["values"]}
+        try:
+            exec(compile(ask["code"], path.name, "exec"), names)
+            bpy.context.view_layer.update()
+            text = json.dumps({"out": names["out"]})
+        except Exception:
+            text = json.dumps({"error": traceback.format_exc()})
+        part = path.with_suffix(".tmp")
+        part.write_text(text, encoding="utf-8")
+        part.replace(path.with_suffix(".out"))
+
+
+def _serve(box: Path) -> None:
+    import bpy
+
+    live = bpy.types.PPG_OT_reload.execute.__globals__  # of the live script, which Blender ran before this one
+    if bpy.app.background:  # no timers: as if a second passed before each thing the user does
+        while True:
+            if _asked(box):
+                live["_tick"]()
+                _answer(box, live)
+            time.sleep(0.02)
+    live["INTERVAL"] = 0.2
+    bpy.app.timers.register(lambda: (_answer(box, live), 0.05)[1], persistent=True)
+
+
+if __name__ == "__main__":
+    import sys
+
+    _serve(Path(sys.argv[sys.argv.index("--studio") + 1]))
