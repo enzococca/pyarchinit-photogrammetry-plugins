@@ -8,17 +8,22 @@ Widgets are touched in the thread of the interface only.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPointF, Qt, QTimer
 from PySide6.QtGui import QPainter, QPalette, QPen, QPolygonF
-from PySide6.QtWidgets import QApplication, QComboBox, QFrame, QGridLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame, QGridLayout, QLabel, QMenu, QPushButton, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from pyarchinit_photogrammetry.core.progress import Cancelled
 from pyarchinit_photogrammetry.gui.flow_layout import FlowLayout
 
-from . import blender, server
+from . import blender, recon_aspect, recon_picture, server
 from .checks import Check
 from .emjson import stamp
 from .recon import Ledger
@@ -31,6 +36,7 @@ log = logging.getLogger(__name__)
 
 NEEDED = "2.4.0"  # the first program whose assistant takes the tools of a plugin
 TICK = 2000  # ms between two looks at the processes and at the files
+PICTURES = "recon_pictures"  # setting: the folder of the last picture that was saved
 FORMS_EVERY = 30.0  # seconds between two looks at the forms in PyArchInit, while the pane is seen
 
 
@@ -77,6 +83,40 @@ class _Combo(QComboBox):
         event.ignore()
 
 
+def _choice(grid: QGridLayout, title: QLabel, options: list[tuple], now, picked, off=()) -> _Combo:
+    """A row of ``grid``: ``options`` as ``(value, label)``, those ``off`` shown and not to be chosen; ``picked(value)``: by the user."""
+    combo = _Combo()
+    combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    combo.setMinimumContentsLength(10)
+    values = [v for v, _ in options]
+    if now not in values:
+        combo.addItem(t("- da scegliere -", "- to choose -"), None)
+        values.insert(0, now)
+    for value, label in options:
+        combo.addItem(label, value)
+        if value in off:
+            combo.model().item(combo.count() - 1).setEnabled(False)
+    combo.setCurrentIndex(values.index(now))
+    combo.activated.connect(lambda i: picked(values[i]) if values[i] != now else None)
+    row = grid.rowCount()
+    grid.addWidget(title, row, 0)
+    grid.addWidget(combo, row, 1)
+    return combo
+
+
+@dataclass
+class _Kind:
+    """The objects of the environment of one kind, as they are shown: ``Palma (3)`` and its material."""
+
+    label: QLabel
+    combo: _Combo
+
+
+def _stem(name: str) -> str:
+    """What objects of one kind have in common: the name without the number at its end."""
+    return re.sub(r"[\s._-]*\d+$", "", name) or name
+
+
 class Card(QFrame):
     """One proposal. The widgets a state does not have are None."""
 
@@ -86,7 +126,7 @@ class Card(QFrame):
         self.row = row
         self.b_accept = self.b_retouch = self.b_discard = self.b_deliver = self.b_withdraw = None
         self.c_type = self.c_epoch = self.c_area = self.c_later = None
-        self.c_form = None
+        self.c_form = self.c_look = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(6)
@@ -111,26 +151,11 @@ class Card(QFrame):
         grid = QGridLayout()
         grid.setColumnStretch(1, 1)
 
-        def choice(title: str, options: list[tuple], now, picked) -> QComboBox:
-            combo = _Combo()
-            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            combo.setMinimumContentsLength(10)
-            if now is None or now not in [v for v, _ in options]:
-                combo.addItem(t("- da scegliere -", "- to choose -"), None)
-            for value, label in options:
-                combo.addItem(label, value)
-                if value == now:
-                    combo.setCurrentIndex(combo.count() - 1)
-            combo.activated.connect(lambda i: picked(options[i - (combo.count() - len(options))][0])
-                                    if i >= combo.count() - len(options) else None)
-            grid.addWidget(_label(title), grid.rowCount(), 0)
-            grid.addWidget(combo, grid.rowCount() - 1, 1)
-            return combo
-
         pick = lambda **what: section.choose(row.id, **what)  # noqa: E731
-        self.c_type = choice(t("Tipo", "Type"), row.kinds, row.kind, lambda v: pick(node_type=v))
-        self.c_epoch = choice(t("Epoca", "Epoch"), row.epochs, row.epoch, lambda v: pick(epoch=v))
-        self.c_area = choice(t("Area", "Area"), row.areas, row.area, lambda v: pick(area=v[0], graph_id=v[1]))
+        self.c_type = _choice(grid, _label(t("Tipo", "Type")), row.kinds, row.kind, lambda v: pick(node_type=v))
+        self.c_epoch = _choice(grid, _label(t("Epoca", "Epoch")), row.epochs, row.epoch, lambda v: pick(epoch=v))
+        self.c_area = _choice(grid, _label(t("Area", "Area")), row.areas, row.area, lambda v: pick(area=v[0], graph_id=v[1]))
+        self._look(grid, row, section)
         lay.addLayout(grid)
         self.c_later = Check(t("Aggiunta posteriore a quelle unità", "Later addition to those units"))
         self.c_later.setToolTip(t("Non è del tempo delle unità che completa, ma di una fase successiva: cambia il rapporto nella matrice",
@@ -152,7 +177,38 @@ class Card(QFrame):
         self.b_discard.clicked.connect(lambda: section.discard(row))
         lay.addWidget(_bar(self.b_accept, self.b_retouch, self.b_discard))
 
+    def _look(self, grid: QGridLayout, row: Row, section: ReconSection) -> None:
+        """What it is made of, while *Realistico* is on: the masonry of the units it completes, those without good photographs too, and
+        why; then the palette."""
+        if not section.steps.realistic:
+            return
+        title = _label(t("Materiale", "Material"))
+        if row.looks is None or row.look is None:
+            self.c_look = _choice(grid, title, [("", t("Guardo le fotografie...", "Looking at the photographs..."))], "", lambda v: None)
+            self.c_look.setEnabled(False)
+            return
+        bad = [c for c in row.looks if not c["usable"]]
+        options = [(c["key"], c["name"] if c["usable"] else t("{0} (non usabile)", "{0} (not usable)").format(c["name"])) for c in row.looks]
+        name, has = row.look
+        if has not in [k for k, _ in options]:
+            options.insert(0, (has, name))
+        self.c_look = _choice(grid, title, options, has, lambda v: section.set_look(row.id, v), {c["key"] for c in bad})
+        self.c_look.setEnabled(section.steps.linked)
+        if not section.steps.linked:
+            self.c_look.setToolTip(t("Per cambiarlo serve Blender collegato", "To change it Blender has to be connected"))
+        note = next((c["note"] for c in row.looks if c["key"] == has and c["usable"]), "")
+        about = [*([note[0].upper() + note[1:]] if note else []),
+                 *(t("{0} non usabile: {1}", "{0} not usable: {1}").format(recon_aspect.short(c["name"]), c["note"]) for c in bad),
+                 *([t("Resta un'ipotesi a tinta unita: {0}", "It stays a hypothesis in one colour: {0}").format(row.plain)] if row.plain else [])]
+        if about:
+            grid.addWidget(_label("\n".join(about)), grid.rowCount(), 0, 1, 2)
+
     def _accepted(self, lay: QVBoxLayout, row: Row, section: ReconSection) -> None:
+        grid = QGridLayout()
+        grid.setColumnStretch(1, 1)
+        self._look(grid, row, section)
+        if self.c_look is not None:
+            lay.addLayout(grid)
         if row.due:
             lacking = {"geometry": t("la geometria nel chunk", "the geometry in the chunk"), "form": t("la scheda in PyArchInit", "the form in PyArchInit")}
             lay.addWidget(_label(t("Manca ancora: {0}", "Still missing: {0}").format(", ".join(lacking[k] for k in row.due))))
@@ -217,6 +273,8 @@ class ReconSection(QWidget):
         self.forms: set[str] = set()  # the pending ones whose form is wanted too
         self.looking = self.working = self.checking = False  # a look at the scene, something to show in Blender, at the forms: each in its thread
         self._checked_in, self._check_at = None, 0.0  # the database whose forms were looked for, and when to look again
+        self.dressing = False  # the looks followed, in a thread of their own
+        self._looks_of = None  # what they were followed for
         self._again = self._closed = False
         self._shown = self._stamp = None
         lay = QVBoxLayout(self)
@@ -232,6 +290,7 @@ class ReconSection(QWidget):
         lay.addWidget(_bar(self.b_restart, self.b_install, self.b_doctor, self.b_refresh))
         self.l_empty = _label()
         lay.addWidget(self.l_empty)
+        self._aspect_box(lay)
         self._list = QVBoxLayout()
         self._list.setSpacing(8)
         lay.addLayout(self._list)
@@ -254,6 +313,9 @@ class ReconSection(QWidget):
         self.l_context = _label()
         inner.addWidget(_label(t("Ambiente, solo illustrativo", "Environment, illustrative only"), "sectionTitle"))
         inner.addWidget(self.l_context)
+        self.context_rows: list[_Kind] = []
+        self._kinds, self._kinds_shown = QVBoxLayout(), None
+        inner.addLayout(self._kinds)
         self.b_context = _button("")
         self.b_empty = _button(t("Svuota...", "Empty..."))
         inner.addWidget(_bar(self.b_context, self.b_empty))
@@ -270,6 +332,38 @@ class ReconSection(QWidget):
         self._timer.setInterval(TICK)
         self._timer.timeout.connect(self.tick)
         self._timer.start()
+
+    def _aspect_box(self, lay: QVBoxLayout) -> None:
+        """*Aspetto: Ipotesi | Realistico*, for the whole scene, and *Salva immagine...*"""
+        self.aspect_box = QWidget()
+        inner = QVBoxLayout(self.aspect_box)
+        inner.setContentsMargins(0, 0, 0, 0)
+        self.b_hypothesis, self.b_realistic = QToolButton(), QToolButton()
+        self._aspects = QButtonGroup(self)
+        for button, text, tip in (
+                (self.b_hypothesis, t("Ipotesi", "Hypothesis"), t("Ogni ricostruzione nel colore della sua epoca", "Each reconstruction in the colour of its epoch")),
+                (self.b_realistic, t("Realistico", "Realistic"),
+                 t("Le ricostruzioni con la muratura dei resti, presa dalle fotografie, o con un altro materiale. Cambia solo come si vedono in Blender",
+                   "The reconstructions with the masonry of the remains, taken from the photographs, or with another material. Only how Blender shows them changes"))):
+            button.setText(text)
+            button.setToolTip(tip)
+            button.setCheckable(True)
+            self._aspects.addButton(button)
+        self.b_picture = _button(t("Salva immagine...", "Save a picture..."),
+                                 t("La vista di Blender come PNG, con scritto che è una ricostruzione ipotetica",
+                                   "The view of Blender as a PNG, on which it is written that it is a hypothetical reconstruction"))
+        menu = QMenu(self.b_picture)
+        for size in recon_picture.SIZES:
+            menu.addAction(t("{0} pixel", "{0} pixels").format(size)).triggered.connect(lambda _=False, size=size: self.save_picture(size))
+        self.b_picture.setMenu(menu)
+        self.l_aspect = _label(t("Per cambiare aspetto e salvare un'immagine serve Blender collegato.",
+                                 "To change the look and to save a picture Blender has to be connected."))
+        inner.addWidget(_bar(_label(t("Aspetto:", "Look:")), self.b_hypothesis, self.b_realistic, self.b_picture))
+        inner.addWidget(self.l_aspect)
+        self.b_hypothesis.clicked.connect(lambda: self.set_aspect(False))
+        self.b_realistic.clicked.connect(lambda: self.set_aspect(True))
+        self.aspect_box.hide()
+        lay.addWidget(self.aspect_box)
 
     def close_section(self) -> None:
         """Nothing more is shown: the plugin is going."""
@@ -295,6 +389,7 @@ class ReconSection(QWidget):
                 self._stamp = self._files()
                 self.look()  # with the matrix of now: the assistant reads that one
             self.refresh()
+        self.follow_looks()
         if self.bridge() is not self._checked_in or (self.isVisible() and time.monotonic() > self._check_at):
             self.check_forms()
 
@@ -320,6 +415,34 @@ class ReconSection(QWidget):
             self.refresh()
 
         threading.Thread(target=work, name="blender-em-forms", daemon=True).start()
+
+    def follow_looks(self) -> None:
+        """The materials of the cards, and those Blender shows, when something they come from changed: a hypothesis made, accepted or
+        withdrawn, the matrix, the model."""
+        now = self.steps.project()
+        if self._closed or self.dressing or now is None:
+            return
+        model = now.chunk.product_path("model_textured") if hasattr(now.chunk, "product_path") else None
+        of = (self._files(), id(now.chunk), [(e.get("name"), e.get("sha1")) for e in (now.chunk.meta or {}).get("proxies") or []],
+              stamp(model) if model is not None and model.exists() else 0)
+        if of == self._looks_of:
+            return
+        self.dressing, self._looks_of = True, of
+
+        def work():
+            try:
+                self.steps.follow_looks(now)
+            except Refused as exc:  # the rows say it
+                log.info("looks: %s", exc)
+            except Exception:  # the cards go on with what they knew
+                log.exception("the looks of the reconstructions")
+            self.plugin.context.call_in_gui(followed)
+
+        def followed():
+            self.dressing = False
+            self.refresh()
+
+        threading.Thread(target=work, name="blender-em-looks", daemon=True).start()
 
     def _files(self) -> tuple:
         now = self.steps.project()
@@ -360,7 +483,7 @@ class ReconSection(QWidget):
             rows = self.steps.rows()
         except Refused as exc:
             problem = str(exc)
-        shown = (rows, self.bridge() is not None, self.working)
+        shown = (rows, self.bridge() is not None, self.working, self.steps.linked, self.steps.realistic)
         if shown != self._shown:  # or a list that is open would close under the mouse
             self._shown = shown
             while (item := self._list.takeAt(0)) is not None:
@@ -377,6 +500,7 @@ class ReconSection(QWidget):
         self.l_empty.setVisible(bool(problem) or (not rows and works))
         self._show_left(bool(problem))
         self._show_context()
+        self._show_aspect(bool(rows))
         for w in (*self.cards.values(), self.left_box, self.context_box, self.b_refresh, self.b_restart, self.b_install, self.b_doctor):
             w.setEnabled(not self.working)
 
@@ -431,10 +555,47 @@ class ReconSection(QWidget):
         for b in (self.b_install, self.b_restart, self.b_doctor, self.b_refresh):
             b.setVisible(b in shown)
 
+    def _show_aspect(self, there: bool) -> None:
+        on, linked = self.steps.realistic, self.steps.linked
+        self.aspect_box.setVisible(there or on or not self.context_box.isHidden())
+        (self.b_realistic if on else self.b_hypothesis).setChecked(True)
+        for b in (self.b_hypothesis, self.b_realistic, self.b_picture):
+            b.setEnabled(linked and not self.working)
+        self.l_aspect.setVisible(not linked)
+
+    def _show_kinds(self, names: list[str]) -> None:
+        """The materials of the environment: one for each kind of object, in both looks."""
+        looks = self.steps.context_looks()
+        kinds: dict[tuple, list[str]] = {}
+        for n in sorted(names):
+            kinds.setdefault((_stem(n), looks.get(n)), []).append(n)
+        shown = (kinds, self.steps.linked, self.working)
+        if shown == self._kinds_shown:  # or a list that is open would close under the mouse
+            return
+        self._kinds_shown, self.context_rows = shown, []
+        while (item := self._kinds.takeAt(0)) is not None:
+            item.widget().hide()
+            item.widget().deleteLater()
+        if not kinds:
+            return
+        holder = QWidget()
+        grid = QGridLayout(holder)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setColumnStretch(1, 1)
+        options = [(None, t("Nessuno", "None")), *((k, t(*names)) for k, names in recon_aspect.PALETTE.items())]
+        for (stem, has), mine in kinds.items():
+            label = _label(f"{stem} ({len(mine)})" if len(mine) > 1 else mine[0])
+            combo = _choice(grid, label, options, has, lambda v, mine=mine: self.set_context(mine, v))
+            combo.setToolTip(t("Il materiale, in tutti e due gli aspetti", "The material, in both looks"))
+            combo.setEnabled(self.steps.linked and not self.working)
+            self.context_rows.append(_Kind(label, combo))
+        self._kinds.addWidget(holder)
+
     def _show_context(self) -> None:
         seen = self.steps.seen
         names = seen["context"] if seen is not None else []
         self.context_box.setVisible(bool(names))
+        self._show_kinds(names)
         if names:
             self.l_context.setText(t("In «{0}»: {1} {2}. Piante, terreno, acqua che aiutano a leggere la scena: sono illustrative, non ipotesi né unità, e "
                                      "non entrano nel chunk né nella matrice.",
@@ -475,8 +636,8 @@ class ReconSection(QWidget):
             self.look()
 
     def proposed(self) -> None:
-        """The assistant proposed something: from its thread."""
-        self.plugin.context.call_in_gui(lambda: (self.refresh(), self.look()))
+        """The assistant proposed something, or gave the environment a material: from its thread."""
+        self.plugin.context.call_in_gui(lambda: (self.refresh(), self.look(), self.follow_looks()))
 
     # -- doing ----------------------------------------------------------------------------------
 
@@ -548,6 +709,45 @@ class ReconSection(QWidget):
         self._stamp = self._files()
         self.plugin.refresh_pane()
         self.look()
+
+    def _dress(self, title: str, step) -> None:
+        """``step(progress, now)``, which says what Blender does not show yet. The photographs may have to be looked at: it can be cancelled."""
+        now = self.steps.project()
+        self._run(title, lambda p: step(p, now), lambda said: said and self._say("warning", said, now), now)
+        self._shown = self._kinds_shown = None  # until it is done, and if it is given up, what is so and not what was picked
+        self.refresh()
+
+    def set_aspect(self, realistic: bool) -> None:
+        if realistic != self.steps.realistic:
+            self._dress(t("Aspetto delle ricostruzioni", "Look of the reconstructions"), lambda p, now: self.steps.set_aspect(realistic, p, now))
+
+    def set_look(self, key: str, look: str) -> None:
+        self._dress(t("Materiale della ricostruzione", "Material of the reconstruction"), lambda p, now: self.steps.set_look(key, look, p, now))
+
+    def set_context(self, names: list[str], look: str | None) -> None:
+        self._dress(t("Materiale dell'ambiente", "Material of the environment"), lambda p, now: self.steps.set_context(names, look, p, now))
+
+    def save_picture(self, size: int) -> None:
+        """The view of Blender into a file the user names. The dialog asks before another is written over; for a name completed here it
+        is asked here."""
+        now, settings = self.steps.project(), self.plugin.context.settings
+        folder = Path(settings.get(PICTURES) or Path.home())
+        name = t("ricostruzione", "reconstruction") + f"-{date.today().isoformat()}"
+        start = next(p for k in range(1, 1000) if not (p := (folder if folder.is_dir() else Path.home()) / f"{name}{f'-{k}' if k > 1 else ''}.png").exists())
+        picked, _ = QFileDialog.getSaveFileName(self.plugin.context.window, t("Salva immagine", "Save a picture"), str(start), "PNG (*.png)")
+        if not picked or now is None:
+            return
+        path = Path(picked)
+        if path.suffix.lower() != ".png":
+            path = path.with_name(path.name + ".png")
+            if path.exists() and not self.plugin._confirm(t("{0} c'è già. Sostituirlo?", "{0} is already there. Replace it?").format(path.name),
+                                                          t("Sostituisci", "Replace")):
+                return
+        settings[PICTURES] = str(path.parent)
+        self.plugin.context.save_settings()
+        over = path.exists()
+        self._run(t("Immagine della ricostruzione", "Picture of the reconstruction"), lambda p: self.steps.picture(size, path, over, p, now),
+                  lambda _: self._say("info", t("Immagine salvata: {0}", "Picture saved: {0}").format(path), now), now)
 
     def choose(self, key: str, **what) -> None:
         try:

@@ -210,7 +210,7 @@ def test_a_hypothesis_without_its_masonry_stays_and_says_why(dig):
     dig.export()
     (dig.chunk.data_dir / "model_texture.jpg").unlink()
     left = dig.update()["left"]
-    assert "model_texture.jpg" in left["Muro nord"] and scene.read_manifest(dig.folders.base)["looks"]["proposals"] == []
+    assert "model_texture.jpg" in left[p.id] and scene.read_manifest(dig.folders.base)["looks"]["proposals"] == []
 
 
 def test_the_context_has_its_materials_in_both_looks(dig):

@@ -23,8 +23,9 @@ FOLDER = "ppg_ask"
 SECONDS = 30.0  # to wait for an answer: a Blender that is rendering gives none
 
 
-def ask(folders: Folders, what: dict, check: Callable[[], None] | None = None, seconds: float = SECONDS) -> dict:
+def ask(folders: Folders, what: dict, check: Callable[[], None] | None = None, seconds: float | None = None) -> dict:
     """The answer of Blender to ``what``; a picture is under ``picture``, its rows from the top. ``check``: raises to give up."""
+    seconds = SECONDS if seconds is None else seconds
     folder, name = folders.base / FOLDER, uuid.uuid4().hex
     question, answer, picture, part = (folder / f"{name}{end}" for end in (".json", ".out", ".npy", ".part"))
     try:

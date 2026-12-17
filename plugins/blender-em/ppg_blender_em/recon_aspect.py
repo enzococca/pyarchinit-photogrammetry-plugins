@@ -58,6 +58,16 @@ def set_aspect(folders: Folders, on: str) -> None:
     _say(folders, on=on)
 
 
+def context(folders: Folders) -> dict[str, str]:
+    """The materials of the objects of the context, by their name in Blender."""
+    return _said(folders)["context"]
+
+
+def told(folders: Folders) -> bool:
+    """Whether the manifest says anything of the looks."""
+    return bool((read_manifest(folders.base) or {}).get("looks"))
+
+
 def set_context(folders: Folders, looks: dict[str, str | None]) -> None:
     """The materials of objects of the context, by their name in Blender; None: no longer one of these."""
     for key in looks.values():
@@ -79,12 +89,27 @@ def set_look(folders: Folders, proposal: str, key: str) -> None:
         ledger.save(replace(p, look=key, chosen={**{k: v for k, v in p.chosen.items() if k != "look"}, **({"look": key} if key else {})}))
 
 
+def put_back(folders: Folders, before: Proposal) -> None:
+    """The look ``before`` had, as it was: the user changed their mind."""
+    ledger = Ledger(folders)
+    with _LOCK:
+        p = ledger.get(before.id)
+        if p is not None:
+            ledger.save(replace(p, look=before.look, chosen={**{k: v for k, v in p.chosen.items() if k != "look"},
+                                                             **{k: v for k, v in before.chosen.items() if k == "look"}}))
+
+
 def name_of(key: str, matrix) -> str:
     """A look as the user, and the assistant, read it: "Come 1.USM2", "Intonaco"."""
     if key.startswith(UNIT):
         unit = _unit(key, matrix)
         return t("Come {0}", "As {0}").format(unit.name if unit is not None else "?")
     return t(*PALETTE[key]) if key in PALETTE else key
+
+
+def short(name: str) -> str:
+    """The unit of "Come 1.USM2"."""
+    return name.removeprefix(t("Come ", "As "))
 
 
 def key_of(said: str, completes: list[dict]) -> str | None:
@@ -147,7 +172,7 @@ def _tile(chunk, folders: Folders, unit, known: dict, progress) -> dict:
 
 def section(chunk, folders: Folders, matrix, shift, progress=None) -> tuple[dict, dict]:
     """What the manifest says under ``looks``, making the tiles that are missing; and the hypotheses that stay as they are,
-    ``{name: why}``. Nothing is said as long as *Ipotesi* is on and the context has no materials."""
+    ``{id: why}``. Nothing is said as long as *Ipotesi* is on and the context has no materials."""
     from pyarchinit_photogrammetry.core.progress import as_progress
 
     progress, said = as_progress(progress), _said(folders)
@@ -162,7 +187,7 @@ def section(chunk, folders: Folders, matrix, shift, progress=None) -> tuple[dict
             try:
                 look = _tile(chunk, folders, unit, tiles, progress)
             except (ReconError, OSError, ValueError, KeyError) as exc:
-                left[p.name] = str(exc)
+                left[p.id] = str(exc)
                 log.warning("%s: %s", p.name, exc)
                 continue
             if look["course_m"]:  # Blender shows the site lowered by the shift
@@ -201,4 +226,5 @@ def update(chunk, folders: Folders, matrix, progress=None) -> dict:
         return {"left": left, "written": True}
 
 
-__all__ = ["HYPOTHESIS", "PALETTE", "REALISTIC", "aspect", "choices", "key_of", "look_of", "name_of", "section", "set_aspect", "set_context", "set_look", "update"]
+__all__ = ["HYPOTHESIS", "PALETTE", "REALISTIC", "aspect", "choices", "context", "key_of", "look_of", "name_of", "put_back", "section", "set_aspect",
+           "short", "set_context", "set_look", "told", "update"]
