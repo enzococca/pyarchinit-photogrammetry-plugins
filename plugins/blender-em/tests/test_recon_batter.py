@@ -242,6 +242,60 @@ def test_the_batter_of_a_stretch_of_a_curved_wall():
     assert found["outer"] == pytest.approx((9, 0), abs=0.3) and found["inner"] == pytest.approx((0, 0), abs=0.3)
 
 
+@pytest.mark.parametrize("batter", [(0, 5), (0, 0), (5, 0), (3, 2)])
+def test_both_faces_are_measured_whatever_the_first_leans(batter):
+    """An upright outer face is not how high the remains are: the inner one after it has its batter too."""
+    for plan in (TOWER, oval(4, 4).difference(oval(2.8, 2.8)), rectangle(0, 0, 6, 5).difference(rectangle(1, 1, 5, 4))):
+        found = recon_batter.measured(recon_batter.Remains(*mesh(recon_shapes.prism(plan, 0.0, 2.0, batter))))
+        assert found["outer"] == pytest.approx((batter[0], 0), abs=0.3) and found["inner"] == pytest.approx((batter[1], 0), abs=0.4)
+
+
+ROUND, OVAL = oval(4, 4).difference(oval(2.8, 2.8)), oval(5, 4).difference(oval(3.8, 2.8))  # walls of 1.2 m
+
+
+def leaned(shape, degrees, towards=30.0):
+    """The mesh of a solid whose axis leans ``degrees`` towards a direction, anticlockwise from the east."""
+    v, f = mesh(shape)
+    v[:, :2] += v[:, 2:] * TAN(degrees) * np.array([math.cos(math.radians(towards)), math.sin(math.radians(towards))])
+    return v, f
+
+
+def seen_from_above(shape, degrees, noise=0.01, step=0.05, towards=30.0):
+    """The same as a survey gives it: a height for each cell, so that nothing is under what overhangs, the faces rough by ``noise``."""
+    remains, rng = recon_batter.Remains(*leaned(shape, degrees, towards)), np.random.default_rng(4)
+
+    def height(x, y):
+        x, y = (k + rng.normal(0, noise, k.shape) for k in (x, y))
+        out = np.zeros(x.shape)
+        for z in np.linspace(remains.low, remains.high, 120):
+            out[shapely.contains_xy(remains.at(z), x, y)] = z
+        return out
+
+    return relief(height, half=8.0, step=step)
+
+
+@pytest.mark.parametrize("plan", [ROUND, OVAL], ids=["round", "oval"])
+@pytest.mark.parametrize("high", [3.0, 6.0, 10.0])
+@pytest.mark.parametrize("batter", [0.0, 5.0])
+@pytest.mark.parametrize("axis", [2.0, 5.0, 7.5, 10.0])
+def test_each_face_of_a_tower_that_leans_is_measured_against_itself(plan, high, batter, axis):
+    """Not against the one behind it, which the wall has come to once it has shifted by half of its thickness."""
+    for clean in (True, False):
+        shape = recon_shapes.prism(plan, 0.0, high, (batter, 0))
+        found = recon_batter.around(recon_batter.Remains(*(leaned(shape, axis) if clean else seen_from_above(shape, axis))))
+        into = -(found.looks @ [math.cos(math.radians(30)), math.sin(math.radians(30))]) * TAN(axis) + np.where(found.inner, 0, TAN(batter))
+        want = np.degrees(np.arctan(into if clean else np.maximum(into, 0)))
+        off = np.abs(np.degrees(np.arctan(found.rates)) - want)
+        assert np.median(off) < (0.2 if clean else 1.0) and np.percentile(off, 90) < (0.6 if clean else 2.5), clean
+
+
+def test_a_tall_tower_that_does_not_lean_has_the_batter_it_has():
+    """Walls of 1.5 m, 8 m high with 8 degrees: more than half of the wall is gone at the top."""
+    tower = oval(5, 5).difference(oval(3.5, 3.5))
+    found = recon_batter.measured(recon_batter.Remains(*mesh(recon_shapes.prism(tower, 0.0, 8.0, (8, 0)))))
+    assert found["outer"] == pytest.approx((8, 0), abs=0.2) and found["inner"] == pytest.approx((0, 0), abs=0.2)
+
+
 def sides(height, *lean) -> tuple:
     """A wall of 8 by 1 m, its south, east, north and west faces leaning so many degrees inwards."""
     s, e, n, w = (height * TAN(k) for k in lean)

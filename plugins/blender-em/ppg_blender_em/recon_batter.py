@@ -215,25 +215,36 @@ class Apart(NamedTuple):
     high: float
 
 
-def _faces(plan, circle) -> dict[str, np.ndarray]:
-    """Points at even steps along the outer faces of ``plan`` and along the inner ones, each with the way the face looks to: those of
-    its rooms and, of a stretch of a curved wall, the side of its centre. ``circle(stretch)`` gives its circle, or None."""
+class Faces(NamedTuple):
+    """Points at even steps along the edges of a plan."""
+
+    places: np.ndarray  # x, y
+    looks: np.ndarray  # the way the face looks to
+    room: np.ndarray  # whether it is on the edge of a room
+    inner: np.ndarray  # the same, and the side of its centre of a stretch of a curved wall
+    ends: np.ndarray  # the short sides of such a stretch, which are of neither face
+
+    def of(self, which) -> Faces:
+        return Faces(*(k[which] for k in self))
+
+
+def _faces(plan, circle=None) -> Faces:
+    """The faces of ``plan``. ``circle(stretch)`` gives the circle of a curved wall, or None."""
     step = max(0.02, plan.length / 900)
-    out: dict[str, list] = {"outer": [], "inner": []}
+    out = []
     for part in shapely.get_parts(shapely.orient_polygons(plan)):
+        found = circle(part) if circle and not part.interiors else None
         for k, ring in enumerate((part.exterior, *part.interiors)):
             at = np.arange(step / 2, ring.length, step)
             edge, before, after = (shapely.get_coordinates(shapely.line_interpolate_point(ring, (at + by) % ring.length)) for by in (0, -0.15, 0.15))
             along = after - before
-            edge = np.column_stack([edge, np.column_stack([along[:, 1], -along[:, 0]]) / np.maximum(np.hypot(*along.T), 1e-9)[:, None]])
-            found = circle(part) if circle and not part.interiors else None
-            if not found or "inner_radius" not in found:
-                out["inner" if k else "outer"].append(edge)
-                continue
-            far, low, high = np.hypot(*(edge[:, :2] - found["centre"]).T), found["inner_radius"], found["outer_radius"]
-            out["outer"].append(edge[far > (low + 3 * high) / 4])
-            out["inner"].append(edge[far < (3 * low + high) / 4])
-    return {side: np.concatenate(points) for side, points in out.items() if sum(map(len, points))}
+            looks = np.column_stack([along[:, 1], -along[:, 0]]) / np.maximum(np.hypot(*along.T), 1e-9)[:, None]
+            inner, ends = np.full(len(at), k > 0), np.zeros(len(at), bool)
+            if found and "inner_radius" in found:
+                far = (np.hypot(*(edge - found["centre"]).T) - found["inner_radius"]) / (found["outer_radius"] - found["inner_radius"])
+                inner, ends = far < 0.5, np.abs(far - 0.5) <= 0.25
+            out.append(Faces(edge, looks, np.full(len(at), k > 0), inner, ends))
+    return Faces(*map(np.concatenate, zip(*out)))
 
 
 def _apart(leans: np.ndarray, looks: np.ndarray) -> Apart | None:
@@ -251,35 +262,68 @@ def _apart(leans: np.ndarray, looks: np.ndarray) -> Apart | None:
     return Apart(*map(float, far)) if tilted or kinds else None
 
 
+class Around(NamedTuple):
+    """The faces of what stands, point by point: where they are at the top, the way they look to, which are the inner ones, and how far
+    each goes into the wall at every metre of height."""
+
+    places: np.ndarray
+    looks: np.ndarray
+    inner: np.ndarray
+    rates: np.ndarray
+
+
+def _levels(remains: Remains) -> np.ndarray:
+    """The heights the faces are measured at: above the rubble, and not at the very top, where a survey cuts the edge."""
+    return np.linspace(remains.low + FOOT * (remains.top - remains.low), remains.top, 10)[:-1]
+
+
+def _behind(face: Faces, edge: Faces, shift) -> np.ndarray:
+    """How far each point of ``face`` is inside the same face of another level, ``edge``, put back by ``shift``: the one that looks
+    the same way. The nearest of all is the one behind, once a thin wall has shifted."""
+    way = edge.places + shift - face.places[:, None]
+    same = (face.looks @ edge.looks.T > 0.5) & (face.room[:, None] == edge.room)
+    near = np.where(same, (way**2).sum(2), np.inf).argmin(1)
+    off = (way[np.arange(len(near)), near] * edge.looks[near]).sum(1)
+    return np.where(same.any(1), off, np.nan)
+
+
+def around(remains: Remains, circle=None) -> Around:
+    """How each face of what stands leans. ``circle``: see :func:`_faces`."""
+    levels = _levels(remains)
+    face = _faces(remains.plan(levels[-1])[0], circle)
+    face, edges = face.of(~face.ends), [_faces(remains.at(z)) for z in levels]
+    a, b = np.triu_indices(len(levels), 1)
+    aside = np.zeros(2)  # metres the whole goes at every metre: with that put back, each point is in front of its own place below
+    for _ in range(3):
+        off = np.array([_behind(face, edge, aside * (levels[-1] - z)) for z, edge in zip(levels, edges)])
+        rates = -np.nanmedian((off[b] - off[a]) / (levels[b] - levels[a])[:, None], axis=0) - face.looks @ aside  # of every two levels: one that is cut counts little
+        aside = -np.linalg.lstsq(np.column_stack([~face.inner, face.inner, face.looks]).astype(float), rates, rcond=None)[0][2:]
+    return Around(face.places, face.looks, face.inner, rates)
+
+
 def measured(remains: Remains, circle=None) -> dict[str, tuple[float, float] | Apart | str]:
     """The batter of the ``outer`` and of the ``inner`` faces of what stands, in degrees, and how much it changes from stretch
     to stretch; :class:`Apart` where one does not describe them, "low" or "rough" where there is none to tell. ``circle``: see
     :func:`_faces`."""
-    levels = np.linspace(remains.low + FOOT * (remains.top - remains.low), remains.top, 10)
-    levels, high = levels[:-1], levels[-1] - levels[0]  # not at the very top, where a survey cuts the edge
-    plans = [remains.at(z) for z in levels]
+    tall = np.ptp(np.append(_levels(remains), remains.top)) >= LOW
+    found = around(remains, circle)
     out: dict = {}
-    for side, points in _faces(remains.plan(levels[-1])[0], circle).items():
-        if high < LOW:
+    for side, inner in (("outer", False), ("inner", True)):
+        if not len(own := np.flatnonzero(found.inner == inner)):
+            continue
+        if not tall:
             out[side] = "low"
             continue
-        places = shapely.points(points[:, :2])
-        off = []
-        for plan in plans:  # how far into the wall of below each point is
-            shapely.prepare(plan)
-            off.append(shapely.distance(plan.boundary, places) * np.where(shapely.contains(plan, places), 1, -1))
-        a, b = np.triu_indices(len(levels), 1)
-        slope = np.median((np.array(off)[b] - np.array(off)[a]) / (levels[b] - levels[a])[:, None], axis=0)  # of every two levels: one that is cut counts little
-        leans = np.degrees(np.arctan(-slope))
-        around = np.array([np.median(k) for k in np.array_split(leans, SECTORS) if len(k)])
-        stretches = [k for k in np.array_split(np.arange(len(leans)), 2 * SECTORS) if len(k) and np.hypot(*points[k, 2:].mean(0)) > 0.8]  # no corner within
-        if len(stretches) > 4 and (apart := _apart(np.array([np.median(leans[k]) for k in stretches]), np.array([points[k, 2:].mean(0) for k in stretches]))):
+        leans, looks = np.degrees(np.arctan(found.rates[own])), found.looks[own]
+        sectors = np.array([np.median(k) for k in np.array_split(leans, SECTORS) if len(k)])
+        stretches = [k for k in np.array_split(np.arange(len(leans)), 2 * SECTORS) if len(k) and np.hypot(*looks[k].mean(0)) > 0.8]  # no corner within
+        if len(stretches) > 4 and (apart := _apart(np.array([np.median(leans[k]) for k in stretches]), np.array([looks[k].mean(0) for k in stretches]))):
             out[side] = apart
             continue
-        low, high = np.percentile(around, [16, 84])
-        spread = float(high - low) / 2
-        out[side] = "rough" if spread > ROUGH else (float(np.median(around)), spread)
+        least, most = np.percentile(sectors, [16, 84])
+        spread = float(most - least) / 2
+        out[side] = "rough" if spread > ROUGH else (float(np.median(sectors)), spread)
     return out
 
 
-__all__ = ["AWAY", "Apart", "LOW", "Remains", "fitted", "margin", "measured", "meeting", "moved", "section"]
+__all__ = ["AWAY", "Apart", "LOW", "Remains", "around", "fitted", "margin", "measured", "meeting", "moved", "section"]
