@@ -97,6 +97,7 @@ class FakeBlender:
         self.before_batch = None
         self.shift = [300000.0, 4500000.0, 99.0]  # ppg_shift of the scene, None: the live link never ran
         self.shapes = {}  # name: (vertices, faces, 4x4 matrix) of a mesh, Z up; a box when it is not here, None: no faces
+        self.places = {}  # the matrix of an empty
         self.hidden = set()
         self.islands = {}  # how many, when not one
         self.cages = {}  # the bound_box of an object when it is not the box of its surface: (low, high) in its own space
@@ -246,7 +247,7 @@ class FakeBlender:
         if kind == "object":
             if name not in self.objects and name not in self.elsewhere:
                 raise Failed(f"Invalid arguments: no object named '{name}'; available: US12")
-            rows = np.asarray((self.shapes.get(name) or (0, 0, np.eye(4)))[2], float)
+            rows = self._world(name)
             rows = " ".join("(" + ", ".join(_num(v) for v in row) + ")" for row in rows)
             parent = self.objects.get(name, {}).get("parent")
             return f'<Object "{name}">\n  type: MESH\n' + (f'  parent: <Object "{parent}">\n' if parent else "") + f"  matrix_world: [{rows}]\n"
@@ -278,6 +279,10 @@ class FakeBlender:
             lines.append(f"{n}: {_ends(corners @ place[:3, :3].T + place[:3, 3])}")
         return "\n".join(lines)
 
+    def _world(self, name) -> np.ndarray:
+        shape = self.shapes.get(name)
+        return np.asarray(shape[2] if shape else self.places.get(name, np.eye(4)), float)
+
     def _file(self, a):
         """Export to glTF, as Blender does: Y up, a node per object with its place, single precision."""
         import trimesh
@@ -290,12 +295,19 @@ class FakeBlender:
                 raise Failed(f"Invalid arguments: '{n}' is hidden or not in the active view layer, so operators cannot act on it; make it visible first")
         up = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1.0]])
         scene = trimesh.Scene()
+
+        def place(n):  # under a parent of the same file, a node says where it is from that
+            above = self.objects[n].get("parent") if n in self.objects else None
+            if above in a["objects"]:
+                return place(above) @ _placed(np.linalg.inv(self._world(above)) @ self._world(n))
+            return _placed(self._world(n))
+
         shapes = [(n, self.shapes.get(n, box()) if self.objects[n]["type"] == "MESH" else self.shapes.get(n)) for n in a["objects"]]
         shapes += [self.instanced[n] for n in a["objects"] if n in self.instanced]
         for k, (n, shape) in enumerate(shapes):
             if shape is not None:
                 vertices, faces, matrix = shape
-                matrix = _placed(matrix)
+                matrix = place(n) if k < len(a["objects"]) else matrix
                 mesh = trimesh.Trimesh(np.asarray(vertices, float) @ up[:3, :3].T, faces, process=False)
                 scene.add_geometry(mesh, node_name=f"{k}#{n}", geom_name=f"{k} mesh", transform=up @ np.asarray(matrix, float) @ up.T)
         raw = _named(scene.export(file_type="glb")) if scene.geometry else GLB_EMPTY

@@ -258,6 +258,26 @@ def test_a_shape_gltf_cannot_say_is_refused(work):
     assert work.proxies()["USVs1"]["volume_m3"] == pytest.approx(12, abs=1e-3)
 
 
+def test_a_shear_the_file_can_say_is_not_refused(work):
+    """The parent is in the same export: the file has both places, one on the other."""
+    work.blender.add("Perno", "Età romana", kind="EMPTY")
+    p, alone = work.accepted("Muro", "Perno"), work.accepted("Merlo")
+    vertices, faces, turned = box((2, 1, 3), (4, 5, 6), np.pi / 6)
+    work.blender.places["Perno"] = np.diag([2, 1, 1, 1.0])
+    for name in ("Muro", "Merlo"):
+        work.blender.objects[name]["parent"] = "Perno"
+        work.blender.shapes[name] = (vertices, faces, np.diag([2, 1, 1, 1.0]) @ turned)
+    deliver(p, work.session)
+    work.take()
+    assert work.proxies()["USVs1"]["volume_m3"] == pytest.approx(12, abs=1e-3)
+    with pytest.raises(recon.Refused, match="Merlo.*scala"):
+        deliver(alone, work.session)
+    work.blender.places["Perno"] = np.diag([2, 1, 1, 1.0]) @ turned  # now sheared itself, under something else
+    work.blender.objects["Perno"]["parent"] = "Merlo"
+    with pytest.raises(recon.Refused, match="Perno.*scala"):
+        deliver(p, work.session)
+
+
 def test_what_an_empty_brings_along_is_refused(work):
     work.blender.add("Perno", "Età romana", kind="EMPTY")
     p = work.accepted("Muro", "Perno")

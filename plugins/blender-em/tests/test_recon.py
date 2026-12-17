@@ -1066,8 +1066,11 @@ def test_one_accepted_half_way_is_not_replaced(em, folders, monkeypatch):
     monkeypatch.setattr(Ledger, "_put", put)
     assert Ledger(folders).get(old.id).state == "proposed"
     for matrix in (emjson.load(em), replace(emjson.load(em), path=None)):
-        with pytest.raises(ReconError, match="Muro nord"):
+        with pytest.raises(ReconError, match="Muro nord.*ccettala di nuovo") as said:
             recon.propose(given(objects=old.objects), matrix, folders)
+        assert "ritira" not in str(said.value)
+    with pytest.raises(ReconError, match="ccettala di nuovo"):
+        recon.discard(old, folders)
     accept(old, emjson.load(em), folders)
     assert live_ones(folders) == [old.id]
 
@@ -1102,3 +1105,32 @@ def test_what_may_go_from_blender_with_a_discarded_one(em, folders):
     assert recon.discard(old, folders) == [] and Ledger(folders).get(old.id).state == "superseded"
     assert recon.discard(new, folders) == ["Muro"] and Ledger(folders).get(new.id).state == "discarded"
     assert proposed(em, folders, objects=["Muro"]).unit == "1.USVs2"  # the number of a discarded one stays its own
+
+
+def test_a_choice_that_no_longer_fits_is_dropped_and_said(tmp_path):
+    em = site(tmp_path)
+    folders = scene.project_folders(emjson=em)
+    old = proposed(em, folders, epoch={"id": "e2", "name": "Fase II"})
+    choose(old, emjson.load(em), folders, later=True)  # than US 12, of Fase I
+    silent = {"later": None, "epoch": {"id": "e1", "name": "Fase I"}, "completes": [{"id": "n13", "name": "1.US13"}]}
+    answer = recon.propose(given(objects=old.objects, **silent), emjson.load(em), folders)  # US 13 is of Fase II
+    new = Ledger(folders).get(answer["id"])
+    assert new.later is False and "later" not in new.chosen and "kept" not in answer
+    assert any("aggiunta posteriore" in x for x in answer["warnings"])
+    with pytest.raises(ReconError, match="posteriore"):  # said by the model: refused as before
+        recon.propose(given(objects=old.objects, **{**silent, "later": True}), emjson.load(em), folders)
+    # an epoch of another graph
+    doc = json.loads(em.read_text(encoding="utf-8"))
+    doc["graphs"]["Altro"] = {"graph_id": "Altro", "name": "Altro", "edges": [{"id": "h", "edge_type": "has_first_epoch", "source": "m1", "target": "x1"}],
+                              "nodes": [{"id": "x1", "node_type": "EpochNode", "name": "Medioevo", "data": {"start_time": 900, "end_time": 1200}},
+                                        {"id": "m1", "node_type": "US", "name": "7.US70", "data": {"us": "70", "area": "7", "unita_tipo": "US",
+                                                                                                  "node_uuid": "m1", "sito": "Prova"}}]}
+    em.write_text(json.dumps(doc), encoding="utf-8")
+    choose(new, emjson.load(em), folders, epoch="Fase III")
+    moved = given(objects=old.objects, epoch=None, completes=[{"id": "m1", "name": "7.US70"}])
+    answer = recon.propose({**moved, "built_in": {"id": "x1", "name": "Medioevo"}}, emjson.load(em), folders)
+    assert answer["epoch"] == "Medioevo" and "kept" not in answer and any("Fase III" in x for x in answer["warnings"])
+    choose(Ledger(folders).get(answer["id"]), emjson.load(em), folders, epoch="Medioevo", area="7")
+    back = recon.propose(given(objects=old.objects, epoch=None), emjson.load(em), folders)
+    assert back["epoch"] is None and back["to_choose"] == ["epoch"] and len(back["warnings"]) == 2
+    assert "Medioevo" in str(back["warnings"]) and "area 7" in str(back["warnings"])

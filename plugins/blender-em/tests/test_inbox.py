@@ -84,14 +84,57 @@ def test_solids_that_overlap_have_an_approximate_volume():
     assert inbox.measure(v + far, f)["volume_m3"] == pytest.approx(8, abs=1e-4)
 
 
-def test_one_body_is_not_sampled(monkeypatch):
-    """A closed solid in one piece has its exact volume: nothing to look for."""
-    calls, columns = [], inbox._columns
-    monkeypatch.setattr(inbox, "_columns", lambda *a, **k: calls.append(1) or columns(*a, **k))
-    wall = _box(0, 0, 0, 2, 1, 3)
-    assert inbox.measure(wall.vertices, wall.faces)["volume_m3"] == pytest.approx(6) and not calls
-    inbox.measure(*_joined(wall, _box(0, 0, 3, 2, 1, 4)))
-    assert calls
+def _crossing() -> list:
+    """Two closed bodies in one piece whose surface goes through itself, with their true volume."""
+    import trimesh
+
+    # a dug US of 10 x 10 m: its lower face, a plane 1 m under the upper one, rises above it towards a corner
+    side = np.linspace(0, 10, 21)
+    x, y = (g.ravel() for g in np.meshgrid(side, side, indexing="ij"))
+    deep = -0.5 + np.maximum(x + y - 14, 0) * 0.3
+    k = np.arange(441).reshape(21, 21)
+    a, b, c, d = (q.ravel() for q in (k[:-1, :-1], k[1:, :-1], k[1:, 1:], k[:-1, 1:]))
+    up = np.r_[np.c_[a, b, c], np.c_[a, c, d]]
+    rim = np.r_[k[:, 0], k[-1, 1:], k[-2::-1, -1], k[0, -2:0:-1]]
+    after = np.roll(rim, -1)
+    dug = trimesh.Trimesh(np.r_[np.c_[x, y, 0 * x], np.c_[x, y, deep]],
+                          np.r_[up, up[:, ::-1] + 441, np.c_[rim, rim + 441, after + 441], np.c_[rim, after + 441, after]], process=True)
+    fine = (np.arange(4000) + .5) / 400
+    solid = np.abs(-0.5 + np.maximum(fine[:, None] + fine[None] - 14, 0) * 0.3).mean() * 100
+    # an extruded bow-tie: its two halves turn opposite ways
+    tie = np.array([[0, 0], [2, 2], [2, 0], [0, 2]], float)
+    tie = trimesh.Trimesh(np.r_[np.c_[tie, np.zeros(4)], np.c_[tie, np.ones(4)]],
+                          [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], *(t for i in range(4) for j in [(i + 1) % 4] for t in ([i, j, j + 4], [i, j + 4, i + 4]))],
+                          process=True)
+    return [(dug, solid), (tie, 2.0)]
+
+
+def test_one_body_that_crosses_itself():
+    """Watertight and in one piece, and still its signed volume is wrong."""
+    for body, true in _crossing():
+        assert body.is_watertight and inbox._one_piece(body) and abs(abs(body.volume) - true) > 0.5
+        m = inbox.measure(body.vertices, body.faces)
+        assert m["closed"] and m["approximate"] and not m["unchecked"] and m["volume_m3"] == pytest.approx(true, rel=0.02)
+    wall = _box(0, 0, 0, 2, 1, 3).subdivide()
+    m = inbox.measure(wall.vertices, wall.faces)
+    assert m["volume_m3"] == pytest.approx(6) and not m["approximate"] and not m["unchecked"]
+
+
+def test_a_body_too_large_to_check_is_said(tmp_path, monkeypatch):
+    from ppg_blender_em import BlenderEmPlugin, rows_for
+
+    doc, em_path = project(tmp_path, model=False), tmp_path / "s.em.json"
+    emjson(em_path, units=[("1", "US", "1"), ("1", "USM", "2")])
+    folders = scene.project_folders(emjson=em_path)
+    monkeypatch.setattr(inbox, "CHECKED_FACES", 11)
+    _send(folders, "1.US1", _box(0, 0, 0, 2, 1, 3), [0, 0, 0])
+    report = inbox.take(doc.chunk, folders, em.load(em_path))
+    entry = next(e for e in doc.chunk.meta["proxies"] if e["name"] == "US1")
+    assert entry["approximate"] is True and entry["unchecked"] is True and entry["volume_m3"] == pytest.approx(6)
+    assert report["unchecked"] == ["US1"] and report["approximate"] == [] and "non controllato" in BlenderEmPlugin._take_text(report)
+    assert "non controllato" in next(r for r in rows_for(doc.chunk, em.load(em_path)) if r["name"] == "1.US1")["info"]
+    parts = _joined(_box(0, 0, 0, 2, 2, 2), _box(1, 0, 0, 3, 2, 2))  # in more pieces it is looked at all the same
+    assert inbox.measure(*parts)["volume_m3"] == pytest.approx(12, rel=0.01) and not inbox.measure(*parts)["unchecked"]
 
 
 def test_what_is_approximate_is_said_and_then_not(tmp_path):

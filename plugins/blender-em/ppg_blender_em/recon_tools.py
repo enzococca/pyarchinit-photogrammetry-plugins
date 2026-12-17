@@ -141,19 +141,29 @@ def _solids(path: Path) -> list[str] | None:
         return None
 
 
-def _sheared(text: str) -> bool:
-    """Whether an object, as ``inspect`` prints it, stands in the scene with a shear, which a node of glTF cannot say: the
-    axes of its world matrix are not perpendicular. The matrix has three decimals: when its scale is too small for them
-    to tell, an object that follows another counts as sheared, as nothing would say it later; one alone has no shear."""
+def _world(text: str) -> np.ndarray | None:
+    """The ``matrix_world`` of an object as ``inspect`` prints it, with three decimals."""
     found = re.search(r"^  matrix_world: \[(\(.*\))\]$", text, re.M)
     rows = [[float(v) for v in row.split(",")] for row in re.findall(r"\(([-\d., ]+)\)", found[1])] if found else []
-    if [len(r) for r in rows] != [4] * 4:
+    return np.array(rows) if [len(r) for r in rows] == [4] * 4 else None
+
+
+def _sheared(text: str, above: str | None = None) -> bool:
+    """Whether an object, as ``inspect`` prints it, has a shear, which a node of glTF cannot say: the axes of its matrix are
+    not perpendicular - the one from its parent when that, ``above``, is in the file too. When the scale is too small for
+    the three decimals to tell, an object that follows another counts as sheared, as nothing would say it later; one alone
+    has no shear."""
+    world, parent = _world(text), _world(above) if above else np.eye(4)
+    if world is None or parent is None:
         return True
-    axes = np.array(rows)[:3, :3].T
-    sizes = np.linalg.norm(axes, axis=1)
     tied = re.search(r"^  (parent: <|constraints: \[[1-9])", text, re.M) is not None
+    if not np.linalg.norm(parent[:3, :3], axis=0).all() or abs(np.linalg.det(parent[:3, :3])) < 1e-12:
+        return True
+    back = np.linalg.inv(parent[:3, :3])
+    axes, blur = (back @ world[:3, :3]).T, 0.0005 * np.linalg.norm(back, 2)
+    sizes = np.linalg.norm(axes, axis=1)
     for i, j in ((0, 1), (0, 2), (1, 2)):
-        unsure = 0.0005 * (1 / sizes[i] + 1 / sizes[j]) if sizes[i] and sizes[j] else 1.0
+        unsure = blur * (1 / sizes[i] + 1 / sizes[j] + (2 if above else 0)) if sizes[i] and sizes[j] else 1.0
         if unsure > 0.05:
             if tied:
                 return True
@@ -285,8 +295,12 @@ class LiveSession:
                 raise Refused(t("Con gli oggetti della ricostruzione Blender ha esportato anche {0}: togli le istanze di collezione, o rendile reali "
                                 "(Oggetto > Applica > Rendi reali le istanze)", "With the objects of the reconstruction Blender exported {0} too: "
                                 "remove the collection instances, or make them real (Object > Apply > Make Instances Real)").format(", ".join(more)))
-            for name, (here, text) in zip(names, inspected(self._ask, [f"object:{n}" for n in names])):
-                if not here or _sheared(text):
+            for name in names:  # the file says where each is from its parent, when that is in it
+                if found[name]["parent"] in found and found[name]["parent"] not in names:
+                    names.append(found[name]["parent"])
+            seen = dict(zip(names, inspected(self._ask, [f"object:{n}" for n in names])))
+            for name, (here, text) in seen.items():
+                if not here or _sheared(text, seen.get(found[name]["parent"], (True, None))[1]):
                     raise Refused(t("«{0}» nel file non avrebbe la forma che ha in Blender: applica la scala a lui e agli oggetti da cui dipende "
                                     "(Ctrl+A > Scala), poi riprova", "'{0}' would not have in the file the shape it has in Blender: apply the scale "
                                     "to it and to its parents (Ctrl+A > Scale), then try again").format(name))

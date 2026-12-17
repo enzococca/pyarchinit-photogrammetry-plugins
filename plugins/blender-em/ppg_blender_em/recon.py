@@ -551,6 +551,20 @@ def _in_matrix(p: Proposal, matrix: Matrix | None, folders: Folders) -> bool:
                for n in _rows(_read(path, check_overlay), "nodes"))
 
 
+def _not_half_accepted(p: Proposal, matrix: Matrix | None, folders: Folders) -> None:
+    """Raises when the unit of ``p``, proposed in the ledger, is in the matrix already: accepting it again completes it."""
+    if _in_matrix(p, matrix, folders):
+        raise ReconError(t("«{0}» ({1}) è già nella matrice, ma l'accettazione si è interrotta: accettala di nuovo per completarla",
+                           "'{0}' ({1}) is already in the matrix, but accepting it was interrupted: accept it again to complete it").format(p.name, p.unit))
+
+
+def _no_longer(kind: str, value: str) -> str:
+    """The warning for a choice of the user that does not fit the proposal in the place of the one it was made on."""
+    return t("La scelta fatta sulla proposta precedente non vale per questa ed è stata tolta: {0}",
+             "The choice made on the proposal before does not fit this one and was dropped: {0}").format(
+        {"epoch": t("epoca «{0}»", "epoch '{0}'"), "area": t("area {0}", "area {0}"), "later": t("aggiunta posteriore", "later addition")}[kind].format(value))
+
+
 def _inherited(given: dict, replaced: list[Proposal]) -> dict:
     """What the user had chosen on the ``replaced`` proposals, the first of them before, and ``given`` does not say."""
     chosen: dict = {}
@@ -561,7 +575,7 @@ def _inherited(given: dict, replaced: list[Proposal]) -> dict:
 
 def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", provider: str = "", model: str = "") -> dict:
     """A proposal of the assistant (:meth:`.recon_tools.LiveSession`) into the ledger. ``type``, ``epoch`` and ``later``
-    missing or None are not said: then they are those the user chose on the proposal it replaces, else ``built_in`` - the
+    missing or None are not said: then they are those the user chose on the proposal it replaces, where they still fit, else ``built_in`` - the
     epoch its objects are in - for the epoch. It replaces those still to decide on any of its objects; on objects of an
     accepted one it is refused. Returns its ``id``, the name it would have (``unit``), its ``type``, ``epoch`` and
     ``later``, the names of those it ``replaces`` and what it ``kept`` of them, what the user has to choose first
@@ -573,15 +587,16 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
         mine = list(given.get("objects") or [])
         old = [x for x in standing if {*mine} & {*x.objects}]
         for x in old:
-            if x.state == ACCEPTED or _in_matrix(x, matrix, folders):
+            if x.state != ACCEPTED:
+                _not_half_accepted(x, matrix, folders)
+            else:
                 raise ReconError(t("{0}: è già della ricostruzione accettata «{1}» ({2}). Va ritirata prima, oppure costruisci altri oggetti",
                                    "{0}: already of the accepted reconstruction '{1}' ({2}). Withdraw that first, or build other objects").format(
                     ", ".join(n for n in mine if n in x.objects), x.name, x.unit))
         kept = _inherited(given, old)
-        if "epoch" in kept and not any(e.id == kept["epoch"]["id"] or e.name == kept["epoch"]["name"] for e in matrix.epochs):
-            del kept["epoch"]  # the matrix has changed
+        dropped = []
         p = Proposal("", given["name"], given.get("type") or kept.get("type") or TYPES[0],
-                     given.get("epoch") or kept.get("epoch") or given.get("built_in"), list(given.get("completes") or []),
+                     given.get("epoch"), list(given.get("completes") or []),
                      list(given.get("rests_on") or []), given.get("part", "missing"), request, provider, model, mine,
                      measures.get("volume_m3"), measures.get("height_m"), measures.get("box_footprint_m2"), method=given.get("method", ""),
                      later=bool(kept.get("later") if given.get("later") is None else given["later"]),
@@ -597,7 +612,7 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
             if any(a == kept["area"] and (g == kept.get("graph_id") or kept.get("graph_id") not in matrix.graphs) for a, g in places(p, matrix)):
                 p.area, p.graph_id = kept["area"], kept.get("graph_id") or ""
             else:
-                del kept["area"]  # these units are of another
+                dropped.append(_no_longer("area", kept.pop("area") or "-"))
         if "area" not in kept:
             kept.pop("graph_id", None)
         p.chosen = kept
@@ -606,8 +621,26 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
             _settle(p, matrix, ledger, old)
         except AmbiguousArea as exc:
             answer["places"], p.unit = exc.places, ""
+        for epoch in (kept.get("epoch"), given.get("built_in")) if p.epoch is None else ():
+            try:
+                found = _epoch(matrix, epoch["id"], epoch["name"], p.graph_id) if epoch else None
+            except ReconError:  # gone, or of another graph than these units
+                if epoch is kept.get("epoch"):
+                    dropped.append(_no_longer("epoch", kept.pop("epoch")["name"]))
+                continue
+            if found is not None:
+                p.epoch = {"id": found.id, "name": found.name}
+                break
         if p.epoch is not None:
-            _relations(p, matrix)
+            try:
+                _relations(p, matrix)
+            except ReconError:
+                if not kept.get("later"):
+                    raise
+                p.later = not kept.pop("later")  # nobody said it of this proposal
+                _relations(p, matrix)
+                dropped.append(_no_longer("later", ""))
+        p.warnings += dropped
         ledger.add(p, replacing=old)
     said = {k: v["name"] if k == "epoch" else v for k, v in kept.items() if k != "graph_id"}
     return {"id": p.id, "unit": p.unit, "type": p.node_type, "epoch": p.epoch["name"] if p.epoch else None, "later": p.later,
@@ -657,7 +690,9 @@ def discard(proposal: Proposal, folders: Folders) -> list[str]:
         p = ledger.get(proposal.id)
         if p is not None and p.state in (SUPERSEDED, DISCARDED):
             return []
-        if p is not None and (p.state == ACCEPTED or _in_matrix(p, None, folders)):
+        if p is not None and p.state == PROPOSED:
+            _not_half_accepted(p, None, folders)
+        if p is not None and p.state == ACCEPTED:
             raise ReconError(t("La ricostruzione «{0}» è già nella matrice: va ritirata", "The reconstruction '{0}' is already in the matrix: withdraw it")
                              .format(p.name))
         ledger.save(replace(p or proposal, state=DISCARDED))

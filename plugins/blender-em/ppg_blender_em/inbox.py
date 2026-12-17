@@ -117,6 +117,7 @@ def _one_piece(mesh) -> bool:
     return not label.any()
 
 
+CHECKED_FACES = 300_000  # above, a solid in one piece is not looked through for a surface that crosses itself
 COLUMNS = 160  # per side of the plan
 
 
@@ -171,28 +172,28 @@ def _columns(vertices: np.ndarray, faces: np.ndarray, oriented: bool = True) -> 
     return float((gap * (inside != 0)).sum() * cell), float((gap * inside).sum() * cell)
 
 
-def _volume(mesh) -> tuple[float, bool]:
-    """The volume of a closed mesh, and whether it is approximate: exact unless its solids overlap or have faces
-    the wrong way. One solid alone has none to overlap with."""
+def _volume(mesh) -> tuple[float, bool, bool]:
+    """The volume of a closed mesh, whether it is approximate, and whether it was not checked: exact unless its solids
+    overlap, its surface crosses itself or has faces the wrong way. A large solid in one piece is not looked at."""
     v = np.asarray(mesh.vertices, float)
     v = v - v.mean(0)  # map coordinates: the signed volume is the difference of large numbers
     if not _balanced(mesh):
-        return _columns(v, np.asarray(mesh.faces), oriented=False)[0], True
+        return _columns(v, np.asarray(mesh.faces), oriented=False)[0], True, False
     tri = v[np.asarray(mesh.faces)]
     signed = float(np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum() / 6)
-    if mesh.is_watertight and _one_piece(mesh):
-        return abs(signed), False
+    if len(mesh.faces) > CHECKED_FACES and mesh.is_watertight and _one_piece(mesh):
+        return abs(signed), True, True
     solid, seen = _columns(v, np.asarray(mesh.faces))
     if signed < 0:
         signed, seen = -signed, -seen
     if abs(solid - seen) <= 1e-3 * max(solid, signed):
-        return signed, False
-    return max(signed + solid - seen, 0.0), True
+        return signed, False, False
+    return max(signed + solid - seen, 0.0), True, False
 
 
 def measure(vertices, faces) -> dict:
-    """``closed``, ``volume_m3``, ``approximate`` (the volume is an estimate, as its solids overlap), ``area_m2`` (in plan), ``z_top`` and ``z_bottom`` (min, max) of a
-    mesh in world coordinates, as the program measures its proxies."""
+    """``closed``, ``volume_m3``, ``approximate`` (the volume is an estimate, as its solids overlap), ``unchecked`` (nobody
+    looked whether they do), ``area_m2`` (in plan), ``z_top`` and ``z_bottom`` (min, max) of a mesh in world coordinates, as the program measures its proxies."""
     import shapely
     import trimesh
 
@@ -204,7 +205,7 @@ def measure(vertices, faces) -> dict:
         # holes, not a missing side: a sheet or an open surface closed by its own outline is no solid
         if _closed(mended) and mended.area - mesh.area < 0.75 * mesh.area:
             mesh, closed = mended, True
-    volume, approximate = _volume(mesh) if closed else (0.0, False)
+    volume, approximate, unchecked = _volume(mesh) if closed else (0.0, False, False)
     v, f = np.asarray(mesh.vertices), np.asarray(mesh.faces)
     normals = np.asarray(mesh.face_normals)
     up, down = normals[:, 2] > 0.2, normals[:, 2] < -0.2
@@ -221,7 +222,8 @@ def measure(vertices, faces) -> dict:
     if len(tri):
         rings = np.concatenate([tri, tri[:, :1]], axis=1)
         area = float(shapely.union_all(shapely.polygons(rings)).area)
-    return {"closed": closed, "volume_m3": volume, "approximate": approximate, "area_m2": area, "z_top": heights(up), "z_bottom": heights(down),
+    return {"closed": closed, "volume_m3": volume, "approximate": approximate, "unchecked": unchecked, "area_m2": area,
+            "z_top": heights(up), "z_bottom": heights(down),
             "vertices": v, "faces": f}
 
 
@@ -326,12 +328,13 @@ def _file(name: str) -> str:
 
 def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None) -> dict:
     """The proxies waiting in the inbox into ``chunk.meta["proxies"]``. Returns ``taken`` (the names
-    of the entries), ``replaced``, ``open`` (no volume), ``approximate`` (solids that overlap), ``errors`` (``{file: reason}``) and
+    of the entries), ``replaced``, ``open`` (no volume), ``approximate`` (solids that overlap), ``unchecked`` (too
+    large to look whether they do), ``errors`` (``{file: reason}``) and
     ``republish`` (entries that were published in PyArchInit with another geometry)."""
     from pyarchinit_photogrammetry.io.mesh_ply import write_mesh_ply
 
     progress = progress or (lambda *a: None)
-    report = {"taken": [], "replaced": [], "open": [], "approximate": [], "errors": {}, "republish": []}
+    report = {"taken": [], "replaced": [], "open": [], "approximate": [], "unchecked": [], "errors": {}, "republish": []}
     waiting = pending(folders)
     if not waiting:
         return report
@@ -388,10 +391,12 @@ def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None) -
             entry["node_id"] = unit.id if unit is not None else hypothesis.node_id
         if hypothesis is not None or _virtual(unit, entry):
             entry["virtual"] = True
-        entry.pop("approximate", None)
+        for key in ("approximate", "unchecked"):
+            entry.pop(key, None)
+            if m[key]:
+                entry[key] = True
         if m["approximate"]:
-            entry["approximate"] = True
-            report["approximate"].append(label)
+            report["unchecked" if m["unchecked"] else "approximate"].append(label)
         if old is not None:
             entries[entries.index(old)] = entry
             report["replaced"].append(label)

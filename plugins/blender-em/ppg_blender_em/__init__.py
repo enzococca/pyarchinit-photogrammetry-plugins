@@ -77,6 +77,9 @@ def rows_for(chunk, matrix, node_uuids=None) -> list[dict]:
                           "proxy: {0} m³, {1} m²; top {2}-{3} m, bottom {4} m").format(
                 volume(e), _number(e.get("area_m2"), 2), _number((e.get("z_top") or [None])[0]),
                 _number((e.get("z_top") or [None, None])[1]), _number((e.get("z_bottom") or [None])[0])))
+            if e.get("unchecked"):
+                info.append(t("Volume non controllato: il modello è troppo grande per cercare se la superficie attraversa sé stessa",
+                              "Volume not checked: the model is too large to look whether its surface crosses itself"))
         if m is not None and m.warning:
             info.append(t("Abbinato dalla scheda: lo stesso {0}", "Paired by the form: the same {0}").format(m.warning))
         rows.append({"name": u.name, "tipo": u.tipo, "epoch": u.epoch.name if u.epoch else "",
@@ -730,6 +733,9 @@ class BlenderEmPlugin(Plugin):
         if report.get("approximate"):
             lines.append(t("Parti che si compenetrano o con le facce rovesciate, volume stimato: {0}",
                            "Parts that overlap or are inside out, estimated volume: {0}").format(", ".join(report["approximate"])))
+        if report.get("unchecked"):
+            lines.append(t("Volume non controllato, il modello è troppo grande per cercare se la superficie attraversa sé stessa: {0}",
+                           "Volume not checked, the model is too large to look whether its surface crosses itself: {0}").format(", ".join(report["unchecked"])))
         if report.get("republish"):
             lines.append(t("Da ripubblicare in PyArchInit: {0}", "To publish again in PyArchInit: {0}").format(
                 ", ".join(report["republish"])))
