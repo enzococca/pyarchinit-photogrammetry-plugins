@@ -234,3 +234,13 @@ def alike(image, paint, mpp: float, texel: float, turn: bool = False) -> float:
     h, w = a.shape
     part = a[h // 5:-(h // 5), w // 4:-(w // 4)]
     return float(cv2.matchTemplate(b, part, cv2.TM_CCOEFF_NORMED).max())
+
+
+def two_tone(tile) -> float:
+    """Metres of cut for a square metre of the tile that run inside a stone (2 cm from any joint) and part two colours."""
+    g = cv2.GaussianBlur(tile.image, (0, 0), 0.004 / tile.mpp).astype(np.float32)
+    d = max(2, round(0.02 / tile.mpp))
+    joints = cv2.morphologyEx(grey(g), cv2.MORPH_BLACKHAT, np.ones((int(0.06 / tile.mpp) | 1,) * 2, np.uint8))
+    inside = cv2.dilate(joints, np.ones((2 * d + 1,) * 2, np.uint8)) < 12
+    steps = [np.abs(np.roll(g, d, axis) - np.roll(g, -d, axis)).mean(axis=2) for axis in (0, 1)]
+    return float((tile.cuts & inside & (np.maximum(*steps) > 15)).sum() * tile.mpp / (tile.width_m * tile.height_m))

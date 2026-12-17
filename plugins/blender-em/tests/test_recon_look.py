@@ -105,19 +105,11 @@ def test_the_cuts_inside_are_not_more_visible_than_the_stones(plain):
     assert step[cuts].mean() < 1.3 * step[~cuts].mean()
 
 
-def test_no_stone_is_cut_into_slivers(plain):
-    """The upright joints of the tile are as many as those of the wall, 2.5 to a metre of course, within a quarter."""
-    def joints(image, mpp):
-        g = cv2.GaussianBlur(walls.grey(image), (0, 0), 0.004 / mpp)
-        dark = cv2.morphologyEx(g, cv2.MORPH_BLACKHAT, np.ones((1, int(0.05 / mpp) | 1), np.uint8))
-        tall = cv2.blur(dark, (1, int(0.15 / mpp)))
-        hit = tall > 0.45 * np.percentile(tall, 99.5)
-        hit = cv2.dilate(hit.astype(np.uint8), np.ones((3, int(0.03 / mpp) | 1), np.uint8))
-        n, _, stats, _ = cv2.connectedComponentsWithStats(hit)
-        return (stats[1:, cv2.CC_STAT_HEIGHT] * mpp > 0.08).sum() / (image.shape[0] * image.shape[1] * mpp ** 2)
-
-    wall = joints(plain.sample.image, plain.sample.mpp)
-    assert joints(plain.tile.image, plain.tile.mpp) == pytest.approx(wall, rel=0.25)
+def test_the_cuts_go_along_the_joints(tmp_path):
+    """Rubble, where a straight cut meets a stone everywhere: the cuts that leave a stone of two colours, away from any joint, are
+    less than 20 cm for a square metre of wall (25 to 35 when only the colours are compared)."""
+    s = look.sample(walls.flat(tmp_path, walls.rubble(4, 2.5, 0.005), 4, 2.5), unit())
+    assert np.mean([walls.two_tone(look.tile(s, seed)) for seed in range(4)]) < 0.2
 
 
 def test_the_scale_is_true_within_a_hundredth(tmp_path):
