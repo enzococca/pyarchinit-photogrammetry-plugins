@@ -923,8 +923,30 @@ def test_a_proposal_reaches_the_ledger(blender, built):
     assert propose(built)["unit"] == "1.USVs2"
 
 
-def test_a_proposal_without_an_epoch_is_kept_to_be_completed(blender, built):
+def test_a_proposal_without_an_epoch_takes_the_one_it_is_built_in(blender, built):
     for more in ({"epoch": None}, {"epoch": ""}):
+        answer = propose(built, **more)
+        assert answer["to_choose"] == [] and answer["epoch"] == "Fase II"
+        assert Ledger(built.folders).get(answer["proposal"]).epoch == {"id": "e2", "name": "Fase II"}
+
+
+def test_what_the_user_must_know_reaches_the_model_without_the_site(blender, built):
+    answer = propose(built, completes=["1.US13"], epoch="Fase II", rests_on=["1.US12"])
+    assert answer["warnings"] == []
+    build(built, "object", epoch="Fase I", action="create", kind="cube", name="Torre")
+    answer = propose(built, completes=["1.US13"], epoch="Fase I", objects=["Torre"])
+    assert "1.US13" in answer["warnings"][0]
+    for u, area, graph in zip(built.matrix.units, "112", ("Scavo|A", "Scavo|B", "Scavo|B")):
+        u.data["area"], u.graph_id = area, graph
+    built.matrix.graphs = ["Scavo|A", "Scavo|B"]
+    answer = propose(built, completes=["n12", "n13", "n14"], objects=["Muro"])
+    assert answer["to_choose"] == ["area"] and answer["areas"] == ["1 (A)", "1 (B)", "2 (B)"] and "Scavo" not in json.dumps(answer)
+
+
+def test_a_proposal_without_an_epoch_is_kept_to_be_completed(blender, built):
+    build(built, "object", action="create", kind="cube", name="Torre")  # in no epoch
+    build(built, "object", epoch="Fase I", action="create", kind="cube", name="Pilastro")
+    for more in ({"epoch": None, "objects": ["Torre"]}, {"epoch": "", "objects": ["Muro", "Pilastro"]}):
         answer = propose(built, **more)
         assert answer["to_choose"] == ["epoch"] and answer["epoch"] is None
         assert Ledger(built.folders).get(answer["proposal"]).epoch is None

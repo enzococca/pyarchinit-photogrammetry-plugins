@@ -473,20 +473,27 @@ class LiveSession:
         if not names:
             raise Refused(t("In questa richiesta non è stato costruito nulla: indica gli oggetti in «objects»",
                             "Nothing was built in this request: name the objects in 'objects'"))
-        elsewhere = {f: e.name for e in self.matrix.epochs if epoch and e is not epoch for f in self._folders_of(e)}
+        of_epoch = {f: e for e in self.matrix.epochs for f in self._folders_of(e)}
+        built_in = {}
         for name in names:
             if name not in known or not known[name]["writable"]:
                 raise Refused(t("«{0}» non è tra gli oggetti di {1}", "'{0}' is not among the objects of {1}").format(name[:80], RECON))
-            other = next((elsewhere[c] for c in known[name]["collections"] if c in elsewhere), None)
+            built_in.update({e.id: e for c in known[name]["collections"] if (e := of_epoch.get(c))})
+            other = next((e.name for e in built_in.values() if epoch and e is not epoch), None)
             if other:
                 raise Refused(t("«{0}» è costruito nell'epoca «{1}», non in «{2}»", "'{0}' is built in the epoch '{1}', not in '{2}'")
                               .format(name, other, epoch.name))
+        if epoch is None and len(built_in) == 1:  # they were built for that epoch
+            [epoch] = built_in.values()
         proposal = {"name": arguments["name"].strip(), "type": kind, "part": part, "later": arguments.get("later", False),
                     "epoch": {"id": epoch.id, "name": epoch.name} if epoch else None, "completes": completes, "rests_on": rests_on, "method": arguments["method"].strip(), "objects": names,
                     "measures": self._measures(names)}
         taken = self.propose({**proposal, "collections": sorted({c for n in names for c in known[n]["collections"]})})
         if "error" in taken:
             return {"error": taken["error"]}
+        if taken.get("places"):  # the graphs of PyArchInit are called as the site: only the saggio is for the model
+            areas = {f"{a or '-'} ({g.split('|', 1)[1]})" if "|" in g else a or "-" for a, g in taken.pop("places")}
+            taken["areas"] = sorted(areas)
         answer = {**{k: v for k, v in taken.items() if k != "id"}, "proposal": taken.get("id"), **proposal, "epoch": epoch.name if epoch else None,
                   "completes": [u["name"] for u in completes], "rests_on": [u["name"] for u in rests_on]}
         if context:
@@ -597,7 +604,7 @@ def _offered() -> list[tuple[str, str, dict]]:
          "part: missing (default, only the lost part) or whole (remains included). method: in one or two sentences what the shape is "
          "based on - measures, symmetry, comparisons - and what is guessed. epoch: the one the request is about; leave it out only when "
          "the request does not say it. later=true only when the request says that the hypothesis is a later addition to those units, not "
-         "of their time. The answer says in to_choose what the user still has to choose: ask. "
+         "of their time. The answer says in to_choose what the user still has to choose: ask; and in warnings what to tell the user. "
          f"Objects of '{CONTEXT}' are never proposed.",
          _schema({"name": text, "type": {"type": "string", "enum": list(TYPES)}, "completes": {"type": "array", "items": text},
                   "rests_on": {"type": "array", "items": text}, "epoch": text, "part": {"type": "string", "enum": ["missing", "whole"]},

@@ -9,13 +9,16 @@ Only the user accepts. :func:`accept` writes the unit - USVs, USVn or VSF - into
 em.json, which is never touched: PyArchInit and EMtools write that again whole. The overlay has the format of an
 em.json, and :func:`.emjson.load` adds it to the matrix. Per hypothesis it holds
 
-* the unit, named by the first free number of its type in the area (and graph) of the units it is about;
+* the unit, named by the first free number of its type in the area of the units it is about, in every graph: the
+  forms of PyArchInit are one per site, area, number and type;
 * ``has_first_epoch``; ``has_same_time`` with the units it completes or rests on, ``is_after`` when the request says
-  that it is a later addition - ``later`` - or puts it in a later epoch than theirs;
+  that it is a later addition - ``later`` - or puts it in a later epoch than theirs. With a unit of a later epoch than
+  its own it has no relation, and the proposal says so (``warnings``);
 * ``is_after`` between the hypotheses on the same element in successive epochs;
 * a document, ``has_documentation``: the request, the provider and the model, the date, the parameters.
 
-:func:`withdraw` takes exactly that away. Every writing reads the file again first, under one lock, and replaces it whole.
+:func:`withdraw` takes exactly that away. No relation written closes a cycle of time. Every
+writing reads the file again first, under one lock, and replaces it whole.
 """
 from __future__ import annotations
 
@@ -31,8 +34,8 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .build import _name
-from .emjson import (FIRST_EPOCH, EmJsonError, Epoch, Matrix, Unit, check_graphs, graph_sections, load, overlay_path,
+from .build import LATER, _name
+from .emjson import (FIRST_EPOCH, OVERLAY, EmJsonError, Epoch, Matrix, Unit, check_overlay, graph_sections, load, overlay_path,
                      read_or_set_aside)
 from .mcp_client import _without_folders
 from .recon_guard import CONTEXT, Refused
@@ -69,8 +72,9 @@ class AmbiguousArea(ReconError):
 class Proposal:
     """A hypothesis. ``epoch``: ``{"id", "name"}``, None while the user has to choose it, as ``area`` (with its
     ``graph_id``) when the units are in several; ``completes`` and ``rests_on``: ``{"id", "name"}`` of units;
-    ``unit``: the name it has or would have in the matrix; ``node_id``: its unit once accepted, kept when it is
-    withdrawn (then it is ``discarded``). Volume in m3, height in m, footprint of the box in m2; None: not measured."""
+    ``site``: the site of those units; ``warnings``: what the user should know before accepting; ``unit``: the name it
+    has or would have in the matrix; ``node_id``: its unit once accepted, kept when it is withdrawn (then it is
+    ``discarded``). Volume in m3, height in m, footprint of the box in m2; None: not measured."""
 
     id: str
     name: str
@@ -96,6 +100,8 @@ class Proposal:
     collections: list[str] = field(default_factory=list)  # of Blender, where the objects are
     created: str = ""
     overlay: str = ""  # the file of its unit, from the folder of the ledger
+    site: str = ""
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def to_choose(self) -> list[str]:
@@ -143,8 +149,28 @@ def _check_ledger(doc) -> None:
         raise ValueError("no list of proposals")
 
 
+def _proposal(row) -> Proposal:
+    """An entry of the ledger; raises when it is not of the shape written here."""
+    if not isinstance(row, dict):
+        raise TypeError("not an object")
+    p = Proposal(**{k: v for k, v in row.items() if k in _FIELDS})
+
+    def texts(value) -> bool:
+        return isinstance(value, list) and all(isinstance(x, str) for x in value)
+
+    def named(value) -> bool:
+        return isinstance(value, dict) and all(isinstance(value.get(k), str) for k in ("id", "name"))
+
+    if not texts([p.id, p.name, p.node_type, p.state, p.node_id, p.unit, p.site, p.graph_id, p.overlay, p.request, p.method, p.provider,
+                  p.model, p.created]) or not all(map(texts, (p.objects, p.collections, p.warnings))) or \
+            not all(isinstance(x, list) and all(map(named, x)) for x in (p.completes, p.rests_on)) or \
+            not (p.epoch is None or named(p.epoch)) or not (p.area is None or isinstance(p.area, str)):
+        raise TypeError("a field of an unexpected type")
+    return p
+
+
 class Ledger:
-    """The proposals of an EM project, in its ``recon.json``. Nothing is kept in memory: each call reads the file."""
+    """The proposals of an EM project, in its ``recon.json``: of every site of the folder. Nothing is kept in memory: each call reads the file."""
 
     def __init__(self, folders: Folders):
         self.path = Path(folders.base) / LEDGER
@@ -158,9 +184,9 @@ class Ledger:
             rows = self._doc()["proposals"]
         for row in rows:
             try:
-                out.append(Proposal(**{k: v for k, v in row.items() if k in _FIELDS}))
-            except (TypeError, AttributeError):
-                log.warning("%s: an entry that is not a proposal left out", self.path.name)
+                out.append(_proposal(row))
+            except TypeError as exc:
+                log.warning("%s: an entry that is not a proposal left out (%s)", self.path.name, exc)
         return out
 
     def get(self, key: str) -> Proposal | None:
@@ -178,8 +204,8 @@ class Ledger:
         return proposal
 
     def save(self, proposal: Proposal) -> None:
-        """What changed in ``proposal``. From proposed it may become discarded; the other changes of state are of
-        :func:`accept` and :func:`withdraw`."""
+        """What changed in ``proposal``. From proposed it may become discarded, and then nothing else of it changes; the
+        other changes of state are of :func:`accept` and :func:`withdraw`."""
         _check(proposal)
         with _LOCK:
             stored = self.get(proposal.id)
@@ -188,7 +214,7 @@ class Ledger:
             if proposal.state != stored.state and (stored.state, proposal.state) != (PROPOSED, DISCARDED):
                 raise ReconError(t("La proposta «{0}» nel frattempo è cambiata: rileggila", "The proposal '{0}' has changed meanwhile: read it again")
                                  .format(proposal.name))
-            self._put(proposal)
+            self._put(proposal if proposal.state == stored.state else replace(stored, state=DISCARDED))
 
     def _put(self, proposal: Proposal) -> None:
         doc = self._doc()
@@ -200,10 +226,9 @@ class Ledger:
             doc["proposals"].append(asdict(proposal))
         _write(self.path, doc)
 
-    def names(self, matrix: Matrix, graph_id: str, but: str = "") -> set[str]:
-        """The names given in a graph, whatever became of the proposals, except the one of proposal ``but``; those of
-        a graph the matrix no longer has count in every graph."""
-        return {p.unit for p in self.all() if p.unit and p.id != but and (p.graph_id == graph_id or p.graph_id not in matrix.graphs)}
+    def names(self, site: str, but: str = "") -> set[str]:
+        """The names given to the proposals of a site, whatever became of them, except the one of proposal ``but``."""
+        return {p.unit for p in self.all() if p.unit and p.id != but and (p.site == site or not p.site)}
 
 
 def _check(p: Proposal) -> None:
@@ -221,11 +246,29 @@ def _check(p: Proposal) -> None:
 
 # -- place and number --------------------------------------------------------------------------------
 
-def _linked(p: Proposal, matrix: Matrix) -> list[Unit]:
-    """The units ``p`` completes or rests on, as the matrix has them."""
+def _site(unit: Unit) -> str:
+    """The site of a unit: as its form says, else as the graph of PyArchInit is called (``site`` or ``site|saggio``)."""
+    return str(unit.data.get("sito") or unit.graph_id.split("|")[0]).strip()
+
+
+def _same_site(p: Proposal, matrix: Matrix) -> None:
+    """Raises when ``matrix`` is of another site than ``p``: the ledger of a folder is of all its sites."""
+    said = {str(u.data["sito"]).strip() for u in matrix.units if u.data.get("sito")}
+    if not p.site or p.site in (said or {_site(u) for u in matrix.units}):
+        return
+    if not said and all(matrix.unit(u["id"]) for u in (*p.completes, *p.rests_on)):
+        return  # a file that does not say its site, with the very units of the proposal
+    raise ReconError(t("La proposta «{0}» è del sito «{1}», non di quello di questo em.json: collega il suo",
+                       "The proposal '{0}' is of the site '{1}', not of that of this em.json: link its own").format(p.name, p.site))
+
+
+def _linked(p: Proposal, matrix: Matrix, refs: list[dict] | None = None) -> list[Unit]:
+    """The units ``p`` completes or rests on (or ``refs``), as the matrix has them: by their id, else by their name in
+    the same site."""
     out = []
-    for ref in (*p.completes, *p.rests_on):
-        unit = matrix.unit(ref["id"]) or matrix.named(ref["name"])
+    for ref in (*p.completes, *p.rests_on) if refs is None else refs:
+        unit = matrix.unit(matrix.aliases.get(ref["id"], ref["id"])) or \
+            next((u for u in matrix.units if u.name == ref["name"] and (not p.site or _site(u) == p.site)), None)
         if unit is None:
             raise ReconError(t("L'unità {0} non c'è più nella matrice", "The unit {0} is no longer in the matrix").format(ref["name"]))
         if unit not in out:
@@ -238,24 +281,23 @@ def places(proposal: Proposal, matrix: Matrix) -> list[tuple[str, str]]:
     return sorted({(u.area, u.graph_id) for u in _linked(proposal, matrix)})
 
 
-def _used(matrix: Matrix, node_type: str, area: str, graph_id: str, taken: Iterable[str]) -> set[int]:
-    """The numbers of this type in the area: of the units of the matrix, and of the names ``taken``."""
-    digits = [re.search(r"\d+", u.us) for u in matrix.units
-              if u.graph_id == graph_id and u.area == area and node_type in (u.node_type, u.tipo)]
+def _used(matrix: Matrix, node_type: str, area: str, taken: Iterable[str]) -> set[int]:
+    """The numbers of this type in the area: of the units of the matrix, in every graph, and of the names ``taken``."""
+    digits = [re.search(r"\d+", u.us) for u in matrix.units if u.area == area and node_type in (u.node_type, u.tipo)]
     start = _name(area, node_type, "")
     digits += [re.match(r"\d+", name[len(start):]) for name in taken if name.startswith(start)]
     return {int(m[0]) for m in digits if m}
 
 
 def next_name(matrix: Matrix, node_type: str, area: str | Collection[str], graph_id: str, taken: Iterable[str] = ()) -> str:
-    """The name of a new unit of this type: the first number free in the area of that graph (``1.USVs3``), beside the
-    names already ``taken`` (:meth:`Ledger.names`). ``area`` may be the areas of several units: :class:`AmbiguousArea`
-    when they are not one."""
+    """The name of a new unit of this type: the first number free in the area (``1.USVs3``), in all the graphs of the
+    file and beside the names already ``taken`` (:meth:`Ledger.names`). ``area`` may be the areas of several units, of
+    the graph ``graph_id``: :class:`AmbiguousArea` when they are not one."""
     areas = {area} if isinstance(area, str) else {*area}
     if len(areas) != 1:
         raise AmbiguousArea((a, graph_id) for a in areas)
     [area] = areas
-    used, n = _used(matrix, node_type, area, graph_id, taken), 1
+    used, n = _used(matrix, node_type, area, taken), 1
     while n in used:
         n += 1
     return _name(area, node_type, str(n))
@@ -269,16 +311,18 @@ def _settle(p: Proposal, matrix: Matrix, ledger: Ledger) -> None:
     if len(fit) != 1:
         raise AmbiguousArea(fit or there)
     p.area, p.graph_id = fit[0]
-    taken = ledger.names(matrix, p.graph_id, but=p.id)
-    used, start = _used(matrix, p.node_type, p.area, p.graph_id, taken), _name(p.area, p.node_type, "")
+    taken = ledger.names(p.site, but=p.id)
+    start = _name(p.area, p.node_type, "")
     number = p.unit[len(start):] if p.unit.startswith(start) else ""
-    if not number.isdecimal() or int(number) in used:
+    if not number.isdecimal() or int(number) in _used(matrix, p.node_type, p.area, taken):
         p.unit = next_name(matrix, p.node_type, p.area, p.graph_id, taken)
 
 
+# -- the order of time -----------------------------------------------------------------------------
+
 def _epoch(matrix: Matrix, ref: str, name: str = "", graph_id: str = "") -> Epoch:
-    """The epoch of the matrix with this id, else with this name; of ``graph_id``, when given."""
-    here = [e for e in matrix.epochs if not graph_id or graph_id in e.graphs]
+    """The epoch of the matrix with this id, else with this name; of ``graph_id``, when the matrix has it."""
+    here = [e for e in matrix.epochs if graph_id not in matrix.graphs or graph_id in e.graphs]
     found = next((e for e in here if e.id == ref), None) or \
         next((e for e in here if e.name.strip().casefold() == (name or ref).strip().casefold()), None)
     if found is None:
@@ -288,11 +332,114 @@ def _epoch(matrix: Matrix, ref: str, name: str = "", graph_id: str = "") -> Epoc
     return found
 
 
+def _later(a: Epoch | None, b: Epoch | None) -> bool | None:
+    """Whether the epoch ``a`` is later than ``b``; None when their dates do not say. From 0 to 0 is no date: PyArchInit
+    writes so a period without one."""
+    if a is None or b is None:
+        return None
+    if a.id == b.id:
+        return False
+    if not (a.start or a.end) or not (b.start or b.end):
+        return None
+    for x, y in ((a.start, b.start), (a.end, b.end)):
+        if x is None or y is None:
+            return None
+        if x != y:
+            return x > y
+    return None
+
+
+def _phases(p: Proposal, epoch: Epoch, matrix: Matrix) -> tuple[list[str], list[str], list[str]]:
+    """The hypotheses on the same element in the epoch before that of ``p`` and in the one after, and the names of those
+    whose order is not known. The element: the units completed, also through another hypothesis that completes them."""
+    here = {nid: matrix.aliases.get(nid, nid) for nid in matrix.overlay}  # their ids in the matrix
+    completed = {here[nid]: [here.get(c, c) for c in data.get("completes") or []] for nid, data in matrix.overlay.items()}
+
+    def element(ids: Iterable[str]) -> set[str]:
+        out, todo = set(), [*ids]
+        while todo:
+            x = todo.pop()
+            if x not in out:
+                out.add(x)
+                todo += completed.get(x, [])
+        return out
+
+    mine = element(u.id for u in _linked(p, matrix, p.completes))
+    before, after, unknown = [], [], []
+    for nid, data in matrix.overlay.items():
+        unit, said = matrix.unit(here[nid]), data.get("epoch") or {}
+        if unit is None or data.get("proposal") == p.id or not mine & element([unit.id]):
+            continue
+        theirs = unit.epoch or next((e for e in matrix.epochs if e.id == said.get("id") or e.name == said.get("name")), None)
+        if theirs is not None and theirs.id == epoch.id:
+            continue
+        order = _later(epoch, theirs)
+        if order is None:
+            unknown.append(unit.name)
+        else:
+            (before if order else after).append((unit.id, theirs))
+    return ([i for i, e in before if not any(_later(x, e) for _, x in before)],
+            [i for i, e in after if not any(_later(e, x) for _, x in after)], unknown)
+
+
+def _relations(p: Proposal, matrix: Matrix) -> tuple[dict[str, str], list[str]]:
+    """The relations of ``p``, whose epoch is chosen: ``{unit: edge type}`` from it, and the units that come after it.
+    Writes ``p.warnings``. Raises when the dates contradict the request, or when a cycle of time would close."""
+    epoch = _epoch(matrix, p.epoch["id"], p.epoch["name"], p.graph_id)
+    before, after, unknown = _phases(p, epoch, matrix)
+    links: dict[str, str] = {}
+    p.warnings = []
+
+    def elsewhere(u: Unit) -> bool:
+        if p.graph_id not in matrix.graphs or u.graph_id == p.graph_id:
+            return False
+        p.warnings.append(t("{0} è in un altro grafo della matrice: il rapporto non si scrive",  # an edge stays within its graph
+                            "{0} is in another graph of the matrix: the relation is not written").format(u.name))
+        return True
+
+    before, after = ([i for i in ids if not elsewhere(matrix.unit(i))] for ids in (before, after))
+    for u in _linked(p, matrix):
+        if _later(u.epoch, epoch):
+            if p.later:
+                raise ReconError(t("«{0}» non può essere un'aggiunta posteriore a {1}: l'epoca scelta è «{2}», quella dell'unità «{3}»",
+                                   "'{0}' cannot be a later addition to {1}: its epoch is '{2}', the one of the unit '{3}'").format(
+                    p.name, u.name, epoch.name, u.epoch.name))
+            if u.id not in after:
+                p.warnings.append(t("{0} è di un'epoca posteriore («{1}»): nessun rapporto di tempo con l'ipotesi",
+                                    "{0} is of a later epoch ('{1}'): no relation of time with the hypothesis").format(u.name, u.epoch.name))
+        elif not elsewhere(u):
+            links[u.id] = AFTER if p.later or _later(epoch, u.epoch) else SAME_TIME
+    if unknown:
+        p.warnings.append(t("Le date delle epoche non dicono l'ordine tra l'ipotesi e {0}: nessun rapporto tra le fasi",
+                            "The dates of the epochs do not say the order of the hypothesis and {0}: no relation between the phases")
+                          .format(", ".join(unknown)))
+    links.update(dict.fromkeys(before, AFTER))
+    p.warnings = list(dict.fromkeys(p.warnings))
+
+    # from what it is after, going back in time, no unit that is after it may be reached
+    earlier: dict[str, list[str]] = {}
+    for e in matrix.edges:
+        if e.edge_type in LATER:
+            earlier.setdefault(e.source, []).append(e.target)
+    seen, todo = set(), [x for x, kind in links.items() if kind == AFTER]
+    while todo:
+        x = todo.pop()
+        if x in after:
+            raise ReconError(t("«{0}» chiuderebbe un ciclo nella matrice: {1} è posteriore all'ipotesi e anche anteriore a ciò che la precede",
+                               "'{0}' would close a cycle in the matrix: {1} is after the hypothesis and also before what precedes it")
+                             .format(p.name, matrix.unit(x).name))
+        if x not in seen:
+            seen.add(x)
+            todo += earlier.get(x, [])
+    return links, after
+
+
 # -- proposing -------------------------------------------------------------------------------------
 
 def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", provider: str = "", model: str = "") -> dict:
     """A proposal of the assistant (:meth:`.recon_tools.LiveSession`) into the ledger. Returns its ``id``, the name
-    it would have (``unit``), and what the user has to choose first (``to_choose``)."""
+    it would have (``unit``), what the user has to choose first (``to_choose``; the ``places`` when it is the area) and
+    should know (``warnings``)."""
     measures = given.get("measures") or {}
     p = Proposal("", given["name"], given["type"], given.get("epoch"), list(given.get("completes") or []), list(given.get("rests_on") or []),
                  given.get("part", "missing"), request, provider, model, list(given.get("objects") or []),
@@ -302,55 +449,48 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
     ledger = Ledger(folders)
     with _LOCK:
         answer = {}
+        p.site = _site(_linked(p, matrix)[0])
         try:
             _settle(p, matrix, ledger)
         except AmbiguousArea as exc:
-            answer["areas"] = [a for a, _ in exc.places]
+            answer["places"] = exc.places
+        if p.epoch is not None:
+            _relations(p, matrix)
         ledger.add(p)
-    return {"id": p.id, "unit": p.unit, "to_choose": p.to_choose, **answer}
+    return {"id": p.id, "unit": p.unit, "to_choose": p.to_choose, "warnings": p.warnings, **answer}
 
 
 def choose(proposal: Proposal, matrix: Matrix, folders: Folders, *, epoch: str | None = None, area: str | None = None,
-           graph_id: str | None = None, node_type: str | None = None) -> Proposal:
+           graph_id: str | None = None, node_type: str | None = None, later: bool | None = None) -> Proposal:
     """What the user chooses of a proposal - the epoch by its id or name, the area (and graph) of its units, the
-    type - written into the ledger. The name follows."""
+    type, whether it is a later addition - written into the ledger. The name and the warnings follow."""
     ledger = Ledger(folders)
     with _LOCK:
         p = ledger.get(proposal.id)
         if p is None or p.state != PROPOSED:
             raise ReconError(t("La proposta «{0}» non è più da decidere", "The proposal '{0}' is no longer to be decided").format(proposal.name))
+        _same_site(p, matrix)
+        p.later = p.later if later is None else later
         if node_type is not None:
             p.node_type = node_type
             _check(p)
         if area is not None:
             p.area, p.graph_id = area, graph_id or ""
-        if epoch is not None:
-            found = _epoch(matrix, epoch, graph_id=p.graph_id)
-            p.epoch = {"id": found.id, "name": found.name}
         try:
             _settle(p, matrix, ledger)
         except AmbiguousArea:
             if area is not None:
                 raise
+        if epoch is not None:
+            found = _epoch(matrix, epoch, graph_id=p.graph_id)
+            p.epoch = {"id": found.id, "name": found.name}
+        if p.epoch is not None:
+            _relations(p, matrix)
         ledger.save(p)
     return p
 
 
 # -- accepting -------------------------------------------------------------------------------------
-
-def _later(a: Epoch | None, b: Epoch | None) -> bool | None:
-    """Whether the epoch ``a`` is later than ``b``; None when their dates do not say."""
-    if a is None or b is None:
-        return None
-    if a.id == b.id:
-        return False
-    for x, y in ((a.start, b.start), (a.end, b.end)):
-        if x is None or y is None:
-            return None
-        if x != y:
-            return x > y
-    return None
-
 
 def _sections(doc: dict | None) -> list[dict]:
     return list(graph_sections(doc)[0].values()) if doc else []
@@ -372,27 +512,6 @@ def _section(doc: dict, graph_id: str) -> dict:
     return g
 
 
-def _phases(p: Proposal, epoch: Epoch, matrix: Matrix, doc: dict | None) -> tuple[list[str], list[str]]:
-    """The hypotheses on the same element - a unit both complete - in the epoch before that of ``p`` and in the one after."""
-    mine = {c["id"] for c in p.completes}
-    known = {e.id: e for e in matrix.epochs}
-    epochs = {str(e.get("source")): known.get(str(e.get("target"))) for e in _rows(doc, "edges") if e.get("edge_type") == FIRST_EPOCH}
-    before, after = [], []
-    for n in _rows(doc, "nodes"):
-        data, theirs = n.get("data"), epochs.get(str(n.get("id")))
-        if not isinstance(data, dict) or not mine & {*(data.get("completes") or ())}:
-            continue
-        order = _later(epoch, theirs)
-        if order is None:
-            log.warning("the epochs of %s and %s have no dates to tell which is later: not linked", p.unit, n.get("name"))
-        elif order:
-            before.append((str(n["id"]), theirs))
-        elif theirs.id != epoch.id:
-            after.append((str(n["id"]), theirs))
-    return ([i for i, e in before if not any(_later(x, e) for _, x in before)],
-            [i for i, e in after if not any(_later(e, x) for _, x in after)])
-
-
 def _document(p: Proposal, epoch: Epoch, units: dict[str, str]) -> dict:
     """The document of a hypothesis: what was asked, to whom, when, and how the shape was made."""
     parameters = {"method": p.method, "type": p.node_type, "part": p.part, "later": p.later, "epoch": epoch.name,
@@ -407,37 +526,37 @@ def _document(p: Proposal, epoch: Epoch, units: dict[str, str]) -> dict:
 
 def accept(proposal: Proposal, matrix: Matrix, folders: Folders) -> str:
     """The proposal as a virtual unit in the overlay beside the em.json of ``matrix``, which is read again and never
-    written. Returns the id of the node; of an accepted one, the one it has. Whoever holds a matrix reads it again."""
+    written. The proposal is the one of the ledger, whatever changed in ``proposal`` since, which is brought up to it.
+    Returns the id of the node; of an accepted one, the one it has. Whoever holds a matrix reads it again."""
     if matrix is None or matrix.path is None:
         raise ReconError(t("Per accettare serve l'em.json del sito: collegalo al chunk",
                            "The em.json of the site is needed to accept: link it to the chunk"))
     ledger, path = Ledger(folders), overlay_path(matrix.path)
     with _LOCK:
-        stored = ledger.get(proposal.id)
-        if (stored or proposal).state == DISCARDED:
-            raise ReconError(t("La proposta «{0}» è stata scartata", "The proposal '{0}' was discarded").format(proposal.name))
-        proposal.node_id = stored.node_id if stored else proposal.node_id
-        _check(proposal)
+        p = ledger.get(proposal.id) or replace(proposal)
+        if p.state == DISCARDED:
+            raise ReconError(t("La proposta «{0}» è stata scartata", "The proposal '{0}' was discarded").format(p.name))
+        _check(p)
         try:
             matrix = load(matrix.path)
         except EmJsonError as exc:
             raise ReconError(t("L'em.json non si legge: {0}", "The em.json cannot be read: {0}").format(exc)) from exc
-        if proposal.node_id and matrix.unit(proposal.node_id) is not None:
-            return proposal.node_id
-        doc = _read(path, check_graphs)
-        # written already, by an accept that did not come to the ledger
-        node = next((n for n in _rows(doc, "nodes") if isinstance(n.get("data"), dict) and n["data"].get("proposal") == proposal.id), None)
-        if node is None:
-            if proposal.epoch is None:
-                raise ReconError(t("Scegli prima l'epoca di «{0}»", "Choose the epoch of '{0}' first").format(proposal.name))
-            node, doc = _unit(proposal, matrix, ledger, doc)
-            _write(path, doc)
-        base = Path(folders.base).resolve()
-        done = replace(proposal, state=ACCEPTED, node_id=str(node["id"]), unit=node["name"], area=node["data"]["area"],
-                       overlay=path.relative_to(base).as_posix() if path.is_relative_to(base) else str(path))
-        ledger._put(done)
-        vars(proposal).update(vars(done))
-        return proposal.node_id
+        _same_site(p, matrix)
+        if p.state != ACCEPTED or not (matrix.unit(p.node_id) or p.node_id in matrix.aliases or matrix.named(p.unit)):
+            doc = _read(path, check_overlay)
+            # written already, by an accept that did not come to the ledger
+            node = next((n for n in _rows(doc, "nodes") if (n.get("data") or {}).get("proposal") == p.id), None)
+            if node is None:
+                if p.epoch is None:
+                    raise ReconError(t("Scegli prima l'epoca di «{0}»", "Choose the epoch of '{0}' first").format(p.name))
+                node, doc = _unit(p, matrix, ledger, doc)
+                _write(path, doc)
+            base = Path(folders.base).resolve()
+            p = replace(p, state=ACCEPTED, node_id=node["id"], unit=node["name"], area=node["data"]["area"],
+                        overlay=path.relative_to(base).as_posix() if path.is_relative_to(base) else str(path))
+            ledger._put(p)
+        vars(proposal).update(vars(p))
+        return p.node_id
 
 
 def _unit(p: Proposal, matrix: Matrix, ledger: Ledger, doc: dict | None) -> tuple[dict, dict]:
@@ -445,20 +564,14 @@ def _unit(p: Proposal, matrix: Matrix, ledger: Ledger, doc: dict | None) -> tupl
     from . import __version__
 
     p.created = p.created or datetime.now(timezone.utc).isoformat(timespec="seconds")
-    units = _linked(p, matrix)
     _settle(p, matrix, ledger)
+    units, (links, after) = _linked(p, matrix), _relations(p, matrix)
     epoch = _epoch(matrix, p.epoch["id"], p.epoch["name"], p.graph_id)
+    p.epoch = {"id": epoch.id, "name": epoch.name}
     nid = p.node_id or str(uuid.uuid4())
-    links = {}
-    for u in units:
-        if u.graph_id != p.graph_id:  # an edge stays within its graph
-            log.warning("%s: %s is in the graph %s, not linked", p.unit, u.name, u.graph_id)
-        else:
-            links[u.id] = AFTER if p.later or _later(epoch, u.epoch) else SAME_TIME
-    before, after = _phases(p, epoch, matrix, doc)
-    links.update(dict.fromkeys(before, AFTER))
     data = {"us": p.unit[len(_name(p.area, p.node_type, "")):], "area": p.area, "unita_tipo": p.node_type, "node_uuid": nid,
-            "proposal": p.id, "part": p.part, "completes": [u["id"] for u in p.completes]}
+            "proposal": p.id, "part": p.part, "completes": [u.id for u in _linked(p, matrix, p.completes)],
+            "epoch": dict(p.epoch)}
     site = next((u.data["sito"] for u in units if u.data.get("sito")), None)
     if site:
         data["sito"] = site
@@ -478,29 +591,51 @@ def _unit(p: Proposal, matrix: Matrix, ledger: Ledger, doc: dict | None) -> tupl
     section = _section(doc, p.graph_id)
     section["nodes"] += [node, paper]
     section["edges"] += [edge(FIRST_EPOCH, nid, epoch.id), *(edge(kind, nid, x) for x, kind in links.items()),
-                         *(edge(AFTER, x, nid) for x in after if x not in links), edge(DOCUMENTED, nid, paper["id"])]
+                         *(edge(AFTER, x, nid) for x in after), edge(DOCUMENTED, nid, paper["id"])]
     return node, doc
 
 
-def withdraw(node_id: str, folders: Folders) -> None:
+def _in_emjson(node_id: str, overlay: Path) -> Unit | None:
+    """The unit an em.json beside ``overlay`` has for its hypothesis ``node_id``: the newest file that has it."""
+    files = [f for f in (*overlay.parent.glob("*.json"), *overlay.parent.glob("*.emj"))
+             if f.is_file() and not f.name.lower().endswith(OVERLAY) and overlay_path(f) == overlay]
+    for f in sorted(files, key=lambda f: f.stat().st_mtime_ns, reverse=True):
+        try:
+            matrix = load(f)
+        except EmJsonError as exc:
+            log.warning("%s", exc)
+            continue
+        if node_id in matrix.aliases:
+            return matrix.unit(matrix.aliases[node_id])
+    return None
+
+
+def withdraw(node_id: str, folders: Folders) -> Unit | None:
     """The accepted hypothesis ``node_id`` out of the overlay, with its edges and its document; the ledger keeps the
-    proposal as discarded. Its form in PyArchInit, when there is one, stays."""
+    proposal as discarded. When the em.json has the unit by now - its form is in PyArchInit - that unit remains, and is
+    returned: what the other hypotheses say of it stays, said of that one."""
     ledger, base = Ledger(folders), Path(folders.base)
     with _LOCK:
         p = next((p for p in ledger.all() if p.node_id == node_id), None)
-        found = False
-        for path in dict.fromkeys([*([base / p.overlay] if p and p.overlay else []), *sorted(base.glob("*.recon.em.json")),
-                                   *sorted((base / "EM").glob("*.recon.em.json"))]):
-            doc = _read(path, check_graphs)
-            if not any(n.get("id") == node_id for n in _rows(doc, "nodes")):
+        found, remains = False, None
+        for path in dict.fromkeys([*([base / p.overlay] if p and p.overlay else []), *sorted(base.glob("*" + OVERLAY)),
+                                   *sorted((base / "EM").glob("*" + OVERLAY))]):
+            doc = _read(path, check_overlay)
+            if not any(n["id"] == node_id for n in _rows(doc, "nodes")):
                 continue
-            found = True
-            papers = {e.get("target") for e in _rows(doc, "edges") if e.get("edge_type") == DOCUMENTED and e.get("source") == node_id}
-            papers -= {e.get("target") for e in _rows(doc, "edges") if e.get("source") != node_id}  # someone else's too
+            found, remains = True, _in_emjson(node_id, path)
+            papers = {e["target"] for e in _rows(doc, "edges") if e["edge_type"] == DOCUMENTED and e["source"] == node_id}
+            papers -= {e["target"] for e in _rows(doc, "edges") if e["source"] != node_id}  # someone else's too
             gone = {node_id, *papers}
             for g in _sections(doc):
-                g["nodes"] = [n for n in g.get("nodes") or [] if not (isinstance(n, dict) and n.get("id") in gone)]
-                g["edges"] = [e for e in g.get("edges") or [] if not (isinstance(e, dict) and {e.get("source"), e.get("target")} & gone)]
+                g["nodes"] = [n for n in g.get("nodes") or [] if n["id"] not in gone]
+                kept = []
+                for e in g.get("edges") or []:
+                    if remains is not None and e["target"] == node_id and e["source"] not in gone:
+                        kept.append({**e, "target": remains.id})
+                    elif not {e["source"], e["target"]} & gone:
+                        kept.append(e)
+                g["edges"] = kept
             _write(path, doc)
             break
         if not found and (p is None or p.state != ACCEPTED):
@@ -508,6 +643,7 @@ def withdraw(node_id: str, folders: Folders) -> None:
         if p is not None:
             p.state = DISCARDED
             ledger._put(p)
+    return remains
 
 
 __all__ = ["Proposal", "Ledger", "ReconError", "AmbiguousArea", "TYPES", "propose", "choose", "places", "next_name", "accept",
