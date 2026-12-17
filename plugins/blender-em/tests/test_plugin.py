@@ -223,7 +223,7 @@ def test_back_from_blender_and_proxies_made_by_emtools(tmp_path, window, monkeyp
         assert entry["base"] == "blender" and entry["volume_m3"] == pytest.approx(1.32)
         assert messages[-1][1] == "Proxy da Blender" and "Da Blender 1: USM2" in messages[-1][2]
         assert w.proxies_pane.table.item(1, 3).text() == "1.320" and w.isWindowModified()
-        assert "1.320 m³" in [pane.table.item(r, 3).text() for r in range(pane.table.rowCount())]
+        assert "1,320 m³" in [pane.table.item(r, 3).text() for r in range(pane.table.rowCount())]
         # US 4 is drawn but has no proxy: EMtools is asked to start one, as wide as the unit, on the DEM
         w.units.append(UnitPolygon(box(x0 + 3.2, y0 + 0.4, x0 + 4.2, y0 + 1.0), us="4", area="1", tipo="US",
                                    attributes={"_layer": "Unita' stratigrafiche"}, sito="Scavo"))

@@ -171,6 +171,24 @@ def test_a_server_that_closes_its_input_is_not_alive(connect):
     assert time.monotonic() - began < 10 and not client.alive()
 
 
+def test_a_call_is_given_up_when_its_caller_says_so(connect, tmp_path):
+    class Enough(Exception):
+        pass
+
+    client, began = connect(), time.monotonic()
+
+    def check():
+        if time.monotonic() - began > 0.4:
+            raise Enough
+
+    with pytest.raises(Enough):
+        client.call("hang", {"busy": str(tmp_path / "busy")}, check=check)
+    assert time.monotonic() - began < 5 and not client._pending
+    assert client.call("seen", {})["seen"][-1]["method"] == "notifications/cancelled"
+    began = time.monotonic()
+    assert "error" in client.call("hang", {"busy": str(tmp_path / "busy")}, timeout=0.3) and time.monotonic() - began < 5
+
+
 def test_a_call_without_an_answer_ends_at_the_timeout(connect, tmp_path):
     client = connect()
     client.timeout = 0.5

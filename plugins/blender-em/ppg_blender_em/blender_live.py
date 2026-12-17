@@ -38,9 +38,10 @@ FORMAT = "ppg-blender-em"
 COLLECTIONS = {"proxy": "PPG Proxy", "survey": "PPG Rilievo", "camera": "PPG Camere"}
 RECONSTRUCTIONS, CONTEXT = "PPG Ricostruzioni", "PPG Contesto ambientale"  # where the assistant builds
 INBOX = "ppg_inbox"  # beside the manifest: what Blender sends back to the program
+PROPOSAL, ORIGINAL = "ppg_proposal", "ppg_original"  # on an object of a hypothesis: which one, and its name then
 INTERVAL = 1.0  # seconds between two looks at the manifest
 STATE = {"manifest": "", "mtime": None, "revision": None, "live": True, "log": [], "detached": [],
-         "counts": {}, "error": ""}
+         "counts": {}, "error": "", "hypotheses": [], "standing": []}
 
 
 def log(text: str) -> None:
@@ -201,7 +202,7 @@ def _undo_step(message: str) -> None:
 def sync(path: str, scene=None) -> dict:
     """Bring the scene up to the manifest at ``path``. Returns what happened: ``imported``,
     ``updated``, ``kept``, ``removed``, ``detached`` (changed in Blender: left as they are), ``spared`` (hypotheses whose
-    own objects are in PPG Ricostruzioni: their proxy, the same shape again, stays out until those are gone)."""
+    own objects are all in PPG Ricostruzioni: their proxy, the same shape again, stays out until one is gone)."""
     scene = scene or bpy.context.scene
     manifest = read_manifest(path)
     if manifest is None:
@@ -217,7 +218,8 @@ def sync(path: str, scene=None) -> dict:
         if not rel:
             continue
         objs = have.get(rel, [])
-        if record.get("virtual") and _standing(record.get("objects")):
+        if record.get("virtual") and _standing(record):
+            _mark(record)
             done["spared"].append(record.get("name") or rel)
             continue  # not wanted: a copy that came before goes away below
         wanted.add(rel)
@@ -273,6 +275,8 @@ def sync(path: str, scene=None) -> dict:
             done["removed"].append(objs[0].name)
             _remove(objs)
     set_shift(scene, manifest)
+    hypotheses = [r for r in manifest.get("objects") or [] if r.get("virtual")]
+    STATE.update(hypotheses=hypotheses, standing=[_standing(r) for r in hypotheses])
     done["cameras"] = sync_cameras(scene, manifest, base)
     STATE.update(manifest=path, revision=manifest.get("revision"), detached=done["detached"],
                  counts={k: len(v) for k, v in done.items()})
@@ -294,10 +298,27 @@ def _is_in(obj, collection: str) -> bool:
     return found is not None and any(o == obj for o in found.all_objects)
 
 
-def _standing(names) -> bool:
-    """Whether one at least of these objects is in the reconstructions."""
+def _originals() -> list:
     found = bpy.data.collections.get(RECONSTRUCTIONS)
-    return bool(names) and found is not None and any(o.name in names for o in found.all_objects)
+    return list(found.all_objects) if found is not None else []
+
+
+def _standing(record: dict) -> bool:
+    """Whether every object a hypothesis was built of is in the reconstructions: by its name, or renamed since, by the
+    mark :func:`_mark` left on it."""
+    there = set()
+    for o in _originals() if record.get("objects") else ():
+        there.add(o.name)
+        if record.get("proposal") and o.get(PROPOSAL) == record["proposal"]:
+            there.add(o.get(ORIGINAL))
+    return bool(there) and there.issuperset(record["objects"])
+
+
+def _mark(record: dict) -> None:
+    """The originals of a hypothesis marked as such, to be known under another name too."""
+    for o in _originals() if record.get("proposal") else ():
+        if o.name in record["objects"] and o.get(PROPOSAL) != record["proposal"]:
+            o[PROPOSAL], o[ORIGINAL] = record["proposal"], o.name
 
 
 def send(objects, path: str, scene=None) -> list[str]:
@@ -443,7 +464,8 @@ def load_in_emtools(path: str) -> str:
 
 
 def _tick():
-    """The timer: the manifest again when it changed (its modification time)."""
+    """The timer: the manifest again when it changed (its modification time), or when the objects of a hypothesis went, or
+    came back: its proxy takes their place, or leaves it."""
     path = STATE.get("manifest")
     if not STATE.get("live") or not path:
         return INTERVAL
@@ -451,8 +473,9 @@ def _tick():
         mtime = os.stat(path).st_mtime_ns
     except OSError:
         return INTERVAL
-    if mtime != STATE.get("mtime"):
-        STATE["mtime"] = mtime
+    standing = [_standing(r) for r in STATE["hypotheses"]]
+    if mtime != STATE.get("mtime") or standing != STATE["standing"]:
+        STATE["mtime"], STATE["standing"] = mtime, standing
         try:
             sync(path)
         except Exception as exc:  # noqa: BLE001 - the timer must not die

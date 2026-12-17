@@ -199,6 +199,16 @@ def test_what_is_sent_says_whether_it_is_a_reconstruction(live, tmp_path, monkey
         "2.US4": (True, False), "USM2": (False, False), "Palma": (False, True)}
 
 
+class _Original(dict):
+    """An object of PPG Ricostruzioni, with its custom properties."""
+
+    type = "MESH"
+
+    def __init__(self, name):
+        super().__init__()
+        self.name = name
+
+
 def _imports(live, monkeypatch, tmp_path, scene, originals=()):
     """What sync imports of a hypothesis whose objects in Blender are ``Muro`` and ``Merlo``."""
     from types import SimpleNamespace
@@ -211,7 +221,8 @@ def _imports(live, monkeypatch, tmp_path, scene, originals=()):
     monkeypatch.setattr(live, "_collection", lambda scene, kind: MagicMock())
     monkeypatch.setattr(live, "mesh_signature", lambda o: "x")
     live.bpy.data.collections = {"PPG Ricostruzioni": SimpleNamespace(all_objects=list(originals))}
-    record = {"name": "1.USVs1", "file": "p.glb", "sha1": "a", "kind": "proxy", "virtual": True, "objects": ["Muro", "Merlo"]}
+    record = {"name": "1.USVs1", "file": "p.glb", "sha1": "a", "kind": "proxy", "virtual": True, "objects": ["Muro", "Merlo"],
+              "proposal": "p1"}
     return live.sync(_manifest(tmp_path, objects=[record]), scene)
 
 
@@ -219,18 +230,48 @@ def test_one_copy_of_a_hypothesis_in_blender(live, tmp_path, monkeypatch):
     """The reconstruction is in PPG Ricostruzioni: its proxy stays out until it is gone from there."""
     from unittest.mock import MagicMock
 
-    muro = MagicMock()
-    muro.name = "Muro"
-    muro.get = {}.get
-    done = _imports(live, monkeypatch, tmp_path, _Scene(muro), [muro])
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    done = _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo), [muro, merlo])
     assert not done["imported"] and done["spared"] == ["1.USVs1"] and not live.bpy.ops.ed.undo_push.called  # no empty undo step
     assert _imports(live, monkeypatch, tmp_path, _Scene())["imported"] == ["1.USVs1"]
     # a copy that came before the original was back (undo) goes away
     copy = MagicMock(type="MESH")
     copy.name = "1.USVs1"
     copy.get = {"ppg_file": "p.glb", "ppg_sha1": "a", "ppg_sig": "x"}.get
-    done = _imports(live, monkeypatch, tmp_path, _Scene(muro, copy), [muro])
+    done = _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo, copy), [muro, merlo])
     assert done["removed"] == ["1.USVs1"] and live.bpy.ops.ed.undo_push.call_count == 2
+    # a part of it is not the hypothesis: the whole one comes
+    assert _imports(live, monkeypatch, tmp_path, _Scene(muro), [muro])["imported"] == ["1.USVs1"]
+
+
+def test_an_original_renamed_makes_no_second_copy(live, tmp_path, monkeypatch):
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo), [muro, merlo])
+    assert muro["ppg_proposal"] == "p1"
+    muro.name = "Muro nord, rivisto"
+    assert _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo), [muro, merlo])["spared"] == ["1.USVs1"]
+    other = _Original("Muro nord, rivisto")  # without the mark it is another object
+    assert _imports(live, monkeypatch, tmp_path, _Scene(other, merlo), [other, merlo])["imported"] == ["1.USVs1"]
+
+
+def test_the_hypothesis_comes_when_its_original_goes(live, tmp_path, monkeypatch):
+    """Nothing else changes: the manifest is the same, the timer sees that an original is gone, or back."""
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    live.bpy.context.scene = _Scene(muro, merlo)
+    _imports(live, monkeypatch, tmp_path, live.bpy.context.scene, [muro, merlo])
+    live.STATE.update(manifest=str(tmp_path / "manifest.json"), mtime=(tmp_path / "manifest.json").stat().st_mtime_ns, live=True)
+    done, sync = [], live.sync
+    monkeypatch.setattr(live, "sync", lambda *a: done.append(sync(*a)) or done[-1])
+    live._tick()
+    assert not done
+    there = live.bpy.data.collections["PPG Ricostruzioni"].all_objects
+    there.remove(merlo)
+    live._tick()
+    live._tick()
+    assert [d["imported"] for d in done] == [["1.USVs1"]]
+    there.append(merlo)
+    live._tick()
+    assert len(done) == 2 and done[-1]["spared"] == ["1.USVs1"]
 
 
 def test_the_live_script_in_blender(tmp_path):

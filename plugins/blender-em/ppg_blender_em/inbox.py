@@ -323,8 +323,14 @@ def _file(name: str) -> str:
     return re.sub(r'[\\/:*?"<>|\s]+', "_", name).strip("._")
 
 
-def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None) -> dict:
-    """The proxies waiting in the inbox into ``chunk.meta["proxies"]``. Returns ``taken`` (the names
+def holders(chunks, ids) -> list[tuple]:
+    """The ``(chunk, entry)`` of the proxies whose unit is one of ``ids``, in every one of the ``chunks``."""
+    return [(c, e) for c in chunks for e in (c.meta or {}).get("proxies") or [] if e.get("node_id") and e["node_id"] in ids]
+
+
+def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None, chunks=()) -> dict:
+    """The proxies waiting in the inbox into ``chunk.meta["proxies"]`` - that of a hypothesis into the one of the ``chunks``
+    of the project that has it already, when one does: two chunks may be of the same em.json. Returns ``taken`` (the names
     of the entries), ``replaced``, ``open`` (no volume), ``approximate`` (solids that overlap), ``unchecked`` (too
     large to look whether they do), ``errors`` (``{file: reason}``) and
     ``republish`` (entries that were published in PyArchInit with another geometry)."""
@@ -335,9 +341,7 @@ def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None) -
     waiting = pending(folders)
     if not waiting:
         return report
-    entries = list((chunk.meta or {}).get("proxies") or [])
-    folder = chunk.data_dir / "proxies"
-    folder.mkdir(parents=True, exist_ok=True)
+    active, lists = chunk, {}
     for k, desc in enumerate(waiting):
         progress(k / len(waiting), desc.stem)
         glb = desc.with_suffix(".glb")
@@ -349,7 +353,7 @@ def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None) -
             report["errors"][glb.name] = str(exc)
             continue
         name = str(info.get("name") or desc.stem)
-        unit, called, hypothesis = None, name, None
+        unit, called, hypothesis, chunk = None, name, None, active
         if info.get("recon") is not False or info.get("context") or info.get("proposal"):  # said to be a proxy as any other: not looked for
             try:
                 hypothesis = _hypothesis(folders, info, name)
@@ -363,8 +367,13 @@ def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None) -
         if hypothesis is not None:
             called = hypothesis.unit
             unit = unit_for(matrix, called, hypothesis.node_id)
+            ids = {hypothesis.node_id, unit.id if unit is not None else hypothesis.node_id}
+            chunk = next((c for c, _ in holders([active, *chunks], ids)), active)
         else:
             unit = unit_for(matrix, name, info.get("node_id"))
+        _, entries = lists.setdefault(id(chunk), (chunk, list((chunk.meta or {}).get("proxies") or [])))
+        folder = chunk.data_dir / "proxies"
+        folder.mkdir(parents=True, exist_ok=True)
         fields = _fields(unit.name if unit is not None else called)
         tipo = unit.tipo if unit is not None else (fields.get("tipo") or "US")
         us = unit.us if unit is not None else (fields.get("us") or "")
@@ -405,9 +414,10 @@ def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None) -
         if not m["closed"]:
             report["open"].append(label)
         _done(glb, desc, raw)
-    chunk.meta["proxies"] = entries
+    for c, entries in lists.values():
+        c.meta["proxies"] = entries
     progress(1.0, "proxy")
     return report
 
 
-__all__ = ["INBOX", "inbox", "pending", "close_holes", "measure", "unit_for", "take"]
+__all__ = ["INBOX", "inbox", "pending", "close_holes", "measure", "unit_for", "holders", "take"]

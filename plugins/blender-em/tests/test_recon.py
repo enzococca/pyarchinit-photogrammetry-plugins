@@ -292,7 +292,57 @@ def test_names_not_in_ascii(em, folders):
 def test_no_path_in_the_overlay(em, folders):
     accepted(em, folders, request="Come in /Users/qualcuno/foto/torre.jpg", method="da C:\\Dati\\rilievo\\muro.png")
     text = overlay_path(em).read_text(encoding="utf-8")
-    assert "qualcuno" not in text and "Dati" not in text and "torre.jpg" in text and "muro.png" in text
+    assert "qualcuno" not in text and "Dati" not in text and "torre" in text and "muro" in text
+
+
+def test_no_private_text_in_the_overlay(em, folders):
+    """The request stays in recon.json as it was written; the overlay travels, and the em.json of the site with it."""
+    from types import SimpleNamespace
+
+    doc = SimpleNamespace(meta={"sito": "Tell Segreto"}, chunks=[], path=None)
+    said = ("Chiedi a Tell Segreto: alza il muro a (486298.25, 2577982.5), quota 197,4 m s.l.m., 23°17'42.1\" N, 57.123456, "
+            "EPSG:32640, scrivi a mario@esempio.it")
+    answer = recon.propose(given(method="Altezza 3,20 m come a 486.298,25 di Tell Segreto"), emjson.load(em), folders, request=said,
+                           provider="local", model="/Users/qualcuno/modelli/qwen-35b.gguf")
+    p = Ledger(folders).get(answer["id"])
+    assert p.request == said and p.model == "qwen-35b.gguf"
+    node = accept(p, emjson.load(em), folders, document=doc)
+    text = overlay_path(em).read_text(encoding="utf-8")
+    for private in ("Segreto", "486298", "2577982", "486.298", "197,4", "23°17", "57.123456", "32640", "mario@", "qualcuno", "modelli"):
+        assert private not in text, private
+    matrix = emjson.load(em)
+    data = matrix.documents[node]["data"]
+    assert "alza il muro" in data["request"] and "Altezza 3,20 m" in data["parameters"]["method"] and data["model"] == "qwen-35b.gguf"
+    about = matrix.unit(node).description
+    assert "alza il muro" not in about and "ipotesi ricostruttiva" in about and "1.US12" in about and "3 m" in about and "Altezza 3,20 m" in about
+    assert Ledger(folders).get(p.id).request == said
+
+
+@pytest.mark.parametrize("text", [
+    "Alto 2,5 e largo 0.62 o poco più", "a wall 3 m long 2.5 m wide", "Come US 120 125 130 e USM 1204", "Altezza 3,20 m, lato 12 m, 1.320 m³", "volume 486.320 m³, area 125.500,5 m²",
+    "spessore 0.625 m, passo 1,405 m", "inclinato di 12° a N, datato 1250-1300"])
+def test_measures_and_numbers_of_units_are_no_coordinates(text):
+    from ppg_blender_em.recon_private import plain_words
+
+    assert plain_words(text) == text
+
+
+@pytest.mark.parametrize("private", [
+    "486298.25", "2577982", "486.298,25", "2.577.982", "2 577 982", "41.9 N", "12,48° E", "23°17'42.1\" N", "23° 17.5' E", "57.123456", "lat 41.9",
+    "longitudine: 12,5", "POINT (486298 2577982)", "197,4 m s.l.m.", "1012 m a.s.l."])
+def test_absolute_coordinates_do_not_travel(private):
+    from ppg_blender_em.recon_private import plain_words
+
+    assert plain_words(f"Muro a {private}, alto 3 m") in ("Muro a [coordinate omesse], alto 3 m", "Muro a [coordinates left out], alto 3 m")
+
+
+def test_what_is_asked_next_is_recorded_with_what_it_changes(em, folders):
+    proposed(em, folders, objects=["Muro"])
+    second = proposed(em, folders, request="più alto", objects=["Muro"])
+    assert second.request == "Alza il muro nord fino a 3 m\npiù alto"
+    again = proposed(em, folders, request="più alto", objects=["Muro"])  # the same request, proposed twice
+    assert again.request == second.request
+    assert proposed(em, folders, request="e più largo", objects=["Muro"]).request.count("\n") == 2
 
 
 # -- the overlay and the em.json ---------------------------------------------------------------------

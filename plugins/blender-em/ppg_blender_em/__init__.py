@@ -40,7 +40,7 @@ from pathlib import Path
 
 from pyarchinit_photogrammetry.plugins import Plugin
 
-from .texts import plural, t
+from .texts import number, plural, t
 
 __version__ = "0.3.0"
 META = "blender_em"  # chunk.meta: the em.json linked and the EM project of the chunk
@@ -49,7 +49,7 @@ LIVE_MS = 2000  # how often the live update looks at the chunk
 
 def _number(value, decimals: int = 3) -> str:
     try:
-        return f"{float(value):.{decimals}f}"
+        return number(value, decimals, trim=False)
     except (TypeError, ValueError):
         return ""
 
@@ -224,8 +224,8 @@ class BlenderEmPlugin(Plugin):
         self.pane = None
 
     def _end_blender(self) -> None:
-        """The plugin is released, or the program closes: the server of Blender ends, and Blender too unless it has work that
-        is not saved."""
+        """The plugin is released, or the program closes: the server of Blender ends. Blender stays open: it is of the user,
+        with whatever is in it."""
         if self.pane is not None and self.pane.recon is not None:
             self.pane.recon.close_section()
             self.pane.recon.steps.link.close()
@@ -239,9 +239,9 @@ class BlenderEmPlugin(Plugin):
         def project():
             chunk = self._chunk()
             folders = self.folders(chunk) if chunk is not None else None
-            return Project(chunk, folders, self.matrix(chunk)) if folders is not None else None
+            return Project(chunk, folders, self.matrix(chunk), self.context.app.document) if folders is not None else None
 
-        link = Link(lambda: self.context.data_dir)
+        link = Link(lambda: self.context.data_dir)  # one Blender for each EM project, and one server
         steps = Steps(project, link, self.context.settings, self.context.save_settings, self._asked, lambda: section.proposed())
         section = ReconSection(self, steps, hook)
         link.changed = section.link_changed
@@ -722,8 +722,11 @@ class BlenderEmPlugin(Plugin):
         def go(report):
             folders = self.folders(self._chunk())
             follows = recon is not None and recon.hook and folders is not None
-            if follows and recon.steps.link.blender_open() and recon.steps.link.base == Path(folders.base):
+            there = recon.steps.link.blender_of(folders) if follows else None
+            if there is not None:  # a second one on the same .blend would write over the first
                 self._show_status(t("Blender è già aperto su questo progetto", "Blender is already open on this project"))
+                if there is not recon.steps.link.process or recon.steps.link.state in ("off", "failed"):
+                    recon.steps.link.follow(there, folders)
                 return
             blends = sorted(Path(folders.base).glob("*.blend"), key=lambda p: p.stat().st_mtime, reverse=True) \
                 if folders is not None else []
@@ -788,7 +791,7 @@ class BlenderEmPlugin(Plugin):
                 self._message("info", t("Nessun proxy mandato da Blender (in Blender: pannello PPG, Invia al programma).",
                                         "No proxy sent from Blender (in Blender: PPG panel, Invia al programma)."))
             return None
-        report = inbox.take(chunk, folders, self.matrix(chunk))
+        report = inbox.take(chunk, folders, self.matrix(chunk), chunks=list(self.context.app.document.chunks))
         if report["taken"]:
             self._proxies_changed(chunk)
         text = self._take_text(report)

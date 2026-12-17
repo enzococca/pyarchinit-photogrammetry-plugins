@@ -40,18 +40,24 @@ log = logging.getLogger(__name__)
 
 ANSWER = 3600  # characters of an answer: the program cuts a longer one anywhere (TOOL_RESULT_CHARS)
 SECONDS = 240.0  # of one tool, over all its calls to the server
+BRIEF = 10.0  # of what the user asks to see at once: a selection, a collection shown
 ISLAND_FACES = 500_000  # above, the surfaces of the objects are not looked at for their measures
 ROUNDS = 40  # tool calls the program grants a request
 STEP = "ppg_step"  # custom property of PPG Ricostruzioni: the last build
 _DEAD = re.compile(r"no (reachable )?Blender|Lost the connection to Blender|no instance with pid", re.IGNORECASE)
 _HIDDEN = re.compile(r"shift|epsg|geo_?position|(^|_)crs(_|$)", re.IGNORECASE)  # where the scene lies on Earth
 # the custom properties that serve the live link, not the reader
-_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id")}
+_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original")}
 
 
 def _dead() -> Refused:
     return Refused(t("Blender non risponde: riaprilo dal pannello del plugin e riprova",
                      "Blender does not answer: open it again from the pane of the plugin and retry"))
+
+
+def _slow() -> Refused:
+    return Refused(t("Blender non risponde: forse sta lavorando, o aspetta una risposta in una sua finestra. Riprova tra poco",
+                     "Blender does not answer: it may be working, or waiting for an answer in a window of its own. Try again soon"))
 
 
 def _gone() -> str:
@@ -219,6 +225,9 @@ class LiveSession:
         self._late: _Build | None = None  # sent, and not known to have ended
         self._lock = threading.Lock()
         self._until = 0.0
+        self._assistant = False  # it is the assistant that holds the session
+        self._check: Callable[[], None] | None = None  # raises when the user gives up what is being done
+        self._brief = False
         self._tools = {"scene": self._scene, "measure": self._measure, "look": self._look, "build": self._build,
                        "undo": self._undo, "recon_propose": self._propose}
 
@@ -231,6 +240,7 @@ class LiveSession:
         """The answer of one of the tools, ``{"error": ...}`` when it is refused or fails; never raises."""
         with self._lock:
             self._until = time.monotonic() + SECONDS
+            self._assistant = True
             try:
                 if tool not in self._tools:
                     raise Refused(t("Lo strumento «{0}» non c'è", "There is no tool '{0}'").format(tool))
@@ -242,6 +252,8 @@ class LiveSession:
             except Exception as exc:  # the conversation goes on
                 log.exception("the assistant tool %s failed", tool)
                 answer = {"error": t("{0}: errore imprevisto ({1})", "{0}: unexpected error ({1})").format(tool, type(exc).__name__)}
+            finally:
+                self._assistant = False
             return _bounded(_clean(answer))
 
     def _ask(self, tool: str, arguments: dict) -> dict:
@@ -251,13 +263,20 @@ class LiveSession:
         if not isinstance(self.pid, int):  # the server would take whichever Blender is open
             raise Refused(t("Non si sa quale Blender usare: aprilo dal pannello del plugin",
                             "Which Blender to use is not known: open it from the pane of the plugin"))
-        if time.monotonic() > self._until:
-            raise Refused(t("Blender è troppo lento: operazione interrotta", "Blender is too slow: the operation was given up"))
-        answer = self.client.call(tool, {**arguments, "instance": self.pid})
+        if self._check is not None:
+            self._check()
+        left = self._until - time.monotonic()
+        if left < 0:
+            raise _slow() if self._brief else Refused(t("Blender è troppo lento: operazione interrotta",
+                                                        "Blender is too slow: the operation was given up"))
+        more = {**({"check": self._check} if self._check is not None else {}), **({"timeout": left} if self._brief else {})}
+        answer = self.client.call(tool, {**arguments, "instance": self.pid}, **more)
         if not isinstance(answer, dict):
             raise Refused(t("Risposta non riconosciuta di Blender", "An unknown answer of Blender"))
         if "error" in answer:
             error = str(answer["error"])
+            if self._brief and time.monotonic() >= self._until and self.client.alive():
+                raise _slow()
             raise _dead() if not self.client.alive() or _DEAD.search(error) else Refused(error)
         return answer
 
@@ -267,45 +286,45 @@ class LiveSession:
     # -- of the user, not offered to the model ---------------------------------------------------
 
     @contextlib.contextmanager
-    def _held(self):
-        """The session for one thing asked from the pane, after what the assistant is doing."""
-        with self._lock:
-            self._until = time.monotonic() + SECONDS
+    def _held(self, check: Callable[[], None] | None = None, seconds: float = SECONDS, patient: bool = False):
+        """The session for one thing asked from the pane, for ``seconds`` at most. While the assistant is building it is
+        refused at once, unless ``patient``. ``check()``, called also while waiting, raises when the user gives up."""
+        until = time.monotonic() + seconds
+        while not self._lock.acquire(timeout=0.1):
+            if check is not None:
+                check()
+            if self._assistant and not patient:
+                raise Refused(t("L'assistente sta lavorando in Blender: riprova quando ha finito",
+                                "The assistant is working in Blender: try again when it has finished"))
+            if time.monotonic() > until:
+                raise _slow()
+        try:
+            self._until, self._check, self._brief = until, check, seconds < SECONDS
             yield
+        finally:
+            self._check, self._brief = None, False
+            self._lock.release()
 
     def answers(self) -> str:
         """Why the Blender of the session does not answer, "" when it does."""
-        with self._held():
+        with self._held(patient=True):
             try:
                 self._ask("scene", {"limit": 1})
             except Refused as exc:
                 return str(exc)
         return ""
 
-    def unsaved(self) -> bool | None:
-        """Whether the file of Blender has changes that are not saved; None when it is not known, or somebody is using
-        the session."""
-        if not self._lock.acquire(timeout=1):
-            return None
-        try:
-            self._until = time.monotonic() + SECONDS
-            lines = str(self._ask("scene", {"limit": 1}).get("text", "")).split("\n")
-            found = next((line for line in lines if re.fullmatch(r"file .* \| revision: \d+", line)), None)
-            return None if found is None else " (unsaved changes) | " in found or "file <unsaved>" in found
-        except Refused:
-            return None
-        finally:
-            self._lock.release()
-
     def state(self) -> dict:
-        """What the pane shows of the scene: the objects that are in PPG Ricostruzioni (``there``), those that illustrate the
-        environment (``context``), and whether these are ``hidden``."""
-        with self._held():
+        """What the pane shows of the scene: the objects that are in PPG Ricostruzioni (``there``) and which of them are not
+        seen in the view (``unseen``), those that illustrate the environment (``context``), and whether these are ``hidden``.
+        It waits for the assistant to finish."""
+        with self._held(patient=True):
             scene = self._listing()
             context = [n for n, o in scene["objects"].items() if o["context"]]
             text = inspected(self._ask, [f"collection:{CONTEXT}"])[0][1] if CONTEXT in scene["collections"] else ""
-            return {"there": [n for n, o in scene["objects"].items() if n not in context and
-                              any(_inside(c, scene["collections"]) for c in o["collections"])],
+            there = [n for n, o in scene["objects"].items()
+                     if n not in context and any(_inside(c, scene["collections"]) for c in o["collections"])]
+            return {"there": there, "unseen": [n for n in there if scene["objects"][n]["hidden"]],
                     "context": context, "hidden": re.search(r"^ *hide_viewport: True$", text, re.M) is not None}
 
     def _delete(self, names: list[str], label: str) -> None:
@@ -314,19 +333,19 @@ class LiveSession:
             self._ask("batch", {"steps": [{"op": "object", "args": {"action": "delete", "objects": names}}], "atomic": True, "label": label})
             self.turn_objects = [n for n in self.turn_objects if n not in names]
 
-    def remove(self, objects: list[str]) -> tuple[list[str], list[str]]:
+    def remove(self, objects: list[str], check: Callable[[], None] | None = None) -> tuple[list[str], list[str]]:
         """The objects of a proposal nobody wants out of Blender. Returns them, and those left there because they were moved
         out of PPG Ricostruzioni, or are used elsewhere too; those that are no longer there are in neither."""
-        with self._held():
+        with self._held(check):
             found = self._listing()["objects"]
             here = [n for n in dict.fromkeys(objects) if n in found]
             mine = [n for n in here if found[n]["writable"] and not found[n]["context"]]
             self._delete(mine, "PPG discard")
             return mine, [n for n in here if n not in mine]
 
-    def empty_context(self) -> tuple[int, int]:
+    def empty_context(self, check: Callable[[], None] | None = None) -> tuple[int, int]:
         """The environment out of Blender: how many objects, and how many are left as they are in other collections too."""
-        with self._held():
+        with self._held(check):
             found = {n: o for n, o in self._listing()["objects"].items() if o["context"]}
             mine = [n for n, o in found.items() if o["writable"]]
             self._delete(mine, "PPG context")
@@ -334,14 +353,14 @@ class LiveSession:
 
     def show_context(self, shown: bool) -> None:
         """The collection of the environment seen, or hidden in the views and in the renders."""
-        with self._held():
+        with self._held(seconds=BRIEF):
             self._ask("batch", {"steps": [{"op": "object", "args": {
                 "action": "collection", "collection": CONTEXT, "options": {"mode": "flags", "hide_viewport": not shown, "hide_render": not shown}}}],
                 "atomic": True, "label": "PPG context"})
 
     def select(self, objects: list[str]) -> None:
         """The ``objects`` selected in Blender, and framed in its largest 3D view."""
-        with self._held():
+        with self._held(seconds=BRIEF):
             found = self._listing()["objects"]
             gone = [n for n in objects if n not in found]
             if gone:
@@ -351,15 +370,14 @@ class LiveSession:
             except Refused as exc:
                 raise _hidden(exc) from None
             # the server has no tool that moves the view of the user; nothing of the scene or of the user is in the script
-            self._ask("exec", {"code": "bpy.ops.view3d.view_selected()", "read_only": True, "timeout_s": 20})
+            self._ask("exec", {"code": "bpy.ops.view3d.view_selected()", "read_only": True, "timeout_s": 5})
 
-    def export(self, objects: list[str], path: Path) -> list[float]:
+    def export(self, objects: list[str], path: Path, check: Callable[[], None] | None = None) -> list[float]:
         """The ``objects`` of a reconstruction, and nothing else, into the glTF file ``path``. Returns the shift of the
         scene. It changes nothing in Blender, and is not offered to the model. Raises :class:`Refused` when one of them
         is not there, is not of PPG Ricostruzioni, is of the context, is hidden or has no faces, when something else came
         along, and when a shape in the file is not the one in Blender."""
-        with self._lock:
-            self._until = time.monotonic() + SECONDS
+        with self._held(check):
             scene = self._listing()
             found = {n: scene["objects"].get(n) for n in objects}
             for wrong, text in (

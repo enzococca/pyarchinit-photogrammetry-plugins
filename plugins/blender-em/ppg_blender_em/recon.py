@@ -16,7 +16,9 @@ em.json, and :func:`.emjson.load` adds it to the matrix. Per hypothesis it holds
   that it is a later addition - ``later`` - or puts it in a later epoch than theirs. With a unit of a later epoch than
   its own it has no relation, and the proposal says so (``warnings``);
 * ``is_after`` between the hypotheses on the same element in successive epochs;
-* a document, ``has_documentation``: the request, the provider and the model, the date, the parameters.
+* a document, ``has_documentation``: the request, the provider and the model, the date, the parameters. The overlay travels
+  with the em.json: the request and the method are there after the rules of :mod:`.recon_private`, the request as it was
+  written only in the ledger, and the description of the unit does not tell it.
 
 :func:`withdraw` takes exactly that away. No relation written closes a cycle of time: one that would is left out, and the
 proposal says so. Every writing reads the file again first, under one lock, and replaces it whole.
@@ -39,10 +41,10 @@ from .build import LATER, _name
 from .build import SAME_TIME as SAME  # equals, bonded_to
 from .emjson import (FIRST_EPOCH, OVERLAY, EmJsonError, Epoch, Matrix, Unit, check_overlay, graph_sections, load, overlay_path,
                      read_or_set_aside)
-from .mcp_client import _without_folders
 from .recon_guard import CONTEXT, Refused
+from .recon_private import model_name, plain_words
 from .scene import Folders
-from .texts import t
+from .texts import number, t
 
 log = logging.getLogger(__name__)
 
@@ -573,6 +575,13 @@ def _inherited(given: dict, replaced: list[Proposal]) -> dict:
     return {k: v for k, v in chosen.items() if given.get(k) is None}
 
 
+def _asked(request: str, replaced: Iterable[Proposal]) -> str:
+    """The request with the ones of the proposals ``replaced``, a line each: «higher» alone says nothing of what was built."""
+    before = list(dict.fromkeys(x.request for x in replaced if x.request))
+    said = "\n".join(before)
+    return said if not request or said == request or said.endswith("\n" + request) else "\n".join([*before, request])
+
+
 def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", provider: str = "", model: str = "") -> dict:
     """A proposal of the assistant (:meth:`.recon_tools.LiveSession`) into the ledger. ``type``, ``epoch`` and ``later``
     missing or None are not said: then they are those the user chose on the proposal it replaces, where they still fit, else ``built_in`` - the
@@ -597,7 +606,7 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
         dropped = []
         p = Proposal("", given["name"], given.get("type") or kept.get("type") or TYPES[0],
                      given.get("epoch"), list(given.get("completes") or []),
-                     list(given.get("rests_on") or []), given.get("part", "missing"), request, provider, model, mine,
+                     list(given.get("rests_on") or []), given.get("part", "missing"), _asked(request, old), provider, model_name(model), mine,
                      measures.get("volume_m3"), measures.get("height_m"), measures.get("box_footprint_m2"), method=given.get("method", ""),
                      later=bool(kept.get("later") if given.get("later") is None else given["later"]),
                      collections=list(given.get("collections") or []), approximate=bool(measures.get("approximate")),
@@ -727,9 +736,9 @@ def _document(p: Proposal, epoch: Epoch, units: dict[str, str]) -> dict:
                   "completes": [units.get(u["id"], u["name"]) for u in p.completes], "rests_on": [units.get(u["id"], u["name"]) for u in p.rests_on],
                   "objects": p.objects, "volume_m3": p.volume, "height_m": p.height, "box_footprint_m2": p.footprint,
                   "approximate": p.approximate or None}
-    data = {"request": p.request, "provider": p.provider, "model": p.model, "date": p.created, "acquired": p.created[:10],
+    data = {"request": p.request, "provider": p.provider, "model": model_name(p.model), "date": p.created, "acquired": p.created[:10],
             "content_nature": "2d_object", "parameters": {k: v for k, v in parameters.items() if v is not None}}
-    who = " ".join(x for x in (p.provider, p.model) if x)
+    who = " ".join(x for x in (p.provider, model_name(p.model)) if x)
     return {"id": str(uuid.uuid4()), "node_type": DOCUMENT, "name": t("Ricostruzione su richiesta", "Reconstruction on request") + f" {p.unit}",
             "description": f"{p.request or p.method} ({', '.join(x for x in (who, p.created[:10]) if x)})", "data": data}
 
@@ -741,10 +750,11 @@ def _load(path: Path) -> Matrix:
         raise ReconError(t("L'em.json non si legge: {0}", "The em.json cannot be read: {0}").format(exc)) from exc
 
 
-def accept(proposal: Proposal, matrix: Matrix, folders: Folders) -> str:
+def accept(proposal: Proposal, matrix: Matrix, folders: Folders, document=None) -> str:
     """The proposal as a virtual unit in the overlay beside the em.json of ``matrix``, which is read again and never
     written. The proposal is the one of the ledger, whatever changed in ``proposal`` since, which is brought up to it.
-    Returns the id of the node; of an accepted one, the one it has. Whoever holds a matrix reads it again."""
+    Returns the id of the node; of an accepted one, the one it has. Whoever holds a matrix reads it again. ``document``: that of
+    the program, whose names do not go into the overlay."""
     if matrix is None or matrix.path is None:
         raise ReconError(t("Per accettare serve l'em.json del sito: collegalo al chunk",
                            "The em.json of the site is needed to accept: link it to the chunk"))
@@ -764,7 +774,7 @@ def accept(proposal: Proposal, matrix: Matrix, folders: Folders) -> str:
             if node is None:
                 if p.epoch is None:
                     raise ReconError(t("Scegli prima l'epoca di «{0}»", "Choose the epoch of '{0}' first").format(p.name))
-                node, doc = _unit(p, matrix, ledger, doc)
+                node, doc = _unit(p, matrix, ledger, doc, document)
                 _write(path, doc)
             base = Path(folders.base).resolve()
             p = replace(p, state=ACCEPTED, node_id=node["id"], unit=node["name"], area=node["data"]["area"],
@@ -774,7 +784,20 @@ def accept(proposal: Proposal, matrix: Matrix, folders: Folders) -> str:
         return p.node_id
 
 
-def _unit(p: Proposal, matrix: Matrix, ledger: Ledger, doc: dict | None) -> tuple[dict, dict]:
+def _about(p: Proposal, name: str, method: str) -> str:
+    """What the unit is, for who reads the matrix or the form: never what was asked."""
+    sizes = [text.format(number(value)) for value, text in (
+        (p.height, t("altezza {0} m", "height {0} m")), (p.footprint, t("ingombro {0} m²", "footprint {0} m²")),
+        (p.volume, t("volume {0} m³", "volume {0} m³"))) if value]
+    about = [t("ipotesi ricostruttiva", "reconstructive hypothesis"),
+             *(f"{what}: {', '.join(x['name'] for x in refs)}"
+               for what, refs in ((t("completa", "completes"), p.completes), (t("poggia su", "rests on"), p.rests_on)) if refs)]
+    if sizes:
+        about.append((t("circa: ", "about: ") if p.approximate else "") + ", ".join(sizes))
+    return f"{name}: {'; '.join(about)}. {textwrap.shorten(method, 300, placeholder=' ...')}".strip()
+
+
+def _unit(p: Proposal, matrix: Matrix, ledger: Ledger, doc: dict | None, document=None) -> tuple[dict, dict]:
     """The node of ``p``, and the overlay ``doc`` with it, its document and their edges."""
     from . import __version__
 
@@ -790,11 +813,11 @@ def _unit(p: Proposal, matrix: Matrix, ledger: Ledger, doc: dict | None) -> tupl
     site = next((u.data["sito"] for u in units if u.data.get("sito")), None)
     if site:
         data["sito"] = site
-    said = replace(p, **{k: _without_folders(getattr(p, k)) for k in ("name", "request", "method")},  # the overlay travels
-                   objects=[_without_folders(n) for n in p.objects])
+    said = replace(p, **{k: plain_words(getattr(p, k), document) for k in ("name", "request", "method")},  # the overlay travels
+                   objects=[plain_words(n, document) for n in p.objects])
     data["d_interpretativa"] = said.name
     node = {"id": nid, "node_type": p.node_type, "name": p.unit, "data": data,
-            "description": f"{said.name}: {textwrap.shorten(said.request or said.method, 300, placeholder=' ...')}"}
+            "description": _about(p, said.name, said.method)}
     paper = _document(said, epoch, {u.id: u.name for u in units})
 
     def edge(kind: str, source: str, target: str) -> dict:

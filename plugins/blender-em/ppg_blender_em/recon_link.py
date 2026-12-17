@@ -1,13 +1,13 @@
 """The Blender opened by the plugin and the server that speaks to it, from when they start to when they end.
 
-The server is started after Blender, for the pid of that process and no other, and ends with it. Waiting - for Blender to
+The server is started after Blender, for the pid of that process and no other, and ends with it, with the plugin and with the
+program; Blender is of the user and is never closed from here. Waiting - for Blender to
 come up, for the server to go - is done in threads; :meth:`Link.check`, from a timer, only looks. Nothing here touches Qt:
 ``changed`` is called from any thread.
 """
 from __future__ import annotations
 
 import logging
-import subprocess
 import threading
 import time
 from collections.abc import Callable
@@ -23,7 +23,6 @@ log = logging.getLogger(__name__)
 OFF, STARTING, READY, FAILED = "off", "starting", "ready", "failed"
 WAIT = 90.0  # seconds given to Blender to open its file and load the extension
 PAUSE = 0.5  # between two questions to a Blender that is coming up
-LAST = 5.0  # seconds a process is given to end when the program closes
 
 
 class Link:
@@ -37,6 +36,7 @@ class Link:
         self.base: Path | None = None  # the EM project it was opened on
         self.client = self.session = None
         self._folders = None
+        self._blenders: dict[Path, object] = {}  # opened here, by their EM project: they stay open when another is followed
         self._lock = threading.Lock()
         self._turn = 0  # what a thread of before brings no longer counts
 
@@ -46,11 +46,17 @@ class Link:
     def blender_open(self) -> bool:
         return self.process is not None and self.process.poll() is None
 
+    def blender_of(self, folders):
+        """The Blender opened here on the project of ``folders`` and still open, or None."""
+        process = self._blenders.get(Path(folders.base))
+        return process if process is not None and process.poll() is None else None
+
     def follow(self, process, folders) -> None:
-        """``process``, the Blender just opened on the project of ``folders``; the server starts after it, when it is
+        """``process``, the Blender opened on the project of ``folders``; the server starts after it, when it is
         installed."""
         self._drop()
         self.process, self._folders, self.base = process, folders, Path(folders.base)
+        self._blenders[self.base] = process
         if self.binary() is not None:
             self.start()
         else:
@@ -134,18 +140,9 @@ class Link:
             threading.Thread(target=client.close, name="blender-em-server-end", daemon=True).start()
 
     def close(self) -> None:
-        """The server ended, and Blender with it - unless its file has changes that are not saved, or it cannot be asked:
-        the work of the user is not thrown away. Waits for them, a few seconds at most."""
-        session, process = self.session, self.process
-        if session is not None and self.blender_open() and self.client is not None:
-            self.client.timeout = min(getattr(self.client, "timeout", LAST), LAST)  # the program is closing
-            if session.unsaved() is False:
-                process.terminate()
-                try:
-                    process.wait(LAST)
-                except subprocess.TimeoutExpired:
-                    log.warning("Blender (pid %s) does not end", process.pid)
+        """The server ended, which is waited for. Blender stays as it is."""
         self._drop(wait=True)
+        self._blenders.clear()
         self.process = self._folders = self.base = None
 
 

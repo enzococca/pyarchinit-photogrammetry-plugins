@@ -428,7 +428,8 @@ def test_the_pyarchinit_form_of_a_usv(dig, kind):
     form = dig.form("1", kind)
     assert done.created and done.id_us == form["id_us"] and done.name == f"1.{kind}1"
     assert (form["node_uuid"], form["d_interpretativa"]) == (p.node_id, "Muro nord")
-    assert "Alza il muro fino a 3 m" in form["descrizione"] and "per simmetria" in form["interpretazione"]
+    assert "Alza il muro" not in str(form) and "per simmetria" in form["interpretazione"]
+    assert "ipotesi ricostruttiva" in form["descrizione"] and "1.US12" in form["descrizione"]
     assert (form["periodo_iniziale"], form["fase_iniziale"]) == ("1", "2")
     # it is later than US 12, said on both forms
     assert dig.relations("1", kind) == [[">", "12", "1", "Scavo"]] and dig.relations("12") == [["<", "1", "1", "Scavo"]]

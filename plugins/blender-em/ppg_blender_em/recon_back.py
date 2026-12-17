@@ -31,8 +31,8 @@ import numpy as np
 from .build import _key, _name
 from .emjson import Epoch, Matrix, Unit
 from .inbox import inbox, measure, world_of
-from .mcp_client import _without_folders
 from .recon import _LOCK, ACCEPTED, SAME_TIME, Ledger, Proposal, ReconError, _find
+from .recon_private import plain_words
 from .scene import _UNSAFE, Folders, _replace, read_manifest
 from .texts import t
 
@@ -49,12 +49,12 @@ def _accepted(proposal: Proposal, folders: Folders) -> Proposal:
 
 # -- into the chunk --------------------------------------------------------------------------------
 
-def deliver(proposal: Proposal, session) -> Path:
+def deliver(proposal: Proposal, session, check=None) -> Path:
     """The objects of an accepted reconstruction, as they are now in the Blender of ``session`` (:class:`.recon_tools.
     LiveSession`), into the inbox of the EM project: one glTF with its description, called as the unit. Returns the glTF;
     :func:`.inbox.take` brings it into the chunk. The measures of the proposal become those of the
     file. Raises :class:`.recon_guard.Refused`, and then nothing was written. It
-    waits for Blender: not to be called in the thread of the interface."""
+    waits for Blender: not to be called in the thread of the interface; ``check()``, called while it waits, raises to give up."""
     p = _accepted(proposal, session.folders)
     folder = inbox(session.folders)
     stem = _UNSAFE.sub("_", p.unit)
@@ -63,7 +63,7 @@ def deliver(proposal: Proposal, session) -> Path:
     part, said = folder / f".{stem}.{token}.part.glb", folder / f".{stem}.{token}.part"
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        shift = session.export(p.objects, part)
+        shift = session.export(p.objects, part, check)
         exact = (read_manifest(session.folders.base) or {}).get("shift")  # Blender says it to the millimetre
         if isinstance(exact, list) and len(exact) == 3 and all(abs(a - b) <= 0.00051 for a, b in zip(exact, shift)):
             shift = [float(v) for v in exact]
@@ -253,8 +253,10 @@ def to_pyarchinit(proposal: Proposal, bridge, sito: str, matrix: Matrix, folders
                         "that it is contemporary with {0}: PyArchInit has no relation to say it, it is in the interpretation").format(x) for x in contemporary]
     about = [(t("Completa", "Completes"), [x["name"] for x in p.completes]), (t("Poggia su", "Rests on"), [x["name"] for x in p.rests_on]),
              (t("Contemporanea di", "Contemporary with"), contemporary)]
-    said = [_without_folders(p.method), *(f"{what}: {', '.join(names)}" for what, names in about if names)]
-    values = {"node_uuid": unit.node_uuid, "descrizione": unit.description, "d_interpretativa": _without_folders(p.name)[:255],
+    # the words of the overlay: the privacy rules of the program went over them when it was accepted
+    method = ((matrix.documents.get(unit.id) or matrix.documents.get(p.node_id) or {}).get("data") or {}).get("parameters", {}).get("method")
+    said = [plain_words(p.method) if method is None else str(method), *(f"{what}: {', '.join(names)}" for what, names in about if names)]
+    values = {"node_uuid": unit.node_uuid, "descrizione": unit.description, "d_interpretativa": str(unit.data.get("d_interpretativa") or plain_words(p.name))[:255],
               "interpretazione": ". ".join(x.strip().rstrip(".") for x in said if x.strip()), "rapporti": [row for row, _ in mine]}
     if period is not None:
         values |= {"periodo_iniziale": period[0], "fase_iniziale": period[1] or None}

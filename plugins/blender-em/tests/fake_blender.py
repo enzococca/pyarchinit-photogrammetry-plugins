@@ -7,6 +7,7 @@ import copy
 import json
 import re
 import struct
+import time
 
 import numpy as np
 
@@ -102,7 +103,7 @@ class FakeBlender:
         self.islands = {}  # how many, when not one
         self.cages = {}  # the bound_box of an object when it is not the box of its surface: (low, high) in its own space
         self.instanced = {}  # an empty: the shape the collection it instances brings, with its name
-        self.dirty = True  # the file has changes not saved
+        self.hang = set()  # the tools that do not answer until they are taken out of here, or the caller gives up
         self.framed = []  # the selections framed in the 3D view
         self.started = self.closed = 0  # how many times, as a client
 
@@ -147,8 +148,15 @@ class FakeBlender:
     def alive(self):
         return self.running
 
-    def call(self, name, arguments):
+    def call(self, name, arguments, check=None, timeout=None):
         self.calls.append((name, copy.deepcopy(arguments)))
+        until = time.monotonic() + (60 if timeout is None else timeout)
+        while name in self.hang and self.running:
+            if check is not None:
+                check()
+            if time.monotonic() > until:
+                return {"error": "Il server MCP non ha risposto"}
+            time.sleep(0.01)
         if not self.running:
             return {"error": "Il server MCP non è in funzione"}
         if name in self.answers:
@@ -194,11 +202,11 @@ class FakeBlender:
                 if o["props"]:  # as serde_json writes them: U+2028 and the like stay as they are
                     parts.append("props " + json.dumps(o["props"], ensure_ascii=False, separators=(",", ":")))
             if "tris" in a.get("fields", []) and o["type"] == "MESH":
-                row["tris"] = o["tris"]
-                parts.append(f"{o['tris']}t eval")
+                row["tris"], row["tris_evaluated"] = o["tris"], name not in self.hidden
+                parts.append(f"{o['tris']}t " + ("base (not evaluated: hidden)" if name in self.hidden else "eval"))
             lines.append("  ".join(parts))
             rows.append(row)
-        head = (f'scene "Scene" | frame 1\nfile /Users/someone/scavo.blend{' (unsaved changes)' if self.dirty else ''} | revision: {self.revision}\n'
+        head = (f'scene "Scene" | frame 1\nfile /Users/someone/scavo.blend | revision: {self.revision}\n'
                 "active none | mode OBJECT | selected 0\n")
         head += f"objects {offset + 1}-{offset + len(page)} of {len(names)}:\n" if names else "objects: none match\n"
         data = {"total": len(names), "offset": offset, "objects": rows}

@@ -258,6 +258,6 @@ def test_measured_without_networkx():
             "top = np.asarray(box.face_normals)[:, 2] > 0.5\n"
             "m = measure(box.vertices, box.faces[~top])\n"
             "print(m['closed'], round(m['volume_m3'], 6))\n")
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120, close_fds=False)
     assert r.returncode == 0, r.stderr[-2000:]
     assert r.stdout.split() == ["True", "3.0"]

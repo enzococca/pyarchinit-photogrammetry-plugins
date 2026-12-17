@@ -119,6 +119,7 @@ def _entry(line: str, row: dict, collections: dict) -> dict:
     return {"type": row.get("type"), "collections": inside, "ppg": any(c.get("ppg") for c in kinds),
             "context": any(c.get("context") for c in kinds), "writable": bool(kinds) and clear and all(c.get("writable") for c in kinds),
             "own_data": False, "data": None, "parent": None, "materials": [], "props": {}, "hung": [], "used_by": [],
+            "hidden": row.get("tris_evaluated") is False,  # of a mesh: by itself or with its collection, however it was done
             "faces": tris if isinstance(tris, int) else 0, "size": _size(found[2], found[3])}
 
 

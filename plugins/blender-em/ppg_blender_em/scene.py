@@ -315,11 +315,11 @@ def export_project(chunk, folders: Folders, matrix: Matrix | None = None, survey
                   "graph_id": unit.graph_id if unit is not None else None, "how": m.how,
                   "source": _source(f) + [name, color, shift]}
         if entry.get("virtual"):  # the live link keeps one copy: the objects it was built of, as long as they are there
-            record.update(virtual=True, objects=originals.get(entry.get("node_id") or record["node_id"], []))
+            record |= {"virtual": True, "objects": []} | originals.get(entry.get("node_id") or record["node_id"], {})
 
         def write(path, f=f, name=name, color=color, record=record):
             mesh = trimesh.load(str(f), process=False, force="mesh")
-            extras = {k2: v for k2, v in record.items() if k2 not in ("source", "file", "objects")}
+            extras = {k2: v for k2, v in record.items() if k2 not in ("source", "file", "objects", "proposal")}
             write_proxy_glb(path, name, mesh.vertices, mesh.faces, shift, color,
                             {**extras, "crs": chunk.crs, "shift": shift})
 
@@ -392,13 +392,13 @@ def export_project(chunk, folders: Folders, matrix: Matrix | None = None, survey
     return report
 
 
-def _originals(folders: Folders, matrix: Matrix | None) -> dict[str, list[str]]:
-    """The objects in Blender of each accepted reconstruction of the project, by the id of its unit."""
+def _originals(folders: Folders, matrix: Matrix | None) -> dict[str, dict]:
+    """The ``proposal`` and the ``objects`` in Blender of each accepted reconstruction of the project, by the id of its unit."""
     from .recon import ACCEPTED, Ledger
     from .recon_guard import Refused
 
     try:
-        out = {p.node_id: list(p.objects) for p in Ledger(folders).all() if p.state == ACCEPTED}
+        out = {p.node_id: {"objects": list(p.objects), "proposal": p.id} for p in Ledger(folders).all() if p.state == ACCEPTED}
     except Refused as exc:
         log.warning("the reconstructions are not named in the manifest: %s", exc)
         return {}

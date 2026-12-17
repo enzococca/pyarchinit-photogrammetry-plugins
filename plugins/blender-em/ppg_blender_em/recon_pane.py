@@ -1,7 +1,8 @@
 """The section *Ricostruzioni* of the pane: the link with Blender, a card for each proposal of the assistant, the environment.
 
 It shows what :class:`.recon_steps.Steps` says and asks it for what is pressed. What waits for Blender or for PyArchInit runs
-in the worker of the program, one step at a time; the look at the scene runs in a thread of its own, as nothing depends on it.
+in the worker of the program, one step at a time, and *Annulla* gives it up; the look at the scene, and what only shows
+something in Blender, run in a thread of their own and leave the window free.
 Widgets are touched in the thread of the interface only.
 """
 from __future__ import annotations
@@ -9,8 +10,9 @@ from __future__ import annotations
 import logging
 import threading
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QCheckBox, QComboBox, QFrame, QGridLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QPainter, QPalette, QPen, QPolygonF
+from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QLabel, QPushButton, QStyle, QStyleOptionButton, QVBoxLayout, QWidget
 
 from pyarchinit_photogrammetry.core.progress import Cancelled
 from pyarchinit_photogrammetry.gui.flow_layout import FlowLayout
@@ -56,10 +58,47 @@ def _bar(*widgets) -> QWidget:
 
 
 class _Combo(QComboBox):
-    """A list of a pane that scrolls: the wheel goes to the pane, not to the choice."""
+    """A list of a pane that scrolls: the wheel goes to the pane, not to the choice. With its arrow, which the theme of the
+    program does not draw."""
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(self.palette().color(QPalette.ColorRole.Text), 1.6))
+        x, y = self.width() - 14.0, self.height() / 2
+        painter.drawPolyline(QPolygonF([QPointF(x - 4, y - 2), QPointF(x, y + 2), QPointF(x + 4, y - 2)]))
 
     def wheelEvent(self, event) -> None:  # noqa: N802 - Qt
         event.ignore()
+
+
+class _Check(QCheckBox):
+    """A check whose box is seen on the dark theme too, and clearly off when it cannot be used."""
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        box = QRectF(self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, self))
+        box = QRectF(box.left() + 0.5, box.center().y() - 7, 14, 14)
+        colours, on = self.palette(), self.isChecked()
+        ink = colours.color(QPalette.ColorGroup.Active, QPalette.ColorRole.Text)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setOpacity(1.0 if self.isEnabled() else 0.4)
+        filled = colours.color(QPalette.ColorGroup.Active, QPalette.ColorRole.Highlight)
+        painter.setPen(QPen(filled if on else ink, 1.4, Qt.PenStyle.SolidLine if self.isEnabled() else Qt.PenStyle.DotLine))
+        painter.setBrush(filled if on else Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(box, 3, 3)
+        if on:
+            painter.setPen(QPen(colours.color(QPalette.ColorGroup.Active, QPalette.ColorRole.HighlightedText), 1.8))
+            painter.drawPolyline(QPolygonF([box.topLeft() + QPointF(*p) for p in ((3, 7.5), (6, 10.5), (11, 4))]))
+        painter.setPen(ink)
+        place = self.style().subElementRect(QStyle.SubElement.SE_CheckBoxContents, option, self)
+        painter.drawText(place, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
+        if self.hasFocus():
+            painter.setPen(QPen(filled, 1, Qt.PenStyle.DotLine))
+            painter.drawRect(QRectF(place).adjusted(-2, 1, 0, -1))
 
 
 class Card(QFrame):
@@ -71,6 +110,7 @@ class Card(QFrame):
         self.row = row
         self.b_accept = self.b_retouch = self.b_discard = self.b_deliver = self.b_withdraw = None
         self.c_type = self.c_epoch = self.c_area = self.c_later = None
+        self.c_form = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(6)
@@ -80,14 +120,15 @@ class Card(QFrame):
         head.setFont(font)
         lay.addWidget(head)
         state = t("Da decidere", "To decide") if not row.accepted else t("Accettata, non ancora completa", "Accepted, not complete yet") if row.due \
-            else t("Accettata: è nella matrice e nel chunk", "Accepted: it is in the matrix and in the chunk")
+            else t("Accettata: è nella matrice e nel chunk «{0}»", "Accepted: it is in the matrix and in the chunk '{0}'").format(row.where)
         lay.addWidget(_label(state, "sectionTitle"))
         for line in row.lines:
             lay.addWidget(_label(line))
         if row.text:
             lay.addWidget(_label(t("Su cosa si basa: {0}", "What it is based on: {0}").format(row.text)))
-        if row.warnings:
-            lay.addWidget(_label("\n".join(f"⚠ {w}" for w in row.warnings), "hintBox"))
+        warnings = [*([row.refused] if row.refused else []), *row.warnings]
+        if warnings:
+            lay.addWidget(_label("\n".join(f"⚠ {w}" for w in warnings), "hintBox"))
         (self._accepted if row.accepted else self._pending)(lay, row, section)
 
     def _pending(self, lay: QVBoxLayout, row: Row, section: ReconSection) -> None:
@@ -115,19 +156,20 @@ class Card(QFrame):
         self.c_epoch = choice(t("Epoca", "Epoch"), row.epochs, row.epoch, lambda v: pick(epoch=v))
         self.c_area = choice(t("Area", "Area"), row.areas, row.area, lambda v: pick(area=v[0], graph_id=v[1]))
         lay.addLayout(grid)
-        self.c_later = QCheckBox(t("Aggiunta posteriore a quelle unità", "Later addition to those units"))
+        self.c_later = _Check(t("Aggiunta posteriore a quelle unità", "Later addition to those units"))
         self.c_later.setToolTip(t("Non è del tempo delle unità che completa, ma di una fase successiva: cambia il rapporto nella matrice",
                                   "It is not of the time of the units it completes, but of a later phase: the relation in the matrix changes"))
         self.c_later.setChecked(row.later)
         self.c_later.clicked.connect(lambda on: pick(later=bool(on)))
         lay.addWidget(self.c_later)
+        self._form(lay, row, section)
         if row.missing:
             lay.addWidget(_label(t("Per accettare manca: {0}", "Missing before accepting: {0}").format(", ".join(row.missing))))
         self.b_accept = _button(t("Accetta", "Accept"), t("Diventa un'unità virtuale della matrice, e la sua geometria un proxy del chunk",
                                                          "It becomes a virtual unit of the matrix, and its geometry a proxy of the chunk"),
-                                "" if row.missing else "primary")  # the theme paints a primary button as if it could be pressed
-        self.b_accept.setEnabled(not row.missing)
-        self.b_retouch = self._retouch()
+                                "" if row.missing or row.refused else "primary")  # the theme paints a primary button as if it could be pressed
+        self.b_accept.setEnabled(not row.missing and not row.refused)
+        self.b_retouch = self._retouch(row)
         self.b_discard = _button(t("Scarta", "Discard"), t("Toglie anche i suoi oggetti da Blender", "Takes its objects out of Blender too"))
         self.b_accept.clicked.connect(lambda: section.accept(row.id))
         self.b_retouch.clicked.connect(lambda: section.retouch(row.id))
@@ -138,10 +180,12 @@ class Card(QFrame):
         if row.due:
             lacking = {"geometry": t("la geometria nel chunk", "the geometry in the chunk"), "form": t("la scheda in PyArchInit", "the form in PyArchInit")}
             lay.addWidget(_label(t("Manca ancora: {0}", "Still missing: {0}").format(", ".join(lacking[k] for k in row.due))))
+        self._form(lay, row, section)
+        geometry = t("Porta nel chunk la forma che ha ora in Blender", "Brings into the chunk the shape it has in Blender now")
+        again = {"geometry": geometry, "form": t("Scrive la scheda US in PyArchInit", "Writes the US form in PyArchInit")}
         self.b_deliver = _button(t("Riprova", "Retry") if row.due else t("Aggiorna da Blender", "Update from Blender"),
-                                 t("Porta nel chunk la forma che ha ora in Blender", "Brings into the chunk the shape it has in Blender now"),
-                                 "primary" if row.due else "")
-        self.b_retouch = self._retouch()
+                                 "\n".join(again[k] for k in row.due) or geometry, "primary" if row.due else "")
+        self.b_retouch = self._retouch(row)
         self.b_withdraw = _button(t("Ritira", "Withdraw"), t("Toglie l'unità dalla matrice e il suo proxy dal chunk",
                                                              "Takes the unit out of the matrix and its proxy out of the chunk"))
         self.b_deliver.clicked.connect(lambda: section.deliver(row))
@@ -149,10 +193,25 @@ class Card(QFrame):
         self.b_withdraw.clicked.connect(lambda: section.withdraw(row))
         lay.addWidget(_bar(self.b_deliver, self.b_retouch, self.b_withdraw))
 
+    def _form(self, lay: QVBoxLayout, row: Row, section: ReconSection) -> None:
+        """Whether the form is wanted too: of this one, and as long as it is not written."""
+        there = section.bridge() is not None
+        self.c_form = _Check(t("Scrivi anche la scheda US in PyArchInit", "Write the US form in PyArchInit too"))
+        self.c_form.setChecked("form" in row.due if row.accepted else row.id in section.forms)
+        self.c_form.setEnabled(there or self.c_form.isChecked())  # one that is due can always be given up
+        self.c_form.clicked.connect(lambda on: section.want_form(row, bool(on)))
+        lay.addWidget(self.c_form)
+        if not there:
+            lay.addWidget(_label(t("Nessun database PyArchInit collegato: collegalo nel pannello PyArchInit.",
+                                   "No PyArchInit database connected: connect it in the PyArchInit pane.")))
+
     @staticmethod
-    def _retouch() -> QPushButton:
-        return _button(t("Ritocca in Blender", "Retouch in Blender"), t("Seleziona e inquadra i suoi oggetti in Blender",
-                                                                       "Selects and frames its objects in Blender"))
+    def _retouch(row: Row) -> QPushButton:
+        button = _button(t("Ritocca in Blender", "Retouch in Blender"),
+                         t("Seleziona e inquadra i suoi oggetti in Blender", "Selects and frames its objects in Blender") if row.retouch else
+                         t("Serve Blender collegato, con i suoi oggetti", "Blender has to be connected, with its objects in it"))
+        button.setEnabled(row.retouch)
+        return button
 
 
 class ReconSection(QWidget):
@@ -162,7 +221,8 @@ class ReconSection(QWidget):
         super().__init__()
         self.plugin, self.steps, self.hook = plugin, steps, hook
         self.cards: dict[str, Card] = {}
-        self.looking = False
+        self.forms: set[str] = set()  # the pending ones whose form is wanted too
+        self.looking = self.working = False  # a look at the scene, something to show in Blender: each in its thread
         self._again = self._closed = False
         self._shown = self._stamp = None
         lay = QVBoxLayout(self)
@@ -176,15 +236,23 @@ class ReconSection(QWidget):
         self.b_doctor = _button(t("Controlla l'installazione", "Check the installation"))
         self.b_refresh = _button(t("Rileggi Blender", "Read Blender again"), t("Guarda quali oggetti ci sono ora", "Looks at which objects are there now"))
         lay.addWidget(_bar(self.b_restart, self.b_install, self.b_doctor, self.b_refresh))
-        self.c_form = QCheckBox(t("Scrivi anche la scheda US in PyArchInit", "Write the US form in PyArchInit too"))
-        self.l_form = _label()
-        lay.addWidget(self.c_form)
-        lay.addWidget(self.l_form)
         self.l_empty = _label()
         lay.addWidget(self.l_empty)
         self._list = QVBoxLayout()
         self._list.setSpacing(8)
         lay.addLayout(self._list)
+        self.left_box = QFrame()
+        self.left_box.setObjectName("card")
+        inner = QVBoxLayout(self.left_box)
+        inner.setContentsMargins(12, 10, 12, 10)
+        self.l_left = _label()
+        self.b_remove = _button(t("Togli da Blender", "Take out of Blender"),
+                                t("Un solo Ctrl+Z in Blender li rimette", "One Ctrl+Z in Blender brings them back"))
+        inner.addWidget(_label(t("Rimasti dalle proposte scartate", "Left by the discarded proposals"), "sectionTitle"))
+        inner.addWidget(self.l_left)
+        inner.addWidget(_bar(self.b_remove))
+        self.left_box.hide()
+        lay.addWidget(self.left_box)
         self.context_box = QFrame()
         self.context_box.setObjectName("card")
         inner = QVBoxLayout(self.context_box)
@@ -201,6 +269,7 @@ class ReconSection(QWidget):
         self.b_restart.clicked.connect(self.restart)
         self.b_doctor.clicked.connect(self.doctor)
         self.b_refresh.clicked.connect(self.look)
+        self.b_remove.clicked.connect(self.remove_left)
         self.b_context.clicked.connect(self.show_context)
         self.b_empty.clicked.connect(self.empty_context)
         self._timer = QTimer(self)
@@ -260,7 +329,7 @@ class ReconSection(QWidget):
         if self.steps.link.state == READY:
             self.look()
         else:
-            self.steps.seen = None
+            self.steps.forget()
         self.refresh()
 
     def refresh(self) -> None:
@@ -272,8 +341,9 @@ class ReconSection(QWidget):
             rows = self.steps.rows()
         except Refused as exc:
             problem = str(exc)
-        if rows != self._shown:  # or a list that is open would close under the mouse
-            self._shown = rows
+        shown = (rows, self.bridge() is not None)
+        if shown != self._shown:  # or a list that is open would close under the mouse
+            self._shown = shown
             while (item := self._list.takeAt(0)) is not None:
                 item.widget().hide()
                 item.widget().deleteLater()
@@ -284,8 +354,9 @@ class ReconSection(QWidget):
                                           "questo muro fino a 3 m, per simmetria con quello a est».",
                                           "No reconstruction yet. Select a unit in Blender and ask the assistant, for example: 'rebuild this "
                                           "wall up to 3 m, by symmetry with the one to the east'."))
-        self.l_empty.setVisible(bool(problem) or (not rows and self.hook))
-        self._show_form()
+        works = self.hook and server.supported() and self.steps.link.binary() is not None  # else the assistant cannot build
+        self.l_empty.setVisible(bool(problem) or (not rows and works))
+        self._show_left(bool(problem))
         self._show_context()
 
     def _show_state(self) -> None:
@@ -321,27 +392,19 @@ class ReconSection(QWidget):
             text = t("Blender è aperto, ma senza collegamento.", "Blender is open, but not linked.")
             shown = {self.b_restart}
         else:
-            text = t("Premi Apri in Blender qui sopra: l'assistente può costruire solo nel Blender aperto da qui.",
-                     "Press Open in Blender above: the assistant can build only in the Blender opened from here.")
-        self.l_state.setText(text)
+            text = t("Premi Apri in Blender qui sopra: l'assistente può costruire solo nel Blender aperto da qui. Uno rimasto aperto da una "
+                     "sessione precedente del programma non viene riconosciuto: salva e chiudilo prima.",
+                     "Press Open in Blender above: the assistant can build only in the Blender opened from here. One left open by an earlier "
+                     "session of the program is not recognised: save and close it first.")
         name = "hintBox" if link.state == FAILED or (self.hook and not installed) else ""  # a box for what needs a look
         if self.l_state.objectName() != name:
             self.l_state.setObjectName(name)
             self.l_state.style().unpolish(self.l_state)
             self.l_state.style().polish(self.l_state)
+            QApplication.sendEvent(self.l_state, QEvent(QEvent.Type.StyleChange))  # or it keeps the size of the other look
+        self.l_state.setText(text)
         for b in (self.b_install, self.b_restart, self.b_doctor, self.b_refresh):
             b.setVisible(b in shown)
-
-    def _show_form(self) -> None:
-        there = self._bridge() is not None
-        self.c_form.setEnabled(there)
-        if not there:
-            self.c_form.setChecked(False)
-        self.l_form.setText(t("Nessun database PyArchInit collegato: collegalo nel pannello PyArchInit.",
-                              "No PyArchInit database connected: connect it in the PyArchInit pane."))
-        useful = self.hook or bool(self.cards)
-        self.c_form.setVisible(useful)
-        self.l_form.setVisible(useful and not there)
 
     def _show_context(self) -> None:
         seen = self.steps.seen
@@ -355,7 +418,8 @@ class ReconSection(QWidget):
                 CONTEXT, len(names), plural(len(names), t("oggetto", "object"), t("oggetti", "objects"))))
             self.b_context.setText(t("Mostra", "Show") if seen["hidden"] else t("Nascondi", "Hide"))
 
-    def _bridge(self):
+    def bridge(self):
+        """The PyArchInit database the program is connected to, or None."""
         return getattr(self.plugin.context.window, "pa", None)
 
     # -- looking at Blender ---------------------------------------------------------------------
@@ -396,7 +460,8 @@ class ReconSection(QWidget):
         def work(progress):
             try:
                 return step(progress)
-            except Cancelled:
+            except Cancelled:  # what was done before is shown
+                self.plugin.context.call_in_gui(self._settled)
                 raise
             except (Refused, RuntimeError) as exc:
                 return exc
@@ -405,19 +470,45 @@ class ReconSection(QWidget):
                 return RuntimeError(t("Errore imprevisto ({0}): i particolari sono nel registro", "Unexpected error ({0}): the details are in the log")
                                     .format(type(exc).__name__))
 
-        def after(result):
-            if self._closed:
-                return
-            if isinstance(result, Exception):
-                self.plugin._message("warning", str(result))
-            elif done is not None:
-                done(result)
-            self._settled()
-
-        if self.plugin.context.run(title, work, after) is False:
+        if self.plugin.context.run(title, work, lambda result: self._after(result, done)) is False:
             self.plugin._message("info", t("Il programma sta lavorando: riprova quando ha finito.", "The program is working: try again when it is done."))
 
+    def _after(self, result, done=None) -> None:
+        if self._closed:
+            return
+        if isinstance(result, Exception):
+            self.plugin._message("warning", str(result))
+        elif done is not None:
+            done(result)
+        self._settled()
+
+    def _light(self, step) -> None:
+        """``step()`` that only shows something in Blender, in a thread of its own: no window to wait in front of."""
+        if self.working:
+            return
+        self.working = True
+
+        def work():
+            try:
+                step()
+                result = None
+            except (Refused, RuntimeError) as exc:
+                result = exc
+            except Exception as exc:  # said in plain words; the rest is in the log
+                log.exception("blender-em")
+                result = RuntimeError(t("Errore imprevisto ({0}): i particolari sono nel registro",
+                                        "Unexpected error ({0}): the details are in the log").format(type(exc).__name__))
+            self.plugin.context.call_in_gui(shown, result)
+
+        def shown(result):
+            self.working = False
+            self._after(result)
+
+        threading.Thread(target=work, name="blender-em-show", daemon=True).start()
+
     def _settled(self) -> None:
+        if self._closed:
+            return
         self._stamp = self._files()
         self.plugin.refresh_pane()
         self.look()
@@ -431,17 +522,21 @@ class ReconSection(QWidget):
         self._settled()
 
     def accept(self, key: str) -> None:
-        form = self.c_form.isChecked()
+        form = key in self.forms
+        self._run(t("Ricostruzione accettata", "Reconstruction accepted"), lambda p: self.steps.accept(key, form, p.check),
+                  lambda why: self._delivered(key, why))
 
-        def done(why: str) -> None:
-            if form:  # only now: one that was refused has no form to write
-                self.steps.ask_form(key)
-            self._delivered(key, why)
-
-        self._run(t("Ricostruzione accettata", "Reconstruction accepted"), lambda p: self.steps.accept(key), done)
+    def want_form(self, row: Row, on: bool) -> None:
+        """The check of a card: of a pending one it waits for *Accetta*, of an accepted one it is something still to do."""
+        if row.accepted:
+            (self.steps.ask_form if on else self.steps.give_up_form)(row.id)
+            self.refresh()
+        else:
+            (self.forms.add if on else self.forms.discard)(row.id)
 
     def _delivered(self, key: str, why: str = "") -> None:
-        """The objects are in the inbox: into the chunk; then the form, when it was asked for."""
+        """The objects are in the inbox: into the chunk; then the form, when it was asked for, whether or not they came."""
+        self.forms.discard(key)
         if why:
             self.plugin._message("warning", why)
         else:
@@ -451,7 +546,7 @@ class ReconSection(QWidget):
     def _form(self, key: str) -> None:
         if key not in self.steps._due():
             return
-        bridge, window = self._bridge(), self.plugin.context.window
+        bridge, window = self.bridge(), self.plugin.context.window
         if bridge is None:
             self.plugin._message("warning", t("La scheda non è stata scritta: nessun database PyArchInit è collegato.",
                                               "The form was not written: no PyArchInit database is connected."))
@@ -467,22 +562,29 @@ class ReconSection(QWidget):
                                                        lambda text: self.plugin._message("info", text)))
 
     def deliver(self, row: Row) -> None:
-        if self.c_form.isChecked():
-            self.steps.ask_form(row.id)
-        if row.due == ["form"]:  # its geometry is in the chunk
-            self._form(row.id)
+        """What an accepted one lacks, or its shape again. What waits in the inbox is taken before Blender is asked."""
+        self.plugin.take_from_blender(quiet=True)
+        try:
+            now = next((r for r in self.steps.rows() if r.id == row.id), None)
+        except Refused as exc:
+            self.plugin._message("warning", str(exc))
             return
-        self._run(t("Geometria da Blender", "Geometry from Blender"), lambda p: self.steps.deliver(row.id), lambda _: self._delivered(row.id))
+        if now is not None and row.due and "geometry" not in now.due:  # it is in the chunk, or has just come
+            self._form(row.id)
+            self._settled()
+            return
+        self._run(t("Geometria da Blender", "Geometry from Blender"), lambda p: self.steps.renew(row.id, p.check),
+                  lambda why: self._delivered(row.id, why))
 
     def retouch(self, key: str) -> None:
-        self._run(t("Ritocca in Blender", "Retouch in Blender"), lambda p: self.steps.retouch(key))
+        self._light(lambda: self.steps.retouch(key))
 
     def discard(self, row: Row) -> None:
         here = self.steps.link.state == READY and not self.steps.elsewhere()
         text = t("Scarto «{0}»? I suoi oggetti vengono tolti da Blender, anche se li hai ritoccati a mano. In Blender un solo Ctrl+Z li rimette.",
                  "Discard '{0}'? Its objects are taken out of Blender, also when you retouched them by hand. In Blender one Ctrl+Z brings them back.") \
-            if here else t("Scarto «{0}»? Blender non è collegato: i suoi oggetti restano in Blender, in «PPG Ricostruzioni», da togliere a mano.",
-                           "Discard '{0}'? Blender is not connected: its objects stay in Blender, in 'PPG Ricostruzioni', to be removed by hand.")
+            if here else t("Scarto «{0}»? Blender non è collegato: i suoi oggetti restano in «PPG Ricostruzioni», e potrai toglierli da qui quando lo sarà.",
+                           "Discard '{0}'? Blender is not connected: its objects stay in 'PPG Ricostruzioni', and can be taken out from here when it is.")
         if not self.plugin._confirm(text.format(row.title), t("Scarta", "Discard")):
             return
 
@@ -491,12 +593,23 @@ class ReconSection(QWidget):
             if not here or not objects:
                 return ""
             try:
-                return self.steps.remove(objects)
+                return self.steps.remove([row.id], progress.check)
             except Refused as exc:
                 return t("«{0}» è scartata, ma i suoi oggetti sono rimasti in Blender ({1}): {2}",
-                         "'{0}' is discarded, but its objects stayed in Blender ({1}): {2}").format(row.title, ", ".join(objects), exc)
+                         "'{0}' is discarded, but its objects stayed in Blender ({1}): {2}").format(row.title, ", ".join(objects), exc) + \
+                    "\n" + t("Puoi toglierli più tardi da questo pannello.", "You can take them out later from this pane.")
 
         self._run(t("Proposta scartata", "Proposal discarded"), step, lambda said: said and self.plugin._message("info", said))
+
+    def _show_left(self, problem: bool) -> None:
+        left = {} if problem else self.steps.left()
+        self.left_box.setVisible(bool(left))
+        self.l_left.setText(t("Ancora in Blender: {0}", "Still in Blender: {0}").format(", ".join(n for names in left.values() for n in names)))
+
+    def remove_left(self) -> None:
+        keys = [*self.steps.left()]
+        self._run(t("Proposta scartata", "Proposal discarded"), lambda p: self.steps.remove(keys, p.check),
+                  lambda said: said and self.plugin._message("info", said))
 
     def withdraw(self, row: Row) -> None:
         if not self.plugin._confirm(t("Ritiro «{0}»? L'unità esce dalla matrice e il suo proxy dal chunk. Gli oggetti restano in Blender, in «PPG "
@@ -515,7 +628,7 @@ class ReconSection(QWidget):
 
     def show_context(self) -> None:
         shown = bool(self.steps.seen and self.steps.seen["hidden"])
-        self._run(t("Ambiente", "Environment"), lambda p: self.steps.session().show_context(shown))
+        self._light(lambda: self.steps.session().show_context(shown))
 
     def empty_context(self) -> None:
         count = len(self.steps.seen["context"]) if self.steps.seen else 0
@@ -529,7 +642,7 @@ class ReconSection(QWidget):
                 self.plugin._message("info", t("{0} oggetti restano: sono anche in altre collezioni.", "{0} objects stay: they are in other collections too.")
                                      .format(result[1]))
 
-        self._run(t("Ambiente", "Environment"), lambda p: self.steps.session().empty_context(), done)
+        self._run(t("Ambiente", "Environment"), lambda p: self.steps.session().empty_context(p.check), done)
 
     # -- the server -----------------------------------------------------------------------------
 

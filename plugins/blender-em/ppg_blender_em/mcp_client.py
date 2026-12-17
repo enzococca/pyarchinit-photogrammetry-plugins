@@ -15,10 +15,12 @@ import re
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 
 from .texts import t
 
 PROTOCOL = "2025-06-18"
+STEP = 0.1  # between two looks at a caller that may give up
 GRACE = 3.0  # seconds a server has to end by itself, then again after being asked to terminate
 STDERR = 2000  # bytes kept of the end of its stderr
 
@@ -115,15 +117,18 @@ class McpClient:
         except _Failure as exc:
             raise RuntimeError(str(exc)) from exc
 
-    def call(self, name: str, arguments: dict) -> dict:
+    def call(self, name: str, arguments: dict, check: Callable[[], None] | None = None, timeout: float | None = None) -> dict:
         """The answer of a tool, always a dictionary: the JSON object of its text; ``{"text": ...}`` for
         plain text; ``{"content": ...}`` for a JSON list or for JSON among other texts; ``{"error": message}``
         when the tool, the server or the connection fails.
 
         What the server gives as structured content, which its text may shorten, is added as ``"data"``; a JSON
-        object that has a ``data`` of its own goes under ``"text"`` then. Images are left out."""
+        object that has a ``data`` of its own goes under ``"text"`` then. Images are left out.
+
+        ``check()`` is called while waiting and raises to give up: the server is told, and what it raised is raised here.
+        ``timeout``: the seconds of this call, when not those of the client."""
         try:
-            result = self._request("tools/call", {"name": name, "arguments": arguments})
+            result = self._request("tools/call", {"name": name, "arguments": arguments}, check=check, timeout=timeout)
         except _Failure as exc:
             return {"error": str(exc)}
         answer = _answer(result, name)
@@ -132,9 +137,10 @@ class McpClient:
             return answer
         return {**({"text": answer} if "data" in answer else answer), "data": data}
 
-    def _request(self, method: str, params: dict, deadline: float | None = None) -> dict:
+    def _request(self, method: str, params: dict, deadline: float | None = None, check: Callable[[], None] | None = None,
+                 timeout: float | None = None) -> dict:
         """The result of a request, waited for until ``deadline`` (``timeout`` seconds from now); else ``_Failure``."""
-        timeout = self.timeout
+        timeout = self.timeout if timeout is None else timeout
         deadline = time.monotonic() + timeout if deadline is None else deadline
         answer: queue.SimpleQueue = queue.SimpleQueue()
         ident = next(self._ids)
@@ -148,11 +154,28 @@ class McpClient:
                 raise _Failure(_not_running())
             self._pending[ident] = answer
         self._outgoing.put(line)
-        try:
-            msg = answer.get(timeout=max(0.0, deadline - time.monotonic()))
-        except queue.Empty:
+
+        def give_up(reason: str) -> None:
             if method != "initialize":  # which the protocol does not let a client cancel
-                self._send({"method": "notifications/cancelled", "params": {"requestId": ident, "reason": "timeout"}})
+                self._send({"method": "notifications/cancelled", "params": {"requestId": ident, "reason": reason}})
+
+        try:
+            while True:
+                left = max(0.0, deadline - time.monotonic())
+                try:
+                    msg = answer.get(timeout=left if check is None else min(left, STEP))
+                    break
+                except queue.Empty:
+                    if left <= STEP and time.monotonic() >= deadline:
+                        raise
+                if check is not None:
+                    try:
+                        check()
+                    except BaseException:
+                        give_up("cancelled")
+                        raise
+        except queue.Empty:
+            give_up("timeout")
             raise _Failure(t("Il server MCP non ha risposto entro {0:g} s", "The MCP server did not answer within {0:g} s")
                            .format(timeout)) from None
         finally:
