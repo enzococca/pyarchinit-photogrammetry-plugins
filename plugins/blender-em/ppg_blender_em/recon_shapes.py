@@ -344,6 +344,10 @@ def plan(vertices, faces, z: float | None = None) -> dict | None:
             if isinstance(found, str):
                 out["batter"][f"{side}_deg"] = t("non misurabile: ", "not measurable: ") + (
                     t("i resti sono troppo bassi", "the remains are too low") if found == "low" else t("le facce sono troppo irregolari", "the faces are too uneven"))
+            elif isinstance(found, recon_batter.Apart):
+                out["batter"][f"{side}_deg"] = t("non una sola: le facce sono inclinate in modo diverso, da {0:g} a {1:g} gradi verso l'interno, e una sola batter non le "
+                                                 "descrive: dillo all'utente", "not one: the faces lean differently, from {0:g} to {1:g} degrees inwards, and one batter does "
+                                                 "not describe them: tell the user").format(*(round(k) + 0.0 for k in found))
             else:
                 out["batter"] |= {f"{side}_deg": round(found[0], 1) + 0.0, f"{side}_spread_deg": round(found[1], 1)}
     if len(parts) == 1:

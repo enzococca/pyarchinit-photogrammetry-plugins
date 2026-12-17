@@ -5,6 +5,7 @@ Every side of a plan moves parallel to itself, and a corner along the mitre of i
 asked, and the two ends of a solid have the same corners. Only numbers: nothing here knows of Blender."""
 from __future__ import annotations
 
+from typing import NamedTuple
 
 import numpy as np
 import shapely
@@ -17,6 +18,7 @@ FOOT = 1 / 3  # of the height of the remains, where the rubble lies: the batter 
 LOW = 0.30  # metres: on less than this no batter is measured
 ROUGH = 5.0  # degrees: faces that lean so differently have no batter
 SECTORS = 12  # of the way round the faces: how differently they lean
+DIFFER, BEYOND = 2.0, 20.0  # degrees between two faces: less is the same batter, more is a face that has come away
 
 
 # -- a solid that leans ----------------------------------------------------------------------------
@@ -206,46 +208,78 @@ class Remains:
         return parts[0] if len(parts) == 1 else MultiPolygon(parts)
 
 
+class Apart(NamedTuple):
+    """The faces lean differently, from ``low`` to ``high`` degrees: one leans and the one behind it does not, or the whole wall is tilted."""
+
+    low: float
+    high: float
+
+
 def _faces(plan, circle) -> dict[str, np.ndarray]:
-    """Points at even steps along the outer faces of ``plan`` and along the inner ones: those of its rooms and, of a stretch of
-    a curved wall, the side of its centre. ``circle(stretch)`` gives its circle, or None."""
+    """Points at even steps along the outer faces of ``plan`` and along the inner ones, each with the way the face looks to: those of
+    its rooms and, of a stretch of a curved wall, the side of its centre. ``circle(stretch)`` gives its circle, or None."""
     step = max(0.02, plan.length / 900)
     out: dict[str, list] = {"outer": [], "inner": []}
-    for part in shapely.get_parts(plan):
+    for part in shapely.get_parts(shapely.orient_polygons(plan)):
         for k, ring in enumerate((part.exterior, *part.interiors)):
-            edge = shapely.get_coordinates(shapely.line_interpolate_point(ring, np.arange(step / 2, ring.length, step)))
+            at = np.arange(step / 2, ring.length, step)
+            edge, before, after = (shapely.get_coordinates(shapely.line_interpolate_point(ring, (at + by) % ring.length)) for by in (0, -0.15, 0.15))
+            along = after - before
+            edge = np.column_stack([edge, np.column_stack([along[:, 1], -along[:, 0]]) / np.maximum(np.hypot(*along.T), 1e-9)[:, None]])
             found = circle(part) if circle and not part.interiors else None
             if not found or "inner_radius" not in found:
                 out["inner" if k else "outer"].append(edge)
                 continue
-            far, low, high = np.hypot(*(edge - found["centre"]).T), found["inner_radius"], found["outer_radius"]
+            far, low, high = np.hypot(*(edge[:, :2] - found["centre"]).T), found["inner_radius"], found["outer_radius"]
             out["outer"].append(edge[far > (low + 3 * high) / 4])
             out["inner"].append(edge[far < (3 * low + high) / 4])
     return {side: np.concatenate(points) for side, points in out.items() if sum(map(len, points))}
 
 
-def measured(remains: Remains, circle=None) -> dict[str, tuple[float, float] | str]:
+def _apart(leans: np.ndarray, looks: np.ndarray) -> Apart | None:
+    """Whether faces that ``leans`` so many degrees, stretch by stretch, and look to ``looks`` have no one batter: the lean goes with the
+    way they look, or they are of two kinds."""
+    far = np.percentile(leans, [8, 92])
+    if not DIFFER <= far[1] - far[0] <= BEYOND:
+        return None
+    off = leans - leans.mean()
+    rows = np.column_stack([np.ones(len(leans)), looks])
+    tilted = (off**2).sum() > 0 and ((leans - rows @ np.linalg.lstsq(rows, leans, rcond=None)[0])**2).sum() < 0.35 * (off**2).sum()
+    k = np.sort(leans)
+    two = [(a, b) for n in range(2, len(k) - 1) if (a := k[:n]).mean() + DIFFER < (b := k[n:]).mean()]
+    kinds = any(b.mean() - a.mean() > 4 * np.sqrt((((a - a.mean())**2).sum() + ((b - b.mean())**2).sum()) / len(k)) for a, b in two)
+    return Apart(*map(float, far)) if tilted or kinds else None
+
+
+def measured(remains: Remains, circle=None) -> dict[str, tuple[float, float] | Apart | str]:
     """The batter of the ``outer`` and of the ``inner`` faces of what stands, in degrees, and how much it changes from stretch
-    to stretch; "low" or "rough" where there is none to tell. ``circle``: see :func:`_faces`."""
-    levels = np.linspace(remains.low + FOOT * (remains.top - remains.low), remains.top, 9)
+    to stretch; :class:`Apart` where one does not describe them, "low" or "rough" where there is none to tell. ``circle``: see
+    :func:`_faces`."""
+    levels = np.linspace(remains.low + FOOT * (remains.top - remains.low), remains.top, 10)
+    levels, high = levels[:-1], levels[-1] - levels[0]  # not at the very top, where a survey cuts the edge
     plans = [remains.at(z) for z in levels]
     out: dict = {}
-    for side, points in _faces(remains.plan(remains.top)[0], circle).items():
-        if levels[-1] - levels[0] < LOW:
+    for side, points in _faces(remains.plan(levels[-1])[0], circle).items():
+        if high < LOW:
             out[side] = "low"
             continue
-        places = shapely.points(points)
+        places = shapely.points(points[:, :2])
         off = []
         for plan in plans:  # how far into the wall of below each point is
             shapely.prepare(plan)
             off.append(shapely.distance(plan.boundary, places) * np.where(shapely.contains(plan, places), 1, -1))
-        slope = np.polyfit(levels, np.array(off), 1)[0]
+        a, b = np.triu_indices(len(levels), 1)
+        slope = np.median((np.array(off)[b] - np.array(off)[a]) / (levels[b] - levels[a])[:, None], axis=0)  # of every two levels: one that is cut counts little
         leans = np.degrees(np.arctan(-slope))
         around = np.array([np.median(k) for k in np.array_split(leans, SECTORS) if len(k)])
+        stretches = [k for k in np.array_split(np.arange(len(leans)), 2 * SECTORS) if len(k) and np.hypot(*points[k, 2:].mean(0)) > 0.8]  # no corner within
+        if len(stretches) > 4 and (apart := _apart(np.array([np.median(leans[k]) for k in stretches]), np.array([points[k, 2:].mean(0) for k in stretches]))):
+            out[side] = apart
+            continue
         low, high = np.percentile(around, [16, 84])
         spread = float(high - low) / 2
         out[side] = "rough" if spread > ROUGH else (float(np.median(around)), spread)
     return out
 
 
-__all__ = ["AWAY", "LOW", "Remains", "fitted", "margin", "measured", "meeting", "moved", "section"]
+__all__ = ["AWAY", "Apart", "LOW", "Remains", "fitted", "margin", "measured", "meeting", "moved", "section"]

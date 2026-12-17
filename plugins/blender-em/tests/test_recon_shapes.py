@@ -295,6 +295,19 @@ def test_the_plan_tells_height_and_batter(session, blender):
     assert "1.5" in error and "1.7" in error
 
 
+def test_faces_that_lean_differently_are_told(session, blender):
+    """A straight wall with one face of 8 degrees and the other upright: its one batter would have been 0, and it would be raised upright."""
+    from test_recon_batter import sides
+
+    v, f = sides(1.5, 0, 0, 8, 0)
+    scene.write_proxy_glb(blender.folders.proxies / "US12.glb", "US12", v, f, (0, 0, 0))
+    blender.shapes["US12"] = v, f, np.eye(4)
+    plan = run(session, "measure", action="plan", objects=["US12"])["plans"][0]
+    said = plan["batter"]["outer_deg"]
+    assert "in modo diverso" in said and "da 0 a 8 gradi" in said and "l'utente" in said
+    assert "raise_with" not in plan and "outer_spread_deg" not in plan["batter"]
+
+
 def test_the_batter_of_low_remains_is_not_told(session, blender):
     put(blender, "US12", TOWER, 0, 0.3, (8, 0))
     batter = run(session, "measure", action="plan", objects=["US12"])["plans"][0]["batter"]

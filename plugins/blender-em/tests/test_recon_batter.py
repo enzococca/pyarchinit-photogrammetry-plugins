@@ -227,12 +227,56 @@ def test_the_batter_read_from_a_survey():
     assert at == remains.top and np.hypot(*shapely.get_coordinates(plan.exterior).T).mean() == pytest.approx(4 - at * TAN(8), abs=0.04)
 
 
+@pytest.mark.parametrize("high", [1.5, 3.0])
+def test_the_edge_of_the_top_does_not_lean_more(high):
+    """In a survey the last cell of a top is cut: read there, the batter of low remains came out 2 degrees more than it is."""
+    remains = recon_batter.Remains(*relief(lambda x, y: wall(x, y, high, 8)))
+    assert recon_batter.measured(remains)["outer"][0] == pytest.approx(8, abs=0.3)
+
+
 def test_the_batter_of_a_stretch_of_a_curved_wall():
     parts = [mesh(recon_shapes.ring((4, 7), 2.0, 2.8, *k, 0.0, 1.5, (9, 0))) for k in ((20, 160), (190, 300))]
     v, f = np.concatenate([p[0] for p in parts]), np.concatenate([parts[0][1], parts[1][1] + len(parts[0][0])])
     remains = recon_batter.Remains(v, f)
     found = recon_batter.measured(remains, recon_shapes.circle)
     assert found["outer"] == pytest.approx((9, 0), abs=0.3) and found["inner"] == pytest.approx((0, 0), abs=0.3)
+
+
+def sides(height, *lean) -> tuple:
+    """A wall of 8 by 1 m, its south, east, north and west faces leaning so many degrees inwards."""
+    s, e, n, w = (height * TAN(k) for k in lean)
+    low, high = [(0, 0), (8, 0), (8, 1), (0, 1)], [(w, s), (8 - e, s), (8 - e, 1 - n), (w, 1 - n)]
+    v = np.array([(*p, 0) for p in low] + [(*p, height) for p in high], float)
+    return mesh((v, [[3, 2, 1, 0], [4, 5, 6, 7], *([k, (k + 1) % 4, (k + 1) % 4 + 4, k + 4] for k in range(4))]))
+
+
+def test_faces_that_lean_differently_have_no_one_batter():
+    """Between two faces, one of 8 degrees and one upright, there is no batter of 0 with a spread of 4; nor in a wall tilted as a whole."""
+    for lean, low, high in (((0, 0, 8, 0), 0, 8), ((8, 0, 0, 0), 0, 8), ((-3, 0, 3, 0), -3, 3), ((-8, 0, 8, 0), -8, 8), ((6, 0, 1, 0), 0, 6)):
+        found = recon_batter.measured(recon_batter.Remains(*sides(1.5, *lean)))["outer"]
+        assert isinstance(found, recon_batter.Apart) and found == pytest.approx((low, high), abs=1.1), lean
+    for lean, want in (((8, 8, 8, 8), 8), ((0, 0, 0, 0), 0), ((5.5, 5, 4.5, 5), 5)):
+        assert recon_batter.measured(recon_batter.Remains(*sides(1.5, *lean)))["outer"][0] == pytest.approx(want, abs=0.6)
+    v, f = mesh(recon_shapes.prism(TOWER, 0.0, 2.0, (5, 0)))
+    v[:, 0] += v[:, 2] * TAN(4)  # the whole tower tilted
+    found = recon_batter.measured(recon_batter.Remains(v, f))
+    assert found["outer"] == pytest.approx((1, 9), abs=0.8) and found["inner"] == pytest.approx((-4, 4), abs=0.8)
+    assert all(isinstance(k, recon_batter.Apart) for k in found.values())
+
+
+def test_faces_that_lean_differently_in_a_survey():
+    rng = np.random.default_rng(3)
+    inside = rectangle(-3, -0.6, 3, 0.6)
+
+    def height(lean):
+        return lambda x, y: np.minimum(1.5, np.maximum(0, (0.6 - y + rng.normal(0, 0.01, x.shape)) / TAN(lean)))
+
+    found = recon_batter.measured(recon_batter.Remains(*relief(height(8), half=4, within=inside)))["outer"]
+    assert isinstance(found, recon_batter.Apart) and found == pytest.approx((0, 8), abs=1)
+    for seed in range(4):  # the noise of a round wall is not taken for it
+        rng = np.random.default_rng(seed)
+        one = recon_batter.measured(recon_batter.Remains(*relief(lambda x, y: wall(np.hypot(x, y) + rng.normal(0, 0.015, x.shape), 0, 2.0, 8))))["outer"]
+        assert not isinstance(one, recon_batter.Apart) and one[0] == pytest.approx(8, abs=1)
 
 
 def test_no_batter_where_there_is_none_to_tell():
