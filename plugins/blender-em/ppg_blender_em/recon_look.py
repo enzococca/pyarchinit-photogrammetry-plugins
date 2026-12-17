@@ -41,6 +41,7 @@ SAMPLE_PX = 12_000_000
 MARGIN_M = 0.3  # how far from the outline the face may lie: a drawing follows the top of a wall, and walls lean
 BEHIND_M, BEFORE_M = 0.35, 0.35  # the depth of the face: stones out of line, and nothing standing before it
 GRID_M = 0.015  # the grid on which holes, light and vegetation are judged
+SMALL_M = 3.0  # a sample less wide is seen to repeat along a wall, and said to be so
 LOW_MPP = 0.005  # coarser is offered, and said to be
 EDGE_M = 0.05  # how much nearer to another unit than to this one the surface is where it is of the other
 SLOPE = math.tan(math.radians(38))  # a surface that turns away from the face by more is no wall: earth that lies against it
@@ -1018,8 +1019,11 @@ def _fine_enough(mpp: float) -> None:
                         number(mpp * 1000, 0), number(COARSEST_MPP * 1000, 0)))
 
 
-def _note(mpp: float) -> str:
-    return t("dettaglio basso: {0} mm per pixel", "little detail: {0} mm per pixel").format(number(mpp * 1000, 0)) if mpp > LOW_MPP * 1.1 else ""
+def _note(look: _Look) -> str:
+    """What is to be known of a masonry that is good enough."""
+    u0, _, u1, _ = _stretch(look)
+    return "; ".join([t("dettaglio basso: {0} mm per pixel", "little detail: {0} mm per pixel").format(number(look.detail * 1000, 0))] * (look.detail > LOW_MPP * 1.1) +
+                     [t("campione piccolo: la ripetizione può vedersi", "small sample: it may be seen to repeat")] * (u1 - u0 < SMALL_M))
 
 
 def _detail(look: _Look, check) -> float:
@@ -1076,7 +1080,7 @@ def sample(chunk, unit, progress=None) -> Sample:
     except _No as exc:
         progress(1.0)
         return Sample(np.zeros((1, 1, 3), np.uint8), np.zeros((1, 1), bool), FINEST_MPP, unit=name, reason=str(exc))
-    out.unit, out.note = name, _note(look.detail)
+    out.unit, out.note = name, _note(look)
     progress(1.0)
     return out
 
@@ -1156,7 +1160,7 @@ def usable(chunk, unit) -> tuple[bool, str]:
     key = _stamp(chunk, unit)
     if key not in _KNOWN:
         try:
-            _KNOWN[key] = True, _note(_look(chunk, unit, lambda: None).detail)
+            _KNOWN[key] = True, _note(_look(chunk, unit, lambda: None))
         except _No as exc:
             _KNOWN[key] = False, str(exc)
         while len(_KNOWN) > 256:

@@ -256,6 +256,13 @@ def test_a_coarse_sample_is_offered_and_says_so(tmp_path, texel, low):
     assert ("dettaglio basso" in note and "9 mm" in note) if low else note == ""
 
 
+@pytest.mark.parametrize("width, small", [(6, False), (2.4, True)])
+def test_a_small_sample_says_that_it_may_be_seen_to_repeat(tmp_path, width, small):
+    chunk = walls.flat(tmp_path, masonry(width, 2, 0.004), width, 2)
+    good, note = look.usable(chunk, unit())
+    assert good and ("campione piccolo: la ripetizione può vedersi" in note) == small and look.sample(chunk, unit()).note == note
+
+
 def test_the_pages_are_not_all_kept_in_memory(tmp_path, monkeypatch):
     """Six pages of 1.5 MB each with room for two: never more than that, and the same sample."""
     parts = [(walls.upright(k, 0, 0), 1, 2, masonry(1, 2, TEXEL, seed=k)) for k in range(6)]
