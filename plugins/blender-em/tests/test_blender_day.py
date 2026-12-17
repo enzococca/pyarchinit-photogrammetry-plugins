@@ -225,6 +225,58 @@ def test_an_accepted_hypothesis_is_never_hidden(dig):
     assert dig.run("out = hidden('13')") == [True]
 
 
+def test_a_view_layer_renamed_meanwhile_has_them_back(dig):
+    dig.run("bpy.context.scene.view_layers.new('Altro')")
+    before = dig.run("out = state()")
+    dig.show(True)
+    dig.run("bpy.context.scene.view_layers[0].name = 'Mio'")
+    dig.again()
+    assert dig.run("out = hidden('2', '13', '5')") == [True, True, False]
+    dig.show(False)
+    assert dig.run("out = state()") == before
+    assert dig.run("out = [[proxy('2').hide_get(view_layer=v), 'ppg_look_hid' in v] for v in bpy.context.scene.view_layers]") == [[False, False]] * 2
+
+
+@pytest.mark.parametrize("kind", ["LINK_COPY", "FULL_COPY"])
+def test_a_scene_copied_meanwhile_goes_back_too(dig, kind):
+    """Each when it is the one that is looked at; its light stays until then."""
+    look = "s = state(); out = [s['eyes'], s['world'] and s['world'][0][:5], suns(), s['keys']]"
+    before = dig.run(look)
+    dig.show(True)
+    dig.run("bpy.context.scene.name = 'Uno'; bpy.ops.scene.new(type=kind); bpy.context.scene.name = 'Due'", kind=kind)
+    dig.again()
+    copy = dig.run("out = bpy.context.scene.name, hidden('2', '13', '5'), len(suns())")
+    assert copy == ["Due", [True, True, False], 1]
+    dig.run("bpy.context.window.scene = bpy.data.scenes['Uno']")
+    dig.show(False)
+    assert dig.run(look) == before
+    assert dig.run("bpy.context.window.scene = bpy.data.scenes['Due']; out = len(suns())") == 1
+    dig.again()
+    after = dig.run(look)
+    assert [any(e) for e in after[0].values()] == [False] * len(before[0]) and after[1:] == before[1:]
+    assert dig.run("out = [w.name for w in bpy.data.worlds if w.name.startswith('PPG')] + [o.name for o in bpy.data.objects if o.name.startswith('PPG')]") == []
+
+
+@pytest.mark.parametrize("when", ["before", "meanwhile"])
+def test_a_collection_of_proxies_out_of_the_view_layer_is_left_alone(dig, when):
+    """Taken back into it they are hidden as the others, and seen again after."""
+    out = "for c in bpy.context.view_layer.layer_collection.children:\n    if 'Proxy' in c.name: c.exclude = {0}"
+    if when == "before":
+        dig.run(out.format(True))
+        dig.show(True)
+        assert dig.run("out = ['ppg_look_hid' in proxy(k) for k in ('2', '13')]") == [False, False]
+        dig.run(out.format(False))
+        dig.again()
+        assert dig.run("out = hidden('2', '13', '5')") == [True, True, False]
+        dig.show(False)
+    else:
+        dig.show(True)
+        dig.run(out.format(True))
+        dig.show(False)
+        dig.run(out.format(False))
+    assert dig.run("out = [[proxy(k).hide_get(), proxy(k).hide_render, 'ppg_look_hid' in proxy(k)] for k in ('2', '13', '5')]") == [[False] * 3] * 3
+
+
 def test_undone_it_is_as_before(dig):
     before = dig.run("out = state()")
     dig.show(True)
@@ -263,7 +315,7 @@ out = [suns(), list(d), bpy.context.scene.world.name, s.data.angle, list(s.data.
 
 @pytest.mark.parametrize("own", [
     "l = bpy.data.objects.new('Mia', bpy.data.lights.new('Mia', 'AREA')); bpy.context.scene.collection.objects.link(l)",
-    "bpy.data.objects['Light'].data.energy = 300", "bpy.data.objects['Light'].location.x += 1",
+    "bpy.data.objects['Light'].data.energy = 300", "bpy.data.objects['Light'].data.shadow_soft_size = 1", "bpy.data.objects['Light'].data.use_shadow = False", "bpy.data.objects['Light'].location.x += 1",
     "w = bpy.data.worlds.new('Mio'); bpy.context.scene.world = w; w.node_tree.nodes['Background'].inputs[0].default_value = (.4, .6, .9, 1)",
     "t = bpy.context.scene.world.node_tree; e = t.nodes.new('ShaderNodeTexSky'); t.links.new(e.outputs[0], t.nodes['Background'].inputs[0])"])
 def test_the_light_of_the_user_is_not_touched(dig, own):

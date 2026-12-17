@@ -52,7 +52,7 @@ ASK = "ppg_ask"  # beside the manifest: what the program asks, and the answers
 INTERVAL = 1.0  # seconds between two looks at the manifest
 STATE = {"manifest": "", "mtime": None, "revision": None, "live": True, "log": [], "detached": [],
          "counts": {}, "error": "", "hypotheses": [], "standing": [],
-         "looks": {}, "put": None, "said": [], "views": []}  # the looks of the manifest, the one put on last, what was said of them
+         "looks": {}, "put": None, "put_on": None, "said": [], "views": []}  # the looks of the manifest, the one put on last, what was said of them
 
 
 def log(text: str) -> None:
@@ -338,7 +338,8 @@ def put_look(scene) -> str:
     if LOOKS is None or not STATE["looks"]:
         return ""
     looks, want = STATE["looks"]["said"], LOOKS.told(STATE["looks"]["said"])
-    there, before = LOOKS.read(scene), STATE["put"]
+    which = getattr(scene, "session_uid", scene.name)  # in a scene copied with a look on it, nothing was taken back
+    there, before = LOOKS.read(scene), STATE["put"] if STATE["put_on"] == which else None
     if before is not None and LOOKS.same(before, want) and not LOOKS.same(there, want):
         return ""
 
@@ -352,7 +353,7 @@ def put_look(scene) -> str:
     known = {r["proposal"] for r in [*STATE["hypotheses"], *(looks.get("proposals") or [])] if r.get("proposal")}
     LOOKS.put(scene, looks, STATE["looks"]["base"], lambda r: _found(r, known), mesh_signature, say)
     _look_around(scene, want["on"], say)
-    STATE["put"] = want
+    STATE.update(put=want, put_on=which)
     if there != want:
         scene[LOOKS.ASPECT] = json.dumps(want, sort_keys=True)
     if LOOKS.same(there, want):

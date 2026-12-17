@@ -10,13 +10,15 @@ written on the objects and on the scene, so that a file that was saved meanwhile
 from __future__ import annotations
 
 import json
+import uuid
 from math import radians
 
 import bpy
 import numpy as np
 from mathutils import Vector
 
-HID = "ppg_look_hid"  # on an object: the view layers it was hidden in by the look, and whether from the renders; "{}": left to the user
+HID = "ppg_look_hid"  # on an object: the view layers it was hidden in by the look, and whether from the renders; "{}": left to the user. On a
+# view layer: what it is known by there
 DAY = "ppg_look_day"  # on the scene: "on", or "left" once the user has put a world of their own
 WORLD = "ppg_look_world"  # on the scene: the world it had
 OURS = "ppg_look_light"  # on the sun, its light and the world that are made here
@@ -37,15 +39,24 @@ def _layers(scene, obj) -> list:
     return [v for v in scene.view_layers if obj.name in v.objects]
 
 
+def _mark(layer) -> str:
+    """What a view layer is known by: it may be renamed, and one copied from it, with what is hidden there, is known by the same."""
+    if HID not in layer:
+        layer[HID] = uuid.uuid4().hex[:12]
+    return layer[HID]
+
+
 def _hide(scene, obj, render: bool = True) -> None:
-    """``obj`` out of the views and of the renders, unless the user had hidden it."""
-    layers = [v for v in _layers(scene, obj) if not obj.hide_get(view_layer=v)]
+    """``obj`` out of the views and of the renders, unless the user had hidden it. One that is in no view layer is not touched."""
+    there = _layers(scene, obj)
+    layers = [v for v in there if not obj.hide_get(view_layer=v)]
     for v in layers:
         obj.hide_set(True, view_layer=v)
     render = render and bool(layers) and not obj.hide_render
     if render:
         obj.hide_render = True
-    obj[HID] = json.dumps({"layers": [v.name for v in layers], "render": render} if layers else {})
+    if there:
+        obj[HID] = json.dumps({"layers": [_mark(v) for v in layers], "render": render} if layers else {})
 
 
 def _was(obj) -> dict | None:
@@ -55,11 +66,11 @@ def _was(obj) -> dict | None:
         return {}
 
 
-def _give_back(scene, obj) -> None:
-    """``obj`` as it was before :func:`_hide`; seen already, when the user showed it."""
+def _give_back(obj) -> None:
+    """``obj`` as it was before :func:`_hide`, in the scenes copied since too; seen already, when the user showed it."""
     was = _was(obj) or {}
-    for v in _layers(scene, obj):
-        if v.name in was.get("layers", ()):
+    for v in [v for scene in bpy.data.scenes for v in _layers(scene, obj)]:
+        if v.get(HID) in was.get("layers", ()):
             obj.hide_set(False, view_layer=v)
     if was.get("render"):
         obj.hide_render = False
@@ -72,17 +83,16 @@ def _keep(scene, obj, away: bool, render: bool = True) -> None:
         if away:
             _hide(scene, obj, render)
     elif was.get("layers"):
-        if any(v.name in was["layers"] and not obj.hide_get(view_layer=v) for v in _layers(scene, obj)):  # the user wants to see it
-            _give_back(scene, obj)
+        if any(v.get(HID) in was["layers"] and not obj.hide_get(view_layer=v) for v in _layers(scene, obj)):  # the user wants to see it
+            _give_back(obj)
             obj[HID] = "{}"
         elif not away:
-            _give_back(scene, obj)
-            del obj[HID]
+            _leave(obj)
 
 
-def _leave(scene, obj) -> None:
+def _leave(obj) -> None:
     if HID in obj:
-        _give_back(scene, obj)
+        _give_back(obj)
         del obj[HID]
 
 
@@ -164,7 +174,7 @@ def proxies(scene, on: bool, signature, spare) -> None:
     known = _SHOWN[place]
     for o in [o for o in scene.objects if o.type == "MESH" and (HID in o or o.get("ppg_kind") == "proxy")]:
         if not on:
-            _leave(scene, o)
+            _leave(o)
             continue
         away = False
         if shown and not spare(o):
@@ -181,6 +191,7 @@ def _of_blender(obj) -> bool:
     """Whether a light is the one every new file has, as it was."""
     d = obj.data
     return (d.type == "POINT" and abs(d.energy - 1000) < 0.01 and min(d.color) > 0.999 and d.animation_data is None and obj.animation_data is None
+            and abs(d.shadow_soft_size - 0.1) < 1e-3 and d.use_shadow
             and (obj.matrix_world.translation - Vector((4.07625, 1.00545, 5.90386))).length < 1e-3)
 
 
@@ -218,9 +229,13 @@ def _sky():
 
 
 def _take_away(scene) -> None:
-    """The sun and the sky made here; the world of the scene is the one it had, unless the user has put another."""
+    """The sun and the sky made here; the world of the scene is the one it had, unless the user has put another. A scene copied from this one
+    meanwhile may have the same sun, and keeps it until it is looked at."""
     for o in [o for o in scene.objects if o.type == "LIGHT" and o.get(OURS)]:
         data = o.data
+        if len(o.users_scene) > 1 and scene.collection.objects.get(o.name) is o:
+            scene.collection.objects.unlink(o)
+            continue
         bpy.data.objects.remove(o)
         if not data.users:
             bpy.data.lights.remove(data)
@@ -267,4 +282,7 @@ def daylight(scene, on: bool) -> None:
         if scene.get(DAY) == "on":
             _keep(scene, o, True)
         else:
-            _leave(scene, o)
+            _leave(o)
+    for v in scene.view_layers if not on else ():
+        if HID in v:
+            del v[HID]
