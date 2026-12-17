@@ -152,6 +152,8 @@ build for it; the reconstructions made on another computer can be reviewed and a
     * "Complete the circular structure of which USM 8 is left: same centre, thickness and height."
     * "Reconstruct the ancient walking surface in the area of US 20: the ground of the survey 30 cm lower."
     * "Reconstruct the tower in two phases: 4 m high in the first, raised to 6 m in the second."
+    * "Raise the round tower USM 9 up to 7 m above its base, with the same batter as the remains."
+    * "Raise the walls of the room USM 14 to 3 m, the outer faces leaning 5 degrees inwards and the inner ones upright."
     * "Put some palms and a canal around it, to set the scene."
 3. Each hypothesis appears in the pane as a card: type, epoch, what it completes or rests on, size, volume, what it is based on and
    what is guessed. Correct the type, the epoch, the area, or say that it is a later addition.
@@ -164,7 +166,18 @@ build for it; the reconstructions made on another computer can be reviewed and a
 Asking again about a hypothesis not accepted yet ("make it higher") replaces it, and keeps what you had chosen.
 
 Walls, towers, stretches of a circle and arches are made by the plugin from the measures the model gives, on the plan of the remains: they
-are closed solids, with their volume. The rooms inside the walls stay open and, when the remains are in several stretches, all of them rise. An ancient ground is laid on the survey at the distance you say. **One lower than the survey is
+are closed solids, with their volume. The rooms inside the walls stay open and, when the remains are in several stretches, all of them rise.
+
+**Battered walls.** What rises starts from the plan of the *top* of the remains, the highest level where they are still whole, and not from
+their foot, which a leaning wall has wider. The assistant reads there how many degrees the outer faces and the inner ones lean, from the
+outlines at nine heights over the upper two thirds - the rubble at the foot is left out -, with the spread between one stretch and another;
+on less than 30 cm of height, or when the stretches differ by more than 5 degrees, it says that the batter cannot be measured: give it
+yourself. You may give any batter, for the outer faces and for the inner ones: every face is plane and has that lean. The inner faces are those around
+a room, or on the side of the centre of a circle: of a straight wall on its own all the faces are outer ones, its two ends included, and lean alike. The ends of a stretch of circle stay upright. When the faces would meet below the top you asked for, the solid is not made and the
+height where it stops is told. The outline of a survey, all of sides a few centimetres long, is made simpler for this, by 10 cm at most (less in a
+thin wall), and the answer says by how much.
+
+An ancient ground is laid on the survey at the distance you say. **One lower than the survey is
 covered by it**, and by the proxy of the layer above: hide both in Blender (the eye in the list of the objects) to see it. The hypotheses
 are plain shapes of one colour, with no texture: they show what is supposed, not how it looked.
 
@@ -271,7 +284,7 @@ export, import into the scene, a proxy modelled and sent, taken by the program a
 without a duplicate; the cameras registered on the undistorted photos.
 
 `tests/test_recon_blender.py` runs the reconstructions in a real Blender with a user folder of its own; without `PPG_TEST_BMCP` only
-what needs Blender alone. `evaluation/run_recon.py` asks a model five reconstructions on a synthetic trench (`--control`: on a second one) and scores their geometry
+what needs Blender alone. `evaluation/run_recon.py` asks a model five reconstructions on a synthetic trench (`--control`: on a second one; `--battered`: one on a battered tower, not in the figures above) and scores their geometry
 (height, footprint, openings): see its first lines.
 
 Licence: GPL-2.0-or-later, like the program the plugin runs in. Author: Enzo Cocca.

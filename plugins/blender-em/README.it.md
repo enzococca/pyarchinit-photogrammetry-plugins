@@ -151,6 +151,8 @@ rust-blender-mcp non c'è per quel sistema; lì le ricostruzioni fatte su un alt
     * «Completa la struttura circolare di cui resta USM 8: stesso centro, spessore e altezza.»
     * «Ricostruisci il piano di calpestio antico nell'area di US 20: il terreno del rilievo 30 cm più in basso.»
     * «Ricostruisci la torre in due fasi: alta 4 m nella prima, rialzata a 6 m nella seconda.»
+    * «Rialza la torre circolare USM 9 fino a 7 m dalla base, con la stessa scarpa che hanno i resti.»
+    * «Rialza i muri della stanza USM 14 fino a 3 m, con le facce esterne inclinate di 5 gradi verso l'interno e quelle interne a piombo.»
     * «Mettici intorno delle palme e un canale, per ambientare la scena.»
 3. Ogni ipotesi compare nel pannello come una scheda: tipo, epoca, che cosa completa o su che cosa poggia, dimensioni, volume, su che
    cosa si basa e che cosa è supposto. Correggi il tipo, l'epoca, l'area, o di' che è un'aggiunta posteriore.
@@ -163,7 +165,18 @@ rust-blender-mcp non c'è per quel sistema; lì le ricostruzioni fatte su un alt
 Chiedere di nuovo di un'ipotesi non ancora accettata («falla più alta») la sostituisce, e tiene ciò che avevi scelto.
 
 Muri, torri, tratti di cerchio e archi li fa il plugin con le misure che dà il modello, sulla pianta dei resti: sono solidi chiusi, con il
-loro volume. Le stanze dentro i muri restano vuote e, se i resti sono in più tratti, si alzano tutti. Un piano antico è steso sul rilievo alla distanza che dici. **Uno più basso del rilievo ne è coperto**, come dal proxy dello
+loro volume. Le stanze dentro i muri restano vuote e, se i resti sono in più tratti, si alzano tutti.
+
+**Muri a scarpa.** Ciò che si rialza parte dalla pianta della *sommità* dei resti, il livello più alto dove sono ancora interi, e non dal
+loro piede, che in un muro inclinato è più largo. Lì l'assistente legge di quanti gradi sono inclinate le facce esterne e quelle interne, dai
+contorni a nove altezze nei due terzi superiori - il crollo al piede resta fuori -, con la differenza fra un tratto e l'altro; su meno di
+30 cm di altezza, o se i tratti differiscono di più di 5 gradi, dice che la scarpa non si misura: dalla tu. Puoi dare la scarpa che vuoi,
+per le facce esterne e per quelle interne: ogni faccia è piana e ha quell'inclinazione. Le facce interne sono quelle intorno
+a una stanza, o dal lato del centro di un cerchio: di un muro dritto isolato sono tutte esterne, anche le due testate, e si inclinano allo stesso modo. Le estremità di un tratto di cerchio restano a piombo. Se le facce si incontrassero prima della sommità chiesta, il solido non si fa e
+viene detta l'altezza a cui si ferma. Il contorno di un rilievo, fatto di lati di pochi centimetri, viene per questo semplificato, al più di 10 cm (meno in
+un muro sottile), e la risposta dice di quanto.
+
+Un piano antico è steso sul rilievo alla distanza che dici. **Uno più basso del rilievo ne è coperto**, come dal proxy dello
 strato che ha sopra: per vederlo nascondili in Blender (l'occhio nell'elenco degli oggetti). Le ipotesi sono forme semplici di un solo
 colore, senza texture: mostrano ciò che si suppone, non l'aspetto che aveva.
 
@@ -270,7 +283,7 @@ camere registrate sulle foto raddrizzate. La sincronizzazione gira contro un hos
 protocollo di EMtools, con il `cmd_id` controllato sul valore che dà EMtools 1.6.
 
 `tests/test_recon_blender.py` prova le ricostruzioni in un Blender vero con una cartella utente sua; senza `PPG_TEST_BMCP` solo ciò che
-chiede soltanto Blender. `evaluation/run_recon.py` chiede a un modello cinque ricostruzioni su una trincea sintetica (`--control`: su una seconda) e ne valuta la
+chiede soltanto Blender. `evaluation/run_recon.py` chiede a un modello cinque ricostruzioni su una trincea sintetica (`--control`: su una seconda; `--battered`: una su una torre a scarpa, fuori dalle cifre qui sopra) e ne valuta la
 geometria (altezza, pianta, aperture): vedi le sue prime righe.
 
 Licenza: GPL-2.0-or-later, come il programma in cui il plugin gira. Autore: Enzo Cocca.
