@@ -21,7 +21,9 @@ DAY = "ppg_look_day"  # on the scene: "on", or "left" once the user has put a wo
 WORLD = "ppg_look_world"  # on the scene: the world it had
 OURS = "ppg_look_light"  # on the sun, its light and the world that are made here
 
-NEAR, PART, TOP = 0.05, 0.25, 0.5  # a proxy is shown by a model so near, in metres, for this part of what can be seen of it, or of its top
+NEAR, PART, TOP = 0.05, 0.2, 0.4  # a proxy is shown by a model so near, in metres, for this part of what can be seen of it, or of its top; a
+# thin one so near as a third of its thickness
+BESIDE = 0.01  # metres: what is nearest to a point and further than this along the surface is beside it
 POINTS = 400  # where that is looked at, on a proxy
 _SHOWN: dict = {}  # what was found, for a shape in its place and a model
 
@@ -95,8 +97,9 @@ def _photographic(obj) -> bool:
     return False
 
 
-def _points(obj) -> tuple[np.ndarray, np.ndarray]:
-    """Points spread over what can be seen of a closed shape, its underside left out, and which are on its top."""
+def _points(obj) -> tuple[np.ndarray, np.ndarray, float]:
+    """Points spread over what can be seen of a closed shape, its underside left out, the way its surface looks there, and how thick it is: of a
+    wall or of a floor, twice its volume over its surface."""
     mesh = obj.data
     mesh.calc_loop_triangles()
     v, t = np.empty(3 * len(mesh.vertices)), np.empty(3 * len(mesh.loop_triangles), np.int32)
@@ -106,29 +109,39 @@ def _points(obj) -> tuple[np.ndarray, np.ndarray]:
     p = (v.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3])[t.reshape(-1, 3)]
     across = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
     area = np.linalg.norm(across, axis=1)
-    up = across[:, 2] / np.maximum(area, 1e-12)
-    area = np.where(up > -0.3, area, 0.0)
     if not area.sum():
-        return np.empty((0, 3)), np.empty(0, bool)
+        return np.empty((0, 3)), np.empty((0, 3)), 0.0
+    volume = np.einsum("nc,nc->", p[:, 0] - p.mean((0, 1)), across) / 6
+    out = across / np.maximum(area, 1e-12)[:, None] * (-1 if volume < 0 else 1)  # a shape may be mirrored, or inside out
+    thick, area = 4 * abs(volume) / area.sum(), np.where(out[:, 2] > -0.3, area, 0.0)
+    if not area.sum():
+        return np.empty((0, 3)), np.empty((0, 3)), 0.0
     rng = np.random.default_rng(0)
     f, b = rng.choice(len(area), POINTS, p=area / area.sum()), rng.random((POINTS, 2))
     b = np.where(b.sum(1, keepdims=True) > 1, 1 - b, b)
-    return p[f, 0] + (p[f, 1] - p[f, 0]) * b[:, :1] + (p[f, 2] - p[f, 0]) * b[:, 1:], up[f] > 0.5
+    return p[f, 0] + (p[f, 1] - p[f, 0]) * b[:, :1] + (p[f, 2] - p[f, 0]) * b[:, 1:], out[f], thick
 
 
 def _shows(models: list, obj) -> bool:
     """Whether the surface of one of the ``models`` is that of ``obj``. Not its top alone, nor its sides alone: a model may lack either, and the
-    sides of a proxy are upright where those of a wall lean. Of a layer that was dug the model has what was under it."""
-    points, top = _points(obj)
+    sides of a proxy are upright where those of a wall lean.
+
+    What was dug away is not shown, though the model has what was round it: the sides of a pit lie on those of its fill but look the other way,
+    the ground round its mouth is beside its top and not on it, and what was under a floor is lower than its top by the whole of the floor."""
+    points, out, thick = _points(obj)
     if not len(points):
         return False
-    near = np.zeros(len(points), bool)
+    near, reach = np.zeros(len(points), bool), min(NEAR, thick / 3)
     for model in models:
-        into = model.matrix_world.inverted()
+        there, turn = model.matrix_world, model.matrix_world.to_3x3().inverted_safe().transposed()
+        into = there.inverted()
         for k in np.flatnonzero(~near):
-            p = into @ Vector(points[k])
-            found, at, _normal, _face = model.closest_point_on_mesh(p, distance=NEAR)
-            near[k] = found and (at - p).length <= NEAR
+            p, way = Vector(points[k]), Vector(out[k])
+            found, at, normal, _face = model.closest_point_on_mesh(into @ p, distance=reach)
+            if found:
+                normal, off = (turn @ normal).normalized(), there @ at - p
+                near[k] = off.length <= reach and normal.dot(way) > 0 and (off - normal * off.dot(normal)).length <= BESIDE
+    top = out[:, 2] > 0.5
     return near.mean() >= PART or (top.any() and near[top].mean() >= TOP)
 
 

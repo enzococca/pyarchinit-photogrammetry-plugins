@@ -93,6 +93,80 @@ def test_the_proxies_of_what_the_model_shows_are_hidden_and_come_back(dig):
     assert dig.run("out = state()") == before
 
 
+def dug(ring, depth: float, seed: int = 0):
+    """The surface an excavation leaves: the ground at 0 and, in it, a cut with upright sides along ``ring`` (N, 2), so deep. Every quad and
+    triangle has its front where the air is."""
+    n, up = len(ring), lambda p, z: np.column_stack([p, np.full(len(p), z)])  # noqa: E731
+    out = ring * (1 + 1.5 / np.abs(ring).max())
+    levels = [-depth * k / 8 for k in range(1, 9)]
+    v = np.vstack([up(out, 0.0), up(ring, 0.0), *(up(ring, z) for z in levels), [[0, 0, levels[-1]]]])
+    v += np.random.default_rng(seed).normal(0, 0.003, v.shape)
+    k, j = np.arange(n), (np.arange(n) + 1) % n
+    f = [np.column_stack([a + k, a + j, b + j, b + k]) for a, b in ((r * n, r * n + n) for r in range(9))]
+    return v, [*np.vstack(f).tolist(), *np.column_stack([9 * n + k, 9 * n + j, np.full(n, len(v) - 1)]).tolist()]
+
+
+def prism(ring, low: float, high: float):
+    n, k = len(ring), np.arange(len(ring))
+    v = np.vstack([np.column_stack([ring, np.full(n, z)]) for z in (low, high)])
+    return v, [*np.column_stack([k, (k + 1) % n, n + (k + 1) % n, n + k]).tolist(), k[::-1].tolist(), (n + k).tolist()]
+
+
+def circle(r: float):
+    a = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+    return np.column_stack([r * np.cos(a), r * np.sin(a)])
+
+
+def oblong(x: float, y: float):
+    t = np.linspace(-0.5, 0.5, 12, endpoint=False)
+    s = np.full(12, 0.5)
+    return np.vstack([np.column_stack(p) for p in ((t, -s), (s, t), (-t, s), (-s, -t))]) * (x, y)
+
+
+PLACED = """
+def placed(name, kind, v, f, at):
+    m = bpy.data.meshes.new(name); m.from_pydata(v, [], f); m.update()
+    o = bpy.data.objects.new(name, m); o["ppg_kind"] = kind; o.location = at; bpy.context.scene.collection.objects.link(o)
+    return o
+s = placed("Saggio", "survey", *cut, at); photo = bpy.data.materials.new("foto"); photo.use_nodes = True; photo.node_tree.nodes.new("ShaderNodeVertexColor")
+s.data.materials.append(photo)
+for k, shape in enumerate(shapes): placed(f"P{k}", "proxy", *shape, at)
+"""
+
+
+@pytest.mark.parametrize("what, ring, depth", [("a pit", circle(0.5), 1.0), ("a post-hole", circle(0.1), 0.6), ("a deep narrow one", circle(0.12), 1.2),
+                                              ("a foundation trench", oblong(4, 0.6), 0.8), ("a hearth", circle(0.4), 0.12)])
+def test_the_fill_of_a_cut_with_upright_sides_is_seen(dig, what, ring, depth):
+    """Its sides lie on the cut, which the model shows; the fill itself was dug away. What is still there, up to the ground, is shown by the model."""
+    plain = lambda v, f: [v.tolist(), f]  # noqa: E731
+    half = dug(ring, depth / 2)
+    for cut, fills, hidden in ((dug(ring, depth), [(-depth, 0.0), (-depth, -depth / 2)], [False, False]), (half, [(-depth, 0.0), (-depth, -depth / 2)], [False, True])):
+        dig.run(PLACED, cut=plain(*cut), shapes=[plain(*prism(ring, *z)) for z in fills], at=(dig.at + [40, 0, 0]).tolist())
+        dig.show(True)
+        assert dig.run("out = [bpy.data.objects[f'P{k}'].hide_get() for k in range(2)]") == hidden, what
+        dig.show(False)
+        dig.run("for n in ('Saggio', 'P0', 'P1'): bpy.data.objects.remove(bpy.data.objects[n])")
+
+
+@pytest.mark.parametrize("thick", [0.03, 0.04])
+def test_a_thin_floor_that_was_dug_is_seen(dig, thick):
+    """The model has what was under it, three centimetres lower; one that is still there is shown by the model."""
+    flat = oblong(3, 3)
+    v, f = dug(flat, 0.0001)
+    shapes = [prism(flat, 0.0, thick), prism(flat, -thick, 0.0)]
+    dig.run(PLACED, cut=[v.tolist(), f], shapes=[[a.tolist(), b] for a, b in shapes], at=(dig.at + [40, 0, 0]).tolist())
+    dig.show(True)
+    assert dig.run("out = [bpy.data.objects[f'P{k}'].hide_get() for k in range(2)]") == [False, True]
+
+
+def test_a_proxy_turned_inside_out_or_mirrored_is_the_same(dig):
+    dig.run("""for k in ('2', '13'):
+    d = proxy(k).data; d.flip_normals()
+o = proxy('13'); [setattr(v.co, 'x', -v.co.x) for v in o.data.vertices]; o.data.flip_normals(); o.scale.x *= -1""")
+    dig.show(True)
+    assert dig.run("out = hidden('2', '13', '5')") == [True, True, False]
+
+
 def test_without_the_model_they_are_seen(dig):
     """Hidden by the user, whole or with its collection, or not in the scene at all."""
     dig.show(True)
