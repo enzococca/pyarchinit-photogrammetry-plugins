@@ -114,6 +114,7 @@ class BlenderEmPane(QWidget):
         self.l_unit.setWordWrap(True)
         self.l_unit.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.l_unit)
+        self.recon = None  # the section of the reconstructions (:mod:`.recon_pane`), when the plugin gives it
         self.b_link.clicked.connect(self.link_requested)
         self.b_build.clicked.connect(self.build_requested)
         self.b_export.clicked.connect(self.export_requested)
@@ -125,6 +126,13 @@ class BlenderEmPane(QWidget):
         self.c_cameras.toggled.connect(self.cameras_toggled)
         self.table.itemSelectionChanged.connect(self._picked)
         self._holders = (holder,)
+
+    def add_reconstructions(self, section: QWidget) -> None:
+        """``section`` at the bottom: the table keeps room for a few rows above it."""
+        self.recon = section
+        self.table.setMinimumHeight(170)
+        self.layout().addWidget(section)
+        self._holders += (section,)
 
     def set_busy(self, busy: bool) -> None:
         for h in self._holders:

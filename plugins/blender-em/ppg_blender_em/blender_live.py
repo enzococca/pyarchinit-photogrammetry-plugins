@@ -200,7 +200,8 @@ def _undo_step(message: str) -> None:
 
 def sync(path: str, scene=None) -> dict:
     """Bring the scene up to the manifest at ``path``. Returns what happened: ``imported``,
-    ``updated``, ``kept``, ``removed``, ``detached`` (changed in Blender: left as they are)."""
+    ``updated``, ``kept``, ``removed``, ``detached`` (changed in Blender: left as they are), ``spared`` (hypotheses whose
+    own objects are in PPG Ricostruzioni: their proxy, the same shape again, stays out until those are gone)."""
     scene = scene or bpy.context.scene
     manifest = read_manifest(path)
     if manifest is None:
@@ -209,14 +210,17 @@ def sync(path: str, scene=None) -> dict:
     STATE["error"] = ""
     base = os.path.dirname(os.path.abspath(path))
     have = managed(scene)
-    done = {"imported": [], "updated": [], "kept": [], "removed": [], "detached": [], "adopted": []}
+    done = {"imported": [], "updated": [], "kept": [], "removed": [], "detached": [], "adopted": [], "spared": []}
     wanted, left = set(), 0  # left: the objects detached now, and not by a sync before
     for record in manifest.get("objects") or []:
         rel, sha1 = record.get("file"), record.get("sha1") or ""
         if not rel:
             continue
-        wanted.add(rel)
         objs = have.get(rel, [])
+        if record.get("virtual") and _standing(record.get("objects")):
+            done["spared"].append(record.get("name") or rel)
+            continue  # not wanted: a copy that came before goes away below
+        wanted.add(rel)
         if objs and all(o.get("ppg_sha1") == sha1 for o in objs):
             done["kept"].append(record.get("name") or rel)
             continue
@@ -272,7 +276,7 @@ def sync(path: str, scene=None) -> dict:
     done["cameras"] = sync_cameras(scene, manifest, base)
     STATE.update(manifest=path, revision=manifest.get("revision"), detached=done["detached"],
                  counts={k: len(v) for k, v in done.items()})
-    changed = {k: v for k, v in done.items() if v and k not in ("kept", "cameras")}
+    changed = {k: v for k, v in done.items() if v and k not in ("kept", "cameras", "spared")}
     if changed:
         log(f"revision {manifest.get('revision')}: " + "; ".join(f"{k} {', '.join(v)}" for k, v in changed.items()))
     if left or {*changed} - {"detached"} or any(done["cameras"].values()):
@@ -288,6 +292,12 @@ def _is_in(obj, collection: str) -> bool:
     """Whether an object is in a collection of this name, or in one inside it."""
     found = bpy.data.collections.get(collection)
     return found is not None and any(o == obj for o in found.all_objects)
+
+
+def _standing(names) -> bool:
+    """Whether one at least of these objects is in the reconstructions."""
+    found = bpy.data.collections.get(RECONSTRUCTIONS)
+    return bool(names) and found is not None and any(o.name in names for o in found.all_objects)
 
 
 def send(objects, path: str, scene=None) -> list[str]:

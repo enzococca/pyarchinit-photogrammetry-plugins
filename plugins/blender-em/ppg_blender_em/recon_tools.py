@@ -14,6 +14,7 @@ The tools run in the thread of the assistant: nothing here touches Qt, and every
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -51,6 +52,17 @@ _LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "grap
 def _dead() -> Refused:
     return Refused(t("Blender non risponde: riaprilo dal pannello del plugin e riprova",
                      "Blender does not answer: open it again from the pane of the plugin and retry"))
+
+
+def _gone() -> str:
+    return t("In Blender non ci sono più, o hanno un altro nome: {0}", "They are no longer in Blender, or have another name: {0}")
+
+
+def _hidden(exc: Refused) -> Refused:
+    """What the server says of an object that is hidden, in plain words; else ``exc``."""
+    found = re.search(r"'(.+)' is hidden or not in the active view layer", str(exc))
+    return Refused(t("«{0}» è nascosto in Blender: mostralo, poi riprova",
+                     "'{0}' is hidden in Blender: show it, then try again").format(found[1])) if found else exc
 
 
 # -- answers ---------------------------------------------------------------------------------------
@@ -252,6 +264,95 @@ class LiveSession:
     def _listing(self, request=None) -> dict:
         return read_scene(self._ask, [*_texts(request)])
 
+    # -- of the user, not offered to the model ---------------------------------------------------
+
+    @contextlib.contextmanager
+    def _held(self):
+        """The session for one thing asked from the pane, after what the assistant is doing."""
+        with self._lock:
+            self._until = time.monotonic() + SECONDS
+            yield
+
+    def answers(self) -> str:
+        """Why the Blender of the session does not answer, "" when it does."""
+        with self._held():
+            try:
+                self._ask("scene", {"limit": 1})
+            except Refused as exc:
+                return str(exc)
+        return ""
+
+    def unsaved(self) -> bool | None:
+        """Whether the file of Blender has changes that are not saved; None when it is not known, or somebody is using
+        the session."""
+        if not self._lock.acquire(timeout=1):
+            return None
+        try:
+            self._until = time.monotonic() + SECONDS
+            lines = str(self._ask("scene", {"limit": 1}).get("text", "")).split("\n")
+            found = next((line for line in lines if re.fullmatch(r"file .* \| revision: \d+", line)), None)
+            return None if found is None else " (unsaved changes) | " in found or "file <unsaved>" in found
+        except Refused:
+            return None
+        finally:
+            self._lock.release()
+
+    def state(self) -> dict:
+        """What the pane shows of the scene: the objects that are in PPG Ricostruzioni (``there``), those that illustrate the
+        environment (``context``), and whether these are ``hidden``."""
+        with self._held():
+            scene = self._listing()
+            context = [n for n, o in scene["objects"].items() if o["context"]]
+            text = inspected(self._ask, [f"collection:{CONTEXT}"])[0][1] if CONTEXT in scene["collections"] else ""
+            return {"there": [n for n, o in scene["objects"].items() if n not in context and
+                              any(_inside(c, scene["collections"]) for c in o["collections"])],
+                    "context": context, "hidden": re.search(r"^ *hide_viewport: True$", text, re.M) is not None}
+
+    def _delete(self, names: list[str], label: str) -> None:
+        """One step of undo, or nothing. Whatever was built before it is no longer undone by the model."""
+        if names:
+            self._ask("batch", {"steps": [{"op": "object", "args": {"action": "delete", "objects": names}}], "atomic": True, "label": label})
+            self.turn_objects = [n for n in self.turn_objects if n not in names]
+
+    def remove(self, objects: list[str]) -> tuple[list[str], list[str]]:
+        """The objects of a proposal nobody wants out of Blender. Returns them, and those left there because they were moved
+        out of PPG Ricostruzioni, or are used elsewhere too; those that are no longer there are in neither."""
+        with self._held():
+            found = self._listing()["objects"]
+            here = [n for n in dict.fromkeys(objects) if n in found]
+            mine = [n for n in here if found[n]["writable"] and not found[n]["context"]]
+            self._delete(mine, "PPG discard")
+            return mine, [n for n in here if n not in mine]
+
+    def empty_context(self) -> tuple[int, int]:
+        """The environment out of Blender: how many objects, and how many are left as they are in other collections too."""
+        with self._held():
+            found = {n: o for n, o in self._listing()["objects"].items() if o["context"]}
+            mine = [n for n, o in found.items() if o["writable"]]
+            self._delete(mine, "PPG context")
+            return len(mine), len(found) - len(mine)
+
+    def show_context(self, shown: bool) -> None:
+        """The collection of the environment seen, or hidden in the views and in the renders."""
+        with self._held():
+            self._ask("batch", {"steps": [{"op": "object", "args": {
+                "action": "collection", "collection": CONTEXT, "options": {"mode": "flags", "hide_viewport": not shown, "hide_render": not shown}}}],
+                "atomic": True, "label": "PPG context"})
+
+    def select(self, objects: list[str]) -> None:
+        """The ``objects`` selected in Blender, and framed in its largest 3D view."""
+        with self._held():
+            found = self._listing()["objects"]
+            gone = [n for n in objects if n not in found]
+            if gone:
+                raise Refused(_gone().format(", ".join(gone)))
+            try:
+                self._ask("object", {"action": "select", "objects": [*objects]})
+            except Refused as exc:
+                raise _hidden(exc) from None
+            # the server has no tool that moves the view of the user; nothing of the scene or of the user is in the script
+            self._ask("exec", {"code": "bpy.ops.view3d.view_selected()", "read_only": True, "timeout_s": 20})
+
     def export(self, objects: list[str], path: Path) -> list[float]:
         """The ``objects`` of a reconstruction, and nothing else, into the glTF file ``path``. Returns the shift of the
         scene. It changes nothing in Blender, and is not offered to the model. Raises :class:`Refused` when one of them
@@ -262,8 +363,7 @@ class LiveSession:
             scene = self._listing()
             found = {n: scene["objects"].get(n) for n in objects}
             for wrong, text in (
-                    ([n for n, o in found.items() if o is None],
-                     t("In Blender non ci sono più, o hanno un altro nome: {0}", "They are no longer in Blender, or have another name: {0}")),
+                    ([n for n, o in found.items() if o is None], _gone()),
                     ([n for n, o in found.items() if o and o["context"]],
                      t("Illustrano l'ambiente («" + CONTEXT + "»), non sono un'unità: {0}",
                        "They illustrate the environment ('" + CONTEXT + "'), they are no unit: {0}")),
@@ -279,11 +379,7 @@ class LiveSession:
                 self._ask("file", {"action": "export", "path": str(path), "objects": [*objects],
                                    "options": {"export_yup": True, "export_apply": True}})
             except Refused as exc:
-                hidden = re.search(r"'(.+)' is hidden or not in the active view layer", str(exc))
-                if hidden:
-                    raise Refused(t("«{0}» è nascosto in Blender: mostralo, poi riprova",
-                                    "'{0}' is hidden in Blender: show it, then try again").format(hidden[1])) from exc
-                raise
+                raise _hidden(exc) from None
             names = _solids(path)
             if names is None:
                 raise Refused(t("Blender non ha scritto il file della ricostruzione", "Blender did not write the file of the reconstruction"))
@@ -295,16 +391,28 @@ class LiveSession:
                 raise Refused(t("Con gli oggetti della ricostruzione Blender ha esportato anche {0}: togli le istanze di collezione, o rendile reali "
                                 "(Oggetto > Applica > Rendi reali le istanze)", "With the objects of the reconstruction Blender exported {0} too: "
                                 "remove the collection instances, or make them real (Object > Apply > Make Instances Real)").format(", ".join(more)))
-            for name in names:  # the file says where each is from its parent, when that is in it
-                if found[name]["parent"] in found and found[name]["parent"] not in names:
-                    names.append(found[name]["parent"])
+            # the file says where each is from the nearest of those above it that is in the file
+            above = {n: self._above(n, scene["objects"], found) for n in found}
+            for name in names:
+                if above[name] and above[name] not in names:
+                    names.append(above[name])
             seen = dict(zip(names, inspected(self._ask, [f"object:{n}" for n in names])))
             for name, (here, text) in seen.items():
-                if not here or _sheared(text, seen.get(found[name]["parent"], (True, None))[1]):
+                if not here or _sheared(text, seen.get(above[name], (True, None))[1]):
                     raise Refused(t("«{0}» nel file non avrebbe la forma che ha in Blender: applica la scala a lui e agli oggetti da cui dipende "
                                     "(Ctrl+A > Scala), poi riprova", "'{0}' would not have in the file the shape it has in Blender: apply the scale "
                                     "to it and to its parents (Ctrl+A > Scale), then try again").format(name))
             return shift
+
+    @staticmethod
+    def _above(name: str, objects: dict, exported: dict) -> str | None:
+        """The nearest of the objects above ``name`` that is ``exported``."""
+        seen = {name}
+        while (name := objects.get(name, {}).get("parent")) is not None and name not in seen:
+            if name in exported:
+                return name
+            seen.add(name)
+        return None
 
     # -- reading -------------------------------------------------------------------------------
 
@@ -747,7 +855,9 @@ def _offered() -> list[tuple[str, str, dict]]:
          "only those you made; others you may assign, not change. A build that would add more than about two million faces is refused: when an "
          "object is heavy, decimate a copy in a build of its own, then use that copy. epoch: the epoch of the matrix the reconstruction belongs to; its objects "
          f"go into the collection of that epoch. context=true: plants, water, people and other surroundings, which go into '{CONTEXT}' "
-         "marked as illustrative and are never proposed as units.\n"
+         "marked as illustrative and are never proposed as units: every tree, field, canal or ground that only sets the scene goes there, "
+         "never in the collection of an epoch.\n"
+         "An object you change keeps its name: built again under a new name, it leaves the old one, and its proposal, behind.\n"
          "For an ancient ground surface do not invent the relief: duplicate the survey mesh (or sample it with measure "
          "surface_sample), keep the part within the polygon of the area, and raise or lower that.",
          _schema({"tool": {"type": "string", "enum": ["batch", "object", "mesh_edit", "modifier", "set", "material"]},
@@ -759,7 +869,7 @@ def _offered() -> list[tuple[str, str, dict]]:
          _schema({"steps": {"type": "integer", "minimum": 1, "maximum": 64}})),
         ("recon_propose",
          "Propose what you built in this request as a virtual unit of the Extended Matrix: the user then accepts, retouches or "
-         "discards it. Measures marked approximate are to be told as such. "
+         "discards it. A reconstruction in phases is proposed one phase at a time: build one, propose it, then go on to the next. Measures marked approximate are to be told as such. "
          "type: USVs (default, a structural hypothesis resting on remains), USVn (a non structural hypothesis), VSF (a virtual "
          "special find). completes: the units it completes; rests_on: the units it rests on; at least one of the two. "
          "part: missing (default, only the lost part) or whole (remains included). method: in one or two sentences what the shape is "

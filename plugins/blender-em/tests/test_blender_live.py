@@ -199,6 +199,40 @@ def test_what_is_sent_says_whether_it_is_a_reconstruction(live, tmp_path, monkey
         "2.US4": (True, False), "USM2": (False, False), "Palma": (False, True)}
 
 
+def _imports(live, monkeypatch, tmp_path, scene, originals=()):
+    """What sync imports of a hypothesis whose objects in Blender are ``Muro`` and ``Merlo``."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    (tmp_path / "p.glb").write_bytes(b"x")
+    made = MagicMock(type="MESH", users_collection=[])
+    made.data.materials = []
+    monkeypatch.setattr(live, "_import", lambda path: [made])
+    monkeypatch.setattr(live, "_collection", lambda scene, kind: MagicMock())
+    monkeypatch.setattr(live, "mesh_signature", lambda o: "x")
+    live.bpy.data.collections = {"PPG Ricostruzioni": SimpleNamespace(all_objects=list(originals))}
+    record = {"name": "1.USVs1", "file": "p.glb", "sha1": "a", "kind": "proxy", "virtual": True, "objects": ["Muro", "Merlo"]}
+    return live.sync(_manifest(tmp_path, objects=[record]), scene)
+
+
+def test_one_copy_of_a_hypothesis_in_blender(live, tmp_path, monkeypatch):
+    """The reconstruction is in PPG Ricostruzioni: its proxy stays out until it is gone from there."""
+    from unittest.mock import MagicMock
+
+    muro = MagicMock()
+    muro.name = "Muro"
+    muro.get = {}.get
+    done = _imports(live, monkeypatch, tmp_path, _Scene(muro), [muro])
+    assert not done["imported"] and done["spared"] == ["1.USVs1"] and not live.bpy.ops.ed.undo_push.called  # no empty undo step
+    assert _imports(live, monkeypatch, tmp_path, _Scene())["imported"] == ["1.USVs1"]
+    # a copy that came before the original was back (undo) goes away
+    copy = MagicMock(type="MESH")
+    copy.name = "1.USVs1"
+    copy.get = {"ppg_file": "p.glb", "ppg_sha1": "a", "ppg_sig": "x"}.get
+    done = _imports(live, monkeypatch, tmp_path, _Scene(muro, copy), [muro])
+    assert done["removed"] == ["1.USVs1"] and live.bpy.ops.ed.undo_push.call_count == 2
+
+
 def test_the_live_script_in_blender(tmp_path):
     exe = _bpy_runner()
     if exe is None:

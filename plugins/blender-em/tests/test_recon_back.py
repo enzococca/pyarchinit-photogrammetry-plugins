@@ -273,8 +273,25 @@ def test_a_shear_the_file_can_say_is_not_refused(work):
     with pytest.raises(recon.Refused, match="Merlo.*scala"):
         deliver(alone, work.session)
     work.blender.places["Perno"] = np.diag([2, 1, 1, 1.0]) @ turned  # now sheared itself, under something else
-    work.blender.objects["Perno"]["parent"] = "Merlo"
+    work.blender.objects["Perno"]["parent"], work.blender.objects["Merlo"]["parent"] = "Merlo", None
     with pytest.raises(recon.Refused, match="Perno.*scala"):
+        deliver(p, work.session)
+
+
+def test_the_place_is_said_from_the_nearest_ancestor_in_the_file(work):
+    """The direct parent is not exported: Blender writes the object under the one above it."""
+    work.blender.add("Perno", "Età romana", kind="EMPTY")
+    work.blender.add("Mezzo", "Età romana", kind="EMPTY")
+    p = work.accepted("Muro", "Perno")
+    vertices, faces, turned = box((2, 1, 3), (4, 5, 6), np.pi / 6)
+    work.blender.places["Perno"] = work.blender.places["Mezzo"] = np.diag([2, 1, 1, 1.0])
+    work.blender.objects["Mezzo"]["parent"], work.blender.objects["Muro"]["parent"] = "Perno", "Mezzo"
+    work.blender.shapes["Muro"] = (vertices, faces, np.diag([2, 1, 1, 1.0]) @ turned)  # sheared only as seen from the world
+    deliver(p, work.session)
+    work.take()
+    assert work.proxies()["USVs1"]["volume_m3"] == pytest.approx(12, abs=1e-3)
+    work.blender.shapes["Muro"] = (vertices, faces, turned)  # sheared only as seen from the empty: the file cannot say it
+    with pytest.raises(recon.Refused, match="Muro.*scala"):
         deliver(p, work.session)
 
 

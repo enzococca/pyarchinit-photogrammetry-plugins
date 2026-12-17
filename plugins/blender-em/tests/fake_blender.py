@@ -102,6 +102,9 @@ class FakeBlender:
         self.islands = {}  # how many, when not one
         self.cages = {}  # the bound_box of an object when it is not the box of its surface: (low, high) in its own space
         self.instanced = {}  # an empty: the shape the collection it instances brings, with its name
+        self.dirty = True  # the file has changes not saved
+        self.framed = []  # the selections framed in the 3D view
+        self.started = self.closed = 0  # how many times, as a client
 
     # -- of the user -----------------------------------------------------------------------------
 
@@ -133,6 +136,13 @@ class FakeBlender:
                 c[1].get("action") != "list" and not c[1].get("dry_run") or c[0] == "batch" and c[1].get("atomic") is not False]
 
     # -- the client ------------------------------------------------------------------------------
+
+    def start(self):
+        self.started += 1
+
+    def close(self):
+        self.closed += 1
+        self.running = False
 
     def alive(self):
         return self.running
@@ -188,7 +198,7 @@ class FakeBlender:
                 parts.append(f"{o['tris']}t eval")
             lines.append("  ".join(parts))
             rows.append(row)
-        head = (f'scene "Scene" | frame 1\nfile /Users/someone/scavo.blend (unsaved changes) | revision: {self.revision}\n'
+        head = (f'scene "Scene" | frame 1\nfile /Users/someone/scavo.blend{' (unsaved changes)' if self.dirty else ''} | revision: {self.revision}\n'
                 "active none | mode OBJECT | selected 0\n")
         head += f"objects {offset + 1}-{offset + len(page)} of {len(names)}:\n" if names else "objects: none match\n"
         data = {"total": len(names), "offset": offset, "objects": rows}
@@ -208,7 +218,17 @@ class FakeBlender:
         return {"text": "materials", "data": {"materials": rows, "total": len(self.state["materials"])}}
 
     def _object(self, a):
-        """Only the dry run of delete is called by itself: it tells what hangs together and changes nothing."""
+        """By themselves are called only the dry run of delete, which tells what hangs together and changes nothing, and
+        select, one step of undo as in Blender."""
+        if a["action"] == "select":
+            for n in a["objects"]:
+                if n not in self.objects:
+                    raise Failed(f"Invalid arguments: no object named '{n}'; available: US12")
+                if n in self.hidden:
+                    raise Failed(f"Invalid arguments: '{n}' is hidden or not in the active view layer, so operators cannot act on it; make it visible first")
+            self.selected = list(a["objects"])
+            self.push()
+            return f"Selected {len(a['objects'])} object(s)"
         assert a["action"] == "delete" and a["dry_run"] is True
         doomed = a["objects"]
         for n in doomed:
@@ -227,6 +247,12 @@ class FakeBlender:
                 references.append({"object": o["parent"], "kind": "child", "by": by, "detail": "its child: unparented and kept in place"})
             references += [{"object": n, "kind": "modifier", "by": by, "detail": "modifier M.object"} for n in o["points_at"] if n in doomed]
         return {"text": "Dry run", "data": {"dry_run": True, "objects": items, "references": references}}
+
+    def _exec(self, a):
+        """The only script of the plugin frames what is selected; it has no name in it."""
+        assert a["read_only"] is True and "view_selected" in a["code"] and not any(n in a["code"] for n in self.objects)
+        self.framed.append(list(self.selected))
+        return "ok (no output)"
 
     def _inspect(self, a):
         kind, _, name = a["target"].partition(":")
@@ -253,7 +279,7 @@ class FakeBlender:
             return f'<Object "{name}">\n  type: MESH\n' + (f'  parent: <Object "{parent}">\n' if parent else "") + f"  matrix_world: [{rows}]\n"
         if name not in [c["name"] for c in self._walk()]:
             raise Failed(COLLECTION_ERROR.format(name))
-        lines = [f'<Collection "{name}">'] + [f'  ["{k}"]: "{v}"' for k, v in self.state["props"].get(name, {}).items()]
+        lines = [f'<Collection "{name}">'] + [f"  {k}: True" for k in self.state.get("flags", {}).get(name, [])] + [f'  ["{k}"]: "{v}"' for k, v in self.state["props"].get(name, {}).items()]
         return "\n".join(lines) + "\n"
 
     def _measure(self, a):
@@ -297,7 +323,9 @@ class FakeBlender:
         scene = trimesh.Scene()
 
         def place(n):  # under a parent of the same file, a node says where it is from that
-            above = self.objects[n].get("parent") if n in self.objects else None
+            above = self.objects[n].get("parent")
+            while above in self.objects and above not in a["objects"]:
+                above = self.objects[above].get("parent")
             if above in a["objects"]:
                 return place(above) @ _placed(np.linalg.inv(self._world(above)) @ self._world(n))
             return _placed(self._world(n))
@@ -387,6 +415,13 @@ class FakeBlender:
             elif mode == "move":
                 for n in a["objects"]:
                     objects[n]["collections"] = [a["collection"]]
+            elif mode == "flags":
+                if a["collection"] not in [c["name"] for c in self._walk()]:
+                    raise Failed(COLLECTION_ERROR.format(a["collection"]))
+                on = {k for k, v in a["options"].items() if v is True}
+                off = {k for k, v in a["options"].items() if v is False}
+                flags = self.state.setdefault("flags", {})
+                flags[a["collection"]] = sorted({*flags.get(a["collection"], [])} - off | on)
         elif action == "custom_props":
             for n in a["objects"]:
                 objects[n]["props"].update(a.get("props") or {})

@@ -1,0 +1,688 @@
+"""The section *Ricostruzioni* of the pane: the server that follows the Blender opened here, the proposals of the
+assistant accepted, retouched, discarded and withdrawn, the form in PyArchInit, the environment. Blender is the one in
+memory, except where a real process is needed: then a Python stands for it and for its server."""
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fake_blender import FakeBlender, box
+from samples import emjson
+from test_plugin import _wait, window  # noqa: F401 - the fixture
+from test_recon_back import CONTEXT, RECON, SHIFT
+
+from ppg_blender_em import BlenderEmPlugin, blender, inbox, recon, recon_link, server
+from ppg_blender_em import emjson as em
+from ppg_blender_em.recon import Ledger
+
+UNITS = [("1", "US", "1"), ("1", "USM", "2"), ("1", "US", "3"), ("2", "US", "4")]
+
+
+class Process:
+    """A Blender launched by the plugin, until it is ``over``."""
+
+    def __init__(self, pid=4242):
+        self.pid, self.over = pid, None
+
+    def poll(self):
+        return self.over
+
+    def terminate(self):
+        self.over = 0
+
+    def wait(self, timeout=None):
+        return self.over
+
+
+@pytest.fixture
+def pane(tmp_path, window, monkeypatch):  # noqa: F811
+    """The plugin in a window, Blender open on its project; ``propose`` is what the assistant does."""
+    from pyarchinit_photogrammetry.plugins import Context
+
+    w, qapp, doc, problems = window
+    path = tmp_path / "Scavo" / "EM" / "Scavo.em.json"
+    ids = emjson(path, units=UNITS)
+    scene = FakeBlender()
+    scene.shift = list(SHIFT)
+    for name, parent in ((RECON, None), ("Età romana", RECON), (CONTEXT, None)):
+        scene.collection(name, *([parent] if parent else []))
+    work = SimpleNamespace(w=w, qapp=qapp, chunk=doc.chunk, path=path, ids=ids, blender=scene, problems=problems, messages=[], asked=[],
+                           answer=True, launched=[], scenes=[scene], clients=[], context=Context("blender-em", tmp_path / "plugin", window=w))
+    plugin = work.plugin = BlenderEmPlugin()
+
+    def client(command, env):
+        work.clients.append((command, env))
+        return work.scenes[-1]
+
+    def launch(*args, **kwargs):
+        work.launched.append(Process(4242 + len(work.launched)))
+        return work.launched[-1]
+
+    monkeypatch.setattr(recon_link, "McpClient", client)
+    monkeypatch.setattr(recon_link, "PAUSE", 0.01)
+    monkeypatch.setattr(server, "binary", lambda folder: Path("/opt/rust-blender-mcp"))
+    monkeypatch.setattr(server, "archive", lambda: "rust-blender-mcp-aarch64-apple-darwin.tar.gz")
+    monkeypatch.setattr(blender, "find_blender", lambda configured=None: "/opt/blender")
+    monkeypatch.setattr(blender, "launch", launch)
+    monkeypatch.setattr(plugin, "_message", lambda kind, text, details="": work.messages.append((kind, text + details)))
+    monkeypatch.setattr(plugin, "_confirm", lambda text, yes: work.asked.append(text) or work.answer)
+    plugin.activate(work.context)
+    plugin._store(doc.chunk, emjson=path, root=None)
+    plugin.refresh_pane()
+    work.section, work.steps = plugin.pane.recon, plugin.pane.recon.steps
+
+    def settle():
+        for _ in range(5):
+            w.runner.wait()
+            qapp.processEvents()
+        assert _wait(qapp, lambda: not work.section.looking and not w.runner.busy)
+
+    def opened():
+        plugin.open_blender()
+        settle()
+        assert _wait(qapp, lambda: work.steps.link.state == recon_link.READY), work.steps.link.error
+        settle()
+
+    def propose(*names, unit="2", **more):
+        for n in names:
+            if n not in scene.objects:
+                scene.add(n, "Età romana")
+                scene.shapes[n] = box()
+        nid = next(k for k, v in ids.items() if v[2] == unit)
+        given = {"name": "Muro nord", "type": "USVs", "epoch": {"id": "ep-roman", "name": "Età romana"}, "method": "per simmetria",
+                 "completes": [{"id": nid, "name": "{0}.{1}{2}".format(*ids[nid])}], "objects": list(names),
+                 "measures": {"height_m": 3, "box_footprint_m2": 2, "volume_m3": 6}, **more}
+        said = recon.propose(given, em.load(path), plugin.folders(doc.chunk), request="Alza il muro")
+        work.section.tick()
+        work.section.look()
+        settle()
+        return said["id"]
+
+    vars(work).update(settle=settle, opened=opened, propose=propose, card=lambda key: work.section.cards[key],
+                      proposal=lambda key: Ledger(plugin.folders(doc.chunk)).get(key), matrix=lambda: em.load(path),
+                      overlay=lambda: em.overlay_path(path),
+                      proxies=lambda: {e["name"]: e for e in doc.chunk.meta["proxies"]})
+    yield work
+    plugin.deactivate()
+    work.context.release()
+
+
+def said(widget) -> str:
+    """Every text a widget shows, not its tooltips."""
+    from PySide6.QtWidgets import QAbstractButton, QComboBox, QLabel
+
+    return "\n".join([x.text() for k in (QLabel, QAbstractButton) for x in widget.findChildren(k) if not x.isHidden()] +
+                     [x.currentText() for x in widget.findChildren(QComboBox)])
+
+
+def pick(combo, text):
+    index = next(i for i in range(combo.count()) if text in combo.itemText(i))
+    combo.setCurrentIndex(index)
+    combo.activated.emit(index)
+
+
+# -- the server ------------------------------------------------------------------------------------
+
+def test_tools_registered_only_with_the_hook(tmp_path, pane, monkeypatch):
+    from pyarchinit_photogrammetry.assistant import plugin_tools
+    from pyarchinit_photogrammetry.plugins import Context
+
+    def ours():
+        return [x for x in plugin_tools.tools(pane.w.doc) if x.spec.name == "blender_em_build"]
+
+    assert not pane.steps.tools(pane.w.doc)  # no Blender open: nothing to offer
+    pane.opened()
+    assert [x.spec.name for x in pane.steps.tools(pane.w.doc)] == ["scene", "measure", "look", "build", "undo", "recon_propose"]
+    assert ours()
+    # an older program: the plugin works as before, and the section says which one is needed
+    monkeypatch.delattr(Context, "add_assistant_tools")
+    monkeypatch.delattr(Context, "assistant_hook")
+    old, context = BlenderEmPlugin(), Context("blender-em", tmp_path / "old", window=pane.w)
+    old.activate(context)
+    try:
+        assert "2.4.0" in old.pane.recon.l_state.text() and old.pane.recon.b_install.isHidden()
+        old.open_blender()
+        pane.settle()
+        assert len(pane.launched) == 2 and len(pane.clients) == 1 and old.pane.recon.steps.link.state == recon_link.OFF
+    finally:
+        old.deactivate()
+        context.release()
+
+
+def test_the_server_follows_the_blender_opened_here(pane):
+    assert "Apri in Blender" in pane.section.l_state.text()
+    pane.opened()
+    [(command, env)] = pane.clients
+    assert command == server.command("/opt/rust-blender-mcp", 4242) and env == server.environment()
+    assert pane.steps.link.session.pid == 4242 and "collegato" in pane.section.l_state.text().lower()
+    pane.plugin.open_blender()  # it is open on this project already
+    pane.settle()
+    assert len(pane.launched) == 1 and len(pane.clients) == 1
+
+
+def test_a_proposal_just_made_is_not_missing_from_blender(pane):
+    pane.opened()
+    pane.blender.add("Merlo", "Età romana")
+    pane.blender.shapes["Merlo"] = box()
+    (build,) = [x for x in pane.steps.tools(pane.w.doc) if x.spec.name == "recon_propose"]
+    build.run({"name": "Merlatura", "type": "USVs", "completes": ["1.USM2"], "method": "Per confronto.", "objects": ["Merlo"]})
+    assert "Merlo" in pane.steps.seen["there"]
+    assert not any("Merlo" in w for row in pane.steps.rows() for w in row.warnings)
+
+
+def test_an_em_json_written_again_reaches_the_assistant(pane):
+    pane.opened()
+    session = pane.steps.link.session
+    assert len(session.matrix.units) == 4
+    time.sleep(0.01)
+    emjson(pane.path, units=UNITS[:3])
+    pane.section.tick()
+    pane.settle()
+    assert len(session.matrix.units) == 3
+
+
+def test_the_request_and_the_model_are_recorded(pane, monkeypatch):
+    pane.opened()
+    turns = [SimpleNamespace(role="user", text="vecchia"), SimpleNamespace(role="assistant", text="ecco"),
+             SimpleNamespace(role="user", text="Alza il muro fino a 3 m"), SimpleNamespace(role="assistant", text="")]
+    talk = SimpleNamespace(history=turns, provider=SimpleNamespace(kind="local", model="qwen", label="Locale · qwen"))
+    monkeypatch.setattr(pane.w.assistant, "assistant", talk)
+    tools = {x.spec.name: x for x in pane.steps.tools(pane.w.doc)}
+    pane.blender.add("Muro", "Età romana")
+    answer = tools["recon_propose"].run({"name": "Muro nord", "method": "per simmetria", "completes": ["1.USM2"], "epoch": "Età romana",
+                                         "objects": ["Muro"]})
+    assert "error" not in answer, answer
+    p = pane.proposal(answer["proposal"])
+    assert (p.request, p.provider, p.model) == ("Alza il muro fino a 3 m", "local", "qwen")
+    assert _wait(pane.qapp, lambda: p.id in pane.section.cards)  # shown by itself
+    monkeypatch.setattr(pane.w.assistant, "assistant", None)  # not known: the tools are there all the same
+    assert pane.steps.tools(pane.w.doc) and pane.steps.link.session.request == ""
+
+
+def test_blender_closed_shows_the_error_and_restarts_the_server(pane):
+    pane.opened()
+    pane.launched[0].over = 0
+    pane.section.tick()
+    assert "chiuso" in pane.section.l_state.text() and not pane.section.b_restart.isHidden()
+    assert _wait(pane.qapp, lambda: pane.blender.closed == 1)  # its server with it
+    assert not pane.steps.tools(pane.w.doc)
+    pane.blender.running = True
+    pane.section.b_restart.click()  # opens Blender, and the server after it
+    pane.settle()
+    assert _wait(pane.qapp, lambda: pane.steps.link.state == recon_link.READY)
+    assert [c[0][-1] for c in pane.clients] == ["4242", "4243"]
+    # the server alone dies: the same Blender, another server
+    pane.blender.running = False
+    pane.section.tick()
+    assert "interrotto" in pane.section.l_state.text()
+    pane.blender.running = True
+    pane.section.b_restart.click()
+    assert _wait(pane.qapp, lambda: pane.steps.link.state == recon_link.READY)
+    assert len(pane.launched) == 2 and [c[0][-1] for c in pane.clients] == ["4242", "4243", "4243"]
+
+
+def test_a_blender_without_the_extension_is_said(pane, monkeypatch):
+    monkeypatch.setattr(recon_link, "WAIT", 0.05)
+    pane.blender.answers["scene"] = {"error": "no Blender instance found for pid 4242."}
+    pane.plugin.open_blender()
+    pane.settle()
+    assert _wait(pane.qapp, lambda: pane.steps.link.state == recon_link.FAILED)
+    pane.qapp.processEvents()
+    assert "estensione" in pane.section.l_state.text() and not pane.section.b_install.isHidden() and pane.blender.closed
+
+
+def test_nothing_is_installed_without_asking(pane, monkeypatch):
+    done = []
+    monkeypatch.setattr(server, "binary", lambda folder: None if not done else Path("/opt/rust-blender-mcp"))
+    monkeypatch.setattr(server, "install", lambda folder, exe, progress=None: done.append((Path(folder), exe)) or Path("/opt/x"))
+    pane.section.refresh()
+    assert not pane.section.b_install.isHidden() and not done
+    pane.answer = False
+    pane.section.b_install.click()
+    pane.settle()
+    [question] = pane.asked
+    assert all(x in question for x in ("github.com/EL4CTEO/rust-blender-mcp", "6,2 MB", "estensione", "/opt/blender", server.VERSION)) and not done
+    pane.answer = True
+    pane.section.b_install.click()
+    pane.settle()
+    assert done == [(pane.context.data_dir, "/opt/blender")] and pane.section.b_install.isHidden()
+
+
+def test_an_installation_can_be_given_up(tmp_path, monkeypatch):
+    from pyarchinit_photogrammetry.core.progress import Cancelled
+
+    def stop(fraction, message):
+        raise Cancelled
+
+    monkeypatch.setattr(server, "archive", lambda: "rust-blender-mcp-aarch64-apple-darwin.tar.gz")
+    monkeypatch.setattr(server, "_download", lambda name, path, progress: path.write_bytes(b"x") and progress(0.1, ""))
+    with pytest.raises(Cancelled):
+        server.install(tmp_path, "/opt/blender", stop)
+    assert not [*(tmp_path / "bin").iterdir()]
+
+
+def test_an_installation_that_fails_says_why(pane, monkeypatch):
+    monkeypatch.setattr(server, "binary", lambda folder: None)
+
+    def fail(*a, **k):
+        raise RuntimeError("Blender is running with the bridge loaded (pid [12]). Close it first")
+
+    monkeypatch.setattr(server, "install", fail)
+    pane.section.refresh()
+    pane.section.b_install.click()
+    pane.settle()
+    assert "Chiudi" in pane.messages[-1][1] and "bridge loaded" in pane.messages[-1][1] and not pane.problems
+
+
+def test_blender_open_is_closed_before_installing(pane, monkeypatch):
+    pane.opened()
+    monkeypatch.setattr(server, "install", lambda *a, **k: pytest.fail("installed"))
+    pane.section.install()
+    assert "Chiudi" in pane.messages[-1][1] and not pane.asked
+
+
+def test_windows_on_arm_has_a_message_instead_of_the_button(pane, monkeypatch):
+    monkeypatch.setattr(server, "archive", lambda: None)
+    pane.section.refresh()
+    assert "Windows ARM64" in pane.section.l_state.text()
+    assert pane.section.b_install.isHidden() and pane.section.b_restart.isHidden()
+
+
+PYTHON = [sys.executable, "-c", "import time; time.sleep(60)"]
+
+
+@pytest.mark.parametrize("unsaved", [False, True])
+def test_no_process_left_behind(pane, monkeypatch, unsaved):
+    """Real processes: the server always ends with the plugin; Blender too, unless it has work that is not saved."""
+    import subprocess
+
+    from ppg_blender_em.mcp_client import McpClient
+
+    clients = []
+
+    def client(command, env):
+        clients.append(McpClient([sys.executable, str(Path(__file__).with_name("fake_mcp_server.py"))], dict(env)))
+        clients[-1].call = pane.blender.call
+        return clients[-1]
+
+    processes = []
+    monkeypatch.setattr(recon_link, "McpClient", client)
+    monkeypatch.setattr(blender, "launch", lambda *a, **k: processes.append(subprocess.Popen(PYTHON, close_fds=False)) or processes[-1])
+    pane.blender.dirty = unsaved
+    try:
+        pane.opened()
+        assert clients[0].alive() and processes[0].poll() is None
+        pane.plugin.deactivate()
+        assert clients[0]._process.poll() is not None
+        assert (processes[0].poll() is None) is unsaved
+    finally:
+        processes[0].kill()
+        processes[0].wait()
+
+
+def test_the_program_that_closes_takes_the_server_along(pane):
+    pane.opened()
+    pane.qapp.aboutToQuit.emit()
+    assert pane.blender.closed == 1 and pane.launched[0].poll() is None  # Blender has work not saved: it stays
+
+
+def test_a_blender_of_another_project_is_not_used(tmp_path, pane):
+    pane.opened()
+    key = pane.propose("Muro")
+    other = tmp_path / "Altro" / "EM" / "Altro.em.json"
+    emjson(other, units=UNITS)
+    pane.plugin._store(pane.chunk, emjson=other, root=None)
+    pane.plugin.refresh_pane()
+    assert not pane.steps.tools(pane.w.doc) and "altro progetto" in pane.section.l_state.text() and key not in pane.section.cards
+
+
+# -- the proposals ---------------------------------------------------------------------------------
+
+def test_a_proposal_says_everything_on_its_card(pane):
+    pane.opened()
+    key = pane.propose("Muro", name="Merlatura", measures={"height_m": 3, "box_footprint_m2": 2, "approximate": "Muro"},
+                       method="Altezza per confronto con il muro est")
+    shown = said(pane.card(key))
+    for text in ("Merlatura", "1.USVs1", "Completa: 1.USM2", "Altezza circa 3 m", "ingombro circa 2 m²", "volume non misurato",
+                 "Altezza per confronto con il muro est", "Alza il muro", "Età romana"):
+        assert text in shown, text
+    assert pane.card(key).c_area.currentText() == "1" and pane.card(key).c_area.count() == 1
+    ledger = Ledger(pane.plugin.folders(pane.chunk))
+    p = pane.proposal(key)
+    p.warnings = ["Le epoche non hanno date"]
+    ledger.save(p)
+    pane.section.refresh()
+    assert "Le epoche non hanno date" in said(pane.card(key))
+
+
+def test_accept_from_the_pane_writes_the_overlay(pane):
+    from pyarchinit_photogrammetry.archaeo.proxies import volume_totals
+
+    pane.opened()
+    key = pane.propose("Muro")
+    before = pane.path.read_bytes()
+    pane.card(key).b_accept.click()
+    pane.settle()
+    p = pane.proposal(key)
+    assert p.state == "accepted" and not pane.problems and not pane.messages
+    nodes = json.loads(pane.overlay().read_text(encoding="utf-8"))
+    assert p.node_id in json.dumps(nodes) and pane.path.read_bytes() == before
+    entry = pane.proxies()["USVs1"]
+    assert entry["virtual"] is True and entry["node_id"] == p.node_id and entry["volume_m3"] == pytest.approx(6, abs=1e-3)
+    assert volume_totals(pane.chunk.meta["proxies"])["virtual"] == 1
+    assert pane.steps.link.session.matrix.unit(p.node_id)  # read again
+    table = pane.plugin.pane.table
+    rows = {table.item(r, 0).text(): table.item(r, 1).text() for r in range(table.rowCount())}
+    assert rows["1.USVs1"] == "USVs (ipotesi)" and "4 unità" in pane.plugin.pane.l_matrix.text() and "1 ipotesi" in pane.plugin.pane.l_matrix.text()
+    card = pane.card(key)
+    assert card.b_withdraw and not card.b_accept and "nel chunk" in said(card).lower()
+
+
+def test_accept_waits_for_what_is_missing(pane):
+    pane.opened()
+    key = pane.propose("Muro", epoch=None, completes=[{"id": k, "name": "{0}.{1}{2}".format(*v)} for k, v in pane.ids.items() if v[2] in "24"])
+    card = pane.card(key)
+    assert not card.b_accept.isEnabled() and "l'epoca" in said(card) and "l'area" in said(card)
+    assert [card.c_area.itemText(i) for i in range(1, card.c_area.count())] == ["1", "2"]
+    pick(card.c_area, "2")
+    assert not pane.card(key).b_accept.isEnabled() and "l'area" not in said(pane.card(key))
+    pick(pane.card(key).c_epoch, "Età romana")
+    card = pane.card(key)
+    assert card.b_accept.isEnabled() and (pane.proposal(key).area, pane.proposal(key).epoch["id"]) == ("2", "ep-roman")
+    pick(card.c_type, "VSF")
+    assert pane.proposal(key).node_type == "VSF" and "2.VSF1" in said(pane.card(key))
+    assert pane.proposal(key).later is False
+    pick(pane.card(key).c_epoch, "Tardoantico")
+    pane.card(key).c_later.click()
+    assert pane.proposal(key).later is True and pane.card(key).c_later.isChecked()
+
+
+def test_a_choice_that_cannot_be_is_said_and_put_back(pane):
+    pane.opened()
+    key = pane.propose("Muro", unit="1")  # of an epoch before the one of the unit it completes
+    pane.card(key).c_later.click()
+    assert pane.messages[-1][0] == "warning" and "aggiunta posteriore" in pane.messages[-1][1]
+    assert pane.proposal(key).later is False and not pane.card(key).c_later.isChecked()
+
+
+def test_the_geometry_that_did_not_arrive_is_asked_again(pane):
+    pane.opened()
+    key = pane.propose("Muro")
+    pane.blender.hidden = {"Muro"}
+    pane.card(key).b_accept.click()
+    pane.settle()
+    assert pane.proposal(key).state == "accepted" and "nascosto" in pane.messages[-1][1] and "USVs1" not in pane.proxies()
+    card = pane.card(key)
+    assert "Riprova" in card.b_deliver.text() and "geometria" in said(card)
+    pane.blender.hidden = set()
+    card.b_deliver.click()
+    pane.settle()
+    assert "USVs1" in pane.proxies() and "Aggiorna" in pane.card(key).b_deliver.text()
+
+
+def test_what_the_accept_changes_for_the_others_is_said(pane, monkeypatch):
+    """The warnings of the proposals still pending are worked out again after each step."""
+    pane.opened()
+    first = pane.propose("Muro")
+    second = pane.propose("Merlo", name="Merlo", epoch={"id": "ep-late", "name": "Tardoantico"})
+    again, called = recon.choose, []
+
+    def choose(p, *args, **kwargs):
+        called.append((p.id, kwargs))
+        return again(p, *args, **kwargs)
+
+    monkeypatch.setattr(recon, "choose", choose)
+    pane.card(first).b_accept.click()
+    pane.settle()
+    assert called and {*map(str, called)} == {str((second, {}))}
+    called.clear()
+    pane.card(first).b_withdraw.click()
+    pane.settle()
+    assert (second, {}) in called
+
+
+def test_replaced_and_discarded_ones_are_not_shown(pane):
+    pane.opened()
+    old = pane.propose("Muro")
+    new = pane.propose("Muro", name="Muro nord, più alto")
+    assert [*pane.section.cards] == [new] and old != new
+
+
+def test_retouch_selects_and_frames(pane):
+    pane.opened()
+    key = pane.propose("Muro", "Merlo")
+    pane.card(key).b_retouch.click()
+    pane.settle()
+    assert pane.blender.framed == [["Muro", "Merlo"]] and not pane.messages
+    pane.blender.hidden = {"Merlo"}
+    pane.card(key).b_retouch.click()
+    pane.settle()
+    assert "Merlo" in pane.messages[-1][1] and "nascosto" in pane.messages[-1][1]
+
+
+def test_discard_removes_the_objects_in_one_undo(pane):
+    pane.opened()
+    pane.propose("Torre", name="Torre", unit="3")
+    key = pane.propose("Muro", "Merlo")
+    at = pane.blender.at
+    pane.answer = False
+    pane.card(key).b_discard.click()
+    pane.settle()
+    assert pane.proposal(key).state == "proposed" and "Muro" in pane.blender.objects and "ritocca" in pane.asked[-1].lower()
+    pane.answer = True
+    pane.card(key).b_discard.click()
+    pane.settle()
+    assert pane.proposal(key).state == "discarded" and key not in pane.section.cards
+    assert not {"Muro", "Merlo"} & {*pane.blender.objects} and "Torre" in pane.blender.objects and pane.blender.at == at + 1
+    pane.blender.call("undo", {"steps": 1})
+    assert {"Muro", "Merlo"} <= {*pane.blender.objects}
+
+
+def test_discard_leaves_what_was_moved_out_of_the_reconstructions(pane):
+    pane.opened()
+    key = pane.propose("Muro", "Merlo")
+    pane.blender.user(lambda s: s["objects"]["Merlo"].update(collections=["Collection"]))
+    pane.card(key).b_discard.click()
+    pane.settle()
+    assert "Muro" not in pane.blender.objects and "Merlo" in pane.blender.objects and "Merlo" in pane.messages[-1][1]
+
+
+def test_discard_without_blender_says_that_the_objects_stay(pane):
+    key = pane.propose("Muro")
+    pane.card(key).b_discard.click()
+    pane.settle()
+    assert "restano" in pane.asked[-1] and pane.proposal(key).state == "discarded" and "Muro" in pane.blender.objects
+
+
+def test_objects_gone_from_blender_are_said_on_the_row(pane):
+    pane.opened()
+    key = pane.propose("Muro", "Merlo")
+    pane.blender.user(lambda s: s["objects"].pop("Merlo"))
+    pane.section.b_refresh.click()
+    pane.settle()
+    assert "Non più in Blender: Merlo" in said(pane.card(key)) and not pane.card(key).b_accept.isEnabled()
+
+
+def test_withdraw_takes_the_unit_and_its_proxy_away(pane):
+    pane.opened()
+    key = pane.propose("Muro")
+    pane.card(key).b_accept.click()
+    pane.settle()
+    entry = pane.proxies()["USVs1"]
+    file = pane.chunk.data_dir / entry["file"]
+    assert file.exists()
+    pane.answer = False
+    pane.card(key).b_withdraw.click()
+    pane.settle()
+    assert pane.proposal(key).state == "accepted"
+    pane.answer = True
+    pane.card(key).b_withdraw.click()
+    pane.settle()
+    assert "USVs1" not in pane.proxies() and not file.exists() and len(pane.proxies()) == 3
+    assert key not in pane.section.cards and entry["node_id"] not in pane.overlay().read_text(encoding="utf-8")
+    assert pane.steps.link.session.matrix.unit(entry["node_id"]) is None
+
+
+def test_withdraw_says_that_the_form_remains(pane, monkeypatch):
+    pane.opened()
+    key = pane.propose("Muro")
+    pane.card(key).b_accept.click()
+    pane.settle()
+    monkeypatch.setattr(recon, "withdraw", lambda *a, **k: em.load(pane.path).units[0])
+    pane.card(key).b_withdraw.click()
+    pane.settle()
+    assert "PyArchInit" in pane.messages[-1][1] and "resta" in pane.messages[-1][1]
+
+
+def test_what_waits_in_the_inbox_goes_with_the_withdrawn(pane, monkeypatch):
+    pane.opened()
+    key = pane.propose("Muro")
+    monkeypatch.setattr(pane.plugin, "take_from_blender", lambda quiet=False: None)
+    pane.card(key).b_accept.click()
+    pane.settle()
+    folders = pane.plugin.folders(pane.chunk)
+    assert inbox.pending(folders)
+    pane.card(key).b_withdraw.click()
+    pane.settle()
+    assert not inbox.pending(folders)
+
+
+def test_a_failure_of_one_step_does_not_hide_the_section(pane, monkeypatch):
+    """The ledger cannot be read: said, and the rest of the pane works."""
+    pane.opened()
+    pane.propose("Muro")
+    Ledger(pane.plugin.folders(pane.chunk)).path.unlink()
+    Ledger(pane.plugin.folders(pane.chunk)).path.mkdir()
+    pane.section.refresh()
+    assert not pane.section.cards and "recon.json" in said(pane.section) and pane.plugin.pane.table.rowCount()
+
+
+# -- PyArchInit ------------------------------------------------------------------------------------
+
+def test_the_form_is_written_only_when_asked(tmp_path, pane, monkeypatch):
+    from test_recon_back import UNITS as FORMS
+    from test_recon_back import Excavation
+
+    assert not pane.section.c_form.isChecked() and not pane.section.c_form.isEnabled()
+    assert "nessun database" in said(pane.section).lower()
+    (tmp_path / "db").mkdir()
+    there = Excavation(tmp_path / "db", FORMS)
+    pane.w.pa = there.pa
+    pane.plugin.refresh_pane()
+    assert pane.section.c_form.isEnabled() and not pane.section.c_form.isChecked()
+    pane.opened()
+    first, second = pane.propose("Muro"), pane.propose("Merlo", name="Merlo")
+    pane.card(first).b_accept.click()
+    pane.settle()
+    assert not pane.messages and there.pa.us_record("Scavo", "1", "1", "USVs") is None
+    pane.section.c_form.click()
+    from ppg_blender_em import recon_steps
+
+    real = recon_steps.to_pyarchinit
+
+    def locked(*a):
+        raise recon.ReconError("il database è bloccato")
+
+    monkeypatch.setattr(recon_steps, "to_pyarchinit", locked)
+    pane.card(second).b_accept.click()
+    pane.settle()
+    assert "bloccato" in pane.messages[-1][1] and "USVs2" in pane.proxies()
+    card = pane.card(second)
+    assert "Riprova" in card.b_deliver.text() and "scheda" in said(card)
+    monkeypatch.setattr(recon_steps, "to_pyarchinit", real)
+    exports = [c for c in pane.blender.calls if c[0] == "file"]
+    card.b_deliver.click()
+    pane.settle()
+    assert there.pa.us_record("Scavo", "1", "2", "USVs") and "Scheda 1.USVs2 creata" in pane.messages[-1][1]
+    assert [c for c in pane.blender.calls if c[0] == "file"] == exports  # the geometry was there: only the form again
+    assert "Aggiorna" in pane.card(second).b_deliver.text()
+
+
+# -- the environment -------------------------------------------------------------------------------
+
+def test_a_refused_accept_does_not_leave_a_form_to_write(pane, monkeypatch):
+    pane.opened()
+    key = pane.propose("Muro")
+    pane.section.c_form.setEnabled(True)
+    pane.section.c_form.setChecked(True)
+
+    def refuse(*a, **k):
+        raise recon.Refused("no")
+
+    with monkeypatch.context() as m:
+        m.setattr(recon, "accept", refuse)
+        pane.section.accept(key)
+        pane.settle()
+    assert pane.messages and key not in pane.steps._due()
+
+
+def test_the_environment_is_apart(pane):
+    pane.opened()
+    assert pane.section.context_box.isHidden()
+    for n in ("Palma", "Falaj"):
+        pane.blender.add(n, CONTEXT)
+    pane.section.b_refresh.click()
+    pane.settle()
+    text = said(pane.section.context_box)
+    assert not pane.section.context_box.isHidden() and "2 oggetti" in text and "illustrativ" in text and "Accetta" not in text
+    at = pane.blender.at
+    pane.section.b_context.click()
+    pane.settle()
+    assert pane.blender.state["flags"][CONTEXT] == ["hide_render", "hide_viewport"] and pane.blender.at == at + 1
+    assert "Mostra" in pane.section.b_context.text()
+    pane.section.b_context.click()
+    pane.settle()
+    assert not pane.blender.state["flags"][CONTEXT] and "Nascondi" in pane.section.b_context.text()
+    at = pane.blender.at
+    pane.answer = False
+    pane.section.b_empty.click()
+    pane.settle()
+    assert "Palma" in pane.blender.objects
+    pane.answer = True
+    pane.section.b_empty.click()
+    pane.settle()
+    assert not {"Palma", "Falaj"} & {*pane.blender.objects} and pane.blender.at == at + 1 and pane.section.context_box.isHidden()
+
+
+def test_the_originals_are_named_in_the_manifest(pane):
+    """So that the live link keeps one copy in Blender."""
+    from ppg_blender_em import scene as em_scene
+
+    pane.opened()
+    key = pane.propose("Muro")
+    pane.card(key).b_accept.click()
+    pane.settle()
+    pane.plugin._live_tick()
+    assert _wait(pane.qapp, lambda: not pane.plugin._live_busy)
+    folders = pane.plugin.folders(pane.chunk)
+    record = next(r for r in em_scene.read_manifest(folders.base)["objects"] if r["name"] == "1.USVs1")
+    assert record["virtual"] is True and record["objects"] == ["Muro"]
+    assert not any("virtual" in r for r in em_scene.read_manifest(folders.base)["objects"] if r["name"] != "1.USVs1")
+
+
+# -- without a window ------------------------------------------------------------------------------
+
+def test_the_deletion_of_the_user_leaves_the_session_in_order(pane):
+    """The objects taken away are not proposed again, and the undo of the model does not bring them back."""
+    pane.opened()
+    session = pane.steps.link.session
+    assert "error" not in session.run("build", {"tool": "object", "arguments": {"action": "create", "kind": "cube", "name": "Torre"},
+                                                "epoch": "Età romana"})
+    assert session.turn_objects == ["Torre"]
+    assert session.remove(["Torre", "Mai vista"]) == (["Torre"], []) and session.turn_objects == []
+    answer = session.run("undo", {})
+    assert "error" in answer and "Torre" not in pane.blender.objects
+
+
+def test_the_model_is_told_how_to_change_and_propose():
+    from ppg_blender_em.recon_tools import _offered
+
+    text = {name: description for name, description, _ in _offered()}
+    assert "keeps its name" in text["build"] and "one phase at a time" in text["recon_propose"] and CONTEXT in text["build"]
+    assert not {"remove", "show", "export"} & {*text}
+
+

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -35,6 +36,8 @@ from pathlib import Path
 import numpy as np
 
 from .emjson import Matrix, match
+
+log = logging.getLogger(__name__)
 
 MANIFEST = "ppg_scene.json"
 FORMAT = "ppg-blender-em"
@@ -289,6 +292,7 @@ def export_project(chunk, folders: Folders, matrix: Matrix | None = None, survey
         objects.append({**record, "sha1": sha1(path), "stat": _stat(path)})
 
     matches = match([e for e, _f in proxies], matrix, node_uuids)
+    originals = _originals(folders, matrix)
     for k, ((entry, f), m) in enumerate(zip(proxies, matches)):
         progress(0.05 + 0.6 * k / max(len(proxies), 1), m.name)
         name = safe_name(m.name)
@@ -310,10 +314,12 @@ def export_project(chunk, folders: Folders, matrix: Matrix | None = None, survey
                   "epoch": unit.epoch.name if unit is not None and unit.epoch is not None else None,
                   "graph_id": unit.graph_id if unit is not None else None, "how": m.how,
                   "source": _source(f) + [name, color, shift]}
+        if entry.get("virtual"):  # the live link keeps one copy: the objects it was built of, as long as they are there
+            record.update(virtual=True, objects=originals.get(entry.get("node_id") or record["node_id"], []))
 
         def write(path, f=f, name=name, color=color, record=record):
             mesh = trimesh.load(str(f), process=False, force="mesh")
-            extras = {k2: v for k2, v in record.items() if k2 not in ("source", "file")}
+            extras = {k2: v for k2, v in record.items() if k2 not in ("source", "file", "objects")}
             write_proxy_glb(path, name, mesh.vertices, mesh.faces, shift, color,
                             {**extras, "crs": chunk.crs, "shift": shift})
 
@@ -384,6 +390,20 @@ def export_project(chunk, folders: Folders, matrix: Matrix | None = None, survey
     report["revision"] = manifest["revision"]
     progress(1.0, "manifest")
     return report
+
+
+def _originals(folders: Folders, matrix: Matrix | None) -> dict[str, list[str]]:
+    """The objects in Blender of each accepted reconstruction of the project, by the id of its unit."""
+    from .recon import ACCEPTED, Ledger
+    from .recon_guard import Refused
+
+    try:
+        out = {p.node_id: list(p.objects) for p in Ledger(folders).all() if p.state == ACCEPTED}
+    except Refused as exc:
+        log.warning("the reconstructions are not named in the manifest: %s", exc)
+        return {}
+    here = matrix.aliases if matrix is not None else {}  # the unit may have come back from PyArchInit with an id of its own
+    return out | {here[k]: v for k, v in out.items() if k in here}
 
 
 def drawn_unit(chunk, unit):

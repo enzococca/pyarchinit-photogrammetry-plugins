@@ -22,6 +22,16 @@ def test_epochs_become_groups(tmp_path):
     assert units == {"Tardoantico": [("US", "1", "1")], "Età romana": [("USM", "2", "1"), ("US", "4", "1")]}
 
 
+def test_hypotheses_are_apart_from_the_units_dug(tmp_path):
+    path = tmp_path / "EM" / "Scavo.em.json"
+    emjson(path, units=[("1", "US", "1"), ("1", "USM", "2"), ("1", "USVs", "1")])
+    [c] = unit_groups(em.load(path))
+    assert [(g["name"], [u["tipo"] for u in g["units"]]) for g in c["groups"]] == [
+        ("Età romana", ["USM"]), ("Età romana (ipotesi)", ["USVs"]), ("Tardoantico", ["US"])]
+    assert c["groups"][1]["title"] == {"it": "Età romana (ipotesi)", "en": "Età romana (hypotheses)"}
+    assert c["groups"][1]["colour"] == "#CC6633"
+
+
 def test_no_matrix_or_no_epochs_gives_nothing(tmp_path):
     assert unit_groups(None) == []
     path = tmp_path / "e.em.json"

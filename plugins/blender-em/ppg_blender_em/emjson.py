@@ -136,6 +136,15 @@ class Matrix:
         return next((u for u in self.units if u.name == name), None)
 
 
+VIRTUAL = frozenset({"USVS", "USVN", "VSF", "SERUSVS", "SERUSVN", "SERVSF"})  # the types of the hypotheses, in capitals
+
+
+def is_hypothesis(unit: Unit) -> bool:
+    """Whether a unit of the matrix was reconstructed, not dug: by its type, by its attribute, or because it was accepted here."""
+    return bool({unit.tipo.upper(), unit.node_type.upper()} & VIRTUAL) or unit.data.get("virtual") in (True, "true", "True", "1") or \
+        bool(unit.data.get("recon"))
+
+
 def _parsed(name: str) -> dict:
     m = _NAME.match(str(name or "").strip())
     return m.groupdict() if m else {}
@@ -561,4 +570,4 @@ def match(entries: list[dict], matrix: Matrix | None, node_uuids: dict | None = 
 
 
 __all__ = ["Edge", "Epoch", "Unit", "Matrix", "Match", "EmJsonError", "UNIT_TYPES", "read", "load", "match",
-           "graph_sections", "overlay_path", "stamp", "check_overlay", "read_or_set_aside"]
+           "VIRTUAL", "is_hypothesis", "graph_sections", "overlay_path", "stamp", "check_overlay", "read_or_set_aside"]

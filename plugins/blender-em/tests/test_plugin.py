@@ -58,6 +58,15 @@ def test_rows_and_report(tmp_path):
     assert "Scritti 1: 1.US1" in text and "Non nella matrice 1" in text and "300000, 4500000, 99" in text
 
 
+def test_hypotheses_are_said_in_the_rows(tmp_path):
+    doc = project(tmp_path, model=False)
+    em_path = tmp_path / "EM" / "Scavo.em.json"
+    emjson(em_path, units=[("1", "US", "1"), ("1", "USVs", "1")])
+    doc.chunk.meta["proxies"][1].update(name="USVs9", tipo="USVs", us="9", virtual=True)
+    said = {r["name"]: r["tipo"] for r in rows_for(doc.chunk, em.load(em_path))}
+    assert said == {"1.US1": "US", "1.USVs1": "USVs (ipotesi)", "USVs9": "USVs (ipotesi)", "US3": "US"}
+
+
 def test_the_command_line(tmp_path, capsys):
     doc = project(tmp_path)
     em_path = tmp_path / "Scavo" / "EM" / "Scavo.em.json"

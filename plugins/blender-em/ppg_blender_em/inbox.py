@@ -31,13 +31,12 @@ from pathlib import Path
 
 import numpy as np
 
-from .emjson import Matrix, _parsed
+from .emjson import VIRTUAL, Matrix, _parsed, is_hypothesis
 from .recon_guard import CONTEXT, RECON, Refused
 from .scene import Folders, from_gltf
 from .texts import t
 
 INBOX = "ppg_inbox"
-VIRTUAL = frozenset({"USVS", "USVN", "VSF", "SERUSVS", "SERUSVN", "SERVSF"})  # the types of the hypotheses, in capitals
 
 
 def inbox(folders: Folders) -> Path:
@@ -296,9 +295,7 @@ def _hypothesis(folders: Folders, info: dict, name: str):
 
 def _virtual(unit, entry: dict) -> bool:
     """Whether the proxy is of a hypothesis: the attribute of its unit, or the type of the unit."""
-    said = unit.data.get("virtual") if unit is not None else None
-    kinds = {str(entry.get("tipo") or "").upper(), *([unit.node_type.upper()] if unit is not None else [])}
-    return said in (True, "true", "True", "1") or bool(unit is not None and unit.data.get("recon")) or bool(kinds & VIRTUAL)
+    return str(entry.get("tipo") or "").upper() in VIRTUAL or (unit is not None and is_hypothesis(unit))
 
 
 def _same_unit(entries: list[dict], label: str, area: str, unit) -> dict | None:

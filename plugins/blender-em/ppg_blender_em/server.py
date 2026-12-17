@@ -33,6 +33,9 @@ SHA256 = {  # of the release's SHA256SUMS
     "rust-blender-mcp-x86_64-unknown-linux-gnu.tar.gz": "ebb4554c7456b129c81c8772a5b4de3385120cf18be14c3be8211c6eea8e5cc9",
     "rust-blender-mcp-x86_64-pc-windows-msvc.zip": "d854de33200818319916c5eb261a1e31003dbab645e9c876fdfdad4e71d625ab",
 }
+SIZE = {"aarch64-apple-darwin": 6.2, "x86_64-apple-darwin": 6.5, "aarch64-unknown-linux-gnu": 6.3, "x86_64-unknown-linux-gnu": 6.8,
+        "x86_64-pc-windows-msvc": 6.8}  # MB of each archive, for the question before the download
+HOME = "github.com/EL4CTEO/rust-blender-mcp"
 _SYSTEMS = {  # sys.platform: the end of the archive's name, the server and its bridge in it
     "darwin": ("apple-darwin.tar.gz", "rust-blender-mcp", "libbmcp_bridge.dylib"),
     "linux": ("unknown-linux-gnu.tar.gz", "rust-blender-mcp", "libbmcp_bridge.so"),
@@ -51,6 +54,11 @@ def archive() -> str | None:
 def supported() -> bool:
     """The server has a build for this computer."""
     return archive() is not None
+
+
+def megabytes() -> float:
+    """How large the archive for this computer is."""
+    return next((v for k, v in SIZE.items() if k in (archive() or "")), 0.0)
 
 
 def _folder(data_dir: str | Path) -> Path:
@@ -120,6 +128,18 @@ def install(data_dir: str | Path, blender: str, progress=None) -> Path:
         _into_blender(exe, blender, progress)
     progress(1.0, f"rust-blender-mcp {VERSION}")
     return exe
+
+
+def doctor(binary: str | Path, blender: str) -> str:
+    """What ``rust-blender-mcp doctor`` finds: Blender, the extension in it, the Blenders that are open. It starts Blender
+    in the background: not to be called in the thread of the interface."""
+    try:
+        done = subprocess.run([str(binary), "--blender", str(blender), "doctor"], env=environment(), timeout=180, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, close_fds=False,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError(t("Il controllo non è riuscito: {0}", "The check failed: {0}").format(exc)) from exc
+    return done.stdout.decode("utf-8", "replace").strip()
 
 
 def _download(name: str, path: Path, progress) -> None:
@@ -200,4 +220,4 @@ def _into_blender(exe: Path, blender: str, progress) -> None:
                          "The extension was not installed in Blender: {0}").format(failure))
 
 
-__all__ = ["VERSION", "supported", "binary", "install", "command", "environment"]
+__all__ = ["VERSION", "HOME", "supported", "megabytes", "binary", "install", "doctor", "command", "environment"]
