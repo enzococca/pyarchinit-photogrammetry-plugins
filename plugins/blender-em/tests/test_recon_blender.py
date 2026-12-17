@@ -17,10 +17,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from samples import ORIGIN, emjson, project
-from studio import NO_BLENDER, NO_SERVER, Studio, blender_program, isolate, server_program
+from studio import NO_BLENDER, NO_SERVER, Studio, blender_program, isolate, linked_studio, server_program
 
 from ppg_blender_em import emjson as em
-from ppg_blender_em import inbox, recon, recon_back, recon_tools, scene, server
+from ppg_blender_em import inbox, recon, recon_back, recon_tools, scene
 
 pytestmark = pytest.mark.blender
 EXE, RECON = blender_program(), recon_tools.RECON
@@ -34,6 +34,7 @@ class Site:
 
     def __init__(self, folder: Path):
         import trimesh
+        from pyarchinit_photogrammetry.io.mesh_ply import write_mesh_ply
 
         self.doc = project(folder, model=False)
         self.chunk, self.path = self.doc.chunk, folder / "Scavo" / "EM" / "Scavo.em.json"
@@ -42,7 +43,8 @@ class Site:
         two = [trimesh.creation.box(extents=(0.4, 0.4, 0.4)) for _ in range(2)]
         for solid, x in zip(two, (3.6, 4.1)):
             solid.apply_translation(np.add(ORIGIN, (x, 1.5, 0.0)))
-        trimesh.util.concatenate(two).export(str(self.file("US3")))
+        both = trimesh.util.concatenate(two)
+        write_mesh_ply(self.file("US3"), both.vertices, both.faces, double=True)
         self.manifest = self.export()["manifest"]
 
     @property
@@ -58,10 +60,10 @@ class Site:
     def deeper(self, name: str, by: float = 0.2) -> None:
         """The proxy built again by the program, and the project written again."""
         import trimesh
+        from pyarchinit_photogrammetry.io.mesh_ply import write_mesh_ply
 
         mesh = trimesh.load(str(self.file(name)), process=False, force="mesh")
-        mesh.vertices[:, 2] -= by
-        mesh.export(str(self.file(name)))
+        write_mesh_ply(self.file(name), np.subtract(mesh.vertices, (0, 0, by)), mesh.faces, double=True)
         self.export()
 
     def proposed(self, *objects: str, unit: str = "2", **more) -> str:
@@ -80,7 +82,7 @@ class Site:
 
 @pytest.fixture
 def site(tmp_path, monkeypatch):
-    isolate(monkeypatch, tmp_path / "isolated")
+    isolate(tmp_path / "isolated", monkeypatch.setenv)
     return Site(tmp_path)
 
 
@@ -315,21 +317,9 @@ def test_a_shear_is_what_gltf_cannot_say(studio, tmp_path):
 
 @pytest.fixture
 def live(site, tmp_path):
-    """The session of the assistant in a Blender opened for it, the extension installed in its throwaway user folder."""
-    from ppg_blender_em.mcp_client import McpClient
-
-    server._into_blender(BMCP, EXE, lambda *a: None)  # this user folder only: see studio.isolate
-    opened, client = Studio(EXE, site.manifest, tmp_path, window=True), None
-    try:
-        client = McpClient(server.command(BMCP, opened.process.pid), server.environment())
-        client.start()
-        session = recon_tools.LiveSession(client, pid=opened.process.pid, folders=site.folders, matrix=site.matrix)
-        end = time.monotonic() + 90
-        while why := session.answers():
-            assert time.monotonic() < end, f"{why}\n{opened.log()}"
-            time.sleep(0.5)
+    """The session of the assistant in a Blender opened for it."""
+    with linked_studio(EXE, BMCP, site.manifest, tmp_path, site.folders, site.matrix) as (opened, session):
         session.request = "Alza il muro a 1,5 m"
-        session.new_turn()
         session.user, session.objects = opened.user, opened.objects
 
         def run(tool, **arguments):
@@ -339,10 +329,6 @@ def live(site, tmp_path):
 
         session.done = run
         yield session
-    finally:
-        if client is not None:
-            client.close()
-        opened.close()
 
 
 def _cube(name, size=(1.1, 2.0, 1.5), at=(2.35, 1.5, 2.0)) -> dict:

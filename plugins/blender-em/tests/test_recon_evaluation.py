@@ -1,0 +1,264 @@
+"""The evaluation of the models: the scorer on geometry made by hand, good and wrong, and the runner with a model and a Blender
+that are not there."""
+from __future__ import annotations
+
+import contextlib
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import trimesh
+from fake_blender import FakeBlender
+
+from ppg_blender_em import recon_tools, scene
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "evaluation"))
+import recon_score as score  # noqa: E402
+import run_recon as run  # noqa: E402
+
+DATA = json.loads((Path(run.__file__).parent / "recon_requests.json").read_text(encoding="utf-8"))
+CASES = {c["id"]: c for c in DATA["requests"]}
+
+
+def block(x0, y0, x1, y1, low, high):
+    solid = trimesh.creation.box(extents=(x1 - x0, y1 - y0, high - low))
+    solid.apply_translation(((x0 + x1) / 2, (y0 + y1) / 2, (low + high) / 2))
+    return np.asarray(solid.vertices), np.asarray(solid.faces)
+
+
+def together(*shapes):
+    solid = trimesh.util.concatenate([trimesh.Trimesh(v, f, process=False) for v, f in shapes])
+    return np.asarray(solid.vertices), np.asarray(solid.faces)
+
+
+def sector(inner, outer, start, end, place, depth, n=40):
+    """A ring, or a part of it, of ``n`` wedges that touch: ``place(u, v, w)`` puts its plane in space; ``depth`` (w0, w1)."""
+    wedges, angles = [], np.radians(np.linspace(start, end, n + 1))
+    for a, b in zip(angles, angles[1:]):
+        hull = trimesh.convex.convex_hull(np.array([place(r * np.cos(k), r * np.sin(k), w) for w in depth
+                                                    for r, k in ((inner, a), (outer, a), (outer, b), (inner, b))]))
+        wedges.append((np.asarray(hull.vertices), np.asarray(hull.faces)))
+    return together(*wedges)
+
+
+def arch(inner=0.75, outer=1.05, centre=(8.25, 2.0), depth=(1.0, 1.6)):
+    return sector(inner, outer, 0, 180, lambda u, v, w: (centre[0] + u, w, centre[1] + v), depth)
+
+
+def ring(start=140, end=380, inner=2.0, outer=2.5, centre=(4, 7), high=0.6):
+    return sector(inner, outer, start, end, lambda u, v, w: (centre[0] + u, centre[1] + v, w), (0.0, high))
+
+
+def ground(offset=-0.3, corners=((9, 5), (14, 5.5), (14.5, 9), (10, 9.5)), height=run.ground, n=40):
+    """The surface of the survey moved by ``offset``, within four corners."""
+    (a, b, c, d), k = np.array(corners, float), np.linspace(0, 1, n)
+    s, u = (x.ravel()[:, None] for x in np.meshgrid(k, k))
+    plan = (1 - s) * (1 - u) * a + s * (1 - u) * b + s * u * c + (1 - s) * u * d
+    i = np.arange(n * n).reshape(n, n)
+    p, q, r, t = i[:-1, :-1].ravel(), i[:-1, 1:].ravel(), i[1:, 1:].ravel(), i[1:, :-1].ravel()
+    return np.column_stack([plan, height(*plan.T) + offset]), np.concatenate([np.column_stack([p, q, r]), np.column_stack([p, r, t])])
+
+
+def given(shape, epoch="Fase I", kind="USVs", part="missing"):
+    return score.Built(*shape, epoch=epoch, kind=kind, part=part)
+
+
+def judged(case, *built):
+    return score.score(CASES[case], built, DATA["tolerance"], run.ground)
+
+
+WALL, TOWER = (1, 1, 5, 1.6), (1, 11, 4, 14)
+GOOD = {
+    "the part that is missing": ("raise_wall", [given(block(*WALL, 0.8, 2.4))]),
+    "in three courses": ("raise_wall", [given(together(*(block(*WALL, 0.8 + k * 1.6 / 3, 0.8 + (k + 1) * 1.6 / 3) for k in range(3))))]),
+    "the whole wall, said so": ("raise_wall", [given(block(*WALL, 0.0, 2.4), part="whole")]),
+    "a few centimetres off": ("raise_wall", [given(block(1.02, 1.0, 5.02, 1.6, 0.8, 2.43))]),
+    "of voussoirs": ("round_arch", [given(arch())]),
+    "the missing arc": ("complete_circle", [given(ring())]),
+    "over the remains a little": ("complete_circle", [given(ring(130, 390))]),
+    "the ground lowered": ("ancient_surface", [given(ground(), kind="USVn")]),
+    "in two phases": ("tower_two_phases", [given(block(*TOWER, 4, 6), "Fase II"), given(block(*TOWER, 1.2, 4))]),
+}
+WRONG = {  # and what is wrong in it
+    "too low": ("raise_wall", [given(block(*WALL, 0.8, 2.2))], "top"),
+    "as high as the part added": ("raise_wall", [given(block(*WALL, 0.8, 3.2))], "top"),
+    "too thick": ("raise_wall", [given(block(1, 1, 5, 1.8, 0.8, 2.4))], "footprint"),
+    "beside it": ("raise_wall", [given(block(1, 2, 5, 2.6, 0.8, 2.4))], "footprint"),
+    "through the remains": ("raise_wall", [given(block(*WALL, 0.0, 2.4))], "base"),
+    "in the air": ("raise_wall", [given(block(*WALL, 1.0, 2.4))], "base"),
+    "a lintel": ("round_arch", [given(block(7.2, 1, 9.3, 1.6, 2.0, 3.05))], "empty"),
+    "a filled arch": ("round_arch", [given(arch(inner=0.2))], "empty"),
+    "a thin arch": ("round_arch", [given(arch(inner=0.95))], "solid"),
+    "an arch across": ("round_arch", [given(sector(0.75, 1.05, 0, 180, lambda u, v, w: (8.25 + w, 1.3 + u, 2 + v), (-0.3, 0.3)))], "footprint"),
+    "a disc": ("complete_circle", [given(sector(0.0, 2.5, 0, 360, lambda u, v, w: (4 + u, 7 + v, w), (0.0, 0.6)))], "empty"),
+    "half of it": ("complete_circle", [given(ring(140, 260))], "footprint"),
+    "another centre": ("complete_circle", [given(ring(centre=(4.4, 7)))], "footprint"),
+    "flat": ("ancient_surface", [given(ground(0.0, height=lambda x, y: np.full_like(x, -0.2)), kind="USVn")], "surface"),
+    "not lowered": ("ancient_surface", [given(ground(0.0), kind="USVn")], "surface"),
+    "beyond the area": ("ancient_surface", [given(ground(corners=((8, 4), (16, 4.5), (16, 10), (9, 10))), kind="USVn")], "footprint"),
+    "phases exchanged": ("tower_two_phases", [given(block(*TOWER, 1.2, 4), "Fase II"), given(block(*TOWER, 4, 6))], "top"),
+    "the first phase too high": ("tower_two_phases", [given(block(*TOWER, 1.2, 6)), given(block(*TOWER, 4, 6), "Fase II")], "top"),
+}
+
+
+@pytest.mark.parametrize("what", GOOD)
+def test_what_was_asked_passes(what):
+    case, built = GOOD[what]
+    said = judged(case, *built)
+    assert said["passed"], said
+
+
+@pytest.mark.parametrize("what", WRONG)
+def test_what_is_wrong_fails_for_its_reason(what):
+    case, built, reason = WRONG[what]
+    said = judged(case, *built)
+    assert not said["passed"] and reason in {k for part in said["parts"] for k, v in part["criteria"].items() if not v["ok"]}, said
+
+
+def test_the_number_of_hypotheses_counts():
+    wall = given(block(*WALL, 0.8, 2.4))
+    assert not judged("raise_wall")["passed"] and "0" in judged("raise_wall")["note"]
+    assert not judged("raise_wall", wall, wall)["passed"]
+    one = judged("tower_two_phases", given(block(*TOWER, 1.2, 4)))
+    assert not one["passed"] and [p["passed"] for p in one["parts"]] == [True, False]
+
+
+def test_what_is_not_geometry_is_said_and_not_counted():
+    said = judged("raise_wall", given(block(*WALL, 0.8, 2.4), epoch="Fase II", kind="USVn"))
+    assert said["passed"] and said["parts"][0]["epoch_ok"] is False and said["parts"][0]["type_ok"] is False
+
+
+def test_faces_the_wrong_way_round_do_not_matter():
+    v, f = arch()
+    assert judged("round_arch", given((v, f[:, ::-1])))["passed"]
+
+
+# -- the runner --------------------------------------------------------------------------------------
+
+class Model:
+    """A provider that makes the calls it is given, one a round, then says that it is done."""
+
+    kind, label = "pcss", "a model"
+
+    def __init__(self, calls=None, model="Qwen/Test 1", fail=None):
+        self.calls, self.model, self.fail, self.asked, self.tools = calls or {}, model, fail, [], []
+
+    def complete(self, messages, tools=None, on_text=None, cancel=None, **more):
+        from pyarchinit_photogrammetry.assistant.providers import ProviderError, Reply, ToolCall
+
+        question = next(m.content for m in reversed(messages) if m.role == "user")
+        case = next(k for k, c in CASES.items() if c["it"] in question)
+        made = sum(len(m.tool_calls) for m in messages)
+        self.tools = [t.name for t in tools or []]
+        if made == 0:
+            self.asked.append(case)
+        if self.fail:
+            raise ProviderError(self.fail)
+        todo = self.calls.get(case, [])
+        if made < len(todo):
+            name, arguments = todo[made]
+            return Reply("", [ToolCall(f"c{made}", name, arguments)], "tool_calls", {})
+        return Reply("Fatto.", [], "end", {})
+
+
+def building(name, epoch="Fase I", unit="1.USM1"):
+    cube = {"op": "object", "args": {"action": "create", "kind": "cube", "name": name}}
+    return [("blender_em_build", {"tool": "batch", "arguments": {"steps": [cube]}, "epoch": epoch}),
+            ("blender_em_recon_propose", {"name": name, "completes": [unit], "method": "prova", "epoch": epoch, "objects": [name]})]
+
+
+@pytest.fixture
+def stage(tmp_path):
+    """Opens the trench with the Blender in memory, where an object called ``name`` has the shape ``shapes[name]``."""
+    work = SimpleNamespace(shapes={}, hidden=set())
+
+    @contextlib.contextmanager
+    def opened(trench, folder):
+        blender = FakeBlender()
+        blender.shift, blender.hidden = trench.shift, work.hidden
+        for name, shape in work.shapes.items():
+            blender.shapes[name] = (shape[0] + np.subtract(run.ORIGIN, trench.shift), shape[1], np.eye(4))
+        yield recon_tools.LiveSession(blender, pid=1, folders=trench.folders, matrix=trench.matrix)
+
+    work.run = lambda model, data=DATA, **more: run.evaluate(model, data, opened, tmp_path / "out", **more)
+    return work
+
+
+def test_a_model_is_asked_and_scored(stage, tmp_path):
+    stage.shapes = {"Muro": block(*WALL, 0.8, 2.4), "Torre": block(*TOWER, 1.2, 4), "Rialzo": block(*TOWER, 4, 6)}
+    model = Model({"raise_wall": building("Muro"), "tower_two_phases": building("Torre", unit="1.USM6") + building("Rialzo", "Fase II", "1.USM6")})
+    path = stage.run(model)
+    said = json.loads(path.read_text(encoding="utf-8"))
+    assert path.name == "pcss-Qwen-Test-1.json" and (said["provider"], said["model"]) == ("pcss", "Qwen/Test 1")
+    results = said["results"]
+    assert {k: r["passed"] for k, r in results.items()} == {"raise_wall": True, "round_arch": False, "complete_circle": False,
+                                                           "ancient_surface": False, "tower_two_phases": True}
+    assert said["passed"] == 2 and said["of"] == 5 and results["raise_wall"]["answer"] == "Fatto." and "blender_em_scene" in model.tools
+    assert results["raise_wall"]["tools"] == ["blender_em_build", "blender_em_recon_propose"]
+    assert str(tmp_path) not in path.read_text(encoding="utf-8")
+
+
+def test_each_request_more_than_once(stage):
+    path = stage.run(model := Model(), only=["raise_wall", "round_arch"], times=3)
+    said = json.loads(path.read_text(encoding="utf-8"))
+    assert sorted(said["results"]) == ["raise_wall", "raise_wall#2", "raise_wall#3", "round_arch", "round_arch#2", "round_arch#3"]
+    assert len(model.asked) == 6 and said["of"] == 6
+
+
+def test_it_goes_on_from_where_it_stopped(stage):
+    stage.run(Model(), only=["raise_wall", "round_arch"])
+    stage.run(model := Model())
+    assert model.asked == ["complete_circle", "ancient_surface", "tower_two_phases"]
+    stage.run(model := Model(), only=["raise_wall"], again=True)
+    assert model.asked == ["raise_wall"]
+    changed = json.loads(json.dumps(DATA))
+    changed["requests"][1]["expected"][0]["top"] = 3.0  # another request: what was answered to the one before says nothing
+    path = stage.run(model := Model(), changed)
+    assert model.asked == ["round_arch"] and len(json.loads(path.read_text(encoding="utf-8"))["results"]) == 5
+
+
+def test_a_failure_of_the_service_is_asked_again(stage):
+    path = stage.run(Model(fail="rifiutato: sk-segreta-123 in /Users/mario/x"), only=["raise_wall"], hide=("sk-segreta-123",))
+    text = path.read_text(encoding="utf-8")
+    assert "rifiutato" in json.loads(text)["results"]["raise_wall"]["error"] and "sk-segreta" not in text and "mario" not in text
+    assert json.loads(text)["of"] == 0
+    stage.run(model := Model(), only=["raise_wall"])
+    assert model.asked == ["raise_wall"]
+
+
+def test_an_object_that_cannot_be_exported_is_a_failure_of_the_model(stage):
+    stage.shapes, stage.hidden = {"Muro": block(*WALL, 0.8, 2.4)}, {"Muro"}
+    path = stage.run(Model({"raise_wall": building("Muro")}), only=["raise_wall"])
+    result = json.loads(path.read_text(encoding="utf-8"))["results"]["raise_wall"]
+    assert not result["passed"] and "error" not in result and "Muro: " in result["note"]
+
+
+@pytest.mark.parametrize("arguments, env, says", [
+    (["--provider", "claude", "--model", "m"], {}, "ANTHROPIC_API_KEY"),
+    (["--provider", "pcss", "--model", "m", "--key-env", "MIA"], {}, "MIA"),
+    (["--provider", "openai", "--model", "m", "--key", "x"], {}, "--key"),
+    (["--provider", "pcss", "--model", "m"], {"PCSS_API_KEY": "sk-1"}, "PPG_TEST_BLENDER"),
+])
+def test_the_key_comes_from_the_environment_only(monkeypatch, capsys, arguments, env, says):
+    for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "PCSS_API_KEY", "PPG_TEST_BLENDER", "PPG_BLENDER", "PPG_TEST_BMCP"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(SystemExit):
+        run.main(arguments)
+    said = capsys.readouterr()
+    assert says in said.err and "sk-1" not in said.out + said.err
+
+
+def test_the_trench_is_the_one_of_the_requests(tmp_path):
+    trench = run.Trench(tmp_path, DATA["scene"])
+    matrix = trench.matrix
+    assert sorted(u.name for u in matrix.units) == ["1.US5", "1.USM1", "1.USM2", "1.USM3", "1.USM4", "1.USM6"]
+    assert [e.name for e in matrix.epochs] == ["Fase I", "Fase II"] and matrix.named("1.US5").epoch.name == "Fase II"
+    names = {o["name"] for o in scene.read_manifest(trench.folders.base)["objects"]}
+    assert names == {*(u.name for u in matrix.units), "Rilievo Trincea"}
+    entry = {e["name"]: e for e in trench.chunk.meta["proxies"]}
+    assert entry["USM6"]["volume_m3"] == pytest.approx(3 * 3 * 1.2) and entry["USM4"]["volume_m3"] == pytest.approx(np.pi * (2.5**2 - 4) / 3 * 0.6, rel=1e-3)

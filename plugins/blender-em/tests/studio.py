@@ -9,6 +9,7 @@ Nothing is installed but, in that throwaway user folder, the extension of rust-b
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -40,13 +41,13 @@ NO_BLENDER = "no Blender: PPG_TEST_BLENDER is the program (a Python with bpy is 
 NO_SERVER = "no rust-blender-mcp: PPG_TEST_BMCP is the program, else it is the one installed from the pane of the plugin"
 
 
-def isolate(monkeypatch, folder: Path) -> None:
+def isolate(folder: Path, setenv=os.environ.__setitem__) -> None:
     """From now on Blender, and the server, see ``folder`` as the home, and a user folder of Blender in it."""
     for name, where in (("BLENDER_USER_RESOURCES", "blender"), ("HOME", "home"), ("USERPROFILE", "home"), ("XDG_DATA_HOME", "home/data"),
                         ("XDG_CONFIG_HOME", "home/config"), ("XDG_CACHE_HOME", "home/cache"), ("APPDATA", "home/roaming"),
                         ("LOCALAPPDATA", "home/local")):
         (folder / where).mkdir(parents=True, exist_ok=True)
-        monkeypatch.setenv(name, str(folder / where))
+        setenv(name, str(folder / where))
 
 
 class Studio:
@@ -100,6 +101,33 @@ class Studio:
         self._log.close()
 
 
+@contextlib.contextmanager
+def linked_studio(exe: str, bmcp: Path, manifest: Path, folder: Path, folders, matrix):
+    """A Blender with a window and the session of the assistant in it, as ``(studio, session)``. To be called after :func:`isolate`:
+    the extension is installed in the user folder of Blender, whichever that is."""
+    from ppg_blender_em import recon_tools, server
+    from ppg_blender_em.mcp_client import McpClient
+
+    if not os.environ.get("BLENDER_USER_RESOURCES"):
+        raise RuntimeError("isolate() first: the extension would go into the Blender of the user")
+    server._into_blender(bmcp, exe, lambda *a: None)
+    studio, client = Studio(exe, manifest, folder, window=True), None
+    try:
+        client = McpClient(server.command(bmcp, studio.process.pid), server.environment())
+        client.start()
+        session = recon_tools.LiveSession(client, pid=studio.process.pid, folders=folders, matrix=matrix)
+        end = time.monotonic() + WAIT
+        while why := session.answers():
+            assert time.monotonic() < end, f"{why}\n{studio.log()}"
+            time.sleep(0.5)
+        session.new_turn()
+        yield studio, session
+    finally:
+        if client is not None:
+            client.close()
+        studio.close()
+
+
 # -- in Blender ------------------------------------------------------------------------------------
 
 def _meshes() -> dict:
@@ -148,6 +176,30 @@ def _undo(redo: bool = False) -> None:
         (bpy.ops.ed.redo if redo else bpy.ops.ed.undo)()
 
 
+def _picture(path: str, size=(1000, 700)) -> None:
+    """The reconstructions (orange) with the proxies (grey) and the survey, from the south-west and above, in a PNG."""
+    import bpy
+    from mathutils import Vector
+
+    scene = bpy.context.scene
+    mine = {o for c in bpy.data.collections if c.name == "PPG Ricostruzioni" for o in c.all_objects}
+    others = [o for o in scene.objects if o.get("ppg_kind") == "proxy"]
+    for o in scene.objects:
+        o.color = (0.9, 0.4, 0.1, 1) if o in mine else (0.5, 0.5, 0.55, 1) if o in others else (0.75, 0.68, 0.55, 1)
+    corners = [o.matrix_world @ Vector(c) for o in (mine or others) if o.type == "MESH" for c in o.bound_box]
+    low, high = (Vector([f(c[i] for c in corners) for i in range(3)]) for f in (min, max))
+    camera = bpy.data.objects.new("picture", bpy.data.cameras.new("picture"))
+    scene.collection.objects.link(camera)
+    away = Vector((-0.5, -0.8, 0.55)).normalized()
+    camera.location = (low + high) / 2 + away * max(3.0, (high - low).length * 1.7)
+    camera.rotation_euler = away.to_track_quat("Z", "Y").to_euler()
+    scene.camera, scene.render.engine = camera, "BLENDER_WORKBENCH"
+    scene.display.shading.color_type, scene.display.shading.show_cavity = "OBJECT", True
+    scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = *size, 100
+    scene.render.image_settings.file_format, scene.render.filepath = "PNG", path
+    bpy.ops.render.render(write_still=True)
+
+
 def _asked(box: Path) -> list[Path]:
     return sorted(p for p in box.glob("*.json") if not p.with_suffix(".out").exists())
 
@@ -159,7 +211,7 @@ def _answer(box: Path, live: dict) -> None:
 
     for path in _asked(box):
         ask = json.loads(path.read_text(encoding="utf-8"))
-        names = {"bpy": bpy, "live": live, "meshes": _meshes, "make": _make, "push": _push, "undo": _undo, "out": None, **ask["values"]}
+        names = {"bpy": bpy, "live": live, "meshes": _meshes, "make": _make, "push": _push, "undo": _undo, "picture": _picture, "out": None, **ask["values"]}
         try:
             exec(compile(ask["code"], path.name, "exec"), names)
             bpy.context.view_layer.update()
