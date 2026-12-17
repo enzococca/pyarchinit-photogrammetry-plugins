@@ -147,6 +147,17 @@ def test_what_is_regular_stays_as_it_is():
         assert found.plan is plan and found.greatest == found.mean == 0
 
 
+def test_only_what_is_rough():
+    """A plan drawn with few corners has the small ones because somebody put them there; the rest of it is still made regular."""
+    drawn = box(0, 0, 8, 1).union(box(3, 1, 3.5, 1.08)).union(box(7.9, 1, 8, 1.1))
+    assert recon_regular.regular(drawn, rough=True).plan is drawn and recon_regular.regular(drawn).plan is not drawn
+    house = box(0, 0, 7, 5).difference(box(1, 1, 6, 4).difference(box(1, 2, 1.1, 2.4)))
+    plan = Polygon(rough(box(0, 0, 7, 5), 0.02).exterior, house.interiors)
+    found = recon_regular.regular(plan, rough=True)
+    assert found.shapes == ("sides", "own") and len(found.plan.exterior.coords) == 5 and Polygon(found.plan.interiors[0]).equals(Polygon(house.interiors[0]))
+    assert 0.02 < found.greatest < 0.1
+
+
 def test_it_refuses_rather_than_invent():
     for seed in range(3):
         with pytest.raises(recon_regular.Irregular) as said:

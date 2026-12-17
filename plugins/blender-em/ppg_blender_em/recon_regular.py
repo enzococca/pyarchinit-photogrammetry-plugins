@@ -8,7 +8,9 @@ missing on one side only: it counts little, and the faces go on across it. Nothi
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 import numpy as np
 import shapely
@@ -18,6 +20,7 @@ NEAR, FAR = 0.10, 0.50  # metres, at most: how near a face is to the outline whe
 SOUND = 0.75  # of the length of a ring: what must be near
 SAME = 0.01  # metres: a plan so near its regular shape is left as it is
 AREA = 0.10  # how much of its area a plan may gain or lose
+SIDE = 0.5  # metres: an outline whose sides are this long, on average, was drawn
 SMALL = 0.25  # square metres: a hole like this that has no regular shape keeps its own
 STEP = 5.0  # degrees of one side of a curve
 MANY = 8  # pieces of a ring
@@ -193,7 +196,7 @@ class _Runs:
             flip = a + c < 0
             one, two = np.where(flip, np.sqrt(level / (mean - half)), one), np.where(flip, np.sqrt(level / (mean + half)), two)
             turn = np.where(flip, turn + np.pi / 2, turn)
-        good = np.isfinite(cx + cy + one + two) & (one > 1e-6) & (two > 1e-6) & (np.maximum(one, two) < 10) & (np.maximum(one, two) < 4 * np.minimum(one, two))
+            good = np.isfinite(cx + cy + one + two) & (one > 1e-6) & (two > 1e-6) & (np.maximum(one, two) < 10) & (np.maximum(one, two) < 4 * np.minimum(one, two))
         cx, cy, one, two, turn = (np.where(good, k, v) for k, v in ((cx, 0), (cy, 0), (one, 1), (two, 1), (turn, 0)))
         centre = np.column_stack([cx, cy])
         way = cls._way(centre, z, at, inside)
@@ -322,8 +325,8 @@ class _Ring:
     near: float  # how much of the outline is near
     greatest: float
     mean: float
-    again: object = None  # the ring with its straight sides turned by other angles, where it has any
-    sides: tuple = ()  # (direction, length) of each
+    sides: tuple[tuple[float, float], ...] = ()  # direction and length of each straight side
+    turned: Callable[[list[float]], _Ring | None] | None = None  # the ring with those sides in other directions
 
 
 def _judged(corners: np.ndarray, shape: str, numbers: float, p: np.ndarray, old, near: float, far: float) -> _Ring | None:
@@ -337,6 +340,22 @@ def _judged(corners: np.ndarray, shape: str, numbers: float, p: np.ndarray, old,
     back = shapely.distance(old, dense)
     return _Ring(corners, shape, float(_costs(off, near, far).sum()) + numbers, float((far_off <= near).mean()),
                  float(max(far_off.max(), back.max())), float((far_off.mean() + back.mean()) / 2))
+
+
+def _made(pieces: list, p: np.ndarray, old, near: float, far: float, to: list[float] | None = None) -> _Ring | None:
+    """The ring of the ``pieces``, its straight sides in the directions ``to`` when they are given."""
+    if to is not None:
+        ways = iter(to)
+        pieces = [(a, k, np.array([*s[:2], math.cos(d := next(ways)), math.sin(d)]) if k == "line" else s, way) for a, k, s, way in pieces]
+    if not (joined := _joined(pieces, p, far)):
+        return None
+    corners, cost, long = joined
+    kinds = [k for _, k, *_ in pieces]
+    out = _judged(corners, "mixed" if {*kinds} - {"line"} else "sides", sum(map(_price, kinds)) + cost, p, old, near, far)
+    if out and "line" in kinds:
+        out.sides = tuple((math.atan2(s[3], s[2]), size) for (_, k, s, _), size in zip(pieces, long) if k == "line")
+        out.turned = partial(_made, pieces, p, old, near, far)
+    return out
 
 
 def _ring(ring, far: float) -> _Ring:
@@ -363,21 +382,7 @@ def _ring(ring, far: float) -> _Ring:
             continue
         pieces = [(a, kind, _refined(kind, shape, way, p[np.arange(a, b + (b <= a) * n + 1) % n]), way)
                   for (a, kind, shape, way), b in zip(pieces, [q[0] for q in (*pieces[1:], pieces[0])])]
-
-        def made(turns=None, pieces=pieces) -> _Ring | None:
-            turned = iter(turns if turns is not None else ())
-            these = pieces if turns is None else [(a, k, np.array([*s[:2], math.cos(to := next(turned)), math.sin(to)]) if k == "line" else s, way)
-                                                  for a, k, s, way in pieces]
-            if not (joined := _joined(these, p, far)):
-                return None
-            corners, cost, long = joined
-            out = _judged(corners, "sides" if all(k == "line" for _, k, *_ in pieces) else "mixed",
-                          sum(_price(k) for _, k, *_ in pieces) + cost, p, ring, near, far)
-            if out:
-                out.again, out.sides = lambda turns, pieces=pieces, made=made: made(turns, pieces), tuple((math.atan2(s[3], s[2]), size) for (_, k, s, _), size in zip(these, long) if k == "line")
-            return out
-
-        found.append(made())
+        found.append(_made(pieces, p, ring, near, far))
     found += [_judged(_smooth(p, k), "curve", NUMBER * (4 * k + 2) + UNEVEN, p, ring, near, far) for k in range(2, 7)]
     found = [f for f in found if f]
     sound = [f for f in found if f.near >= SOUND and f.greatest <= far]
@@ -403,25 +408,34 @@ def _squared(rings: list[_Ring]) -> list[_Ring]:
         sides = [s for s, yes in zip(sides, alike) if not yes]
     out = []
     for r, to in zip(rings, turns):
-        new = r.again(to) if r.sides else None
+        new = r.turned(to) if r.turned else None
         out.append(new if new and new.near >= SOUND and new.greatest <= max(r.greatest + SQUARE, SAME) else r)
     return out
 
 
-def regular(plan: Polygon | MultiPolygon) -> Found:
-    """``plan`` with each ring in its regular shape. Raises :class:`Irregular` when a ring has none near enough, or the walls would
+def _drawn_so(ring) -> bool:
+    """Whether a ring has the few corners of a drawing, and not those of a survey."""
+    corners = len(ring.simplify(SAME).coords) - 1
+    return corners <= MANY or ring.length / corners >= SIDE
+
+
+def regular(plan: Polygon | MultiPolygon, rough: bool = False) -> Found:
+    """``plan`` with each ring in its regular shape; with ``rough``, only those uneven as a survey makes them. Raises :class:`Irregular` when a ring has none near enough, or the walls would
     get thicker or thinner with it."""
+    def own(ring) -> _Ring:
+        return _Ring(shapely.get_coordinates(ring)[:-1], "own", 0.0, 1.0, 0.0, 0.0)
+
     parts, shapes, worst, means = [], [], 0.0, []
     for part in shapely.get_parts(shapely.orient_polygons(plan)):
         far = min(FAR, max(0.05, part.area / part.length))
         rings = []
         for ring in (part.exterior, *part.interiors):
             try:
-                found = _ring(ring, far)
+                found = own(ring) if rough and _drawn_so(ring) else _ring(ring, far)
             except Irregular:
                 if Polygon(ring).area > SMALL:
                     raise
-                found = _Ring(shapely.get_coordinates(ring)[:-1], "own", 0, 1, 0, 0)
+                found = own(ring)
             rings.append(found)
         rings = _squared(rings)
         worst = max(worst, *(r.greatest for r in rings))

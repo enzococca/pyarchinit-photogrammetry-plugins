@@ -640,7 +640,7 @@ class _Judge:
         self.listed = frozenset(self.objects)
         self.after: list[dict] = []  # what marks the result of the step, right after it
         self.added = 0  # triangles
-        self.evened: dict[bytes, recon_regular.Found] = {}  # the plans made regular: a batch may build many solids on one
+        self.evened: dict[tuple, recon_regular.Found] = {}  # the plans made regular: a batch may build many solids on one
         self.off: tuple[float, float] | None = None  # of the plan of the solid being made, when it was made regular
 
     # -- names ---------------------------------------------------------------------------------
@@ -852,7 +852,7 @@ class _Judge:
         if asked is False or not (asked or wall):
             return plan
         try:
-            found = self.evened.get(plan.wkb) or self.evened.setdefault(plan.wkb, recon_regular.regular(plan))
+            found = self.evened.get(key := (plan.wkb, bool(asked))) or self.evened.setdefault(key, recon_regular.regular(plan, rough=not asked))
         except recon_regular.Irregular as exc:
             if asked:
                 raise Refused(t("solid: la pianta di «{0}» non ha una forma regolare abbastanza vicina ai resti (la migliore ne sta fino a {1} cm): senza «regular» "

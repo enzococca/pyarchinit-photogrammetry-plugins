@@ -390,7 +390,9 @@ def test_regular_is_for_plans_of_walls(session, blender):
     corners = np.round(shapely.get_coordinates(rough(rectangle(0, 0, 4, 1), 0.02))[:-1], 3).tolist()
     for name, outline in (("Dato", corners), ("Netto", "US12")):
         assert not run(session, "build", tool="solid", arguments={"name": name, "outline": outline, "z": [0.8, 2]}).get("notes")
-    assert not marks(blender)
+    put(blender, "US12", rectangle(0, 0, 8, 1).union(rectangle(3, 1, 3.5, 1.08)), 0, 0.8)  # drawn with that step
+    assert not run(session, "build", tool="solid", arguments={"name": "Disegnato", "outline": "US12", "z": [0.8, 2]}).get("notes")
+    assert not marks(blender) and len(built(blender)[0]) == 16
     run(session, "build", tool="solid", arguments={"name": "Chiesto", "outline": corners, "z": [0.8, 2], "regular": True})
     assert len(marks(blender)) == 1 and len(steps(blender)[-2]["args"]["verts"]) == 8
     run(session, "build", tool="solid", arguments={"name": "Tondo", "ring": {"centre": [0, 0], "inner": 2, "outer": 3, "from": 0, "to": 360}, "z": [0, 1], "regular": True})
@@ -404,6 +406,7 @@ def test_the_card_tells_how_far_the_regular_plan_is(session, blender):
     call = {"completes": ["1.US12"], "method": "prova", "epoch": "Fase II"}
     run(session, "build", tool="batch", epoch="Fase II", arguments={"steps": [
         {"op": "solid", "args": {"name": n, "outline": "US12", "z": z, **more}} for n, z, more in (("Sotto", [1.5, 3], {}), ("Sopra", [3, 4], {"regular": False}))]})
+    blender.shapes |= {n: box(at=(40, 0, 0)) for n in ("Sotto", "Sopra")}  # this Blender does not keep what is built
     said = run(session, "recon_propose", name="Torre", **call)
     worst, mean = map(float, marks(blender)[0].split())
     assert said["regular"] == {"greatest_m": worst, "mean_m": mean}

@@ -20,7 +20,7 @@ THIN = 0.5  # metres: a solid no higher is a floor, a slab
 HEIGHTS = (0.1, 0.5, 0.9)  # of a solid, where it is looked at
 
 # the words for what covers or fills a room, at the start of one of the words of a name
-_COVERS = re.compile(r"\b(tett|copert|copri|solai|solett|paviment|volta\b|volte\b|cupol|riemp|interr|colmat|terrapien|crollo|massicciat|battut|lastric|piattaform|"
+_COVERS = re.compile(r"\b(tett|copert|copri|solai|solett|paviment|volta\b|volte\b|cupol|riemp|interr[oi]\b|colmat|terrapien|crollo|massicciat|battut|lastric|piattaform|"
                      r"roof|cover|floor|ceiling|vault|dome|slab|fill|infill|backfill|paving|pavement|collapse|platform|rubble)", re.IGNORECASE)
 
 

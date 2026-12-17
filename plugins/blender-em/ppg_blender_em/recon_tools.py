@@ -722,8 +722,8 @@ class LiveSession:
         build = _Build(f"{self._token}-{self._count}", mark, self._turn, list(self.turn_objects))
         steps.append({"op": "set", "args": {"target": f"collection:{RECON}", "values": {f'["{STEP}"]': build.mark}}})
         if len(steps) > 200:
-            raise Refused(t("Troppi passi in una costruzione sola ({0} con quelli che aggiunge il plugin, al massimo 200; un solid ne vale 3): dividila",
-                            "Too many steps in one build ({0} with those the plugin adds, at most 200; a solid is 3 of them): split it").format(len(steps)))
+            raise Refused(t("Troppi passi in una costruzione sola ({0} con quelli che aggiunge il plugin, al massimo 200; un solid ne vale 3 o 4): dividila",
+                            "Too many steps in one build ({0} with those the plugin adds, at most 200; a solid is 3 or 4 of them): split it").format(len(steps)))
         call = {"steps": steps, "atomic": True, "label": "PPG assistant"}
         if revision is not None:
             call["expected_revision"] = revision
@@ -1081,7 +1081,7 @@ def _offered() -> list[tuple[str, str, dict]]:
          "of a modifier: it is only read\n"
          '- set: target "object:Name", "material:Name" or objects["Name"].modifiers["Name"]; values\n'
          "- material: action set (name, base_color, roughness, metallic, alpha, objects), assign (name, objects), replace; no image files\n"
-         "- batch: steps [{op: one of the tools above or measure, args: its arguments}], at most 100, about 60 when they are solids, all or nothing. Prefer it. Example: "
+         "- batch: steps [{op: one of the tools above or measure, args: its arguments}], at most 100, about 45 when they are solids, all or nothing. Prefer it. Example: "
          '{"tool": "batch", "epoch": "...", "arguments": {"steps": [{"op": "solid", "args": {"name": "Wall", "outline": "1.USM7", '
          '"z": [0.35, 2.7]}}, {"op": "object", "args": {"action": "rename", "objects": ["Old"], "name": "New"}}]}}\n'
          "A height the user gives from the base counts from the bottom of the remains, not from their top; only the lost part starts where "
