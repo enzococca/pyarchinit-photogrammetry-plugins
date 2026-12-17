@@ -157,9 +157,10 @@ def unroll(shape: Shape) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
     return np.column_stack([u, v]), seam, [faces[k] for k in largest.tolist()]
 
 
-def laid(shape: Shape, look: dict, seed: int) -> tuple[np.ndarray, np.ndarray] | None:
-    """For each corner the place in the tile and ``(from the seam, the way round, 1)``, each strip on a stretch of the tile of its
-    own. None for masonry on more scraps than a wall has."""
+def laid(shape: Shape, look: dict, seed: int) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """For each corner the place in the tile, ``(from the seam, the way round, 1)`` and how much wider than in the map it is there,
+    ``(at the height 0 of the tile, more for each metre up)``, each strip on a stretch of the tile of its own. None for masonry on
+    more scraps than a wall has."""
     uv, seam, strips = unroll(shape)
     if look["kind"] == "masonry" and len(strips) > MANY:
         return None
@@ -171,9 +172,11 @@ def laid(shape: Shape, look: dict, seed: int) -> tuple[np.ndarray, np.ndarray] |
     of = np.empty(shape.n, np.int64)
     if strips:
         of[np.concatenate(strips)] = np.repeat(np.arange(len(strips)), [len(x) for x in strips])
-    uv += move[of[shape.face]]
-    uv[:, 1] += joint - np.where(ring[shape.face], 0.0, level)
-    return np.column_stack([uv, np.zeros(len(uv))]), np.column_stack([seam, np.ones(len(uv))])
+    up = move[of, 1] + joint - np.where(ring, 0.0, level)
+    uv[:, 0] += move[of[shape.face], 0]
+    uv[:, 1] += up[shape.face]
+    wide = np.column_stack([shape.wide[:, 0] - 1 - shape.wide[:, 1] * up, shape.wide[:, 1]])
+    return np.column_stack([uv, np.zeros(len(uv))]), np.column_stack([seam, np.ones(len(uv))]), wide[shape.face]
 
 
 def _leaning(shape: Shape, walls, along, sets: _Union, off: list, pairs, bend, middle) -> tuple[np.ndarray, np.ndarray, list]:

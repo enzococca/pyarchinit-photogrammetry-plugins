@@ -114,12 +114,23 @@ def test_a_tower_that_leans_in_has_its_stones_even_at_every_level(tower, turn):
     assert len(strips) == 1 and np.allclose(uv[:, 1], s.p[:, 2])  # the courses level
     by = widths(s, uv)
     assert all(low > 0.97 and high < 1.03 for low, high in by.values()), by
-    lean = tower.get("batter", .1) * (1 if not tower.get("inside") else 1)
+    lean = tower.get("batter", .1)
     assert np.allclose(s.wide[:, 1], 0) == (lean == 0) and (s.wide[:, 1] <= 1e-9).all() == (lean >= 0)
     closed = "first" not in tower
     assert (seam[:, 1] > 15).all() if closed else (seam[:, 1] == 0).all()
     across = np.abs(uv[s.after, 0] - uv[:, 0])
     assert across.max() < 1.6  # no face runs across the whole tile where the ring closes
+
+
+def test_the_taper_goes_with_the_place_in_the_tile():
+    """What the material needs to lay a high wall in bands: at every corner how much wider the stones are than in the map."""
+    look = {"kind": "masonry", "width_m": 6.0, "height_m": 4.0, "course_m": .25, "joint_m": .1, "level_m": .07}
+    s = shape(*leaning(5, 3.7))
+    at, _, wide = look_map.laid(s, look, 3)
+    true = s.wide[s.face, 0] + s.wide[s.face, 1] * s.p[:, 2]
+    assert np.allclose(1 + wide[:, 0] + wide[:, 1] * at[:, 1], true) and np.ptp(true[s.normal[s.face, 2] < .2]) > .2
+    _, _, wide = look_map.laid(shape(*prism(BOX, 3)), look, 3)
+    assert np.allclose(wide, 0)
 
 
 def test_a_tower_with_a_door_and_a_broken_top():
@@ -250,7 +261,7 @@ def test_the_strips_are_as_before():
     """The same numbers as one strip at a time: each its own stretch of the tile, moved up by whole courses."""
     s = shape(*prism(BOX, 3), 37)
     uv, seam, strips = look_map.unroll(s)
-    at, flags = look_map.laid(s, {**LOOK, "kind": "masonry"}, 7)
+    at, flags, _ = look_map.laid(s, {**LOOK, "kind": "masonry"}, 7)
     rng = np.random.default_rng(7)
     for strip in strips:
         corner = np.isin(s.face, strip)

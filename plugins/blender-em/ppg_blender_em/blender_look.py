@@ -25,10 +25,10 @@ import bpy
 import look_map
 import numpy as np
 
-VERSION = 4  # of the materials and of the maps: another one makes them again
+VERSION = 5  # of the materials and of the maps: another one makes them again
 PREFIX = "PPG aspetto "
 LOOK = "ppg_look"  # on a material: it is one of these, and which
-MAP, SEAM, NORMAL = "ppg_look_map", "ppg_look_seam", "ppg_look_normal"  # attributes of the corners
+MAP, SEAM, NORMAL, WIDE = "ppg_look_map", "ppg_look_seam", "ppg_look_normal", "ppg_look_wide"  # attributes of the corners
 KEY, ADDED = "ppg_look_key", "ppg_look_slot"  # on a mesh: what the map was made of; the slot was added here
 WAS = "ppg_look_was_"  # on an object: the material a slot of its own had
 TINT = "ppg_tint"  # on an object: the colour of the hypothesis, linear
@@ -161,6 +161,7 @@ def _place(n: _Nodes):
 
 # -- the masonry -------------------------------------------------------------------------------------------------------------------
 
+BAND = 1.0  # metres: on how much of its height a band of a wall that leans is seen, or the nearest number of courses
 EDGE = 0.7  # metres over which a wall that closes on itself changes over
 
 
@@ -176,8 +177,24 @@ def _masonry(n: _Nodes, look: dict, base: str, muted: bool) -> None:
     along, way, there = flags[0], flags[1], flags[2]
     closes = n.math("GREATER_THAN", way, 0.0)
     near = n.math("MULTIPLY", closes, n.math("LESS_THAN", along, EDGE))
-    move = n.join(n.between(near, 0.43 * wide, way), n.between(near, up, 0.0))
-    other = n.vector("ADD", at, move)
+    # a wall that leans in is narrower at the top: it is laid in bands, each with its stones as wide as they are at its middle; the
+    # bands of the second time are half a band higher, so that either is seen where the other is cut
+    taper = n.apart(n.said(WIDE))
+    leans = n.math("GREATER_THAN", n.math("ABSOLUTE", taper[1]), 1e-6)
+    band = 2 * (max(1, round(BAND / course)) * course if course else BAND)
+    rough = n.math("SUBTRACT", n.noise(n.vector("MULTIPLY", at, (1.0, 0.0, 0.0)), 2.2, 2.0), 0.5)
+    height = n.math("DIVIDE", n.math("SUBTRACT", n.math("MULTIPLY_ADD", rough, 0.5, n.apart(at)[1]), float(look.get("joint_m") or 0.0)), band)
+
+    def wider(half):
+        """How much wider than in the map the stones are, bands moved up by ``half``."""
+        middle = n.math("ADD", n.math("FLOOR", n.math("SUBTRACT", height, half)), n.math("ADD", half, 0.5))
+        return n.math("MULTIPLY_ADD", taper[1], n.math("MULTIPLY_ADD", middle, band, float(look.get("joint_m") or 0.0)), taper[0])
+
+    one = wider(0.0)
+    two = wider(n.math("MULTIPLY", 0.5, n.math("SUBTRACT", 1.0, near)))  # where it closes the second goes on with the first
+    flat, at = at, n.vector("ADD", at, n.join(n.math("MULTIPLY", along, one), 0.0))
+    across = n.between(near, 0.43 * wide, n.math("MULTIPLY_ADD", way, one, way))
+    other = n.vector("ADD", flat, n.join(n.math("MULTIPLY_ADD", along, two, across), n.between(near, up, 0.0)))
 
     def lay(image, where, box: bool = False):
         spot = n.vector("DIVIDE", where, (wide, wide if box else tall, tall if box else 1.0))
@@ -186,7 +203,9 @@ def _masonry(n: _Nodes, look: dict, base: str, muted: bool) -> None:
 
     # the patches fade out before the seam of a closed wall
     ends = n.math("MULTIPLY", n.ease(along, EDGE, 2 * EDGE), n.ease(n.math("SUBTRACT", way, along), 0.0, EDGE))
-    patch = n.ease(n.noise(n.vector("MULTIPLY", at, (1.0, 1.3, 1.0)), 0.28, 1.0), 0.42, 0.58)
+    patch = n.ease(n.noise(n.vector("MULTIPLY", flat, (1.0, 1.3, 1.0)), 0.28, 1.0), 0.42, 0.58)
+    wave = n.math("ABSOLUTE", n.math("MULTIPLY_ADD", n.math("FRACT", height), 2.0, -1.0))  # 0 in the middle of a band, 1 at its ends
+    patch = n.between(leans, patch, n.ease(wave, 0.35, 0.65))
     patch = n.math("MULTIPLY", patch, n.between(closes, 1.0, ends))
     share = n.between(near, patch, n.ease(along, 0.0, EDGE, 1.0, 0.0))
     first, second = lay(relief, at), lay(relief, other)
@@ -196,7 +215,7 @@ def _masonry(n: _Nodes, look: dict, base: str, muted: bool) -> None:
     moved = n.vector("ADD", position, n.vector("MULTIPLY", n.node("ShaderNodeObjectInfo").outputs["Random"], (wide, wide, 0.0)))
     colour = n.mix(there, lay(picture, moved, True), colour)
     height = n.between(there, lay(relief, moved, True), height)
-    worn = n.noise(n.either(there, position, at), 0.5, 4.0)
+    worn = n.noise(n.either(there, position, flat), 0.5, 4.0)
     colour = n.mix(1.0, colour, n.ramp(worn, (0.3, (0.82, 0.81, 0.80)), (0.7, (1.0, 1.0, 1.0))), "MULTIPLY")
     # a tone paler than the photographs of the remains, as a restorer does: what is added is told from what was found, whatever the tint
     colour = n.node("ShaderNodeHueSaturation", {"Saturation": PALE[0], "Value": PALE[1], "Color": colour}).outputs[0]
@@ -407,7 +426,7 @@ def lay(obj, look: dict, signature: str, seed: str) -> bool:
     mesh.polygons.foreach_get("loop_total", total)
     m = np.array(obj.matrix_world)
     shape = look_map.Shape(co.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3], lv, total, turned=np.linalg.det(m[:3, :3]) < 0)
-    flags = np.zeros((len(lv), 3))
+    flags, wide = np.zeros((len(lv), 3)), np.zeros((len(lv), 2))
     flags[:, 2] = 1.0
     if look["kind"] in (MASONRY, "palm"):
         out = look_map.laid(shape, look, _seed(seed))
@@ -415,13 +434,14 @@ def lay(obj, look: dict, signature: str, seed: str) -> bool:
             clean(mesh)
             mesh[KEY] = key + NONE
             return False
-        at, flags = out
+        at, flags, wide = out
     elif look["kind"] == "wood":
         at = look_map.grain(shape) + np.random.default_rng(_seed(seed)).uniform(0, 50, 3)
     else:
         at = shape.p
     _write(mesh, MAP, at)
     _write(mesh, SEAM, flags)
+    _write(mesh, WIDE, np.column_stack([wide, np.zeros(len(lv))]))
     _write(mesh, NORMAL, look_map.smoothed(shape))
     mesh[KEY] = key
     mesh.update_tag()
@@ -429,7 +449,7 @@ def lay(obj, look: dict, signature: str, seed: str) -> bool:
 
 
 def clean(mesh) -> None:
-    for name in (MAP, SEAM, NORMAL):
+    for name in (MAP, SEAM, NORMAL, WIDE):
         layer = mesh.attributes.get(name)
         if layer is not None:
             mesh.attributes.remove(layer)
