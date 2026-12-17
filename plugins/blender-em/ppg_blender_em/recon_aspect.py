@@ -18,6 +18,8 @@ import logging
 from collections.abc import Callable
 from dataclasses import replace
 
+import numpy as np
+
 from .recon import ACCEPTED, _LOCK, Ledger, Proposal, ReconError, _write, live
 from .scene import MANIFEST, WRITING, Folders, _replace, read_manifest
 from .texts import t
@@ -27,6 +29,11 @@ log = logging.getLogger(__name__)
 HYPOTHESIS, REALISTIC = "hypothesis", "realistic"
 PALETTE = {"plaster": ("Intonaco", "Plaster"), "earth": ("Terra cruda", "Mud brick"), "wood": ("Legno", "Wood"),
            "palm": ("Foglie di palma", "Palm leaves"), "ground": ("Terreno", "Ground"), "water": ("Acqua", "Water")}
+# On trial, how a hypothesis is told from the remains, until the owner chooses: "" as it is, by the paleness of blender_look.PALE; "a" as light as the
+# masonry of the unit is seen to be on the model, sun and shade, and a step more; "b" a thin dark line where it meets the remains; "ab" both.
+APART = ""
+STEP, PALER = 10.0, 0.75  # of "a": how much lighter than the remains, in L*, and how much of their saturation
+WORN = 0.907  # what the wear of the material takes from its light (blender_look._masonry)
 UNIT = "unit:"  # before the id of the unit whose masonry it is
 COLOR = "#E69F00"  # of a hypothesis whose epoch has none
 
@@ -196,9 +203,25 @@ def _tile(chunk, folders: Folders, unit, known: dict, progress) -> dict:
         path = recon_tile.save(recon_tile.tile(sample, unit.id), folders, unit)
         known[unit.id] = {"file": path.relative_to(folders.base).as_posix(), "of": of}
     said = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
-    return {"kind": "masonry", "file": path.relative_to(folders.base).as_posix(),
+    return _apart(chunk, folders, unit, path, known[unit.id]) | {"kind": "masonry", "file": path.relative_to(folders.base).as_posix(),
             "height": path.with_name(said["height_map"]).relative_to(folders.base).as_posix(),
             **{k: said.get(k) for k in ("width_m", "height_m", "course_m", "joint_m", "level_m")}}
+
+
+def _apart(chunk, folders: Folders, unit, path, known: dict) -> dict:
+    """What the material of a masonry is told besides, by :data:`APART`."""
+    out: dict = {"edge": True} if "b" in APART else {}
+    if "a" in APART:
+        import cv2
+
+        from . import recon_look
+
+        if "light" not in known:
+            known["light"] = recon_look.lightness(chunk, unit)
+        if known["light"] is not None:
+            tile = float(np.median(recon_look.luminance(cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_COLOR)[::4, ::4, ::-1])))
+            out["pale"] = [PALER, round(((min(95.0, known["light"] + STEP) + 16) / 116) ** 3 / max(tile, 1e-3) / WORN, 3)]
+    return out
 
 
 def section(chunk, folders: Folders, matrix, shift, progress=None) -> tuple[dict, dict]:

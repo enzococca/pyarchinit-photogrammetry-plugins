@@ -364,12 +364,14 @@ def put_look(scene) -> str:
 
 
 def _look_around(scene, on: bool, say) -> None:
-    """The proxies and the light of the scene while *Realistico* is ``on`` (``blender_day.py``); never the proxy of a hypothesis."""
+    """The proxies and the light of the scene while *Realistico* is ``on`` (``blender_day.py``), never the proxy of a hypothesis; the line where the
+    hypotheses meet the remains, when their material has one (``blender_edge.py``)."""
     if AROUND is None:
         return
     virtual, built = {r.get("file") for r in STATE["hypotheses"]}, {*_originals()}
     for what, do in (("the proxies", lambda: AROUND.proxies(scene, on, mesh_signature, lambda o: o.get("ppg_file") in virtual or o in built)),
-                     ("the light", lambda: AROUND.daylight(scene, on))):
+                     ("the light", lambda: AROUND.daylight(scene, on)),
+                     ("the joints", lambda: LOOKS.blender_edge.put(scene, AROUND.models(scene) if on else [], mesh_signature, say))):
         try:
             do()
         except Exception as exc:  # noqa: BLE001 - the look is on all the same
@@ -699,7 +701,7 @@ def start(path: str) -> None:
         bpy.app.timers.register(_tick, first_interval=0.1, persistent=True)
 
 
-LOOKS = _beside("look_map", "blender_look")
+LOOKS = _beside("look_map", "blender_edge", "blender_look")
 AROUND = _beside("blender_day")
 VIEW = _beside("blender_view")
 

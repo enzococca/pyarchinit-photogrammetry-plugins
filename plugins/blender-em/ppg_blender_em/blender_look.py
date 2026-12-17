@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 
+import blender_edge
 import bpy
 import look_map
 import numpy as np
@@ -37,6 +38,7 @@ ASPECT = "ppg_aspect"  # on the scene: what was put on last
 REALISTIC = "realistic"
 STRENGTH = 0.12  # of the tint
 PALE = (0.85, 1.4)  # the masonry of a hypothesis: how much of its saturation, how much lighter
+LINE = 0.025  # metres: the line of detachment (on trial, recon_aspect.APART)
 LIT = 0.15  # how light, at least, what takes all of it
 MASONRY = "masonry"
 
@@ -166,6 +168,19 @@ BAND = 1.0  # metres: on how much of its height a band of a wall that leans is s
 EDGE = 0.7  # metres over which a wall that closes on itself changes over
 
 
+def _edged(n: _Nodes, colour):
+    """``colour`` with the line of detachment, from the picture of ``blender_edge.py``."""
+    at, part = n.apart(n.said(blender_edge.AT)), n.apart(n.said(blender_edge.IN))
+    inside = 1.0
+    for x in (at[0], at[1]):
+        inside = n.math("MULTIPLY", inside, n.math("MULTIPLY", n.math("GREATER_THAN", x, 0.0), n.math("LESS_THAN", x, 1.0)))
+    spot = n.join(n.math("MULTIPLY_ADD", at[0], at[2], part[0]), n.math("MULTIPLY_ADD", at[1], part[2], part[1]))
+    far = n.apart(n.node("ShaderNodeTexImage", {"Vector": spot}, image=blender_edge.picture(), interpolation="Linear", extension="EXTEND").outputs[0])[0]
+    inside = n.math("MULTIPLY", inside, n.math("GREATER_THAN", at[2], 0.0))
+    line = n.math("MULTIPLY", inside, n.ease(far, (LINE - 0.004) / blender_edge.REACH, (LINE + 0.004) / blender_edge.REACH, 1.0, 0.0))
+    return n.mix(line, colour, n.mix(1.0, colour, (0.22, 0.21, 0.20), "MULTIPLY"))
+
+
 def _masonry(n: _Nodes, look: dict, base: str, muted: bool) -> None:
     """The tile, laid twice: the second time moved by whole courses, in large patches, so that the same stone does not come
     back at every width of the tile, and where a wall closes on itself. One gives way to the other along the joints."""
@@ -219,7 +234,10 @@ def _masonry(n: _Nodes, look: dict, base: str, muted: bool) -> None:
     worn = n.noise(n.either(there, position, flat), 0.5, 4.0)
     colour = n.mix(1.0, colour, n.ramp(worn, (0.3, (0.82, 0.81, 0.80)), (0.7, (1.0, 1.0, 1.0))), "MULTIPLY")
     # a tone paler than the photographs of the remains, as a restorer does: what is added is told from what was found
-    colour = n.node("ShaderNodeHueSaturation", {"Saturation": PALE[0], "Value": PALE[1], "Color": colour}).outputs[0]
+    pale = look.get("pale") or PALE
+    colour = n.node("ShaderNodeHueSaturation", {"Saturation": pale[0], "Value": pale[1], "Color": colour}).outputs[0]
+    if look.get("edge"):
+        colour = _edged(n, colour)
     _finish(n, colour, height, 0.025, 0.7, 0.92, muted, tint=False, shine=0.15)  # the hue stays that of the remains
 
 
@@ -368,7 +386,7 @@ def missing(look: dict, base: str) -> str:
 
 def material(look: dict, base: str, muted: bool = False):
     """The material of a look; the one that is there already when it is of the same look."""
-    said = {k: look.get(k) for k in ("kind", "file", "width_m", "height_m", "course_m")}
+    said = {k: look.get(k) for k in ("kind", "file", "width_m", "height_m", "course_m", "pale", "edge") if k in look or k not in ("pale", "edge")}
     where = os.path.abspath(base) if look["kind"] == MASONRY else ""
     key = hashlib.sha1(json.dumps([VERSION, STRENGTH, muted, where, said], sort_keys=True).encode()).hexdigest()[:16]
     found = next((m for m in bpy.data.materials if m.get(LOOK) == key and m.library is None), None)
@@ -385,6 +403,8 @@ def material(look: dict, base: str, muted: bool = False):
         raise
     made.diffuse_color = (*linear(SHOWN[look["kind"]]), 1.0)
     made[LOOK] = key
+    if look.get("edge"):
+        made[blender_edge.MARK] = True
     return made
 
 

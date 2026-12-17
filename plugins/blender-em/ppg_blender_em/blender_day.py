@@ -132,14 +132,19 @@ def _shows(models: list, obj) -> bool:
     return near.mean() >= PART or (top.any() and near[top].mean() >= TOP)
 
 
+def models(scene) -> list:
+    """The photographic model, as far as it is seen."""
+    layer = bpy.context.view_layer
+    return [o for o in scene.objects if o.get("ppg_kind") == "survey" and o.type == "MESH" and o.visible_get(view_layer=layer) and _photographic(o)]
+
+
 def proxies(scene, on: bool, signature, spare) -> None:
     """The proxies of the units that the model shows hidden while ``on``, as the user had them when it is not. ``signature(obj)``: its shape;
     ``spare(obj)``: one that is never hidden."""
-    layer = bpy.context.view_layer
     if on:
-        layer.update()  # what has just come in is not in its place yet
-    models = [o for o in scene.objects if o.get("ppg_kind") == "survey" and o.type == "MESH" and o.visible_get(view_layer=layer) and _photographic(o)] if on else []
-    place = tuple((o.name_full, str(o.get("ppg_sha1")), tuple(map(tuple, o.matrix_world))) for o in models)
+        bpy.context.view_layer.update()  # what has just come in is not in its place yet
+    shown = models(scene) if on else []
+    place = tuple((o.name_full, str(o.get("ppg_sha1")), tuple(map(tuple, o.matrix_world))) for o in shown)
     if place not in _SHOWN:
         _SHOWN.clear()
         _SHOWN[place] = {}
@@ -149,12 +154,12 @@ def proxies(scene, on: bool, signature, spare) -> None:
             _leave(scene, o)
             continue
         away = False
-        if models and not spare(o):
+        if shown and not spare(o):
             key = signature(o), tuple(map(tuple, o.matrix_world))
             if key not in known:
-                known[key] = _shows(models, o)
+                known[key] = _shows(shown, o)
             away = known[key]
-        _keep(scene, o, away, any(not m.hide_render for m in models))
+        _keep(scene, o, away, any(not m.hide_render for m in shown))
 
 
 # -- the light of a day ------------------------------------------------------------------------------------------------------------

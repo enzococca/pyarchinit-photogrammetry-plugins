@@ -1146,6 +1146,48 @@ def _sample(look: _Look, where, others: list, check) -> Sample:
                   foot=float(foot + look.faces.centre[2]), rise=float(rise))
 
 
+def lightness(chunk, unit, check=lambda: None) -> float | None:
+    """How light (L* of CIE Lab) the masonry of ``unit`` is as the photographs show it, in the sun and in the shade, on all its upright faces: the
+    median over their surface; None when there is none. Without plants, deep shadow and what no photograph sees."""
+    try:
+        f = _faces(chunk, _where(chunk, unit), check)
+        pages = _Pages(f.pages)
+        normal = np.cross(f.xyz[:, 1] - f.xyz[:, 0], f.xyz[:, 2] - f.xyz[:, 0])
+        area = np.linalg.norm(normal, axis=1)
+        weight = np.where(np.abs(normal[:, 2]) < 0.6 * area, area, 0.0)
+        if not weight.sum():
+            return None
+        rng = np.random.default_rng(0)
+        k = rng.choice(len(weight), 40_000, p=weight / weight.sum())
+        uv = np.einsum("nkc,ncd->nkd", rng.dirichlet((1, 1, 1), (len(k), 8)), f.uv[k])
+        seen = np.zeros((len(k), 8, 3), np.float32)
+        for p in np.unique(f.page[k]).tolist():
+            check()
+            i = f.page[k] == p
+            at = uv[i].reshape(-1, 2)
+            seen[i] = pages.colours(p, at[:, 0], at[:, 1]).reshape(-1, 8, 3)
+    except _No:
+        return None
+    b, g, r = seen.mean(1).T
+    plants = (2 * g - r - b) / np.maximum(r + g + b, 1) > 0.09
+    blank = np.abs(seen - UNSEEN).max(2).mean(1) < 8
+    good = ~plants & ~blank & (0.114 * b + 0.587 * g + 0.299 * r > 42)
+    if good.mean() < 0.02:
+        return None
+    return float(np.median(light_of(luminance(seen[good][..., ::-1]).mean(1))))
+
+
+def luminance(rgb: np.ndarray) -> np.ndarray:
+    """Of colours 0-255, the light they send back, 0-1."""
+    x = np.asarray(rgb, np.float32) / 255
+    return np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+
+
+def light_of(y):
+    """L* of a luminance 0-1."""
+    return np.where(np.asarray(y) > 0.008856, 116 * np.cbrt(y) - 16, 903.3 * np.asarray(y))
+
+
 _KNOWN: OrderedDict = OrderedDict()  # what usable() found, by the files it was found in
 
 
