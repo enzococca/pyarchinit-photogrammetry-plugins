@@ -228,6 +228,7 @@ form, the IFC, the web site and the 3D view of the program stay those of the hyp
   reconstruction*, with the units, how many other shapes not proposed are seen, the look and the date; the same words are in the data of the file. There are no coordinates, folders, names
   of people, nor your request. It replaces no file without asking. A *Rendered* view with Cycles is rendered on purpose, from where you look and with what you
   see: meanwhile, for little more than a minute at most, Blender does not answer. The settings and the last render of your file stay as they were.
+  The proxies of the units cover the masonry of the remains with their colour: first hide the collection *PPG Proxy* with its eye.
 
 Limits of the realistic look:
 

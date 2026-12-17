@@ -227,6 +227,7 @@ US, l'IFC, il sito web e la vista 3D del programma restano quelli dell'ipotesi.
   ipotetica*, con le unità, quante altre forme non proposte si vedono, l'aspetto e la data; le stesse parole sono nei dati del file. Non ci sono coordinate, cartelle, nomi di
   persone o la tua richiesta. Non sostituisce un file senza chiedere. Una vista *Rendered* con Cycles viene renderizzata apposta, da dove guardi e con quello
   che vedi: in quel mentre, al massimo un minuto o poco più, Blender non risponde. Le impostazioni e l'ultimo render del tuo file restano com'erano.
+  I proxy delle unità coprono con il loro colore la muratura dei resti: prima nascondi la raccolta *PPG Proxy* con il suo occhio.
 
 Limiti dell'aspetto realistico:
 
