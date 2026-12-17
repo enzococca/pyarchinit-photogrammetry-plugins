@@ -571,6 +571,9 @@ class LiveSession:
             found = recon_shapes.plan(v, f, z)
             if found is None:
                 raise Refused(t("«{0}» visto dall'alto non copre nulla", "'{0}' covers nothing seen from above").format(name))
+            leans = [found.get("batter", {}).get(f"{side}_deg", 0.0) for side in ("outer", "inner")]
+            if not any(isinstance(k, str) for k in leans) and max(map(abs, leans)) >= 1:
+                found = {"raise_with": {"outline": name, "batter": leans}, **found}  # ready to use: a model that works the radii out gets them wrong
             rows.append({"object": name, **found})
         return {"plans": rows, **({"left_out": [*names][10:]} if len(names) > 10 else {})}
 
@@ -985,7 +988,7 @@ def _offered() -> list[tuple[str, str, dict]]:
          "Measure in Blender, changing nothing. action: plan (the proxies of units in objects: outline as [x, y] corners at outline_z - "
          "the top of what is whole, or the height z when you give it -, "
          "z [bottom, top], area, holes - the rooms inside the walls - and, for a round or curved wall, its circle: centre, inner and outer radius, from "
-         "which to which degree it stands, anticlockwise from x - outline, holes and radii are those at outline_z, so a solid that starts there takes them as they are -; remains in separate stretches come as parts, each with its own; batter: how many degrees the outer faces and the inner ones lean into the wall going up, and their spread from stretch to stretch: start from this), bounds (boxes of objects), distance (first two objects), raycast (origin, "
+         "which to which degree it stands, anticlockwise from x - outline, holes and radii are those at outline_z, so a solid that starts there takes them as they are -; remains in separate stretches come as parts, each with its own; batter: how many degrees the outer faces and the inner ones lean into the wall going up, and their spread from stretch to stretch; raise_with, when they lean: outline and batter for a solid that goes on as they do, better than radii worked out: start from this), bounds (boxes of objects), distance (first two objects), raycast (origin, "
          "direction or rays), nearest (points), surface_sample (heights of a surface on a grid), section (cut by the plane through "
          "origin of normal direction), overlaps, islands, placement (objects on ground), check (closed mesh, volume with "
          "profile=print), camera_pick. Measure the remains before you build on them.",
