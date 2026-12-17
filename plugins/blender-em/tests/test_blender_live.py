@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import textwrap
@@ -23,7 +22,7 @@ from ppg_blender_em import emjson as em
 
 
 def _bpy_runner():
-    exe = os.environ.get("PPG_TEST_BLENDER") or shutil.which("blender")
+    exe = os.environ.get("PPG_TEST_BLENDER")
     if not exe:
         return None
     return exe

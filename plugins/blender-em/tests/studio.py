@@ -21,8 +21,8 @@ WAIT = 120.0  # seconds for Blender to come up, and for each answer
 
 
 def blender_program() -> str | None:
-    """The Blender to test with: only when one is named, as the tests start it."""
-    path = os.environ.get("PPG_TEST_BLENDER") or os.environ.get("PPG_BLENDER")
+    """The Blender to test with: only the one named for the tests, as they start it. Not ``PPG_BLENDER``, the one of the user."""
+    path = os.environ.get("PPG_TEST_BLENDER")
     return path if path and os.path.isfile(path) and not Path(path).name.lower().startswith("python") else None
 
 
@@ -42,8 +42,11 @@ NO_SERVER = "no rust-blender-mcp: PPG_TEST_BMCP is the program, else it is the o
 
 
 def isolate(folder: Path, setenv=os.environ.__setitem__) -> None:
-    """From now on Blender, and the server, see ``folder`` as the home, and a user folder of Blender in it."""
-    for name, where in (("BLENDER_USER_RESOURCES", "blender"), ("HOME", "home"), ("USERPROFILE", "home"), ("XDG_DATA_HOME", "home/data"),
+    """From now on Blender, and the server, see ``folder`` as the home, and a user folder of Blender in it. The folders Blender lets
+    the user name one by one are set too: where they are, they count more than ``BLENDER_USER_RESOURCES``."""
+    for name, where in (("BLENDER_USER_RESOURCES", "blender"), ("BLENDER_USER_CONFIG", "blender/config"), ("BLENDER_USER_SCRIPTS", "blender/scripts"),
+                        ("BLENDER_USER_EXTENSIONS", "blender/extensions"), ("BLENDER_USER_DATAFILES", "blender/datafiles"),
+                        ("HOME", "home"), ("USERPROFILE", "home"), ("XDG_DATA_HOME", "home/data"),
                         ("XDG_CONFIG_HOME", "home/config"), ("XDG_CACHE_HOME", "home/cache"), ("APPDATA", "home/roaming"),
                         ("LOCALAPPDATA", "home/local")):
         (folder / where).mkdir(parents=True, exist_ok=True)
@@ -65,7 +68,11 @@ class Studio:
         self._log = open(self.box / "log.txt", "wb")
         self.process = subprocess.Popen(command, env=blender.environment(), stdin=subprocess.DEVNULL, stdout=self._log, stderr=subprocess.STDOUT,
                                         close_fds=False, cwd=str(folder))
-        self.user("pass")
+        try:
+            self.user("pass")
+        except BaseException:  # nobody else would close it
+            self.close()
+            raise
 
     def log(self) -> str:
         return (self.box / "log.txt").read_text(encoding="utf-8", errors="replace")[-4000:]
@@ -123,9 +130,11 @@ def linked_studio(exe: str, bmcp: Path, manifest: Path, folder: Path, folders, m
         session.new_turn()
         yield studio, session
     finally:
-        if client is not None:
-            client.close()
-        studio.close()
+        try:
+            if client is not None:
+                client.close()
+        finally:
+            studio.close()
 
 
 # -- in Blender ------------------------------------------------------------------------------------
