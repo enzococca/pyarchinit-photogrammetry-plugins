@@ -10,8 +10,8 @@ photogrammetric model, with CadQuery in a process of its own.
   ``IfcDoor`` or ``IfcWindow``) beside the mesh, the measured profile kept and the
   fit always given: how far the model is from the solid (median, 90th percentile, maximum);
 * the *Elementi architettonici* pane (on the right), the elements in the workspace tree, *File > Esporta >
-  Elementi architettonici (IFC)*, ``ppg plugin architecture column|moulding|arch|opening|list|show|export|remove|
-  rebuild|install|status``.
+  Dai plugin > Elementi architettonici (IFC)*, ``ppg plugin architecture column|moulding|arch|opening|list|show|
+  export|remove|rebuild|install|status``.
 
 The program's process never imports CadQuery: it runs in a Python of its own (see :mod:`.environment`). The chunk's
 model, transform and products are never changed; nothing is written outside ``<chunk data>/architecture/`` but what
@@ -382,11 +382,11 @@ class ArchitecturePlugin(Plugin):
                 ("click", t("cliccato sulla sezione", "clicked on the section")),
                 ("type", t("scritto (u, v)", "typed (u, v)"))]))
         val = self._ask(t("Arco / volta", "Arch / vault"), fields,
-                        intro=t("L'arco si legge su una sezione verticale del modello (Strumenti > Prospetti e "
-                                "sezioni) "
-                                "o su un piano verticale tracciato ora in pianta.", "The arch is read on a vertical "
-                                "section of the model (Tools > Elevations and sections) or on a vertical plane traced "
-                                "now in plan."))
+                        intro=t("L'arco si legge su una sezione verticale del modello («Prospetto o sviluppo "
+                                "cilindrico...», tipo Sezione) o su un piano verticale tracciato ora in pianta.",
+                                "The arch is read on a vertical "
+                                "section of the model (\"Elevation or cylindrical development...\", kind Section) or on a "
+                                "vertical plane traced now in plan."))
         if not val:
             return
         if val["section"]:
