@@ -33,16 +33,19 @@ def _label(p) -> str:
     return t("completamento di {0}", "completion of {0}").format(names) if names else t("ipotesi da decidere", "hypothesis to be decided")
 
 
-def _shown(rows: list, objects: list[dict], matrix) -> list[tuple]:
-    """``(proposal, whether it has its look on)`` of those in sight, the accepted ones first."""
+def _shown(rows: list, objects: list[dict], matrix) -> tuple[list[tuple], int]:
+    """``(proposal, whether it has its look on)`` of those in sight, the accepted ones first; and how many other shapes of
+    PPG Ricostruzioni are: refused and not yet removed, or built and not proposed."""
     out, known = [], {p.id for p in rows}
+    others = [o for o in objects if o.get("built") and not o["context"]]
     for p in rows:
         nodes = {p.node_id, matrix.aliases.get(p.node_id) if matrix is not None else None} - {None, ""}
         mine = [o for o in objects if o.get("proposal") == p.id or (o.get("node_id") and o["node_id"] in nodes) or
                 (o["name"] in p.objects and o.get("built", True) and o.get("proposal") not in known)]
         if mine:
             out.append((p, any(o["dressed"] for o in mine)))
-    return sorted(out, key=lambda x: not x[0].unit)
+            others = [o for o in others if o not in mine]
+    return sorted(out, key=lambda x: not x[0].unit), len(others)
 
 
 def _several(names: list[str]) -> str:
@@ -54,7 +57,7 @@ def _several(names: list[str]) -> str:
 def caption(rows: list, objects: list[dict], aspect: str, matrix, day: date, looks: dict[str, str] | None = None) -> list[str]:
     """The lines of the caption, none when no hypothesis is among the ``objects`` in sight. ``looks``: what each is made of, by the id
     of the proposal, as Blender was told."""
-    there = _shown(rows, objects, matrix)
+    there, others = _shown(rows, objects, matrix)
     if not there:
         return []
     title = t("Ricostruzione ipotetica", "Hypothetical reconstruction")
@@ -67,7 +70,9 @@ def caption(rows: list, objects: list[dict], aspect: str, matrix, day: date, loo
         how = t("Realistico", "Realistic") + (f" ({_several([n[0].lower() + n[1:] for n in names])})" if names else "")
         if off := [_label(p) for p, _ in there if p not in on]:
             how += "; " + t("Ipotesi per {0}", "Hypothesis for {0}").format(_several(off))
-    return [title, _several([_label(p) for p, _ in there]),
+    more = "" if not others else t(" e un'altra forma non proposta", " and another shape not proposed") if others == 1 else \
+        t(" e altre {0} forme non proposte", " and {0} other shapes not proposed").format(others)
+    return [title, _several([_label(p) for p, _ in there]) + more,
             t("Aspetto: {0}", "Look: {0}").format(how or plain) + " · " + day.strftime(t("%d/%m/%Y", "%Y-%m-%d"))]
 
 
@@ -125,20 +130,26 @@ def save(folders: Folders, rows: list, matrix, size: int, path: Path, check: Cal
     if check is not None:
         check()
     part = path.with_name(f".{path.name}.part")
+    claimed = False
     try:
-        if over:
-            part.write_bytes(data)
-            os.replace(part, path)
-        else:
-            with open(path, "xb") as f:  # somebody wrote it meanwhile
-                f.write(data)
-    except FileExistsError:
+        part.write_bytes(data)
+        if not over:  # the name is taken with an empty file, which works on every disk, also where there are no links
+            open(path, "xb").close()
+            claimed = True
+        os.replace(part, path)
+    except FileExistsError:  # somebody wrote it meanwhile
+        _remove(part)
         raise _there(path) from None
     except OSError as exc:
-        with suppress(OSError):
-            part.unlink(missing_ok=True)
+        _remove(part, *([path] if claimed else []))
         raise Refused(t("L'immagine {0} non si è potuta scrivere: {1}", "The picture {0} could not be written: {1}").format(path.name, exc.strerror or exc)) from exc
     return lines
+
+
+def _remove(*paths: Path) -> None:
+    for path in paths:
+        with suppress(OSError):
+            path.unlink(missing_ok=True)
 
 
 def _there(path: Path) -> Refused:

@@ -83,6 +83,18 @@ def test_one_without_a_name_of_the_matrix_is_said_by_what_it_completes(dig):
     assert recon_picture.caption([p], seen("o"), "hypothesis", dig.matrix, DAY)[1] == "completamento di 1.USM2"
 
 
+def test_other_shapes_in_sight_are_said(dig):
+    """One that was refused and is still there, one that was built and never proposed: they are no unit of the caption."""
+    mine = seen("Casa", "Muro", built=True) + seen("USVs1", node_id=dig.node, built=False)
+    around = seen("Cubo", "US12", built=False) + seen("Palma", context=True, built=False) + seen("Palma 2", context=True, built=True)
+    plain = f"{dig.first}, {dig.unit}"
+    assert caption(dig, mine + around)[1] == plain
+    assert caption(dig, mine + around + seen("Prova", built=True))[1] == plain + " e un'altra forma non proposta"
+    more = seen("Prova", "Prova 2", built=True) + seen("Rifiutata", proposal="gone", built=True)
+    assert caption(dig, mine + around + more)[1] == plain + " e altre 3 forme non proposte"
+    assert caption(dig, around + more) == []
+
+
 def test_many_units_are_cut_short(dig):
     rows = [SimpleNamespace(id=f"p{k}", unit=f"1.USVs{k}", objects=[f"o{k}"], completes=[], look="", chosen={}, node_id=f"x{k}", state="accepted", volume=1)
             for k in range(1, 31)]
@@ -173,6 +185,48 @@ def test_a_file_that_is_there_is_not_written_over(dig):
     assert path.read_bytes() == b"mine" and [p.name for p in dig.tmp.iterdir() if "vista" in p.name] == ["vista.png"]
     answering(dig.folders, picture(seen("Muro")))
     recon_picture.save(dig.folders, dig.rows, dig.matrix, 1600, path, over=True)
+    assert path.read_bytes()[:4] == b"\x89PNG"
+
+
+def test_a_file_made_while_blender_draws_is_not_written_over(dig):
+    path = dig.tmp / "vista.png"
+
+    def meanwhile(asked, at):
+        path.write_bytes(b"mine")
+        return picture(seen("Muro"))(asked, at)
+
+    answering(dig.folders, meanwhile)
+    with pytest.raises(Refused, match="vista.png c'è già"):
+        recon_picture.save(dig.folders, dig.rows, dig.matrix, 1600, path)
+    assert path.read_bytes() == b"mine" and [p.name for p in dig.tmp.iterdir() if "vista" in p.name] == ["vista.png"]
+
+
+@pytest.mark.parametrize("there", [False, True])
+def test_a_full_disk_leaves_no_broken_picture(dig, monkeypatch, there):
+    """The system stops the writing after some bytes, as a disk that is full does."""
+    resource = pytest.importorskip("resource")
+    path, written = dig.tmp / "vista.png", recon_picture._written
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    if there:
+        path.write_bytes(b"mine")
+
+    def then_full(*a):
+        data = written(*a)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (2000, hard))
+        return data
+
+    monkeypatch.setattr(recon_picture, "_written", then_full)
+    answering(dig.folders, picture(seen("Muro")))
+    try:
+        with pytest.raises(Refused, match="non si è potuta scrivere"):
+            recon_picture.save(dig.folders, dig.rows, dig.matrix, 1600, path, over=there)
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+    assert [p.name for p in dig.tmp.iterdir() if "vista" in p.name] == (["vista.png"] if there else [])
+    assert not there or path.read_bytes() == b"mine"
+    monkeypatch.setattr(recon_picture, "_written", written)
+    answering(dig.folders, picture(seen("Muro")))
+    recon_picture.save(dig.folders, dig.rows, dig.matrix, 1600, path, over=there)  # the next try is not told that it is there
     assert path.read_bytes()[:4] == b"\x89PNG"
 
 
