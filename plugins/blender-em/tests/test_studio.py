@@ -21,7 +21,7 @@ def elsewhere(tmp_path, monkeypatch):
 
 
 def test_every_folder_of_blender_is_isolated(elsewhere):
-    for name in (*USER, "HOME", "APPDATA", "XDG_CONFIG_HOME"):
+    for name in (*USER, "HOME", "APPDATA", "XDG_CONFIG_HOME", "TMPDIR", "TEMP", "TMP"):
         assert Path(os.environ[name]).is_relative_to(elsewhere) and Path(os.environ[name]).is_dir(), name
 
 
@@ -72,10 +72,10 @@ def test_a_studio_wants_the_isolation(bare, tmp_path):
 def test_blender_itself_sees_only_those(elsewhere):
     from ppg_blender_em import blender
 
-    script = "import bpy; print('SEEN', [bpy.utils.user_resource(k) for k in ('CONFIG', 'SCRIPTS', 'EXTENSIONS', 'DATAFILES')])"
+    script = "import bpy; print('SEEN', [bpy.utils.user_resource(k) for k in ('CONFIG', 'SCRIPTS', 'EXTENSIONS', 'DATAFILES')] + [bpy.app.tempdir])"
     said = subprocess.run([studio.blender_program(), "--background", "--python-expr", script], env=blender.environment(), capture_output=True, text=True, timeout=120)
     places = eval(next(line for line in said.stdout.splitlines() if line.startswith("SEEN"))[5:])
-    assert len(places) == 4 and all(Path(p).resolve().is_relative_to(elsewhere.resolve()) for p in places), places
+    assert len(places) == 5 and all(Path(p).resolve().is_relative_to(elsewhere.resolve()) for p in places), places
 
 
 def test_the_blender_of_the_user_is_not_taken(monkeypatch):

@@ -47,12 +47,13 @@ MARK = "of-the-tests"  # a file in the user folder of Blender made by isolate()
 
 def isolate(folder: Path, setenv=os.environ.__setitem__) -> None:
     """From now on Blender, and the server, see ``folder`` as the home, and a user folder of Blender in it. The folders Blender lets
-    the user name one by one are set too: where they are, they count more than ``BLENDER_USER_RESOURCES``."""
+    the user name one by one are set too: where they are, they count more than ``BLENDER_USER_RESOURCES``. And the temporary folder: a Blender with a window that ends leaves there the
+    ``quit.blend`` of *Recover Last Session*, over the one of the user."""
     for name, where in (("BLENDER_USER_RESOURCES", "blender"), ("BLENDER_USER_CONFIG", "blender/config"), ("BLENDER_USER_SCRIPTS", "blender/scripts"),
                         ("BLENDER_USER_EXTENSIONS", "blender/extensions"), ("BLENDER_USER_DATAFILES", "blender/datafiles"),
                         ("HOME", "home"), ("USERPROFILE", "home"), ("XDG_DATA_HOME", "home/data"),
                         ("XDG_CONFIG_HOME", "home/config"), ("XDG_CACHE_HOME", "home/cache"), ("APPDATA", "home/roaming"),
-                        ("LOCALAPPDATA", "home/local")):
+                        ("LOCALAPPDATA", "home/local"), ("TMPDIR", "temp"), ("TEMP", "temp"), ("TMP", "temp")):
         (folder / where).mkdir(parents=True, exist_ok=True)
         setenv(name, str(folder / where))
     (folder / "blender" / MARK).touch()
