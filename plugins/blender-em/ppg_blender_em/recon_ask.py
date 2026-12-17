@@ -20,11 +20,13 @@ from .scene import Folders
 from .texts import t
 
 FOLDER = "ppg_ask"
-SECONDS = 30.0  # to wait for an answer: a Blender that is rendering gives none
+SECONDS = 30.0  # to wait for a Blender that does not take the question: one that is rendering does not
+BEGUN = 240.0  # for one that has taken it: a picture of a rendered view is a render
 
 
 def ask(folders: Folders, what: dict, check: Callable[[], None] | None = None, seconds: float | None = None) -> dict:
-    """The answer of Blender to ``what``; a picture is under ``picture``, its rows from the top. ``check``: raises to give up."""
+    """The answer of Blender to ``what``; a picture is under ``picture``, its rows from the top. ``check``: raises to give up.
+    ``seconds``: for Blender to take the question, which it removes when it does."""
     seconds = SECONDS if seconds is None else seconds
     folder, name = folders.base / FOLDER, uuid.uuid4().hex
     question, answer, picture, part = (folder / f"{name}{end}" for end in (".json", ".out", ".npy", ".part"))
@@ -32,8 +34,10 @@ def ask(folders: Folders, what: dict, check: Callable[[], None] | None = None, s
         folder.mkdir(exist_ok=True)
         part.write_text(json.dumps({**what, "until": time.time() + seconds}), encoding="utf-8")
         part.replace(question)
-        end = time.monotonic() + seconds
+        end, taken = time.monotonic() + seconds, False
         while not answer.exists():
+            if not taken and not question.exists():
+                taken, end = True, time.monotonic() + BEGUN
             if check is not None:
                 check()
             if time.monotonic() > end:

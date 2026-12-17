@@ -3,6 +3,7 @@ file says and never says; with a real Blender that has a window, the picture of 
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from datetime import date
@@ -316,12 +317,110 @@ def test_the_view_of_a_real_blender(studio):
     assert max(second.width(), second.height()) == 3200 and "Realistico (come 1.USM2)" in second.text("Description")
     a, b = (np.array([x.pixelColor(int(x.width() * u), int(x.height() * .5)).getRgb()[:3] for u in np.linspace(.4, .6, 60)], float) for x in (image, second))
     assert b.std(0).max() > 2 * a.std(0).max() and b.mean() > 40  # stones, and lit
-    if keep := __import__("os").environ.get("PPG_TEST_KEEP"):
+    if keep := os.environ.get("PPG_TEST_KEEP"):
         for f in ("ipotesi.png", "realistico.png"):
             (studio.tmp / f).replace(f"{keep}/{f}")
     studio.run("live['STATE']['live'] = False")
     with pytest.raises(Refused, match="Dal vivo"):
         recon_ask.ask(studio.folders, {"what": "look"})
+
+
+# what of a file a picture must leave as it was: every setting of the scene, what is shown and rendered, what there is
+ALL = """
+def plain(x):
+    return round(x, 5) if isinstance(x, float) else x if isinstance(x, (str, int, bool, type(None))) else [plain(v) for v in x] if hasattr(x, "__len__") else getattr(x, "name", "?")
+sc = bpy.context.window_manager.windows[0].scene
+out = {n: {p.identifier: plain(getattr(b, p.identifier)) for p in b.bl_rna.properties if not p.is_readonly and p.type != "COLLECTION"}
+       for n, b in (("scene", sc), ("render", sc.render), ("image", sc.render.image_settings), ("cycles", sc.cycles), ("view", sc.view_settings))}
+out["hidden"] = [[o.name, o.hide_render, o.hide_get(view_layer=sc.view_layers[0]), o.hide_viewport] for o in bpy.data.objects]
+out["collections"] = [[c.name, c.hide_render] for c in bpy.data.collections]
+out["there"] = {k: sorted(x.name for x in getattr(bpy.data, k)) for k in ("scenes", "objects", "cameras", "worlds", "images", "materials", "node_groups", "meshes")}
+"""
+SHADE = """
+for w in bpy.context.window_manager.windows:
+    for a in w.screen.areas:
+        if a.type == "VIEW_3D":
+            s = a.spaces.active; s.shading.type = shading; s.region_3d.view_perspective = seen
+            s.shading.use_scene_lights_render = s.shading.use_scene_world_render = lights
+bpy.context.window_manager.windows[0].scene.render.engine = engine
+"""
+
+
+@pytest.mark.blender
+@pytest.mark.parametrize("studio", [True], indirect=True)
+@pytest.mark.parametrize("engine, seen, lights", [("CYCLES", "PERSP", True), ("CYCLES", "ORTHO", False), ("BLENDER_EEVEE", "PERSP", True)])
+def test_a_rendered_view_is_rendered_from_where_the_user_looks(studio, engine, seen, lights):
+    """Cycles is not drawn outside its window: a render takes its place, of what is seen and from there, and the file stays as it was."""
+    from PySide6.QtGui import QImage
+
+    studio.run("make('Muro', (4, .6, 2.5), (0, 0, 1.25)); make('Nascosto', (9, 1, 9), (0, -2, 4)).hide_set(True)\n"
+               "o = make('Non per il render', (.8, .8, .8), (3.2, 0, .4)); o.hide_render = True\nbpy.data.collections['PPG Ricostruzioni'].hide_render = True\n"
+               "m = bpy.data.materials.new('rosso'); m.use_nodes = True\n"
+               "t = m.node_tree; e = t.nodes.new('ShaderNodeEmission'); e.inputs[0].default_value = (.8, .02, .02, 1)\n"
+               "t.links.new(e.outputs[0], next(n for n in t.nodes if n.type == 'OUTPUT_MATERIAL').inputs[0])\n"
+               "[bpy.data.objects[n].data.materials.append(m) for n in ('Muro', 'Non per il render')]\n"
+               "c = bpy.data.objects.get('Cube'); c and c.hide_set(True)\n" + AIM)
+    recon.propose(given(completes=[{"id": "n2", "name": "1.USM2"}], objects=["Muro"]), emjson.load(studio.em), studio.folders)
+
+    def shot(name, **how):
+        studio.run(SHADE, engine=engine, seen=seen, lights=lights, **how)
+        before = studio.run(ALL)
+        recon_picture.save(studio.folders, recon.Ledger(studio.folders).all(), emjson.load(studio.em), 1600, studio.tmp / f"{name}.png")
+        after = studio.run(ALL)
+        assert after == before, {k: (before[k], after[k]) for k in before if before[k] != after[k]}
+        image = QImage(str(studio.tmp / f"{name}.png")).convertToFormat(QImage.Format.Format_RGB888)
+        x = np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), image.bytesPerLine())[:, :3 * image.width()]
+        if keep := os.environ.get("PPG_TEST_KEEP"):
+            image.save(f"{keep}/{name}-{engine}-{seen}.png")
+        x = x.reshape(image.height(), image.width(), 3)[:int(image.height() * .75)].astype(int)
+        return x.shape, (x[..., 0] > 170) & (x[..., 1] < 90)
+
+    render = """
+sc = bpy.context.window_manager.windows[0].scene
+if make:
+    was = sc.render.engine, sc.render.resolution_x, sc.render.resolution_y; sc.render.engine = "BLENDER_WORKBENCH"; sc.render.resolution_x, sc.render.resolution_y = 40, 30
+    with bpy.context.temp_override(window=bpy.context.window_manager.windows[0]): bpy.ops.render.render()
+    sc.render.engine, sc.render.resolution_x, sc.render.resolution_y = was
+bpy.data.images["Render Result"].save_render(path, scene=sc); i = bpy.data.images.load(path); out = [list(i.size), sum(i.pixels[:])]; bpy.data.images.remove(i)
+"""
+    last = studio.run(render, make=True, path=str(studio.tmp / "last.png"))
+    (size, a), (other, b) = shot("materiali", shading="MATERIAL"), shot("render", shading="RENDERED")
+    assert last[0] == [40, 30] and studio.run(render, make=False, path=str(studio.tmp / "last.png")) == last  # the user's last render
+    assert size == other and a.mean() > .02
+    assert (a & b).sum() / (a | b).sum() > .95  # the same shapes in the same place
+
+
+@pytest.mark.blender
+@pytest.mark.parametrize("studio", [True], indirect=True)
+def test_the_other_shapes_in_a_real_view_are_said(studio):
+    """Built and not proposed, refused and still there; the environment, a proxy and what is hidden are not among them."""
+    studio.run("make('Muro', (2, .6, 2), (0, 0, 1)); make('Prova', (.5, .5, .5), (2, 0, .3)); make('Rifiutata', (.5, .5, .5), (-2, 0, .3))\n"
+               "make('Nascosta', (.5, .5, .5), (1.5, 0, 2)).hide_set(True); make('Palma', (.3, .3, 1), (-1.5, 0, .5), 'PPG Contesto ambientale')\n" + AIM)
+    matrix = emjson.load(studio.em)
+    key = recon.propose(given(completes=[{"id": "n2", "name": "1.USM2"}], objects=["Muro"]), matrix, studio.folders)["id"]
+    refused = recon.propose(given(completes=[{"id": "n2", "name": "1.USM2"}], objects=["Rifiutata"]), matrix, studio.folders)["id"]
+    recon.discard(recon.Ledger(studio.folders).get(refused), studio.folders)
+    said = recon_picture.save(studio.folders, recon.Ledger(studio.folders).all(), matrix, 1600, studio.tmp / "altre.png")
+    assert said[0] == "Ricostruzione ipotetica, con ambiente illustrativo"
+    assert said[1] == f"{recon.Ledger(studio.folders).get(key).unit} e altre 2 forme non proposte"
+    if keep := os.environ.get("PPG_TEST_KEEP"):
+        (studio.tmp / "altre.png").replace(f"{keep}/altre-forme.png")
+
+
+def test_a_blender_that_has_begun_is_waited_for(dig, monkeypatch):
+    """A render takes longer than a Blender that gives no answer is waited for."""
+    monkeypatch.setattr(recon_ask, "SECONDS", 0.4)
+
+    def work():
+        folder = dig.folders.base / recon_ask.FOLDER
+        while not (asked := [*folder.glob("*.json")] if folder.exists() else []):
+            time.sleep(0.01)
+        asked[0].unlink()  # taken
+        time.sleep(1.2)
+        asked[0].with_suffix(".out").write_text(json.dumps({"objects": []}), encoding="utf-8")
+
+    threading.Thread(target=work, daemon=True).start()
+    assert recon_ask.ask(dig.folders, {"what": "picture", "size": 1600}) == {"objects": []}
 
 
 @pytest.mark.blender

@@ -225,7 +225,8 @@ US, l'IFC, il sito web e la vista 3D del programma restano quelli dell'ipotesi.
   scegli tu, *Nessuno* compreso, l'assistente non lo cambia, nemmeno se rifà l'oggetto; un oggetto tolto da Blender perde il suo.
 * **Salva immagine...** salva la vista 3D di Blender in PNG, 1600 o 3200 pixel sul lato lungo. Nell'angolo c'è scritto *Ricostruzione
   ipotetica*, con le unità, quante altre forme non proposte si vedono, l'aspetto e la data; le stesse parole sono nei dati del file. Non ci sono coordinate, cartelle, nomi di
-  persone o la tua richiesta. Non sostituisce un file senza chiedere.
+  persone o la tua richiesta. Non sostituisce un file senza chiedere. Una vista *Rendered* con Cycles viene renderizzata apposta, da dove guardi e con quello
+  che vedi: in quel mentre, al massimo un minuto o poco più, Blender non risponde. Le impostazioni e l'ultimo render del tuo file restano com'erano.
 
 Limiti dell'aspetto realistico:
 

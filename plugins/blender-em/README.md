@@ -226,7 +226,8 @@ form, the IFC, the web site and the 3D view of the program stay those of the hyp
   choose, *None* included, the assistant does not change, not even when it makes the object again; an object removed from Blender loses its own.
 * **Save a picture...** saves the 3D view of Blender as a PNG, 1600 or 3200 pixels along its longer side. In its corner is written *Hypothetical
   reconstruction*, with the units, how many other shapes not proposed are seen, the look and the date; the same words are in the data of the file. There are no coordinates, folders, names
-  of people, nor your request. It replaces no file without asking.
+  of people, nor your request. It replaces no file without asking. A *Rendered* view with Cycles is rendered on purpose, from where you look and with what you
+  see: meanwhile, for little more than a minute at most, Blender does not answer. The settings and the last render of your file stay as they were.
 
 Limits of the realistic look:
 
