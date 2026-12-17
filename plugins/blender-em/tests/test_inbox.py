@@ -45,6 +45,81 @@ def test_measures_of_a_solid_and_of_an_open_mesh():
     assert not m["closed"] and m["volume_m3"] == 0.0 and m["area_m2"] == pytest.approx(1.0)
 
 
+def _joined(*meshes):
+    import trimesh
+
+    m = trimesh.util.concatenate(list(meshes))
+    return m.vertices, m.faces
+
+
+def test_solids_that_touch_are_closed():
+    """A wall and a block on it share an edge of four faces, or a whole side: each is closed."""
+    wall, block = _box(0, 0, 0, 2, 1, 3), _box(0, 0, 3, 2, 1, 4)
+    m = inbox.measure(*_joined(wall, block))
+    assert m["closed"] and not m["approximate"] and m["volume_m3"] == pytest.approx(8) and m["z_top"][1] == pytest.approx(4)
+    along_an_edge = _box(2, 1, 0, 3, 2, 3)
+    m = inbox.measure(*_joined(wall, along_an_edge))
+    assert m["closed"] and not m["approximate"] and m["volume_m3"] == pytest.approx(9)
+    hollow = _box(.5, .25, 1, 1.5, .75, 2)
+    hollow.invert()
+    m = inbox.measure(*_joined(wall, hollow))  # a void within is no second solid
+    assert m["closed"] and not m["approximate"] and m["volume_m3"] == pytest.approx(5.5)
+
+
+def test_solids_that_overlap_have_an_approximate_volume():
+    wall = _box(0, 0, 0, 2, 1, 3)
+    m = inbox.measure(*_joined(wall, _box(0, 0, 2, 2, 1, 4)))  # 1 m in the wall: 6 + 4 - 2
+    assert m["closed"] and m["approximate"] and m["volume_m3"] == pytest.approx(8, rel=0.01)
+    turned = _box(0, 0, 3, 2, 1, 4)
+    turned.invert()
+    m = inbox.measure(*_joined(wall, turned))  # inside out, it would be taken away
+    assert m["approximate"] and m["volume_m3"] == pytest.approx(8, rel=0.01)
+    flipped = _box(0, 0, 0, 2, 1, 3)
+    faces = np.array(flipped.faces)
+    faces[0] = faces[0][::-1]  # a single face the wrong way: the signed volume would be 5, or 7
+    m = inbox.measure(flipped.vertices, faces)
+    assert m["closed"] and m["approximate"] and m["volume_m3"] == pytest.approx(6, rel=0.01)
+    far = np.array([300000.0, 4500000.0, 100.0])
+    v, f = _joined(wall, _box(0, 0, 3, 2, 1, 4))
+    assert inbox.measure(v + far, f)["volume_m3"] == pytest.approx(8, abs=1e-4)
+
+
+def test_what_is_approximate_is_said_and_then_not(tmp_path):
+    import trimesh
+    from ppg_blender_em import BlenderEmPlugin
+
+    doc = project(tmp_path, model=False)
+    folders = scene.project_folders(root=tmp_path / "Scavo")
+    x0, y0, z0 = ORIGIN
+    lower, upper = _box(x0, y0, z0, x0 + 2, y0 + 1, z0 + 3), _box(x0, y0, z0 + 2, x0 + 2, y0 + 1, z0 + 4)
+    _send(folders, "US1", trimesh.util.concatenate([lower, upper]), [x0, y0, z0])
+    report = inbox.take(doc.chunk, folders)
+    entry = next(e for e in doc.chunk.meta["proxies"] if e["name"] == "US1")
+    assert report["approximate"] == ["US1"] and entry["approximate"] is True and "US1" in BlenderEmPlugin._take_text(report).split("\n")[-1]
+    _send(folders, "US1", lower, [x0, y0, z0])
+    report = inbox.take(doc.chunk, folders)
+    assert not report["approximate"] and "approximate" not in next(e for e in doc.chunk.meta["proxies"] if e["name"] == "US1")
+
+
+def test_what_arrives_while_one_is_read_is_not_deleted(tmp_path, monkeypatch):
+    doc = project(tmp_path, model=False)
+    folders = scene.project_folders(root=tmp_path / "Scavo")
+    x0, y0, z0 = ORIGIN
+    _send(folders, "US1", _box(x0, y0, z0, x0 + 1, y0 + 1, z0 + 1), [x0, y0, z0])
+    measure = inbox.measure
+
+    def meanwhile(*args):
+        monkeypatch.setattr(inbox, "measure", measure)
+        _send(folders, "US1", _box(x0, y0, z0, x0 + 1, y0 + 1, z0 + 2), [x0, y0, z0], node_id="altro")
+        return measure(*args)
+
+    monkeypatch.setattr(inbox, "measure", meanwhile)
+    inbox.take(doc.chunk, folders)
+    assert len(inbox.pending(folders)) == 1
+    inbox.take(doc.chunk, folders)
+    assert next(e for e in doc.chunk.meta["proxies"] if e["name"] == "US1")["volume_m3"] == pytest.approx(2, abs=1e-4)
+
+
 def test_take_the_proxies_sent_from_blender(tmp_path):
     doc = project(tmp_path, model=False)
     chunk = doc.chunk

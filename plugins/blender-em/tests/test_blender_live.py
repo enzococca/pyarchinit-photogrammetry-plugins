@@ -172,6 +172,33 @@ def test_a_sync_that_fails_half_way_still_closes_its_step(live, tmp_path, monkey
     assert live.bpy.ops.ed.undo_push.call_count == 1 and "division" in live.STATE["error"]
 
 
+def test_what_is_sent_says_whether_it_is_a_reconstruction(live, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    class Obj(dict):
+        type, select_get, select_set = "MESH", lambda self: False, lambda self, on: None
+
+        def __init__(self, name):
+            super().__init__()
+            self.name = name
+
+        def __eq__(self, other):
+            return self is other
+
+    objs = [Obj(n) for n in ("2.US4", "USM2", "Palma")]
+    live.bpy.context.view_layer = SimpleNamespace(objects=MagicMock(__iter__=lambda self: iter(objs)))
+    live.bpy.data.collections = {"PPG Ricostruzioni": SimpleNamespace(all_objects=[objs[0]]),
+                                 "PPG Contesto ambientale": SimpleNamespace(all_objects=[objs[2]])}
+    live.bpy.app.version_string = "5.1"
+    live.bpy.ops.export_scene.gltf.side_effect = lambda filepath, **k: Path(filepath).write_bytes(b"")
+    monkeypatch.setattr(live, "mesh_signature", lambda o: "x")
+    live.send(objs, str(tmp_path / "manifest.json"), scene=_Scene(*objs))
+    said = {n: json.loads((tmp_path / "ppg_inbox" / f"{n}.json").read_text()) for n in ("2.US4", "USM2", "Palma")}
+    assert {n: (d["recon"], d["context"]) for n, d in said.items()} == {
+        "2.US4": (True, False), "USM2": (False, False), "Palma": (False, True)}
+
+
 def test_the_live_script_in_blender(tmp_path):
     exe = _bpy_runner()
     if exe is None:

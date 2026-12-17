@@ -36,6 +36,7 @@ import bpy
 
 FORMAT = "ppg-blender-em"
 COLLECTIONS = {"proxy": "PPG Proxy", "survey": "PPG Rilievo", "camera": "PPG Camere"}
+RECONSTRUCTIONS, CONTEXT = "PPG Ricostruzioni", "PPG Contesto ambientale"  # where the assistant builds
 INBOX = "ppg_inbox"  # beside the manifest: what Blender sends back to the program
 INTERVAL = 1.0  # seconds between two looks at the manifest
 STATE = {"manifest": "", "mtime": None, "revision": None, "live": True, "log": [], "detached": [],
@@ -283,10 +284,17 @@ def _safe(name: str) -> str:
     return "".join("_" if c in '\\/:*?"<>|' else c for c in name).strip(" .") or "proxy"
 
 
+def _is_in(obj, collection: str) -> bool:
+    """Whether an object is in a collection of this name, or in one inside it."""
+    found = bpy.data.collections.get(collection)
+    return found is not None and any(o == obj for o in found.all_objects)
+
+
 def send(objects, path: str, scene=None) -> list[str]:
     """The ``objects`` to the program, each a glTF in ``ppg_inbox`` beside the manifest at ``path``
     (Y-up and shifted, as the files of the project) with a description: the program takes them as the
-    proxies of their units, with their volume. The names sent."""
+    proxies of their units, with their volume. An object of the reconstructions, or of the context, is said
+    to be one: it is never the proxy of a unit that was dug, whatever its name. The names sent."""
     import json as _json
     from datetime import datetime, timezone
 
@@ -310,6 +318,7 @@ def send(objects, path: str, scene=None) -> list[str]:
                                       export_yup=True)
             os.replace(part, stem + ".glb")
             info = {"name": obj.name, "node_id": obj.get("ppg_node_id"), "kind": "proxy",
+                    "recon": _is_in(obj, RECONSTRUCTIONS), "context": _is_in(obj, CONTEXT),
                     "shift": list(scene.get("ppg_shift", [0.0, 0.0, 0.0])),
                     "sent": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     "blender": bpy.app.version_string}

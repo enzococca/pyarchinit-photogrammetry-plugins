@@ -903,6 +903,14 @@ def propose(session, **more):
                                          "method": "per simmetria con il muro sud", **more})
 
 
+def discard(session):
+    """The user says no to what is waiting: its objects may be proposed again."""
+    ledger = Ledger(session.folders)
+    for p in ledger.all():
+        p.state = "discarded"
+        ledger.save(p)
+
+
 def test_a_proposal_takes_what_was_built_in_the_turn(blender, built):
     answer = propose(built)
     assert answer["proposal"] and answer["objects"] == ["Muro"] and answer["type"] == "USVs" and answer["part"] == "missing"
@@ -920,6 +928,8 @@ def test_a_proposal_reaches_the_ledger(blender, built):
     assert (kept.id, kept.unit, kept.objects, kept.later, kept.state) == (answer["proposal"], "1.USVs1", ["Muro"], True, "proposed")
     assert (kept.request, kept.provider, kept.model) == ("Alza il muro", "anthropic", "un-modello")
     assert (kept.volume, kept.height, kept.footprint) == (6, 3, 2) and RECON not in answer and CONTEXT not in kept.collections
+    assert "Muro nord" in propose(built)["error"]
+    discard(built)
     assert propose(built)["unit"] == "1.USVs2"
 
 
@@ -928,6 +938,7 @@ def test_a_proposal_without_an_epoch_takes_the_one_it_is_built_in(blender, built
         answer = propose(built, **more)
         assert answer["to_choose"] == [] and answer["epoch"] == "Fase II"
         assert Ledger(built.folders).get(answer["proposal"]).epoch == {"id": "e2", "name": "Fase II"}
+        discard(built)
 
 
 def test_what_the_user_must_know_reaches_the_model_without_the_site(blender, built):
@@ -939,6 +950,7 @@ def test_what_the_user_must_know_reaches_the_model_without_the_site(blender, bui
     for u, area, graph in zip(built.matrix.units, "112", ("Scavo|A", "Scavo|B", "Scavo|B")):
         u.data["area"], u.graph_id = area, graph
     built.matrix.graphs = ["Scavo|A", "Scavo|B"]
+    discard(built)
     answer = propose(built, completes=["n12", "n13", "n14"], objects=["Muro"])
     assert answer["to_choose"] == ["area"] and answer["areas"] == ["1 (A)", "1 (B)", "2 (B)"] and "Scavo" not in json.dumps(answer)
 

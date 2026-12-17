@@ -516,6 +516,11 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
     ledger = Ledger(folders)
     with _LOCK:
         answer = {}
+        for other in ledger.all():
+            twice = [n for n in p.objects if n in other.objects] if other.state != DISCARDED else []
+            if twice:
+                raise ReconError(t("{0}: è già della ricostruzione «{1}». Va scartata prima, oppure costruisci altri oggetti",
+                                   "{0}: already of the reconstruction '{1}'. Discard that first, or build other objects").format(", ".join(twice), other.name))
         first = _linked(p, matrix)[0]
         p.site, p.site_said = _site(first), bool(first.data.get("sito"))
         try:

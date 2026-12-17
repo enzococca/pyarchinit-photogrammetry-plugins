@@ -723,6 +723,9 @@ class BlenderEmPlugin(Plugin):
             lines.append(t("Sostituiti: {0}", "Replaced: {0}").format(", ".join(report["replaced"])))
         if report.get("open"):
             lines.append(t("Non chiusi, senza volume: {0}", "Not closed, no volume: {0}").format(", ".join(report["open"])))
+        if report.get("approximate"):
+            lines.append(t("Parti che si compenetrano o con le facce rovesciate, volume stimato: {0}",
+                           "Parts that overlap or are inside out, estimated volume: {0}").format(", ".join(report["approximate"])))
         if report.get("republish"):
             lines.append(t("Da ripubblicare in PyArchInit: {0}", "To publish again in PyArchInit: {0}").format(
                 ", ".join(report["republish"])))

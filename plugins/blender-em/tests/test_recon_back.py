@@ -188,14 +188,14 @@ def test_only_what_is_accepted_comes_back(work):
     assert not inbox.pending(work.folders)
 
 
-def _by_hand(work, name):
-    """*Invia al programma* in Blender: no node, the name of the object."""
+def _by_hand(work, name, node_id=None, **more):
+    """*Invia al programma* in Blender: the name of the object; ``more``: where it is, as the live script says."""
     import trimesh
 
     folder = inbox.inbox(work.folders)
     folder.mkdir(exist_ok=True)
     trimesh.creation.box((1, 1, 1)).export(str(folder / f"{name}.glb"))
-    (folder / f"{name}.json").write_text(json.dumps({"name": name, "node_id": None, "shift": SHIFT}), encoding="utf-8")
+    (folder / f"{name}.json").write_text(json.dumps({"name": name, "node_id": node_id, "shift": SHIFT, **more}), encoding="utf-8")
 
 
 def test_a_retouched_reconstruction_sent_by_hand_keeps_its_unit(work):
@@ -217,6 +217,68 @@ def test_a_part_or_a_proposal_sent_by_hand_is_no_unit_of_the_excavation(work):
         assert words in report["errors"][f"{name}.glb"] and not report["taken"]
         assert not inbox.pending(work.folders)  # the object is still in Blender: nothing is lost, nor asked again
     assert list(work.proxies()) == ["US1", "USM2", "US3"]
+
+
+def test_a_reconstruction_called_as_a_unit_is_never_that_unit(work):
+    """The objects of PPG Ricostruzioni are looked for among the hypotheses only, whatever their name or their node."""
+    p = work.accepted("2.US4")
+    usm2 = next(u for u in work.session.matrix.units if u.name == "1.USM2")
+    before = work.proxies()["USM2"], (work.chunk.data_dir / work.proxies()["USM2"]["file"]).read_bytes()
+    _by_hand(work, "2.US4", usm2.id, recon=True)
+    assert work.take()["taken"] == ["USVs1"] and work.proxies()["USVs1"]["virtual"] is True and work.proxies()["USVs1"]["node_id"] == p.node_id
+    _by_hand(work, "2.US4")  # a Blender opened with the script of before does not say where it is
+    assert work.take()["replaced"] == ["USVs1"]
+    for name, node, where in (("Nuovo", usm2.id, "recon"), ("1.USM2", None, "recon"), ("Palma", None, "context"), ("1.USM2", usm2.id, "context")):
+        _by_hand(work, name, node, **{where: True})
+        report = work.take()
+        assert not report["taken"] and [*report["errors"]] == [f"{name}.glb"] and not inbox.pending(work.folders)
+    assert (work.proxies()["USM2"], (work.chunk.data_dir / work.proxies()["USM2"]["file"]).read_bytes()) == before
+    _by_hand(work, "1.USM2", usm2.id, recon=False, context=False)  # the proxy of the link, as ever
+    assert work.take()["replaced"] == ["USM2"] and "virtual" not in work.proxies()["USM2"]
+
+
+def test_the_parts_that_overlap_are_said(work):
+    p = work.accepted("Muro", "Merlo")
+    work.blender.shapes["Merlo"] = box((2, 1, 2), (0, 0, 1.5))  # 1 m in the wall
+    deliver(p, work.session)
+    assert work.take()["approximate"] == ["USVs1"] and work.proxies()["USVs1"]["volume_m3"] == pytest.approx(8, rel=0.01)
+
+
+def test_a_shape_gltf_cannot_say_is_refused(work):
+    """Turned under a parent with another scale on each axis: the file would have another shape."""
+    p = work.accepted("Muro")
+    vertices, faces, turned = box((2, 1, 3), (0, 0, 0), np.pi / 6)
+    work.blender.shapes["Muro"] = (vertices, faces, np.diag([2, 1, 1, 1.0]) @ turned)
+    with pytest.raises(recon.Refused, match="Muro.*scala"):
+        deliver(p, work.session)
+    assert not inbox.inbox(work.folders).exists() or not [*inbox.inbox(work.folders).iterdir()]
+    work.blender.shapes["Muro"] = (vertices, faces, turned @ np.diag([2, 1, 1, 1.0]))  # its own scale is nothing to say
+    deliver(p, work.session)
+    work.take()
+    assert work.proxies()["USVs1"]["volume_m3"] == pytest.approx(12, abs=1e-3)
+
+
+def test_what_an_empty_brings_along_is_refused(work):
+    work.blender.add("Perno", "Età romana", kind="EMPTY")
+    p = work.accepted("Muro", "Perno")
+    for brought in ("Palma", "Muro"):
+        work.blender.instanced["Perno"] = (brought, box((1, 1, 1), (9, 9, 0)))
+        with pytest.raises(recon.Refused, match=brought):
+            deliver(p, work.session)
+
+
+def test_an_object_is_of_one_live_proposal(work):
+    matrix = em.load(work.path)
+    given = {"name": "Altro muro", "type": "USVs", "epoch": {"id": "ep-roman", "name": "Età romana"}, "objects": ["Muro", "Torre"],
+             "completes": [{"id": matrix.units[1].id, "name": "1.USM2"}]}
+    p = work.accepted("Muro")
+    with pytest.raises(ReconError, match="Muro nord"):
+        recon.propose(given, matrix, work.folders)
+    assert len(Ledger(work.folders).all()) == 1
+    recon.withdraw(p.node_id, work.folders, matrix)
+    recon.propose(given, matrix, work.folders)
+    with pytest.raises(ReconError, match="Altro muro"):  # proposed counts as accepted
+        recon.propose({**given, "name": "Ancora"}, matrix, work.folders)
 
 
 # -- the form of PyArchInit ------------------------------------------------------------------------
@@ -265,7 +327,7 @@ class Excavation:
     def accepted(self, completes=("1.US12",), fase="1", **more):
         matrix = self.matrix
         given = {"name": "Muro nord", "type": "USVs", "epoch": {"id": f"epoch_1_{fase}", "name": f"Fase {fase}"}, "method": "per simmetria",
-                 "completes": [{"id": matrix.named(n).id, "name": n} for n in completes], "objects": ["Muro"], **more}
+                 "completes": [{"id": matrix.named(n).id, "name": n} for n in completes], "objects": [f"Muro {len(Ledger(self.folders).all())}"], **more}
         p = Ledger(self.folders).get(recon.propose(given, matrix, self.folders, request="Alza il muro fino a 3 m")["id"])
         recon.accept(p, matrix, self.folders)
         return p
@@ -312,7 +374,9 @@ def test_of_the_same_time_is_no_physical_relation(dig):
     assert done.created and dig.relations("1", "USVs") == [] and dig.relations("12") == []
     [said] = done.left_out
     assert "1.US12" in said and "contemporane" in said
-    assert "1.US12" in dig.form("1", "USVs")["interpretazione"] and dig.form("1", "USVs")["fase_iniziale"] == "1"
+    text = dig.form("1", "USVs")["interpretazione"]
+    assert text == "per simmetria. Completa: 1.US12. Contemporanea di: 1.US12"
+    assert dig.form("1", "USVs")["fase_iniziale"] == "1"
 
 
 def test_the_phases_are_after_one_another(dig):
@@ -338,10 +402,11 @@ def test_written_twice_it_is_one_form(dig):
     p = dig.accepted(fase="2")
     first = dig.write(p)
     dig.sql("UPDATE us_table SET us = '77' WHERE node_uuid = :n", {"n": p.node_id})  # the user gives it another number
-    before = dig.pa.stratigraphic_units("Scavo")
     again = dig.write(p)
     assert not again.created and again.id_us == first.id_us and again.name == "1.USVs77"
-    assert dig.pa.stratigraphic_units("Scavo") == before
+    assert ["<", "77", "1", "Scavo"] in dig.relations("12") and not again.left_out
+    before = dig.pa.stratigraphic_units("Scavo")
+    assert not dig.write(p).relations and dig.pa.stratigraphic_units("Scavo") == before
 
 
 def test_a_relation_said_twice_is_written_once(dig):
@@ -410,11 +475,127 @@ def test_a_form_only_for_what_is_accepted(dig):
     assert dig.form("1", "USVs") is None
 
 
-def test_a_relation_that_fails_leaves_the_form(dig, monkeypatch):
-    p = dig.accepted(fase="2")
-    monkeypatch.setattr(dig.pa, "add_relationships", lambda *a, **k: 1 / 0)
+def _broken(why):
+    from sqlalchemy.exc import OperationalError
+
+    def fail(*a, **k):
+        raise OperationalError("UPDATE us_table /Users/qualcuno/demo.sqlite", {}, Exception(why))
+    return fail
+
+
+def test_a_relation_that_fails_is_completed_by_trying_again(dig, monkeypatch):
+    p = dig.accepted(completes=("1.US12", "1.US13"), fase="3")
+    update = dig.pa.update_us
+    monkeypatch.setattr(dig.pa, "update_us", _broken("database is locked"))
     done = dig.write(p)
-    assert done.created and dig.relations("1", "USVs") and any("1.US12" in x for x in done.left_out)
+    assert done.created and len(dig.relations("1", "USVs")) == 2 and dig.relations("12") == []
+    assert len(done.left_out) == 2 and all("bloccato" in x and "qualcuno" not in x for x in done.left_out)
+    monkeypatch.setattr(dig.pa, "update_us", update)
+    # the user takes one of them away from the form of the hypothesis: it is not brought back
+    dig.sql("UPDATE us_table SET rapporti = :r WHERE us = '1'", {"r": "[['>', '12', '1', 'Scavo']]"})
+    mine = dig.form("1", "USVs")
+    again = dig.write(p)
+    assert not again.created and len(again.relations) == 1 and dig.form("1", "USVs") == mine
+    assert dig.relations("12") == [["<", "1", "1", "Scavo"]] and len(dig.relations("13")) == 1
+    before = dig.pa.stratigraphic_units("Scavo")
+    third = dig.write(p)
+    assert not third.relations and dig.pa.stratigraphic_units("Scavo") == before
+
+
+def test_the_other_form_is_written_by_its_id(tmp_path, monkeypatch):
+    """A form without its type, after one with a type and the same number: the relation is not of the first."""
+    for empty in (None, ""):
+        folder = tmp_path / repr(empty)
+        folder.mkdir()
+        dig = Excavation(folder, (("1", "12", "USM", "Muro", "Muro", "1", "1", ""), ("1", "12", "US", "Strato", "Strato", "1", "1", "")))
+        dig.sql("UPDATE us_table SET unita_tipo = :t WHERE unita_tipo = 'US'", {"t": empty})
+        dig.export()
+        done = dig.write(dig.accepted(fase="2"))
+        assert done.created and dig.relations("12", "USM") == []
+        [other] = [r for r in dig.pa.stratigraphic_units("Scavo", "1", "12") if not r["unita_tipo"]]
+        assert ast.literal_eval(other["rapporti"]) == [["<", "1", "1", "Scavo"]]
+
+
+def test_a_form_changed_meanwhile_is_left_alone(dig, monkeypatch):
+    p, create = dig.accepted(fase="2"), dig.pa.create_us
+
+    def meanwhile(*a, **k):
+        dig.sql("UPDATE us_table SET unita_tipo = 'USM' WHERE us = '12'")
+        return create(*a, **k)
+
+    monkeypatch.setattr(dig.pa, "create_us", meanwhile)
+    done = dig.write(p)
+    assert done.created and dig.relations("12", "USM") == [] and any("1.US12" in x for x in done.left_out)
+
+
+@pytest.mark.parametrize("why, words", [("database is locked", "bloccato"), ("attempt to write a readonly database", "sola lettura"),
+                                        ("server closed the connection unexpectedly", "connessione"), ("boh", "OperationalError")])
+@pytest.mark.parametrize("what", ["stratigraphic_units", "site_exists", "create_us"])
+def test_a_database_that_fails_is_said_plainly(dig, monkeypatch, what, why, words):
+    p = dig.accepted()
+    monkeypatch.setattr(dig.pa, what, _broken(why))
+    with pytest.raises(ReconError, match=words) as said:
+        dig.write(p)
+    assert "qualcuno" not in str(said.value) and "UPDATE" not in str(said.value)
+
+
+def test_what_pyarchinit_cannot_say_stays_in_the_matrix(dig):
+    """The em.json written from the forms has no relation of the same time, nor the document of the request."""
+    p = dig.accepted()
+    before = dig.matrix
+    us12 = before.named("1.US12").id
+    dig.write(p)
+    dig.export()
+    after = dig.matrix
+    assert after.aliases == {p.node_id: p.node_id}
+    facts = [(e.edge_type, {e.source, e.target}) for e in after.edges if p.node_id in (e.source, e.target)]
+    assert facts == [("has_same_time", {p.node_id, us12})]
+    assert after.documents[p.node_id]["data"]["request"] == before.documents[p.node_id]["data"]["request"] == "Alza il muro fino a 3 m"
+    assert after.unit(p.node_id).epoch.name == "Fase 1"
+    # and goes away with the hypothesis
+    assert recon.withdraw(p.node_id, dig.folders, after).id == p.node_id
+    assert not [e for e in dig.matrix.edges if p.node_id in (e.source, e.target)] and p.node_id not in dig.matrix.documents
+
+
+def test_the_emjson_decides_the_order(dig):
+    """What its owner has written since: the unit came later, and in another phase."""
+    p = dig.accepted()
+    dig.write(p)
+    dig.sql("UPDATE us_table SET rapporti = :r, fase_iniziale = '2' WHERE us = '1'", {"r": "[['Copre', '12', '1', 'Scavo']]"})
+    dig.export()
+    matrix = dig.matrix
+    assert [e.edge_type for e in matrix.edges if p.node_id in (e.source, e.target)] == ["overlies"]
+    assert matrix.unit(p.node_id).epoch.name == "Fase 2"
+    dig.sql("UPDATE us_table SET rapporti = '', fase_iniziale = '' , periodo_iniziale = '' WHERE us = '1'")
+    dig.export()
+    assert dig.matrix.unit(p.node_id).epoch.name == "Fase 1"  # none there: the one of the hypothesis
+
+
+def test_a_relation_pyarchinit_has_not_stays_unless_it_is_the_other_way(dig):
+    p = dig.accepted(fase="2")
+    dig.write(p)
+    dig.sql("UPDATE us_table SET rapporti = ''")
+    dig.export()
+    us12 = dig.matrix.named("1.US12").id
+    assert ("is_after", p.node_id, us12) in {(e.edge_type, e.source, e.target) for e in dig.matrix.edges}
+    dig.sql("UPDATE us_table SET rapporti = :r WHERE us = '12'", {"r": "[['Copre', '1', '1', 'Scavo']]"})
+    dig.export()
+    assert [e.edge_type for e in dig.matrix.edges if p.node_id in (e.source, e.target)] == ["overlies"]
+
+
+def test_a_site_known_by_the_name_of_the_graph_only(dig):
+    doc = json.loads(dig.path.read_text(encoding="utf-8"))
+    for n in doc["graphs"]["Scavo"]["nodes"]:
+        n["data"].pop("sito", None)
+        if n["name"] == "1.US12":
+            n["data"].pop("node_uuid", None)
+            n["data"]["us"], n["name"] = "412", "1.US412"
+    doc["graphs"]["Scavo"]["nodes"] = [{**n, "id": "altro"} if n["name"] == "1.US412" else n for n in doc["graphs"]["Scavo"]["nodes"]]
+    doc["graphs"]["Scavo"]["edges"] = []
+    dig.path.write_text(json.dumps(doc), encoding="utf-8")
+    done = dig.write(dig.accepted(completes=("1.US412",)))
+    assert len(done.warnings) == 1 and "Scavo" in done.warnings[0] and done.warnings[0] in done.text()
+    assert not dig.write(dig.accepted(completes=("1.US13",), fase="2")).warnings
 
 
 def test_the_words_are_the_inverse_of_those_read():

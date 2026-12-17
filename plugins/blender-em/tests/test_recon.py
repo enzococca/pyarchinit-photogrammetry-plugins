@@ -8,6 +8,7 @@ import random
 import threading
 from collections import Counter
 from dataclasses import replace
+from itertools import count
 
 import pytest
 
@@ -49,10 +50,13 @@ def folders(em):
     return scene.project_folders(emjson=em)
 
 
+BUILT = count(1)  # each proposal has objects of its own
+
+
 def given(**more):
     """What recon_propose hands over."""
     return {"name": "Muro nord", "type": "USVs", "part": "missing", "epoch": {"id": "e1", "name": "Fase I"},
-            "completes": [{"id": "n12", "name": "1.US12"}], "rests_on": [], "method": "per simmetria", "objects": ["Muro"],
+            "completes": [{"id": "n12", "name": "1.US12"}], "rests_on": [], "method": "per simmetria", "objects": [f"Muro {next(BUILT)}"],
             "collections": ["Fase I", "PPG Ricostruzioni"], "measures": {"size_m": [2, 1, 3], "height_m": 3, "box_footprint_m2": 2, "volume_m3": 6}, **more}
 
 

@@ -40,6 +40,7 @@ log = logging.getLogger(__name__)
 UNIT_TYPES = frozenset({"US", "USVs", "USVn", "SF", "VSF", "RSF", "serSU", "serUSD", "serUSVn", "serUSVs",
                         "serVSF", "USD", "TSU", "UL", "USN", "USNt"})
 FIRST_EPOCH = "has_first_epoch"
+DOCUMENTED, CONTEMPORARY = "has_documentation", "has_same_time"
 NOT_STUDIES = ("ShelfGraph", "DTCCorpus")  # the em_collection of the members that hold no units
 # a composite label of PyArchInit (area.unita_tipo + us) or a bare one (US12, USVs101)
 _NAME = re.compile(r"^(?:(?P<area>[^.]*)\.)?(?P<tipo>[A-Za-z]+)_?(?P<us>[0-9][^\s]*)$")
@@ -125,6 +126,7 @@ class Matrix:
     graphs: list[str] = field(default_factory=list)
     edges: list[Edge] = field(default_factory=list)  # the relations between units
     aliases: dict[str, str] = field(default_factory=dict)  # units of the overlay that the em.json has too: id there -> id here
+    documents: dict[str, dict] = field(default_factory=dict)  # the document node of a unit, by the id of the unit
     overlay: dict[str, dict] = field(default_factory=dict)  # the data of every unit of the overlay, by its id there
 
     def unit(self, node_id: str) -> Unit | None:
@@ -196,7 +198,7 @@ def graph_sections(doc: dict) -> tuple[dict[str, dict], str]:
 def read(doc: dict, path: Path | None = None) -> Matrix:
     """The units, epochs and shift of an em.json document (already parsed)."""
     graphs, active = graph_sections(doc)
-    units, epochs, shift, epsg, edges = [], {}, None, None, []
+    units, epochs, shift, epsg, edges, documents = [], {}, None, None, [], {}
     for graph_id, g in graphs.items():
         nodes = [n for n in g.get("nodes") or [] if isinstance(n, dict) and n.get("id") is not None]
         by_id = {str(n["id"]): n for n in nodes}
@@ -227,19 +229,22 @@ def read(doc: dict, path: Path | None = None) -> Matrix:
                                   dict(n.get("data") or {}), graph_id, first.get(nid)))
         here = {nid for nid, n in by_id.items() if n.get("node_type") in UNIT_TYPES}
         for k, e in enumerate(g.get("edges") or []):
+            if isinstance(e, dict) and e.get("edge_type") == DOCUMENTED and str(e.get("source")) in here and str(e.get("target")) in by_id:
+                documents.setdefault(str(e["source"]), by_id[str(e["target"])])
             if isinstance(e, dict) and str(e.get("source")) in here and str(e.get("target")) in here:
                 edges.append(Edge(str(e.get("id") or f"{graph_id}:{k}"), str(e.get("edge_type") or ""),
                                   str(e["source"]), str(e["target"]), graph_id))
     g = graphs[active]
     code = g.get("code") or None
     return Matrix(path, active, _text(g.get("name")) or active, str(code) if code else None, units,
-                  list(epochs.values()), shift, epsg, list(graphs), edges)
+                  list(epochs.values()), shift, epsg, list(graphs), edges, documents=documents)
 
 
 def load(path: str | Path) -> Matrix:
     """The em.json at ``path`` (see :func:`read`), with the virtual units of the overlay beside it: their ``data`` has
     ``recon`` True. One that the em.json has by now, by its ``node_uuid`` or by its name, is only there once, as the
-    em.json has it. An overlay that cannot be read never stops the matrix."""
+    em.json has it, with what only the overlay says of it: the relations of time that the em.json does not decide, its
+    epoch when it has none, its document. An overlay that cannot be read never stops the matrix."""
     path = Path(path)
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
@@ -339,6 +344,8 @@ def _named(data: dict) -> list[dict]:
 def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: str) -> tuple[dict[str, str], dict[str, dict]]:
     """The units of the overlay ``added``, and their edges, into the ``graphs`` of an em.json just read. Returns the ids
     of the units of the overlay that the em.json has by now, with the id they have there, and the data of all of them."""
+    from .build import LATER, SAME_TIME  # it reads this module
+
     def rows(g: dict, key: str) -> list[dict]:
         return [x for x in g.get(key) or [] if isinstance(x, dict)]
 
@@ -371,11 +378,12 @@ def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: s
 
     # the units: in the em.json by now, or still of the overlay only
     alias, own, all_data, left_out = {}, {}, {}, set()  # own: id -> (its graph in the overlay, node)
+    papers, same_unit = {}, set()  # the documents; the units of the alias that are the same by their id
     for gid, g in added.items():
         for n in rows(g, "nodes"):
             nid, data = n["id"], n.get("data") or {}
-            if n["node_type"] not in UNIT_TYPES:  # the documents: the matrix has no use for them
-                left_out.add(nid)
+            if n["node_type"] not in UNIT_TYPES:
+                papers[nid] = n
                 continue
             said = str(data.get("sito") or "").strip()
             if called and (said not in (sites or called) if said else _site_of(gid) not in sites | called) and not of_here(nid):
@@ -384,7 +392,9 @@ def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: s
                 continue
             all_data[nid] = data
             same = uuids.get(str(data.get("node_uuid") or nid)) or uuids.get(nid) or (nid if nid in where else None)
-            if same is None and (same := names.get(_text(n.get("name")).casefold())) is not None:
+            if same is not None:
+                same_unit.add(nid)
+            elif (same := names.get(_text(n.get("name")).casefold())) is not None:
                 log.warning("%s: the em.json has another unit called %s (%s): that of the reconstruction (%s) is not shown", name,
                             _text(n.get("name")), same, nid)
             if same is not None:
@@ -402,7 +412,9 @@ def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: s
     links, near = [], {nid: [] for nid in own}
     for g in added.values():
         for e in rows(g, "edges"):
-            if not {e["source"], e["target"]} & left_out and {e["source"], e["target"]} & {*own}:  # else the em.json decides
+            ends = {e["source"], e["target"]}
+            # between units of the em.json it is said of the hypotheses that are there, not of who has only their name
+            if not ends & left_out and (ends & {*own} or (ends & same_unit and not ends & ({*alias} - same_unit))):
                 a, b = (x if x in own else there_is(x, (e["source"], e["target"])) for x in (e["source"], e["target"]))
                 links.append((e, a, b))
                 for x, other in ((a, b), (b, a)):
@@ -421,14 +433,53 @@ def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: s
         n = own[nid][1]
         graphs[home]["nodes"] = [*(graphs[home].get("nodes") or []), {**n, "data": {**all_data[nid], "recon": True}}]
 
-    for e, a, b in links:
+    earlier, same_time = {}, {}  # what the em.json says of the order of its units, and then also what is added
+
+    def in_time(e: dict) -> None:
+        a, b, kind = str(e.get("source")), str(e.get("target")), e.get("edge_type")
+        if kind in LATER:
+            earlier.setdefault(a, []).append(b)
+        elif kind == CONTEMPORARY or kind in SAME_TIME:
+            same_time.setdefault(a, []).append(b)
+            same_time.setdefault(b, []).append(a)
+
+    def reaches(a: str, b: str, back: bool) -> bool:
+        """Whether ``b`` is before ``a``; without ``back``, or of its time."""
+        seen, todo = set(), [(a, False)]
+        while todo:
+            x = todo.pop()
+            if x not in seen:
+                seen.add(x)
+                todo += [(y, True) for y in earlier.get(x[0], ())] + [(y, x[1]) for y in same_time.get(x[0], ())]
+        return (b, True) in seen or (not back and (b, False) in seen)
+
+    def decided(e: dict, a: str, b: str, home: str | None) -> bool:
+        """Whether the em.json has the last word on an edge of a unit that it has: it says the same, or the contrary."""
+        kind = e["edge_type"]
+        if kind == FIRST_EPOCH:
+            return any(x.get("edge_type") == kind and str(x.get("source")) == a for x in rows(graphs.get(home) or {}, "edges"))
+        if kind == CONTEMPORARY:
+            return reaches(a, b, True) or reaches(b, a, True) or any(
+                x.get("edge_type") == kind and {str(x.get("source")), str(x.get("target"))} == {a, b} for g in graphs.values() for x in rows(g, "edges"))
+        return kind in LATER and (b in earlier.get(a, ()) or reaches(b, a, False))
+
+    for g in graphs.values():
+        for e in rows(g, "edges"):
+            in_time(e)
+    for e, a, b in sorted(links, key=lambda link: not {*link[1:]} & {*own}):  # those of the units of the overlay only, first
         home = homes.get(a) or where.get(a)
+        if home and b in papers:
+            graphs[home]["nodes"] = [*(graphs[home].get("nodes") or []), papers[b]]
+            there[home][b] = papers.pop(b)
+        if not {a, b} & {*own} and decided(e, a, b, home):
+            continue
         if e["edge_type"] == FIRST_EPOCH and home and b not in there[home]:  # the ids of the epochs are of who wrote the em.json
-            epoch = _text((all_data[a].get("epoch") or {}).get("name") if a in all_data else "").strip().casefold()
+            epoch = _text((all_data.get(e["source"], {}).get("epoch") or {}).get("name")).strip().casefold()
             b = next((i for i, n in there[home].items() if epoch and n.get("node_type") == "EpochNode" and
                       _text(n.get("name")).strip().casefold() == epoch), b)
         if home and all(x in there[home] or homes.get(x) == home for x in (a, b)):
             graphs[home]["edges"] = [*(graphs[home].get("edges") or []), {**e, "source": a, "target": b}]
+            in_time({**e, "source": a, "target": b})
         else:
             log.warning("%s: %s from %s to %s left out, the em.json has no such node now, or in another graph", name, e["edge_type"], a, b)
     return alias, all_data

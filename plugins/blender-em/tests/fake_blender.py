@@ -36,6 +36,15 @@ def box(size=(2, 1, 3), at=(0, 0, 0), turn=0.0) -> tuple:
     return np.asarray(solid.vertices), np.asarray(solid.faces), matrix
 
 
+def _placed(matrix) -> np.ndarray:
+    """What glTF can say of a place: a rotation and a scale along the axes of the object, no shear."""
+    matrix = np.array(matrix, float)
+    scale = np.linalg.norm(matrix[:3, :3], axis=0)
+    u, _, v = np.linalg.svd(matrix[:3, :3] / scale)
+    matrix[:3, :3] = u @ v * scale
+    return matrix
+
+
 class Failed(Exception):
     pass
 
@@ -68,6 +77,7 @@ class FakeBlender:
         self.shift = [300000.0, 4500000.0, 99.0]  # ppg_shift of the scene, None: the live link never ran
         self.shapes = {}  # name: (vertices, faces, 4x4 matrix) of a mesh, Z up; a box when it is not here, None: no faces
         self.hidden = set()
+        self.instanced = {}  # an empty: the shape the collection it instances brings, with its name
 
     # -- of the user -----------------------------------------------------------------------------
 
@@ -223,8 +233,17 @@ class FakeBlender:
         if a.get("action") == "check":
             return "".join(f"{n}: 8v 12e 6f 12t | 2 x 1 x 3 | 1 shell(s) | watertight\n  info  volume 6000000 cm3\n"
                            for n in a["objects"])
-        names = a.get("objects") or list(self.objects)
-        return "\n".join(f"{n}: min (0, 0, 1) max (2, 1, 4) size (2, 1, 3)" for n in names)
+        lines = []
+        for n in a.get("objects") or list(self.objects):  # the corners of the box of the object, where they stand
+            shape = self.shapes.get(n, box()) if self.objects[n]["type"] == "MESH" else self.shapes.get(n)
+            vertices, _, matrix = shape or ([[0, 0, 0]], [], np.eye(4))
+            low, high = np.min(vertices, axis=0), np.max(vertices, axis=0)
+            corners = np.array([[x, y, z, 1] for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], high[2])])
+            world = (corners @ np.asarray(matrix, float).T)[:, :3]
+            low, high = world.min(0), world.max(0)
+            low_text, high_text, size = ("(" + ", ".join(f"{v:.3f}".rstrip("0").rstrip(".") for v in x) + ")" for x in (low, high, high - low))
+            lines.append(f"{n}: min {low_text} max {high_text} size {size}")
+        return "\n".join(lines)
 
     def _file(self, a):
         """Export to glTF, as Blender does: Y up, a node per object with its place, single precision."""
@@ -238,10 +257,12 @@ class FakeBlender:
                 raise Failed(f"Invalid arguments: '{n}' is hidden or not in the active view layer, so operators cannot act on it; make it visible first")
         up = np.array([[1, 0, 0, 0], [0, 0, 1, 0], [0, -1, 0, 0], [0, 0, 0, 1.0]])
         scene = trimesh.Scene()
-        for n in a["objects"]:
-            shape = self.shapes.get(n, box()) if self.objects[n]["type"] == "MESH" else self.shapes.get(n)
+        shapes = [(n, self.shapes.get(n, box()) if self.objects[n]["type"] == "MESH" else self.shapes.get(n)) for n in a["objects"]]
+        shapes += [self.instanced[n] for n in a["objects"] if n in self.instanced]
+        for n, shape in shapes:
             if shape is not None:
                 vertices, faces, matrix = shape
+                matrix = _placed(matrix)
                 mesh = trimesh.Trimesh(np.asarray(vertices, float) @ up[:3, :3].T, faces, process=False)
                 scene.add_geometry(mesh, node_name=n, geom_name=n + " mesh", transform=up @ np.asarray(matrix, float) @ up.T)
         raw = scene.export(file_type="glb") if scene.geometry else GLB_EMPTY

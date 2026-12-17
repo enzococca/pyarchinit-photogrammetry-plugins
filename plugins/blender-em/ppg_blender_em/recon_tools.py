@@ -26,6 +26,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
+
 from .emjson import Epoch, Matrix, Unit, _parsed
 from .mcp_client import _without_folders
 from .recon import TYPES, propose
@@ -120,17 +122,43 @@ def _shift(text) -> list[float] | None:
     return out if len(out) == 3 and all(map(math.isfinite, out)) else None
 
 
-def _solids(path: Path) -> set[str] | None:
-    """The names of the nodes of a glTF file that have faces; None when it cannot be read."""
+def _solids(path: Path) -> list[tuple[str, tuple]] | None:
+    """The nodes of a glTF file that have faces, in their scene: the name, and the two ends of the box their own box makes
+    where it stands, Z up - as the server says the bounds of an object. None when the file cannot be read."""
     try:
         with open(path, "rb") as f:
             magic, _, _, size, kind = struct.unpack("<4sIIII", f.read(20))
             doc = json.loads(f.read(size)) if magic == b"glTF" and kind == 0x4E4F534A else None
-        faces = [any(p.get("mode", 4) >= 4 and doc["accessors"][p["attributes"]["POSITION"]]["count"] >= 3 for p in m["primitives"])
-                 for m in doc.get("meshes", [])]
-        return {str(n.get("name")) for n in doc.get("nodes", []) if "mesh" in n and faces[n["mesh"]]}
+        out, todo = [], [(i, np.eye(4)) for i in doc["scenes"][doc.get("scene", 0)].get("nodes", [])]
+        while todo:
+            i, above = todo.pop()
+            node = doc["nodes"][i]
+            place = above @ _place(node)
+            todo += [(k, place) for k in node.get("children", [])]
+            ends = [doc["accessors"][p["attributes"]["POSITION"]] for p in doc["meshes"][node["mesh"]]["primitives"]
+                    if p.get("mode", 4) >= 4] if "mesh" in node else []
+            ends = [(a["min"], a["max"]) for a in ends if a["count"] >= 3]
+            if ends:
+                low, high = np.min([a for a, _ in ends], axis=0), np.max([b for _, b in ends], axis=0)
+                corners = np.array([[x, y, z, 1] for x in (low[0], high[0]) for y in (low[1], high[1]) for z in (low[2], high[2])])
+                world = (corners @ place.T)[:, :3] @ [[1, 0, 0], [0, 0, 1], [0, -1, 0]]  # (x, y, z) -> (x, -z, y)
+                out.append((str(node.get("name")), (world.min(0).tolist(), world.max(0).tolist())))
+        return out
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, struct.error):
         return None
+
+
+def _place(node: dict) -> np.ndarray:
+    """The matrix of a node of glTF: as it says it, else of its translation, rotation (x, y, z, w) and scale."""
+    if "matrix" in node:
+        return np.array(node["matrix"], float).reshape(4, 4).T
+    x, y, z, w = node.get("rotation", (0, 0, 0, 1))
+    out = np.eye(4)
+    out[:3, :3] = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]]) * node.get("scale", (1, 1, 1))
+    out[:3, 3] = node.get("translation", (0, 0, 0))
+    return out
 
 
 # -- the session -----------------------------------------------------------------------------------
@@ -216,7 +244,8 @@ class LiveSession:
     def export(self, objects: list[str], path: Path) -> list[float]:
         """The ``objects`` of a reconstruction, and nothing else, into the glTF file ``path``. Returns the shift of the
         scene. It changes nothing in Blender, and is not offered to the model. Raises :class:`Refused` when one of them
-        is not there, is not of PPG Ricostruzioni, is of the context, is hidden or has no faces."""
+        is not there, is not of PPG Ricostruzioni, is of the context, is hidden or has no faces, when something else came
+        along, and when a shape in the file is not the one in Blender."""
         with self._lock:
             self._until = time.monotonic() + SECONDS
             scene = self._listing()
@@ -244,12 +273,27 @@ class LiveSession:
                     raise Refused(t("«{0}» è nascosto in Blender: mostralo, poi riprova",
                                     "'{0}' is hidden in Blender: show it, then try again").format(hidden[1])) from exc
                 raise
-            solid = _solids(path)
-            if solid is None:
+            solids = _solids(path)
+            if solids is None:
                 raise Refused(t("Blender non ha scritto il file della ricostruzione", "Blender did not write the file of the reconstruction"))
-            empty = [n for n, o in found.items() if o["type"] == "MESH" and n not in solid]
-            if empty or not solid:
+            names = [n for n, _ in solids]
+            empty = [n for n, o in found.items() if o["type"] == "MESH" and n not in names]
+            if empty or not solids:
                 raise Refused(t("Senza geometria: {0}", "Without geometry: {0}").format(", ".join(empty or objects)))
+            more = sorted({n for n in names if n not in found or names.count(n) > 1})
+            if more:  # an empty that instances a collection
+                raise Refused(t("Con gli oggetti della ricostruzione Blender ha esportato anche {0}: togli le istanze di collezione, o rendile reali "
+                                "(Oggetto > Applica > Rendi reali le istanze)", "With the objects of the reconstruction Blender exported {0} too: "
+                                "remove the collection instances, or make them real (Object > Apply > Make Instances Real)").format(", ".join(more)))
+            there = self._boxes(names)
+            for name, box in solids:
+                size = max(h - a for a, h in zip(*there[name]))
+                # the server says millimetres; the box of a curve is not always the one of its surface
+                slack = 0.002 + 1e-5 * max(abs(v) for v in (*box[0], *box[1])) + (0 if found[name]["type"] == "MESH" else 0.05 * size)
+                if any(abs(x - y) > slack for p, q in zip(box, there[name]) for x, y in zip(p, q)):
+                    raise Refused(t("«{0}» nel file non ha la forma che ha in Blender: applica la scala a lui e agli oggetti da cui dipende "
+                                    "(Ctrl+A > Scala), poi riprova", "'{0}' has not in the file the shape it has in Blender: apply the scale to it "
+                                    "and to its parents (Ctrl+A > Scale), then try again").format(name))
             return shift
 
     # -- reading -------------------------------------------------------------------------------
@@ -572,16 +616,23 @@ class LiveSession:
             answer["left_out"] = context
         return answer
 
-    def _measures(self, names: list[str]) -> dict:
-        """Size, height, footprint of the box and, when every mesh is closed, volume of the objects together."""
-        text = str(self._ask("measure", {"action": "bounds", "objects": names, "limit": len(names)}).get("text", ""))
-        low, high, boxes = [float("inf")] * 3, [float("-inf")] * 3, {}
-        for line in text.split("\n"):
-            found = re.fullmatch(r"(.+): min \((.+?)\) max \((.+?)\) size \(.+?\)", line)
-            if found and found[1] in names:
-                boxes[found[1]] = [[float(x) for x in found[k].split(", ")] for k in (2, 3)]
+    def _boxes(self, names: list[str]) -> dict[str, list]:
+        """The two ends of the box of each object in the scene."""
+        boxes: dict[str, list] = {}
+        for k in range(0, len(names), 100):  # a long answer is cut
+            part = names[k:k + 100]
+            text = str(self._ask("measure", {"action": "bounds", "objects": part, "limit": len(part)}).get("text", ""))
+            for line in text.split("\n"):
+                found = re.fullmatch(r"(.+): min \((.+?)\) max \((.+?)\) size \(.+?\)", line)
+                if found and found[1] in part:
+                    boxes[found[1]] = [[float(x) for x in found[i].split(", ")] for i in (2, 3)]
         if {*boxes} != {*names}:
             raise Refused(t("Le misure degli oggetti non si leggono", "The measures of the objects cannot be read"))
+        return boxes
+
+    def _measures(self, names: list[str]) -> dict:
+        """Size, height, footprint of the box and, when every mesh is closed, volume of the objects together."""
+        low, high, boxes = [float("inf")] * 3, [float("-inf")] * 3, self._boxes(names)
         for a, b in boxes.values():
             low, high = [min(p) for p in zip(low, a)], [max(p) for p in zip(high, b)]
         size = [round(h - a, 3) for a, h in zip(low, high)]
