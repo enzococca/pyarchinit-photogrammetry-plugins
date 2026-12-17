@@ -1,0 +1,614 @@
+"""The tools the assistant of the program builds reconstructions with, in the Blender opened by the plugin.
+
+:func:`assistant_tools` gives the program six tools - ``scene``, ``measure``, ``look``, ``build``, ``undo`` and
+``recon_propose`` - over a :class:`LiveSession`: the MCP client of rust-blender-mcp, the Blender it speaks to and
+the Extended Matrix of the site. They are a curated part of the server's own tools: no Python, no files, no
+renders. What ``build`` may change is judged by :mod:`.recon_guard` on a listing of the scene read just before;
+what is refused never reaches Blender.
+
+A build is one batch of the server, all or nothing and one step of undo: the collections that are missing, the
+steps of the model, the marks of what is only illustrative and, last, a number written on ``PPG Ricostruzioni``.
+By that number :meth:`LiveSession` undoes its own builds and never a change of the user.
+
+The tools run in the thread of the assistant: nothing here touches Qt, and every wait has an end.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from .emjson import Epoch, Matrix, Unit, _parsed
+from .mcp_client import _without_folders
+from .recon_guard import (CONTEXT, ILLUSTRATIVE, LINK, MEASURE, MODIFIERS, NAME_BYTES, RECON, Refused, fields, guard,
+                          judge, matches, read_scene)
+from .texts import t
+
+log = logging.getLogger(__name__)
+
+ANSWER = 3600  # characters of an answer: the program cuts a longer one anywhere (TOOL_RESULT_CHARS)
+SECONDS = 240.0  # of one tool, over all its calls to the server
+ROUNDS = 40  # tool calls the program grants a request
+TYPES = ("USVs", "USVn", "VSF")  # the virtual units of the Extended Matrix a proposal may be
+STEP = "ppg_step"  # custom property of PPG Ricostruzioni: the last build
+_DEAD = re.compile(r"no (reachable )?Blender|Lost the connection to Blender|no instance with pid", re.IGNORECASE)
+_HIDDEN = re.compile(r"shift|epsg|(^|_)crs(_|$)", re.IGNORECASE)  # where the scene lies on Earth
+# the custom properties that serve the live link, not the reader
+_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id")}
+
+
+def _dead() -> Refused:
+    return Refused(t("Blender non risponde: riaprilo dal pannello del plugin e riprova",
+                     "Blender does not answer: open it again from the pane of the plugin and retry"))
+
+
+# -- answers ---------------------------------------------------------------------------------------
+
+def _size(value) -> int:
+    return len(json.dumps(value, ensure_ascii=False, default=str))
+
+
+def _clean(value):
+    """``value`` without the folders of the paths and without the shift of the scene."""
+    if isinstance(value, str):
+        return _without_folders(value)
+    if isinstance(value, dict):
+        return {_without_folders(str(k)): _clean(v) for k, v in value.items() if not _HIDDEN.search(str(k))}
+    if isinstance(value, (list, tuple)):
+        return [_clean(v) for v in value]
+    return value
+
+
+def _cut(value, rows: int, chars: int):
+    """``value`` with the long lists and texts cut, each saying how much is left out; a vector stays whole."""
+    if isinstance(value, str):
+        return value if len(value) <= chars else f"{value[:chars]} ... (+{len(value) - chars})"
+    if isinstance(value, dict):
+        out = {}
+        for key, v in value.items():
+            out[key] = _cut(v, rows, chars)
+            if isinstance(v, list) and len(v) > max(rows, 4):
+                out[f"{key}_left_out"] = len(v) - len(out[key])
+        return out
+    if isinstance(value, list):
+        return [_cut(v, rows, chars) for v in (value if len(value) <= 4 else value[:max(rows, 4)])]
+    return value
+
+
+def _bounded(answer: dict, limit: int = ANSWER) -> dict:
+    """``answer`` within ``limit`` characters of JSON."""
+    if _size(answer) <= limit:
+        return answer
+    for rows, chars in ((60, 1500), (30, 1000), (15, 600), (8, 300), (4, 150), (4, 60)):
+        out = _cut(answer, rows, chars)
+        if _size(out) <= limit:
+            return out
+    return {"text": json.dumps(answer, ensure_ascii=False, default=str)[:limit // 2], "cut": True}
+
+
+# -- the session -----------------------------------------------------------------------------------
+
+@dataclass
+class _Build:
+    """A build of the session that can be undone: its mark, the mark before it, the turn and its objects then."""
+
+    mark: str
+    before: str | None
+    turn: int
+    objects: list[str]
+
+
+class LiveSession:
+    """The Blender a conversation builds in.
+
+    ``client`` answers ``call(name, arguments) -> dict`` and ``alive()``, as :class:`.mcp_client.McpClient`;
+    ``pid`` is the Blender it must speak to; ``folders`` the ones of the project (for the caller); ``matrix`` the
+    Extended Matrix, None without an em.json. ``propose(dict) -> dict`` takes a proposal and returns its ``id``:
+    unless one is given, the proposals stay in ``proposals``. ``turn_objects`` are the objects built since
+    :meth:`new_turn`.
+    """
+
+    def __init__(self, client, pid: int | None = None, folders=None, matrix: Matrix | None = None,
+                 propose: Callable[[dict], dict] | None = None):
+        self.client, self.pid, self.folders, self.matrix = client, pid, folders, matrix
+        self.propose = propose or self._remember
+        self.proposals: dict[str, dict] = {}
+        self.turn_objects: list[str] = []
+        self._turn = 0
+        self._token, self._count = uuid.uuid4().hex[:8], 0
+        self._builds: list[_Build] = []
+        self._late: _Build | None = None  # sent, and not known to have ended
+        self._materials: set[str] = set()  # made here
+        self._lock = threading.Lock()
+        self._until = 0.0
+        self._tools = {"scene": self._scene, "measure": self._measure, "look": self._look, "build": self._build,
+                       "undo": self._undo, "recon_propose": self._propose}
+
+    def new_turn(self) -> None:
+        """A new request of the user: what is built from now on is what it proposes."""
+        self.turn_objects = []
+        self._turn += 1
+
+    def run(self, tool: str, arguments: dict) -> dict:
+        """The answer of one of the tools, ``{"error": ...}`` when it is refused or fails; never raises."""
+        with self._lock:
+            self._until = time.monotonic() + SECONDS
+            try:
+                if tool not in self._tools:
+                    raise Refused(t("Lo strumento «{0}» non c'è", "There is no tool '{0}'").format(tool))
+                if not isinstance(arguments, dict):
+                    fields(arguments, {}, tool)
+                answer = self._tools[tool](arguments)
+            except Refused as exc:
+                answer = {"error": str(exc)}
+            except Exception as exc:  # the conversation goes on
+                log.exception("the assistant tool %s failed", tool)
+                answer = {"error": t("{0}: errore imprevisto ({1})", "{0}: unexpected error ({1})").format(tool, type(exc).__name__)}
+            return _bounded(_clean(answer))
+
+    def _ask(self, tool: str, arguments: dict) -> dict:
+        """The answer of the server; raises :class:`Refused` with its error."""
+        if self.client is None or not self.client.alive():
+            raise _dead()
+        if time.monotonic() > self._until:
+            raise Refused(t("Blender è troppo lento: operazione interrotta", "Blender is too slow: the operation was given up"))
+        answer = self.client.call(tool, {**arguments, **({} if self.pid is None else {"instance": self.pid})})
+        if not isinstance(answer, dict):
+            raise Refused(t("Risposta non riconosciuta di Blender", "An unknown answer of Blender"))
+        if "error" in answer:
+            error = str(answer["error"])
+            raise _dead() if not self.client.alive() or _DEAD.search(error) else Refused(error)
+        return answer
+
+    def _listing(self) -> dict:
+        return read_scene(self._ask, self._materials)
+
+    # -- reading -------------------------------------------------------------------------------
+
+    def _scene(self, arguments: dict) -> dict:
+        fields(arguments, {"names": MEASURE["objects"], "epoch": lambda v: isinstance(v, str),
+                           "offset": MEASURE["offset"]}, "scene")
+        names, offset = arguments.get("names"), arguments.get("offset", 0)
+        epoch = self._epoch(arguments["epoch"]) if arguments.get("epoch") else None
+        scene = self._listing()
+        objects = {n: o for n, o in scene["objects"].items() if o["ppg"]}
+        proxies = {o["props"].get(LINK + "node_id"): n for n, o in reversed(objects.items())}
+        chosen = self._ask("scene", {"fields": ["props"], "selected": True, "limit": 200}).get("data")
+        chosen = {o.get("name") for o in chosen["objects"]} if isinstance(chosen, dict) and isinstance(chosen.get("objects"), list) else set()
+
+        def wanted(*labels) -> bool:
+            return names is None or any(matches(p, label) for p in names for label in labels if label)
+
+        units = [u for u in (self.matrix.units if self.matrix else []) if (epoch is None or u.epoch is epoch) and
+                 wanted(u.name, proxies.get(u.id))]
+        if epoch is not None:
+            of_epoch = {proxies.get(u.id) for u in units}
+            objects = {n: o for n, o in objects.items() if n in of_epoch or {*o["collections"]} & {*self._folders_of(epoch)}}
+        rows = [("units", self._unit(u, proxies)) for u in units]
+        rows += [("objects", self._object(n, o)) for n, o in objects.items() if wanted(n)]
+        answer: dict = {"units": [], "units_total": len(units), "objects": [], "objects_total": len(rows) - len(units)}
+        if offset == 0:
+            mine = [u.name for u in (self.matrix.units if self.matrix else []) if proxies.get(u.id) in chosen]
+            answer["selected_units"] = mine[:40]
+            answer["epochs"] = [{"name": e.name, "start": e.start, "end": e.end} for e in (self.matrix.epochs if self.matrix else [])][:30]
+            if self.matrix is None:
+                answer["note"] = "no Extended Matrix (em.json): units, epochs and relations are unknown"
+        room, at = ANSWER - _size(answer) - 60, offset
+        for kind, row in rows[offset:]:
+            row = _bounded(_clean(row), 900)
+            room -= _size(row) + 2
+            if room < 0 and at > offset:
+                answer["next_offset"] = at
+                break
+            answer[kind].append(row)
+            at += 1
+        return answer
+
+    def _unit(self, unit: Unit, proxies: dict) -> dict:
+        names = {u.id: u.name for u in self.matrix.units}
+        relations: dict[str, list] = {}
+        for e in self.matrix.edges:
+            if e.source == unit.id and e.target in names:
+                relations.setdefault(e.edge_type, []).append(names[e.target])
+            elif e.target == unit.id and e.source in names:
+                relations.setdefault(f"{e.edge_type} (inverse)", []).append(names[e.source])
+        out = {"name": unit.name, "type": unit.tipo, "area": unit.area, "epoch": unit.epoch.name if unit.epoch else None,
+               "relations": relations, "description": unit.description[:200], "object": proxies.get(unit.id)}
+        return {k: v for k, v in out.items() if v or k in ("epoch", "relations")}
+
+    @staticmethod
+    def _object(name: str, o: dict) -> dict:
+        props = {k: v for k, v in o["props"].items() if k not in _LINKS and isinstance(v, (bool, int, float, str))}
+        out = {"name": name, "type": o["type"], "collection": ", ".join(o["collections"]), "writable": o["writable"],
+               "parent": o["parent"], "materials": o["materials"], "properties": props}
+        return {k: v for k, v in out.items() if v or k == "writable"}
+
+    def _read(self, tool: str, arguments: dict) -> dict:
+        answer = self._ask(tool, arguments)
+        return {k: answer[k] for k in ("data", "text") if answer.get(k)} or answer
+
+    def _measure(self, arguments: dict) -> dict:
+        return self._read("measure", fields(arguments, MEASURE, "measure"))
+
+    def _look(self, arguments: dict) -> dict:
+        refusal = guard("look", arguments, {})
+        if refusal:
+            raise Refused(refusal)
+        return self._read("look", {**arguments, "size": 256})  # the picture stays behind: a small one is enough
+
+    # -- the matrix ----------------------------------------------------------------------------
+
+    def _epoch(self, name) -> Epoch:
+        epochs = self.matrix.epochs if self.matrix else []
+        wanted = str(name or "").strip().casefold()
+        found = next((e for e in epochs if wanted and wanted in (e.name.strip().casefold(), e.id.casefold())), None)
+        if found is None:
+            raise Refused(t("L'epoca «{0}» non c'è nella matrice. Epoche: {1}", "There is no epoch '{0}' in the matrix. Epochs: {1}")
+                          .format(str(name or "")[:80], ", ".join(e.name for e in epochs) or "-"))
+        return found
+
+    @staticmethod
+    def _folders_of(epoch: Epoch) -> list[str]:
+        """The names the collection of an epoch may have: its own, or another when the user has one of that name."""
+        name = re.sub(r"[^\S ]|\s{2,}", " ", epoch.name).replace(", ", " - ").strip() or epoch.id
+        name = "".join(c for c in name if c.isprintable())
+        while len(name.encode()) > NAME_BYTES - 19:
+            name = name[:-1].rstrip()
+        return [name, f"{name} (ricostruzioni)", *(f"{name} (ricostruzioni {k})" for k in range(2, 6))]
+
+    def _unit_named(self, name) -> dict:
+        """The unit of the matrix called ``name``: its name, its id, or the number alone when one unit has it."""
+        wanted = str(name).strip()
+        exact = [u for u in self.matrix.units if wanted and wanted.casefold() in (u.name.casefold(), u.id.casefold())]
+        if not exact:
+            part = _parsed(wanted) or {"us": wanted}
+            exact = [u for u in self.matrix.units if part["us"] and u.us.casefold() == part["us"].casefold() and
+                     (not part.get("area") or part["area"] == u.area) and
+                     ((part.get("tipo") or "US").upper() == "US" or part["tipo"].casefold() == u.tipo.casefold())]
+        if len(exact) != 1:
+            raise Refused(t("L'unità «{0}» non c'è nella matrice", "There is no unit '{0}' in the matrix").format(wanted[:80]) if not exact else
+                          t("L'unità «{0}» non è una sola: {1}", "'{0}' is more than one unit: {1}").format(wanted[:80], ", ".join(u.name for u in exact[:8])))
+        return {"id": exact[0].id, "name": exact[0].name}
+
+    # -- building ------------------------------------------------------------------------------
+
+    def _free(self, kind: str, names: list[str]) -> list[str]:
+        """The names nothing of the whole file has: the listing only knows the scene that is open."""
+        if not names:
+            return []
+        data = self._ask("batch", {"steps": [{"op": "inspect", "args": {"target": f"{kind}:{n}"}} for n in names], "atomic": False}).get("data")
+        results = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(results, list) or len(results) != len(names):
+            raise Refused(t("Non si può verificare se i nomi nuovi sono liberi: nulla è stato modificato",
+                            "Whether the new names are free cannot be checked: nothing was changed"))
+        return [n for n, r in zip(names, results) if r.get("ok") is False and f"no {kind} named" in str(r.get("text"))]
+
+    def _mark(self) -> str | None:
+        """The mark of the last build, None without any."""
+        try:
+            answer = self._ask("inspect", {"target": f"collection:{RECON}", "depth": 0})
+        except Refused as exc:
+            if "no collection named" in str(exc):
+                return None
+            raise
+        found = re.search(r'\["' + STEP + r'"\]: "([^"\r\n]*)"', str(answer.get("text", "")))
+        return found[1] if found else None
+
+    def _where(self, scene: dict, epoch, context: bool) -> tuple[str, list[dict]]:
+        """The collection of the new objects, and the steps that create the missing ones (added to ``scene``)."""
+        collections, steps = scene["collections"], []
+
+        def make(name: str, parent: str, illustrative: bool) -> None:
+            if not self._free("collection", [name]):
+                raise Refused(t("La collezione «{0}» c'è nel file ma non in questa scena: rimettila nella scena e riprova",
+                                "The collection '{0}' is in the file but not in this scene: put it back and retry").format(name))
+            steps.append({"op": "object", "args": {"action": "collection", "collection": name, "parent": parent, "options": {"mode": "create"}}})
+            collections[name] = {"parent": parent, "writable": True, "context": illustrative, "ppg": True}
+
+        if RECON not in collections:  # it also bears the mark of the build
+            make(RECON, scene["root"], False)
+        if context:
+            if CONTEXT not in collections:
+                make(CONTEXT, scene["root"], True)
+            return CONTEXT, steps
+        if epoch is None:
+            return RECON, steps
+        for name in self._folders_of(self._epoch(epoch)):
+            there = collections.get(name)
+            if there is None and self._free("collection", [name]):
+                make(name, RECON, False)
+                return name, steps
+            if there and there["writable"] and there["parent"] == RECON:
+                return name, steps
+        raise Refused(t("Nessun nome libero per la collezione dell'epoca «{0}»", "No free name for the collection of the epoch '{0}'").format(epoch))
+
+    def _build(self, arguments: dict) -> dict:
+        fields(arguments, {"tool": lambda v: isinstance(v, str), "arguments": lambda v: isinstance(v, dict),
+                           "epoch": lambda v: isinstance(v, str), "context": lambda v: isinstance(v, bool)}, "build")
+        if not {"tool", "arguments"} <= {*arguments}:
+            raise Refused(t("build: servono «tool» e «arguments»", "build: 'tool' and 'arguments' are needed"))
+        epoch, context = arguments.get("epoch") or None, arguments.get("context", False)
+        if epoch and context:
+            raise Refused(t("build: o un'epoca o il contesto ambientale, non tutti e due", "build: an epoch or the environment, not both"))
+        if epoch:
+            self._epoch(epoch)
+        scene = self._listing()
+        before = {*scene["objects"]}
+        mark = self._sync()
+        into, steps = self._where(scene, epoch, context)
+        plan = judge(arguments["tool"], arguments["arguments"], scene, into)
+        names = list(dict.fromkeys(plan.names))
+        taken = {*names} - {*self._free("object", names)}
+        if taken:
+            raise Refused(t("Il nome «{0}» è già di un oggetto del file: scegline un altro",
+                            "The name '{0}' already belongs to an object of the file: choose another").format(sorted(taken)[0]))
+        first = len(steps)
+        steps += [{**s, "id": f"step {n}"} for n, s in enumerate(plan.steps, 1)]
+        for name in plan.fresh:  # a copy of a proxy or of the survey is not one for the live link
+            links = [k for k in plan.objects[name]["props"] if k.startswith(LINK)]
+            if links:
+                steps.append({"op": "object", "args": {"action": "custom_props", "objects": [name], "unset": links}})
+        illustrative = [n for n in plan.fresh if plan.objects[n]["context"]]
+        if illustrative:
+            steps.append({"op": "object", "args": {"action": "custom_props", "objects": illustrative, "props": {ILLUSTRATIVE: True}}})
+        self._count += 1
+        build = _Build(f"{self._token}-{self._count}", mark, self._turn, list(self.turn_objects))
+        steps.append({"op": "set", "args": {"target": f"collection:{RECON}", "values": {f'["{STEP}"]': build.mark}}})
+        call = {"steps": steps, "atomic": True, "label": "PPG assistant"}
+        if scene["revision"] is not None:
+            call["expected_revision"] = scene["revision"]
+        self._late = build
+        results: list = []
+        try:
+            data = self._ask("batch", call).get("data")
+            results = data.get("results") if isinstance(data, dict) and isinstance(data.get("results"), list) else []
+        except Refused:
+            try:  # it may have ended after the time given to it
+                done = self._mark() == build.mark
+            except Refused:
+                done = False
+            if not done:
+                raise
+        self._builds.append(build)
+        self._late = None
+        self._materials |= {*plan.materials}
+        try:
+            after = {n: o for n, o in self._listing()["objects"].items() if o["writable"]}
+        except Refused:
+            after = plan.objects
+        created = [n for n in after if n not in before and n not in plan.renamed]
+        back = {old: new for new, old in plan.renamed.items()}
+        kept = [back.get(n, n) for n in self.turn_objects]
+        self.turn_objects = [n for n in dict.fromkeys(kept + created) if n in after]
+        answer: dict = {"done": True, "created": created}
+        places = {c for n in created for c in after[n]["collections"]}
+        if len(places) == 1:
+            answer["collection"] = places.pop()
+        answer["steps"] = [{"step": n, "tool": s["op"], **{k: r[k] for k in ("text", "data") if r.get(k)}}
+                           for n, (s, r) in enumerate(zip(plan.steps, results[first:]), 1) if isinstance(r, dict)]
+        return answer
+
+    # -- undoing -------------------------------------------------------------------------------
+
+    def _sync(self) -> str | None:
+        """The mark in the scene, after which the builds the user has undone by hand are forgotten."""
+        mark = self._mark()
+        if self._late is not None and mark == self._late.mark:  # it ended, after all
+            self._builds.append(self._late)
+        self._late = None
+        while self._builds and self._builds[-1].mark != mark:
+            self._builds.pop()
+        return mark
+
+    def _undo(self, arguments: dict) -> dict:
+        fields(arguments, {"steps": lambda v: isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 64}, "undo")
+        self._sync()
+        undone, why = 0, t("Non c'è nulla da annullare di questa sessione", "There is nothing of this session to undo")
+        for _ in range(arguments.get("steps", 1)):
+            if not self._builds:
+                break
+            build = self._builds[-1]
+            said = re.search(r"Undid (\d+)", str(self._ask("undo", {"steps": 1}).get("text", "")))
+            if self._mark() != build.before:
+                if said is None or int(said[1]):  # the last step was of the user: done again
+                    self._ask("undo", {"steps": 1, "redo": True})
+                why = t("Dopo l'ultima costruzione c'è una modifica dell'utente, che non si annulla da qui: usa Ctrl+Z in Blender",
+                        "After the last build there is a change of the user, which is not undone from here: use Ctrl+Z in Blender")
+                break
+            self._builds.pop()
+            undone += 1
+            if build.turn == self._turn:
+                self.turn_objects = build.objects
+        if not undone:
+            raise Refused(why)
+        return {"undone": undone, "left": len(self._builds)}
+
+    # -- proposals -----------------------------------------------------------------------------
+
+    def _remember(self, proposal: dict) -> dict:
+        key = f"p{len(self.proposals) + 1}"
+        self.proposals[key] = proposal
+        return {"id": key}
+
+    def _propose(self, arguments: dict) -> dict:
+        words = lambda v: isinstance(v, str) and bool(v.strip())  # noqa: E731
+        refs = lambda v: isinstance(v, list) and len(v) <= 50 and all(map(words, v))  # noqa: E731
+        fields(arguments, {"name": words, "type": lambda v: isinstance(v, str), "completes": refs, "rests_on": refs,
+                           "epoch": lambda v: v is None or isinstance(v, str), "part": lambda v: v in ("missing", "whole"),
+                           "method": words, "objects": MEASURE["objects"]}, "recon_propose")
+        for key in ("name", "method"):
+            if key not in arguments:
+                raise Refused(t("recon_propose: manca «{0}»", "recon_propose: '{0}' is missing").format(key))
+        kind, part = arguments.get("type", TYPES[0]), arguments.get("part", "missing")
+        if kind not in TYPES:
+            raise Refused(t("recon_propose: il tipo è uno tra {0}", "recon_propose: the type is one of {0}").format(", ".join(TYPES)))
+        if self.matrix is None:
+            raise Refused(t("Senza un em.json del sito non c'è matrice in cui proporre la ricostruzione",
+                            "Without an em.json of the site there is no matrix to propose the reconstruction in"))
+        epoch = self._epoch(arguments.get("epoch"))
+        completes, rests_on = ([self._unit_named(n) for n in arguments.get(k, [])] for k in ("completes", "rests_on"))
+        if not completes and not rests_on:
+            raise Refused(t("recon_propose: di' quali unità completa (completes) o su quali poggia (rests_on)",
+                            "recon_propose: say which units it completes (completes) or rests on (rests_on)"))
+        known = self._listing()["objects"]
+        names = self.turn_objects if "objects" not in arguments else \
+            [n for p in arguments["objects"] for n in ([p] if p in known else [n for n in known if matches(p, n)] or [p])]
+        names = list(dict.fromkeys(names))
+        context = [n for n in names if n in known and known[n]["context"]]
+        if known.get(arguments["name"], {}).get("context") or (context and ("objects" in arguments or len(context) == len(names))):
+            raise Refused(t("Gli oggetti di «{0}» illustrano l'ambiente (piante, terreno, acqua): non sono ipotesi su un'unità e non si "
+                            "propongono come unità virtuali", "The objects of '{0}' illustrate the environment (plants, ground, water): "
+                            "they are no hypothesis on a unit and are not proposed as virtual units").format(CONTEXT))
+        names = [n for n in names if n not in context]
+        if not names:
+            raise Refused(t("In questa richiesta non è stato costruito nulla: indica gli oggetti in «objects»",
+                            "Nothing was built in this request: name the objects in 'objects'"))
+        elsewhere = {f: e.name for e in self.matrix.epochs if e is not epoch for f in self._folders_of(e)}
+        for name in names:
+            if name not in known or not known[name]["writable"]:
+                raise Refused(t("«{0}» non è tra gli oggetti di {1}", "'{0}' is not among the objects of {1}").format(name[:80], RECON))
+            other = next((elsewhere[c] for c in known[name]["collections"] if c in elsewhere), None)
+            if other:
+                raise Refused(t("«{0}» è costruito nell'epoca «{1}», non in «{2}»", "'{0}' is built in the epoch '{1}', not in '{2}'")
+                              .format(name, other, epoch.name))
+        proposal = {"name": arguments["name"].strip(), "type": kind, "part": part, "epoch": {"id": epoch.id, "name": epoch.name},
+                    "completes": completes, "rests_on": rests_on, "method": arguments["method"].strip(), "objects": names,
+                    "measures": self._measures(names)}
+        taken = self.propose(dict(proposal))
+        if "error" in taken:
+            return {"error": taken["error"]}
+        answer = {**{k: v for k, v in taken.items() if k != "id"}, "proposal": taken.get("id"), **proposal, "epoch": epoch.name,
+                  "completes": [u["name"] for u in completes], "rests_on": [u["name"] for u in rests_on]}
+        if context:
+            answer["left_out"] = context
+        return answer
+
+    def _measures(self, names: list[str]) -> dict:
+        """Size, height, footprint of the box and, when every mesh is closed, volume of the objects together."""
+        text = str(self._ask("measure", {"action": "bounds", "objects": names, "limit": len(names)}).get("text", ""))
+        low, high, boxes = [float("inf")] * 3, [float("-inf")] * 3, {}
+        for line in text.splitlines():
+            found = re.fullmatch(r"(.+): min \((.+?)\) max \((.+?)\) size \(.+?\)", line)
+            if found and found[1] in names:
+                boxes[found[1]] = [[float(x) for x in found[k].split(", ")] for k in (2, 3)]
+        if {*boxes} != {*names}:
+            raise Refused(t("Le misure degli oggetti non si leggono", "The measures of the objects cannot be read"))
+        for a, b in boxes.values():
+            low, high = [min(p) for p in zip(low, a)], [max(p) for p in zip(high, b)]
+        size = [round(h - a, 3) for a, h in zip(low, high)]
+        out: dict = {"size_m": size, "height_m": size[2], "box_footprint_m2": round(size[0] * size[1], 3)}
+        text = str(self._ask("measure", {"action": "check", "profile": "print", "objects": names}).get("text", ""))
+        volumes = re.findall(r"^  info  volume (\d+(?:\.\d+)?) cm3$", text, re.MULTILINE)
+        if len(volumes) == len(names):
+            out["volume_m3"] = round(sum(map(float, volumes)) / 1e6, 4)
+        else:
+            out["volume"] = "not measured: not every mesh is closed"
+        return out
+
+
+# -- the tools offered -----------------------------------------------------------------------------
+
+_LIMIT = f"You write only in the collection '{RECON}' (one child collection per epoch) and in '{CONTEXT}'; proxies, survey, " \
+         "cameras and everything else in the file are read-only."
+_NAMES = {"type": "array", "items": {"type": "string"}, "description": "object names, or globs with * and ?"}
+_V3 = {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
+
+
+def _schema(properties: dict, *required: str) -> dict:
+    return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
+
+
+def _offered() -> list[tuple[str, str, dict]]:
+    """Name, description and parameters of the tools, for the model."""
+    number, flag, text = {"type": "number"}, {"type": "boolean"}, {"type": "string"}
+    return [
+        ("scene",
+         "What is in the Blender scene: the stratigraphic units of the Extended Matrix (type, area, epoch, relations, the "
+         "object that is their proxy), the epochs, the units the user selected in Blender, and the objects of the project "
+         "with their custom properties and whether you may change them. Coordinates are metres in a local frame, Z up. "
+         "Call it first; a long list comes in pages: pass next_offset as offset.",
+         _schema({"names": {**_NAMES, "description": "only the units and objects of these names or globs"},
+                  "epoch": {**text, "description": "only what belongs to this epoch"}, "offset": {"type": "integer", "minimum": 0}})),
+        ("measure",
+         "Measure in Blender, changing nothing. action: bounds (boxes of objects), distance (first two objects), raycast (origin, "
+         "direction or rays), nearest (points), surface_sample (heights of a surface on a grid), section (cut by the plane through "
+         "origin of normal direction), overlaps, islands, placement (objects on ground), check (closed mesh, volume with "
+         "profile=print), camera_pick. Measure the remains before you build on them.",
+         _schema({"action": {"type": "string", "enum": ["bounds", "distance", "raycast", "nearest", "surface_sample", "section",
+                                                        "overlaps", "islands", "placement", "check", "camera_pick"]},
+                  "objects": _NAMES, "origin": _V3, "direction": _V3, "max_distance": number,
+                  "points": {"type": "array", "items": _V3}, "spacing": number, "bounds": {"type": "array", "items": _V3},
+                  "rays": {"type": "array", "items": _schema({"origin": _V3, "direction": _V3, "max_distance": number}, "origin")},
+                  "ground": _NAMES, "exclude": _NAMES, "max_tilt_deg": number, "tolerance": number, "camera": text,
+                  "pixels": {"type": "array", "items": {"type": "array", "items": number}},
+                  "profile": {"type": "string", "enum": ["general", "game", "print", "scene", "heavy"]}, "evaluated": flag,
+                  "limit": {"type": "integer"}, "offset": {"type": "integer"}})),
+        ("look",
+         "Frame objects in Blender and get a description in words: what is in view and, with labels=true, where each target "
+         "falls in the picture. You do not receive the picture: judge shapes with measure. view: angles (default), camera, "
+         "cameras, viewpoints, pose (eye, target, lens), section (point, normal).",
+         _schema({"view": {"type": "string", "enum": ["angles", "camera", "cameras", "viewpoints", "pose", "section"]}, "targets": _NAMES,
+                  "isolate": flag, "labels": flag, "angles": {"type": "array", "items": text},
+                  "shading": {"type": "string", "enum": ["solid", "material", "xray", "clay", "material_id"]},
+                  "pose": _schema({"eye": _V3, "target": _V3, "lens": number}, "eye", "target"),
+                  "section": _schema({"point": _V3, "normal": _V3}, "point", "normal")})),
+        ("build",
+         f"Build or change a reconstruction in Blender. {_LIMIT} A call that touches anything else is refused whole.\n"
+         "tool and its arguments:\n"
+         "- object: action create (kind cube, cylinder, cone, sphere, plane, grid, torus, curve, text, empty, instance; name; location; "
+         "rotation in degrees; scale; options such as size, radius, depth, vertices; material; parent), transform, duplicate (one object, "
+         "name), delete, parent, join, apply, origin, collection (mode move or create), visibility, rename, convert, drop, custom_props, "
+         "drape (surface), scatter (surface, count)\n"
+         "- mesh_edit: op set_geometry (objects [name], verts, faces: the way to make a precise shape), boolean (other; a proxy as other "
+         "needs keep_other=true), bevel, extrude, inset, decimate, remesh, fill_holes, normals, merge, separate_loose...\n"
+         f"- modifier: action add, set, apply, remove, move; type one of {', '.join(MODIFIERS)}; props. A proxy may be the object or target "
+         "of a modifier: it is only read\n"
+         '- set: target "object:Name", "material:Name" or objects["Name"].modifiers["Name"]; values\n'
+         "- material: action set (name, base_color, roughness, metallic, alpha, objects), assign, replace; no image files\n"
+         "- batch: steps [{op, args}] of the tools above and measure, at most 100, all or nothing. Prefer it.\n"
+         "Every new object needs a new name of its own. epoch: the epoch of the matrix the reconstruction belongs to; its objects "
+         f"go into the collection of that epoch. context=true: plants, water, people and other surroundings, which go into '{CONTEXT}' "
+         "marked as illustrative and are never proposed as units.\n"
+         "For an ancient ground surface do not invent the relief: duplicate the survey mesh (or sample it with measure "
+         "surface_sample), keep the part within the polygon of the area, and raise or lower that.",
+         _schema({"tool": {"type": "string", "enum": ["batch", "object", "mesh_edit", "modifier", "set", "material"]},
+                  "arguments": {"type": "object", "description": "the arguments of the tool; for batch {\"steps\": [{\"op\", \"args\"}]}"},
+                  "epoch": text, "context": flag}, "tool", "arguments")),
+        ("undo",
+         "Undo your own last builds of this session, one step per build. Never a change of the user: when the user changed something "
+         "after your build, it is refused.",
+         _schema({"steps": {"type": "integer", "minimum": 1, "maximum": 64}})),
+        ("recon_propose",
+         "Propose what you built in this request as a virtual unit of the Extended Matrix: the user then accepts, retouches or "
+         "discards it. type: USVs (default, a structural hypothesis resting on remains), USVn (a non structural hypothesis), VSF (a virtual "
+         "special find). completes: the units it completes; rests_on: the units it rests on; at least one of the two. "
+         "part: missing (default, only the lost part) or whole (remains included). method: in one or two sentences what the shape is "
+         f"based on - measures, symmetry, comparisons - and what is guessed. Objects of '{CONTEXT}' are never proposed.",
+         _schema({"name": text, "type": {"type": "string", "enum": list(TYPES)}, "completes": {"type": "array", "items": text},
+                  "rests_on": {"type": "array", "items": text}, "epoch": text, "part": {"type": "string", "enum": ["missing", "whole"]},
+                  "method": text, "objects": {**_NAMES, "description": "default: what you built in this request"}},
+                 "name", "epoch", "method")),
+    ]
+
+
+def assistant_tools(session: LiveSession) -> list:
+    """The tools of ``session`` for the assistant of the program, which asks for them at every request of the user:
+    each call begins a new turn. Raises ``ImportError`` on a program without tools of plugins."""
+    from pyarchinit_photogrammetry.assistant.plugin_tools import PluginTool
+    from pyarchinit_photogrammetry.assistant.providers import ToolSpec
+
+    session.new_turn()
+
+    def run(name: str) -> Callable[[dict], dict]:
+        return lambda arguments: session.run(name, arguments)
+
+    return [PluginTool(ToolSpec(name, description, parameters), run(name), local_frame=True, rounds=ROUNDS)
+            for name, description, parameters in _offered()]
+
+
+__all__ = ["LiveSession", "assistant_tools", "guard", "ANSWER", "ROUNDS", "TYPES"]
