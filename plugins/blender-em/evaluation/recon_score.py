@@ -37,6 +37,8 @@ def plan(shape: dict):
     ring = shape["ring"]
     angles = np.radians(np.linspace(ring["from"], ring["to"], max(2, round(abs(ring["to"] - ring["from"]) / 2)) + 1))
     along = np.column_stack([np.cos(angles), np.sin(angles)])
+    if abs(ring["to"] - ring["from"]) >= 360:
+        return Polygon(ring["outer"] * along[:-1] + ring["centre"], [ring["inner"] * along[:-1] + ring["centre"]])
     return Polygon(np.concatenate([ring["outer"] * along, ring["inner"] * along[::-1]]) + ring["centre"])
 
 

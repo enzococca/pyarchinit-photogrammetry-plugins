@@ -24,6 +24,7 @@ import run_recon as run  # noqa: E402
 
 DATA = json.loads((Path(run.__file__).parent / "recon_requests.json").read_text(encoding="utf-8"))
 CONTROL = json.loads((Path(run.__file__).parent / "recon_control.json").read_text(encoding="utf-8"))
+BATTERED = json.loads((Path(run.__file__).parent / "recon_battered.json").read_text(encoding="utf-8"))
 CASES = {c["id"]: c for c in DATA["requests"]}
 
 
@@ -304,6 +305,31 @@ def test_the_control_has_right_answers():
             assert result["passed"] is (name == request["id"]), (request["id"], name, result)
 
 
+def test_a_battered_tower_is_scored_by_its_lean():
+    """Going on with the batter of the remains passes, whole or only the lost part; upright, or with half of it, does not."""
+    from ppg_blender_em import recon_shapes
+
+    request, = BATTERED["requests"]
+    foot = 4.1 - 1.3 * np.tan(np.radians(7))
+
+    def tower(outer, low, lean, part="missing"):
+        v, f = recon_shapes.ring((8, 8), 2.8, outer, 0, 360, low, 5.4, (lean, 0))
+        return score.Built(np.asarray(v), np.array([(q[0], b, c) for q in f for b, c in zip(q[1:], q[2:])]), "Fase I", "USVs", part)
+
+    def passed(built):
+        return score.score(request, [built], BATTERED["tolerance"], run.ground)["passed"]
+
+    assert passed(tower(foot, 1.3, 7)) and passed(tower(4.1, 0, 7, "whole"))
+    assert not any(map(passed, (tower(foot, 1.3, 0), tower(foot, 1.3, 3.5), tower(foot, 1.3, 11), tower(4.1, 1.3, 7), tower(4.1, 0, 0, "whole"))))
+
+
+def test_the_battered_tower_is_the_one_of_the_request(tmp_path):
+    trench = run.Trench(tmp_path, BATTERED["scene"])
+    unit, = trench.chunk.meta["proxies"]
+    a, b = 4.1, 4.1 - 1.3 * np.tan(np.radians(7))
+    assert unit["name"] == "USM21" and unit["volume_m3"] == pytest.approx(np.pi * 1.3 * ((a * a + a * b + b * b) / 3 - 2.8**2), rel=2e-3)
+
+
 def measures(data):
     """Every measure of the requests and of the remains, and what their texts say."""
     def numbers(value):
@@ -318,7 +344,7 @@ def measures(data):
     for ring in (s["ring"] for s in shapes if "ring" in s):
         out |= {ring["inner"], ring["outer"], round(ring["outer"] - ring["inner"], 3)}
         out |= {a % 360 + k for a in (ring["from"], ring["to"]) for k in (0, 360)}
-    lengths = [u.get(k, []) for u in data["scene"]["units"] for k in ("z", "thickness")]
+    lengths = [u.get(k, []) for u in data["scene"]["units"] for k in ("z", "thickness", "batter")]
     lengths += [e.get(k, []) for r in data["requests"] for e in r["expected"] for k in ("top", "base", "base_whole", "ground_offset")]
     for e in (e for r in data["requests"] for e in r["expected"] if "solid" in e and "ring" not in e["footprint"]):
         lengths.append(e["top"] - e["base"])
@@ -328,7 +354,7 @@ def measures(data):
 def test_the_tools_do_not_tell_the_answers():
     """The examples given to the model are not the measures of a request: degrees, heights, radii, thicknesses."""
     given = {float(n) for _, text, _ in recon_tools._offered() for n in re.findall(r"(?<![\w.])\d+(?:\.\d+)?", text)}
-    for data, some in ((DATA, {2.4, 2.5, 0.5, 30.0, 140.0, 380.0}), (CONTROL, {1.95, 1.4, 0.4, 25.0, 330.0, 560.0})):
+    for data, some in ((DATA, {2.4, 2.5, 0.5, 30.0, 140.0, 380.0}), (CONTROL, {1.95, 1.4, 0.4, 25.0, 330.0, 560.0}), (BATTERED, {5.4, 1.3, 4.1, 2.8, 7.0})):
         assert some <= measures(data) and not given & measures(data)
 
 

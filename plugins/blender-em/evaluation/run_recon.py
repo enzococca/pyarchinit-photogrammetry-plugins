@@ -138,6 +138,11 @@ class Trench:
         if "thickness" in unit:
             mesh = unit_proxy(dem, translate(shape, *ORIGIN[:2]), thickness=unit["thickness"], us=unit["us"], area="1", tipo=unit["type"]).mesh
             return np.asarray(mesh.vertices), np.asarray(mesh.faces)
+        if "batter" in unit:
+            from ppg_blender_em import recon_shapes
+
+            v, f = recon_shapes.prism(shape, *unit["z"], (unit["batter"], 0))
+            return np.asarray(v) + ORIGIN, np.array([(face[0], b, c) for face in f for b, c in zip(face[1:], face[2:])])
         v, f = prism(shape, *unit["z"])
         return v + ORIGIN, f
 
@@ -299,13 +304,16 @@ def main(arguments=None) -> int:
     parser.add_argument("--key-env", default="", help="the environment variable that holds the key, when it is not the usual one")
     parser.add_argument("--only", nargs="+", help="the ids of the requests to ask")
     parser.add_argument("--control", action="store_true", help="the second trench, recon_control.json: the tools were improved on the first, but for two messages mended on this")
+    parser.add_argument("--battered", action="store_true", help="a battered round tower, recon_battered.json: apart, not in the published figures")
     parser.add_argument("--times", type=int, default=1)
     parser.add_argument("--again", action="store_true", help="also what is already in the results")
     parser.add_argument("--language", choices=("it", "en"), default="it")
     parser.add_argument("--keep", action="store_true", help="keep the calls, the models and a picture of each")
     parser.add_argument("--out", type=Path, default=Path("recon-results"))
     said = parser.parse_args(arguments)
-    data = _requests("recon_control" if said.control else "recon_requests")
+    if said.control and said.battered:
+        parser.error("--control or --battered, not both")
+    data = _requests("recon_control" if said.control else "recon_battered" if said.battered else "recon_requests")
     unknown = {*(said.only or ())} - {r["id"] for r in data["requests"]}
     if unknown:
         parser.error("no request " + ", ".join(sorted(unknown)))
