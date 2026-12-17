@@ -239,6 +239,14 @@ def test_an_object_that_cannot_be_exported_is_a_failure_of_the_model(stage):
     assert not result["passed"] and "error" not in result and "Muro: " in result["note"]
 
 
+def test_a_proposal_with_nothing_behind_is_not_forgiven(stage):
+    """One more than asked, whose object is not in Blender: the user would find its card."""
+    stage.shapes, stage.hidden = {n: block(*WALL, 0.8, 2.4) for n in ("Muro", "Altro")}, {"Altro"}
+    path = stage.run(Model({"raise_wall": building("Muro") + building("Altro")}), only=["raise_wall"])
+    result = json.loads(path.read_text(encoding="utf-8"))["results"]["raise_wall"]
+    assert not result["passed"] and [p["passed"] for p in result["parts"]] == [True] and "Altro: " in result["note"]
+
+
 @pytest.mark.parametrize("arguments, env, says", [
     (["--provider", "claude", "--model", "m"], {}, "ANTHROPIC_API_KEY"),
     (["--provider", "pcss", "--model", "m", "--key-env", "MIA"], {}, "MIA"),

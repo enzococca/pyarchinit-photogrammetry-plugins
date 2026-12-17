@@ -279,3 +279,25 @@ def test_a_whole_proposed_as_the_missing_part_is_said(session, blender):
         run(session, "build", tool="object", arguments={"action": "create", "kind": "cube", "name": name})
         said = run(session, "recon_propose", name=name, completes=["1.US12"], method="prova", objects=[name], part=part, epoch="Fase II")
         assert any("whole" in w for w in said["warnings"]) is warned, name
+
+
+def test_a_proposal_deleted_to_be_made_again_leaves_no_card(session, blender):
+    """The model takes away what it had proposed and builds it under another name: one card, not one more with nothing in Blender."""
+    from ppg_blender_em.recon import Ledger, live
+
+    def made(name, **more):
+        run(session, "build", tool="solid", arguments={"name": name, "outline": "US12", "z": [0.8, 2]}, epoch="Fase II")
+        return run(session, "recon_propose", **{"name": name, "completes": ["1.US12"], "method": "prova", "objects": [name], "epoch": "Fase II", **more})
+
+    def cards():
+        return [p.name for p in Ledger(blender.folders).all() if live(p)]
+
+    made("Prima")
+    made("Altra")
+    blender.user(lambda state: state["objects"].pop("Altra"))  # by the user: its card stays, and says so
+    run(session, "build", tool="delete", arguments={"objects": ["Prima"]})
+    made("Di US13", completes=["1.US13"])  # of something else
+    assert cards() == ["Prima", "Altra", "Di US13"]
+    said = made("Seconda")
+    assert cards() == ["Altra", "Di US13", "Seconda"] and said["replaces"] == ["Prima"]
+    assert not any("Prima" in w for w in said["warnings"])  # it does not remain in Blender

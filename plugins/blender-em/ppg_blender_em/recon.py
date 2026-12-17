@@ -590,16 +590,21 @@ def _asked(request: str, replaced: Iterable[Proposal]) -> str:
 def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", provider: str = "", model: str = "") -> dict:
     """A proposal of the assistant (:meth:`.recon_tools.LiveSession`) into the ledger. ``type``, ``epoch`` and ``later``
     missing or None are not said: then they are those the user chose on the proposal it replaces, where they still fit, else ``built_in`` - the
-    epoch its objects are in - for the epoch. It replaces those still to decide on any of its objects; on objects of an
-    accepted one it is refused. Returns its ``id``, the name it would have (``unit``), its ``type``, ``epoch`` and
+    epoch its objects are in - for the epoch. It replaces those still to decide on any of its objects, or whose objects the
+    assistant has ``deleted`` to build them again for the same units; on objects of an accepted one it is refused. Returns its ``id``, the name it would have (``unit``), its ``type``, ``epoch`` and
     ``later``, the names of those it ``replaces`` and what it ``kept`` of them, what the user has to choose first
     (``to_choose``; the ``places`` when it is the area) and should know (``warnings``)."""
     measures = given.get("measures") or {}
     ledger = Ledger(folders)
     with _LOCK:
         standing = [x for x in ledger.all() if live(x)]
-        mine = list(given.get("objects") or [])
-        old = [x for x in standing if {*mine} & {*x.objects}]
+        mine, deleted = list(given.get("objects") or []), {*(given.get("deleted") or ())}
+        about = {u["id"] for k in ("completes", "rests_on") for u in given.get(k) or ()}
+
+        def again(x: Proposal) -> bool:  # its objects were taken away to make them anew, for the same units
+            return x.state != ACCEPTED and {*x.objects} <= deleted and bool(about & {u["id"] for u in (*x.completes, *x.rests_on)})
+
+        old = [x for x in standing if {*mine} & {*x.objects} or again(x)]
         for x in old:
             if x.state != ACCEPTED:
                 _not_half_accepted(x, matrix, folders)
@@ -617,7 +622,7 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
                      collections=list(given.get("collections") or []), approximate=bool(measures.get("approximate")),
                      unit=old[0].unit if old else "")
         _check(p)
-        p.left = [n for n in dict.fromkeys(n for x in old for n in (*x.left, *x.objects)) if n not in mine and
+        p.left = [n for n in dict.fromkeys(n for x in old for n in (*x.left, *x.objects)) if n not in mine and n not in deleted and
                   not any(n in x.objects for x in standing if x not in old)]
         answer = {"replaces": [x.name for x in old]} if old else {}
         first = _linked(p, matrix)[0]

@@ -225,6 +225,7 @@ class LiveSession:
         self._turn = 0
         self._token, self._count = uuid.uuid4().hex[:8], 0
         self._builds: list[_Build] = []
+        self._deleted: set[str] = set()  # by the builds of this session
         self._late: _Build | None = None  # sent, and not known to have ended
         self._lock = threading.Lock()
         self._until = 0.0
@@ -730,6 +731,7 @@ class LiveSession:
         except Refused:
             after = plan.objects
         created = [n for n in after if n not in before and n not in plan.renamed]
+        self._deleted |= before - {*after} - {*plan.renamed.values()} - {n for n, o in scene["objects"].items() if not o["writable"]}
         back = {old: new for new, old in plan.renamed.items()}
         kept = [back.get(n, n) for n in self.turn_objects]
         self.turn_objects = [n for n in dict.fromkeys(kept + created) if n in after]
@@ -840,7 +842,7 @@ class LiveSession:
         proposal = {"name": arguments["name"].strip(), "type": kind, "part": part, "later": arguments.get("later"), "epoch": ref(epoch),
                     "completes": completes, "rests_on": rests_on, "method": arguments["method"].strip(), "objects": names,
                     "measures": self._measures(names)}
-        taken = self.propose({**proposal, "built_in": ref(built), "collections": sorted({c for n in names for c in known[n]["collections"]})})
+        taken = self.propose({**proposal, "deleted": sorted(self._deleted - {*known}), "built_in": ref(built), "collections": sorted({c for n in names for c in known[n]["collections"]})})
         if "error" in taken:
             return {"error": taken["error"]}
         if taken.get("places"):  # the graphs of PyArchInit are called as the site: only the saggio is for the model

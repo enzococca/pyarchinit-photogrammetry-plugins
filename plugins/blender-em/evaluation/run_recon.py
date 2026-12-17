@@ -221,7 +221,7 @@ def ask(provider, request: dict, data: dict, opened, folder: Path, language: str
         said = recon_score.score(request, built, data["tolerance"], ground)
         if picture := getattr(session, "picture", None):
             picture(folder / "picture.png")
-    return {**said, "note": "; ".join(filter(None, (said["note"], why))), **result}, calls
+    return {**said, "passed": said["passed"] and not why, "note": "; ".join(filter(None, (said["note"], why))), **result}, calls
 
 
 # -- all of them -----------------------------------------------------------------------------------
