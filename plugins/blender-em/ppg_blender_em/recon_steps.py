@@ -206,10 +206,10 @@ class Steps:
         """The ledger as the solids of the pending proposals are in Blender: an undo there takes back what the user chose on a card."""
         found = self._seen[1].get("shaped") or {}
         for p in Ledger(session.folders).all():
-            if p.state != PROPOSED or not p.objects or not all(n in found for n in p.objects):
+            if p.state != PROPOSED or not p.objects or not {*p.objects} <= {*self._seen[1]["there"]}:
                 continue
-            made = shapes({n: found[n] for n in p.objects})
-            if made and (made.get("regular", []) != p.regular or made.get("axis", []) != p.axis):
+            made = shapes({n: found[n] for n in p.objects if n in found})  # none, when a change took away what was said of them
+            if made.get("regular", []) != p.regular or made.get("axis", []) != p.axis:
                 try:
                     recon.reshaped(p, session.folders, {**made, "measures": session.measures(p.objects)})
                 except Refused as exc:
@@ -275,7 +275,10 @@ class Steps:
             row.due = [*([] if entry else ["geometry"]), *(["form"] if p.id in self._due() else [])]
             return row
         row.kinds = kinds()
-        row.choices = [*(("lean", follow_button(m)) for m in p.axis if to_follow(m)), *(("regular", even_button(m)) for m in p.regular if to_even(m))]
+        # a button makes a solid again by the call it bears: none for one that has it no more, or never had it; without Blender, as the ledger has it
+        offered = None if seen is None else {what for n in called.values() for what in seen.get("choices", {}).get(n, ())}
+        row.choices = [(what, text) for what, text in (*(("lean", follow_button(m)) for m in p.axis if to_follow(m)), *(("regular", even_button(m)) for m in p.regular if to_even(m)))
+                       if offered is None or what in offered]
         row.refused = self._refused.get(p.id, "")
         row.missing = [{"epoch": t("l'epoca", "the epoch"), "area": t("l'area", "the area")}[k] for k in p.to_choose]
         if gone or unsure:
