@@ -229,9 +229,9 @@ edited by hand: deleting them there is refused with a word on how to remove them
 ### Several chunks of the same wreck
 
 Other campaigns or other parts of the wreck in other chunks feed the reconstruction of the active chunk when they are
-compatible: aligned to it (*Workflow > Align chunks*) with the same ship frame (*Use the ship frame of...* copies it),
-or with a ship frame taken from markers of the same names. Each needs its own relief and its traced timbers; the frames
-must carry the field's numbers (*Names from a table...*). The records of the same kind, side and name are merged in
+compatible: aligned to it (*Workflow > Combine several chunks > Align chunks*) with the same ship frame (*Use the
+ship frame of...* copies it), or with a ship frame taken from markers of the same names. Each needs its own relief
+and its traced timbers; the frames must carry the field's numbers (*Names from a table...*). The records of the same kind, side and name are merged in
 the ship plan, the better-measured chunk's outline kept where both surveyed; frames numbered differently are merged by
 place; the heights come from a merged relief, each cell from the finest chunk that has it (a close-range model of the
 bow wins over the whole wreck surveyed coarser; between chunks of the same cell, the one covering more); the faired

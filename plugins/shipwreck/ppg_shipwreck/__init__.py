@@ -15,7 +15,7 @@
   measured and what is reconstructed, the 3D files and the plan with it; each build a step of *Modifica > Annulla*);
 * the products in the workspace tree, the timbers and the land lines in layers of the raster view on the plan, the
   proposals, the traced timbers and the reconstruction (hatched) in layers of the relief while it is shown;
-* *File > Esporta > Relitto: catalogo dei legni*;
+* *File > Esporta > Dai plugin > Relitto: catalogo dei legni*;
 * the catalogue on the web site of a survey (0.6.0, program 1.10.0): a layer of the timbers on the plan and a tab of
   the catalogue, the heights in those of the site and the words in both languages where the program's hook tells the
   frame of the site (:mod:`.site`);
@@ -1739,11 +1739,11 @@ class ShipwreckPlugin(Plugin):
         v = self._ask(t("Usa il sistema nave di", "Use the ship frame of"), [
             Field("source", t("Chunk", "Chunk"), others[0].key, choices=[(c.key, c.label) for c in others])],
             intro=t("Il sistema della nave dell'altro chunk, con le stazioni; le sezioni rifatte su questo modello. "
-                    "Serve che i due chunk siano allineati (Flusso di lavoro > Allinea chunk) o che il sistema venga da "
-                    "marker degli stessi nomi presenti in entrambi.",
+                    "Serve che i due chunk siano allineati («Allinea chunk» del menu Flusso di lavoro) o che il sistema "
+                    "venga da marker degli stessi nomi presenti in entrambi.",
                     "The ship frame of the other chunk, with the stations; the sections cut again on this model. The "
-                    "two chunks must be aligned (Workflow > Align chunks) or the frame must come from markers of the "
-                    "same names present in both."))
+                    "two chunks must be aligned (\"Align chunks\" of the Workflow menu) or the frame must come from "
+                    "markers of the same names present in both."))
         if not v:
             return
         source = next(c for c in others if c.key == v["source"])

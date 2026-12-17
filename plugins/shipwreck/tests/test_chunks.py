@@ -266,8 +266,8 @@ def test_a_third_chunk_refused_until_aligned_then_merged_without_touching_the_ot
     doc, a, b = wreck
     c = _add_chunk(doc, "Campagna C", (3.0, 4.6), 150.0, UTM + [-41.0, 22.0, -1.0], 2.5)
     ok, reason = chunks.compatible(a, c)
-    assert not ok and reason == ("Allinea prima il chunk «Campagna C» a «Campagna A» (Flusso di lavoro > Allinea "
-                                 "chunk) o definisci il sistema della nave con gli stessi marker")
+    assert not ok and reason == ("Allinea prima il chunk «Campagna C» a «Campagna A» («Allinea chunk» del menu "
+                                 "Flusso di lavoro) o definisci il sistema della nave con gli stessi marker")
     with pytest.raises(ship.NotReady):
         chunks.use_frame_of(c, a)
     _members, refused = chunks.members(doc, a)

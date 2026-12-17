@@ -234,9 +234,9 @@ mentre il rilievo è mostrato, il layer *Ricostruzione (ipotesi)* disegna sopra 
 ### Più chunk dello stesso relitto
 
 Altre campagne o altre parti del relitto in altri chunk entrano nella ricostruzione del chunk attivo quando sono
-compatibili: allineati a lui (*Flusso di lavoro > Allinea chunk*) con lo stesso sistema della nave (*Usa il sistema
-nave di...* lo copia), oppure con un sistema della nave preso da marker degli stessi nomi. Ognuno ha bisogno del suo
-rilievo e dei suoi legni ricalcati; le ordinate devono avere i numeri del cantiere (*Nomi da tabella...*). I record
+compatibili: allineati a lui (*Flusso di lavoro > Unire più chunk > Allinea chunk*) con lo stesso sistema della nave
+(*Usa il sistema nave di...* lo copia), oppure con un sistema della nave preso da marker degli stessi nomi. Ognuno ha
+bisogno del suo rilievo e dei suoi legni ricalcati; le ordinate devono avere i numeri del cantiere (*Nomi da tabella...*). I record
 dello stesso tipo, lato e nome sono uniti nella pianta della nave, con il contorno del chunk misurato meglio dove
 entrambi hanno rilevato; ordinate numerate in modo diverso sono unite per posizione; le quote vengono da un rilievo
 unito, ogni cella dal chunk più fine che la rileva (un modello ravvicinato della prua vince sul relitto intero

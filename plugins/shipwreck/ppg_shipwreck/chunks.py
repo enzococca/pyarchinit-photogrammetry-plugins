@@ -3,9 +3,10 @@
 Other campaigns or other parts of a wreck are often other chunks of the project. They feed the reconstruction of the
 MAIN chunk (the one built) when they are COMPATIBLE with it (:func:`compatible`):
 
-- aligned to it (the program's *Flusso di lavoro > Allinea chunk*: ``meta["chunk_alignment"]["reference_key"]`` is
-  the main's key, or the main's is theirs, or both point to the same reference) AND with the same ship frame (the
-  frame dict: ends, bow, datum, x0 within 1e-6, the same system; :func:`use_frame_of` copies it), or
+- aligned to it (the program's *Flusso di lavoro > Unire più chunk > Allinea chunk*:
+  ``meta["chunk_alignment"]["reference_key"]`` is the main's key, or the main's is theirs, or both point to the same
+  reference) AND with the same ship frame (the frame dict: ends, bow, datum, x0 within 1e-6, the same system;
+  :func:`use_frame_of` copies it), or
 - with a ship frame taken from markers of the same names (``state["frame_markers"]``, :func:`ship.set_frame`) with
   the same bow, x0 and datum rule, both chunks in metres: the markers are the same physical points, so the ship
   frames coincide by construction even where the chunks were never aligned.
@@ -95,10 +96,10 @@ def _same_markers(main, other, a: dict, b: dict, ma, mb) -> bool:
 
 
 def _not_aligned(main, other) -> str:
-    return t(f"Allinea prima il chunk «{other.label}» a «{main.label}» (Flusso di lavoro > Allinea chunk) o definisci il "
-             "sistema della nave con gli stessi marker",
-             f"Align chunk «{other.label}» to «{main.label}» first (Workflow > Align chunks) or define the ship's "
-             "system with the same markers")
+    return t(f"Allinea prima il chunk «{other.label}» a «{main.label}» («Allinea chunk» del menu Flusso di lavoro) "
+             "o definisci il sistema della nave con gli stessi marker",
+             f"Align chunk «{other.label}» to «{main.label}» first (\"Align chunks\" of the Workflow menu) or define "
+             "the ship's system with the same markers")
 
 
 def _compatible(main, other, frame: dict | None, markers) -> tuple[bool, str]:
