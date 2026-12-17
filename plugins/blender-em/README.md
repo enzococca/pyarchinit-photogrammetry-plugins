@@ -243,12 +243,12 @@ are now:
 
 | | last round | all the rounds, while the tools were being mended |
 |---|---|---|
-| first trench | 14 of 15 | 12 to 15 of 15, in 14 rounds |
-| second trench, the control | 14 of 15 | 11 to 15 of 15, in 9 rounds |
-| battered tower | 3 of 3 | 1 to 3 of 3, in 8 rounds |
+| first trench | 15 of 15 | 12 to 15 of 15, in 15 rounds |
+| second trench, the control (not asked again after the last change, on towers that lean) | 14 of 15 | 11 to 15 of 15, in 9 rounds |
+| battered tower | 3 of 3 | 1 to 3 of 3, in 9 rounds |
 
 A first round, before the plugin made the solids itself, had given 5 of 15. The tools were improved on the first trench, so it says little of other sites, and two messages were mended after a failure seen on the control: it is not
-wholly apart either. On the trenches about one request in nine failed over all the rounds; on the tower 7 of 24. Check the measures. What failed: a hypothesis built and then not
+wholly apart either. On the trenches about one request in ten failed over all the rounds; on the tower 7 of 27. Check the measures. What failed: a hypothesis built and then not
 proposed, the opening of a door measured wrong, a base in two steps with the step at the wrong height, a tower begun from the ground instead of from the top of its remains. Neither real remains nor
 other models were tried.
 `evaluation/run_recon.py` asks other models the same.

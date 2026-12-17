@@ -243,12 +243,12 @@ come sono ora:
 
 | | ultimo giro | tutti i giri, mentre si correggevano gli strumenti |
 |---|---|---|
-| prima trincea | 14 su 15 | da 12 a 15 su 15, in 14 giri |
-| seconda trincea, il controllo | 14 su 15 | da 11 a 15 su 15, in 9 giri |
-| torre a scarpa | 3 su 3 | da 1 a 3 su 3, in 8 giri |
+| prima trincea | 15 su 15 | da 12 a 15 su 15, in 15 giri |
+| seconda trincea, il controllo (non richiesta dopo l'ultima modifica, sulle torri che pendono) | 14 su 15 | da 11 a 15 su 15, in 9 giri |
+| torre a scarpa | 3 su 3 | da 1 a 3 su 3, in 9 giri |
 
 Un primo giro, quando il plugin non faceva ancora da sé i solidi, ne aveva dati 5 su 15. Gli strumenti sono stati migliorati sulla prima trincea, quindi dice poco di altri siti, e due messaggi sono stati corretti dopo un errore visto sul controllo: nemmeno
-questo è del tutto a parte. Sulle trincee, in tutti i giri, è fallita circa una richiesta su nove; sulla torre 7 su 24. Controlla le misure. Che cosa è fallito: un'ipotesi costruita e poi non
+questo è del tutto a parte. Sulle trincee, in tutti i giri, è fallita circa una richiesta su dieci; sulla torre 7 su 27. Controlla le misure. Che cosa è fallito: un'ipotesi costruita e poi non
 proposta, la luce di una porta misurata male, un basamento a due gradini con il gradino alla quota sbagliata, una torre cominciata da terra invece che dalla sommità dei resti. Non sono stati provati né
 resti veri né altri modelli.
 `evaluation/run_recon.py` chiede le stesse cose ad altri modelli.
