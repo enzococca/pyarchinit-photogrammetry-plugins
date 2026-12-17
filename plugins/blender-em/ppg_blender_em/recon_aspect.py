@@ -203,12 +203,12 @@ def _tile(chunk, folders: Folders, unit, known: dict, progress) -> dict:
         path = recon_tile.save(recon_tile.tile(sample, unit.id), folders, unit)
         known[unit.id] = {"file": path.relative_to(folders.base).as_posix(), "of": of}
     said = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
-    return _apart(chunk, folders, unit, path, known[unit.id]) | {"kind": "masonry", "file": path.relative_to(folders.base).as_posix(),
+    return _apart(chunk, unit, path, known) | {"kind": "masonry", "file": path.relative_to(folders.base).as_posix(),
             "height": path.with_name(said["height_map"]).relative_to(folders.base).as_posix(),
             **{k: said.get(k) for k in ("width_m", "height_m", "course_m", "joint_m", "level_m")}}
 
 
-def _apart(chunk, folders: Folders, unit, path, known: dict) -> dict:
+def _apart(chunk, unit, path, known: dict) -> dict:
     """What the material of a masonry is told besides, by :data:`APART`."""
     out: dict = {"edge": True} if "b" in APART else {}
     if "a" in APART:
@@ -216,11 +216,12 @@ def _apart(chunk, folders: Folders, unit, path, known: dict) -> dict:
 
         from . import recon_look
 
-        if "light" not in known:
-            known["light"] = recon_look.lightness(chunk, unit)
-        if known["light"] is not None:
+        if "light" not in known[unit.id]:
+            known[unit.id] = {**known[unit.id], "light": recon_look.lightness(chunk, unit)}
+        light = known[unit.id]["light"]
+        if light is not None:
             tile = float(np.median(recon_look.luminance(cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_COLOR)[::4, ::4, ::-1])))
-            out["pale"] = [PALER, round(((min(95.0, known["light"] + STEP) + 16) / 116) ** 3 / max(tile, 1e-3) / WORN, 3)]
+            out["pale"] = [PALER, round(((min(95.0, light + STEP) + 16) / 116) ** 3 / max(tile, 1e-3) / WORN, 3)]
     return out
 
 

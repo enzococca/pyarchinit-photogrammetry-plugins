@@ -63,7 +63,11 @@ up = lambda z: int(260 - (z - 1.25) * 200)  # noqa: E731 - the row of a height
 @pytest.mark.parametrize("apart", ["", "a", "b", "ab"])
 def test_what_the_manifest_says(dig, monkeypatch, apart):  # noqa: F811
     monkeypatch.setattr(recon_aspect, "APART", apart)
+    times, was = [], recon_look.lightness
+    monkeypatch.setattr(recon_look, "lightness", lambda *a: times.append(1) or was(*a))
     dig.show(True)
+    dig.show(True)
+    assert len(times) == ("a" in apart)  # measured once, and kept
     said = materials(dig)
     assert ("pale" in said) == ("a" in apart) and ("edge" in said) == ("b" in apart)
     assert dig.run("out = [[i.name for i in bpy.data.images if 'stacco' in i.name], bpy.data.objects['Muro'].data.attributes.get('ppg_look_edge') is not None]") == \
