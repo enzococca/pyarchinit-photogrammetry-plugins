@@ -117,3 +117,114 @@ def test_a_line_where_it_meets_the_remains(dig, monkeypatch):  # noqa: F811
 
 for f in (test_it_is_a_step_paler_than_the_remains_as_they_are_seen, test_a_line_where_it_meets_the_remains):
     f.pytestmark = [*getattr(f, "pytestmark", []), *blend]
+
+
+# more of the program's: a long strip of ground and walls on it, all in the material of "Muro"; what is worked out is counted
+LINES = """
+E = live["LOOKS"].blender_edge
+def wall(name, x, y, long, low=-.5):
+    v = [(x + a * long, y + b * .6, low + c * 2) for c in (0, 1) for a, b in ((0, 0), (1, 0), (1, 1), (0, 1))]
+    m = bpy.data.meshes.new(name); m.from_pydata(v, [], [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]); m.update()
+    m.materials.append(bpy.data.objects["Muro"].material_slots[0].material)
+    o = bpy.data.objects.new(name, m); o.location = at; bpy.context.scene.collection.objects.link(o); return o
+def ground(long, threes=True):
+    n = int(long); v = [(x, y, 0.001 * ((x * 7 + y) % 5)) for x in range(n + 1) for y in (20, 24, 28, 32)]
+    f = [[4 * k + j, 4 * k + 4 + j, 4 * k + 5 + j, 4 * k + 1 + j] for k in range(n) for j in range(3)]
+    f = [t for a, b, c, d in f for t in ((a, b, c), (a, c, d))] if threes else f
+    m = bpy.data.meshes.new("Campo"); m.from_pydata(v, [], f); m.materials.append(photo()); m.update()
+    o = bpy.data.objects.new("Campo", m); o["ppg_kind"], o["ppg_sha1"] = "survey", "x"; o.location = at; bpy.context.scene.collection.objects.link(o)
+def photo():
+    m = bpy.data.materials.new("foto"); m.use_nodes = True; m.node_tree.nodes.new("ShaderNodeVertexColor"); return m
+def lined(*names):
+    return [bpy.data.objects[n].data.attributes.get(E.AT) is not None for n in names]
+def count():
+    tree, line, put = E.BVHTree, E._line, E.put
+    E.put = lambda *a: DONE.append("look") or put(*a)
+    class Tree:
+        FromPolygons = tree.FromPolygons
+        @staticmethod
+        def FromObject(o, *a): DONE.append("tree " + o.name); return tree.FromObject(o, *a)
+    E.BVHTree = Tree; E._line = lambda o, m: DONE.append(o.name) or line(o, m)
+DONE = bpy.app.driver_namespace.setdefault("done", [])
+def done(looks=False):
+    out = [d for d in DONE if looks or d != "look"]; DONE.clear(); return out
+"""
+
+
+@pytest.fixture
+def lines(dig, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(recon_aspect, "APART", "b")
+    dig.show(True)
+    return lambda code, **more: dig.run(LINES + code, at=dig.at.tolist(), **more)
+
+
+def test_a_long_wall_takes_the_line_from_nobody(dig, lines):  # noqa: F811
+    """One of 60 m has a coarser one, as wide as the others; one of 300 m none, and that is said."""
+    lines("ground(320, threes=False); wall('A', 1, 21, 60); wall('B', 1, 25, 4); wall('C', 1, 29, 300)")
+    for _ in range(3):
+        dig.again()
+    assert lines("out = lined('Muro', 'A', 'B', 'C')") == [True, True, True, False]
+    assert [s for s in lines("out = live['STATE']['said']") if "line of detachment" in s] == ["C is too large for a line of detachment"]
+    wide = lines("""i = bpy.data.images[E.NAME]; p = __import__('numpy').array(i.pixels[:]).reshape(i.size[1], i.size[0], 4)[..., 0]; out = []
+for n in ('A', 'B'):
+    d = E._DONE[bpy.data.objects[n].name_full]; part = max((q[2] for q in d['parts']), key=lambda q: q.shape[1]); far = part[:, part.shape[1] // 2] / 255 * E.REACH
+    out.append([part.shape[1], float(far.min()), float((far < .025).sum() * (60 if n == 'A' else 4) / part.shape[1])])""")
+    assert wide[0][0] > 7000 and all(low < 0.01 and 0.03 < w < 0.07 for _, low, w in wide), wide
+
+
+def test_only_what_changed_is_worked_out_again(dig, lines):  # noqa: F811
+    """The tree of the model once; of the hypotheses the one that moved, after it has stood still for a look."""
+    lines("ground(20); wall('A', 1, 21, 4); wall('B', 1, 25, 4); count()")
+    dig.again()
+    dig.again()
+    assert sorted(lines("out = done()")) == ["A", "B", "Muro", "tree Campo"]
+    assert lines("""bpy.data.objects['A'].location.x += .5; bpy.context.view_layer.update(); done(); say = live['STATE']['said'].append; out = []
+for k in range(4):
+    E.put(bpy.context.scene, live['AROUND'].models(bpy.context.scene), live['mesh_signature'], say); out.append([done(), lined('A')])""") == \
+        [[[], [True]], [["A"], [True]], [[], [True]], [[], [True]]]  # at the first it may be moving: the line it has stays
+    dig.again()
+    assert lines("out = done()") == []
+    lines("bpy.data.objects['Campo'].location.z += .1")
+    dig.again()
+    dig.again()
+    assert sorted(lines("out = done()")) == ["A", "B", "Muro", "tree Campo"]
+    dig.show(False)
+    assert lines("out = len(E._MODELS)") == 0  # a model of millions of faces takes a gigabyte
+
+
+def test_many_are_worked_out_a_few_at_a_time(dig, lines):  # noqa: F811
+    lines("ground(20); [wall(n, 1 + 3 * k, 21, 2) for k, n in enumerate('ABCD')]; count(); E.BUDGET = -1")
+    for _ in range(9):
+        dig.again()
+    looks = " ".join(n for n in lines("out = done(looks=True)") if not n.startswith("tree")).split("look")
+    each = [len(x.split()) for x in looks]
+    assert max(each) == 1 and sum(each) == 5 and each[-1] == 0, each  # the window is never still for longer than one takes
+    assert lines("out = lined(*'ABCD', 'Muro')") == [True] * 5
+
+
+def test_the_line_comes_back_with_a_mesh_that_came_in_again(dig, lines):  # noqa: F811
+    """The same shape from its file: nothing to work out, its corners only are told again."""
+    lines("""count(); o = bpy.data.objects['Muro']; c = o.copy(); c.data = o.data.copy()
+for n in (E.AT, E.IN): c.data.attributes.remove(c.data.attributes[n])
+live['_swap_mesh'](o, c); assert lined('Muro') == [False]""")
+    dig.again()
+    assert lines("out = lined('Muro'), done()") == [[True], []]
+
+
+def test_the_picture_is_in_the_file_of_the_scene(dig, lines):  # noqa: F811
+    look = "i = bpy.data.images[E.NAME]; out = [list(i.size), min(i.pixels[:]), i.colorspace_settings.name, sum(i.pixels[:]), lined('Muro')]"
+    before = lines(look)
+    assert before[1] < 0.1 and before[2] == "Non-Color"
+    path = str(dig.tmp / "scena.blend")
+    dig.run("bpy.ops.wm.save_as_mainfile(filepath=path, check_existing=False)", path=path)
+    dig.run("bpy.ops.wm.open_mainfile(filepath=path)", path=path)
+    lines("count()")
+    assert lines(look) == before
+    dig.again()
+    dig.again()
+    assert lines("out = done()") == [] and lines(look) == before
+
+
+for f in (test_a_long_wall_takes_the_line_from_nobody, test_only_what_changed_is_worked_out_again, test_many_are_worked_out_a_few_at_a_time,
+          test_the_line_comes_back_with_a_mesh_that_came_in_again, test_the_picture_is_in_the_file_of_the_scene):
+    f.pytestmark = [*getattr(f, "pytestmark", []), *blend]

@@ -3,12 +3,19 @@
 It is drawn by the material. Where the surface of a hypothesis goes through that of the photographic model is worked out here, and how far
 from there each place beside it is goes into one picture, ``PPG stacco``; attributes of the mesh, ``ppg_look_edge`` and ``ppg_look_edge_in``, say
 where in it each face is. No vertex changes. A hypothesis that stands before the remains without touching them has the line along its lower
-rim. Only bpy, mathutils and numpy; run by the live link.
+rim.
+
+It is looked at each second, so nothing is worked out twice: of a model its tree is kept, of a hypothesis where its line goes, until either
+changes; one that is being moved keeps the line it has until it stands still, and many at once are done a few at a time. Only bpy, mathutils
+and numpy; run by the live link.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import struct
+import time
+import zlib
 
 import bpy
 import numpy as np
@@ -19,11 +26,16 @@ NAME = "PPG stacco"
 MARK = "ppg_look_edged"  # on a material: it draws the line
 AT, IN = "ppg_look_edge", "ppg_look_edge_in"  # on the corners: where in its part of the picture, 0-1, and that part
 KEY = "ppg_look_key"  # on the picture: what it was made of
+LINED = "ppg_look_lined"  # on the picture: the hypotheses with a part of it
 TEXEL, REACH = 0.008, 0.05  # metres: a pixel of the picture; how far from the line it tells
+COARSE = 0.025  # metres: a pixel where the face is long, or the hypotheses are many; the line is still whole
 GAP = 0.4  # metres: a lower rim so near to the remains has the line too
-WIDE, SIDE = 4096, 8192  # the picture, in pixels, and how high at most
+WIDE, SIDE = 8192, 8192  # the picture, in pixels, and how high at most
 MOST = 3000  # faces of a hypothesis that are gone through
-_LAST: dict = {}
+BUDGET = 0.5  # seconds at each look: the window stands still meanwhile
+_LAST: dict = {}  # of each hypothesis, what it was at the look before
+_MODELS: dict = {}  # of each model, as long as it is the same: its tree, the corners of its triangles, its vertices
+_DONE: dict = {}  # of each hypothesis: what it was, its line, how large a pixel is and its parts of the picture
 
 
 def picture():
@@ -31,8 +43,16 @@ def picture():
     image = bpy.data.images.get(NAME)
     if image is None:
         image = bpy.data.images.new(NAME, 1, 1, alpha=False, is_data=True)
-        image.pixels.foreach_set(np.ones(4, np.float32))
+        _filled(image, np.full((1, 1), 255, np.uint8))
     return image
+
+
+def _filled(image, pixels: np.ndarray) -> None:
+    """``pixels`` in the picture and, in it, in the file of the scene."""
+    data = _png(pixels)
+    image.pack(data=data, data_len=len(data))
+    image.source = "FILE"
+    image.reload()
 
 
 def clean(mesh) -> None:
@@ -100,30 +120,44 @@ def _rims(obj, v: np.ndarray) -> np.ndarray:
     return v[np.array(rim)] if rim else np.empty((0, 2, 3))
 
 
+def _known(models) -> list[tuple]:
+    """The trees of the ``models``, made once; of those that are gone nothing is kept."""
+    graph, now = bpy.context.evaluated_depsgraph_get(), {tuple(_place(m, str(m.get("ppg_sha1")))): m for m in models}
+    for key in [k for k in _MODELS if k not in now]:
+        del _MODELS[key]
+    for key, model in now.items():
+        if key not in _MODELS:
+            mesh = model.evaluated_get(graph).data
+            mesh.calc_loop_triangles()
+            corner, co = np.empty(3 * len(mesh.loop_triangles), np.int32), np.empty(3 * len(mesh.vertices), np.float32)
+            mesh.loop_triangles.foreach_get("vertices", corner)
+            mesh.vertices.foreach_get("co", co)
+            corner, co = corner.reshape(-1, 3), co.reshape(-1, 3)
+            whole = len(corner) == len(mesh.polygons)  # of other faces than triangles the tree made of an object tells the face
+            _MODELS[key] = BVHTree.FromObject(model, graph) if whole else BVHTree.FromPolygons(co.tolist(), corner.tolist(), all_triangles=True), corner, co
+    return [(m.matrix_world.copy(), *_MODELS[key]) for key, m in now.items()]
+
+
+def _place(obj, shape: str) -> list:
+    return [obj.name_full, shape, *(round(v, 5) for row in obj.matrix_world for v in row)]
+
+
 def _line(obj, models) -> np.ndarray:
-    """The points, in the world, where the surface of ``obj`` meets that of the ``models``."""
-    mine, out, graph = _moved(_triangles(obj), obj.matrix_world), [], bpy.context.evaluated_depsgraph_get()
+    """The points, in the world, where the surface of ``obj`` meets that of the ``models`` (:func:`_known`)."""
+    mine, out = _moved(_triangles(obj), obj.matrix_world), []
     v = np.empty(3 * len(obj.data.vertices))
     obj.data.vertices.foreach_get("co", v)
     rims = _rims(obj, _moved(v.reshape(-1, 3), obj.matrix_world))
     rims = rims.reshape(-1, 2, 3)
     pieces = _along(rims[:, 0], rims[:, 1], 0.05) if len(rims) else np.empty((0, 3))
     near = np.zeros(len(pieces), bool)
-    for model in models:
-        into = model.matrix_world.inverted()
+    for place, tree, corner, co in models:
+        into = place.inverted()
         here = _moved(mine, into)
-        tree = BVHTree.FromObject(model, graph)
         own = BVHTree.FromPolygons(here.reshape(-1, 3).tolist(), np.arange(3 * len(here)).reshape(-1, 3).tolist(), all_triangles=True)
         pairs = np.array(own.overlap(tree), np.int64).reshape(-1, 2)
         if len(pairs):
-            theirs, which = np.unique(pairs[:, 1], return_inverse=True)
-            mesh = model.data
-            mesh.calc_loop_triangles()
-            corner, co = np.empty(3 * len(mesh.loop_triangles), np.int32), np.empty(3 * len(mesh.vertices), np.float32)
-            mesh.loop_triangles.foreach_get("vertices", corner)
-            mesh.vertices.foreach_get("co", co)
-            tri = co.reshape(-1, 3)[corner.reshape(-1, 3)[theirs]].astype(float)
-            out.append(_moved(_crossing(here[pairs[:, 0]], tri[which.ravel()]), model.matrix_world))
+            out.append(_moved(_crossing(here[pairs[:, 0]], co[corner[pairs[:, 1]]].astype(float)), place))
         for k in np.flatnonzero(~near):
             near[k] = tree.find_nearest(into @ Vector(pieces[k]), GAP)[0] is not None
     if near.any():  # the pieces of a rim that are near, at the step of the line
@@ -140,18 +174,20 @@ def _line(obj, models) -> np.ndarray:
     return np.vstack(out) if out else np.empty((0, 3))
 
 
-def _parts(obj, points: np.ndarray) -> list[tuple]:
-    """For each face near the line: its corners in metres on its plane, the corner of its part of the picture and the part."""
+def _parts(obj, points: np.ndarray, fine: float = TEXEL) -> list[tuple]:
+    """For each face near the line: its corners in metres on its plane, the corner of its part of the picture and the part. A pixel of it is
+    ``fine`` metres, or as large as a long face needs; of a face too long for that too nothing is made, and ValueError raised."""
     mesh, out = obj.data, []
     v = np.empty(3 * len(mesh.vertices))
     mesh.vertices.foreach_get("co", v)
     v = _moved(v.reshape(-1, 3), obj.matrix_world)
-    r = int(np.ceil(REACH / TEXEL))
-    dy, dx = (q.ravel() for q in np.mgrid[-r:r + 1, -r:r + 1])
+    along = int(np.ptp(points, axis=0).argmax()) if len(points) else 0
+    points = points[np.argsort(points[:, along])]
     for p in mesh.polygons:
         c = v[list(p.vertices)]
-        ok = ((points > c.min(0) - REACH) & (points < c.max(0) + REACH)).all(1)
-        if not ok.any():
+        some = points[slice(*np.searchsorted(points[:, along], (c[:, along].min() - REACH, c[:, along].max() + REACH)))]
+        some = some[((some > c.min(0) - REACH) & (some < c.max(0) + REACH)).all(1)]
+        if not len(some):
             continue
         normal = np.zeros(3)
         for a, b in zip(c, np.roll(c, -1, axis=0)):
@@ -162,25 +198,31 @@ def _parts(obj, points: np.ndarray) -> list[tuple]:
         one = np.array([1.0, 0, 0]) if abs(normal[2]) > 0.99 else np.array([-normal[1], normal[0], 0])
         one /= np.linalg.norm(one)
         axes = np.column_stack([one, np.cross(normal, one)])
-        near = points[ok] - c[0]
+        near = some - c[0]
         near = near[np.abs(near @ normal) < TEXEL * 2] @ axes
         flat = (c - c[0]) @ axes
         near = near[((near > flat.min(0) - REACH) & (near < flat.max(0) + REACH)).all(1)]
         if not len(near):
             continue
-        lo, hi = np.maximum(flat.min(0), near.min(0) - REACH) - 2 * TEXEL, np.minimum(flat.max(0), near.max(0) + REACH) + 2 * TEXEL
-        w, h = np.maximum(3, np.ceil((hi - lo) / TEXEL)).astype(int)
-        q = (near - lo) / TEXEL - 0.5
+        lo, hi = np.maximum(flat.min(0), near.min(0) - REACH), np.minimum(flat.max(0), near.max(0) + REACH)
+        texel = max(fine, (hi - lo).max() / (WIDE - 5))
+        if texel > COARSE:
+            raise ValueError("too long")
+        lo, hi = lo - 2 * texel, hi + 2 * texel
+        w, h = np.maximum(3, np.ceil((hi - lo) / texel)).astype(int)
+        q = (near - lo) / texel - 0.5
+        r = int(np.ceil(REACH / texel))
+        dy, dx = (g.ravel() for g in np.mgrid[-r:r + 1, -r:r + 1])
         x, y = np.round(q[:, 0]).astype(int), np.round(q[:, 1]).astype(int)
         part = np.full(w * h, REACH, np.float32)
         for s in range(0, len(q), 20000):
             i, j = x[s:s + 20000, None] + dx, y[s:s + 20000, None] + dy
-            away = np.hypot(i - q[s:s + 20000, :1], j - q[s:s + 20000, 1:]) * TEXEL
+            away = np.hypot(i - q[s:s + 20000, :1], j - q[s:s + 20000, 1:]) * texel
             on = (i >= 0) & (i < w) & (j >= 0) & (j < h)
             np.minimum.at(part, (j[on] * w + i[on]), away[on].astype(np.float32))
         part = part.reshape(h, w)
         part[[0, -1]] = part[:, [0, -1]] = REACH
-        out.append((list(p.loop_indices), (flat - lo) / (np.array([w, h]) * TEXEL), part / REACH))
+        out.append((list(p.loop_indices), (flat - lo) / (np.array([w, h]) * texel), np.round(part / REACH * 255).astype(np.uint8)))
     return out
 
 
@@ -196,9 +238,51 @@ def _packed(sizes: list) -> tuple[list, int]:
     return where, y + row
 
 
+def _drawn(obj, signature, line, fine: float, say) -> dict:
+    """What is kept of a hypothesis: ``parts`` empty when it has no line, or is too large for one."""
+    try:
+        return {"is": signature, "line": line, "fine": fine, "parts": _parts(obj, line, fine)}
+    except ValueError:
+        say(f"{obj.name} is too large for a line of detachment")
+        return {"is": signature, "line": line[:0], "fine": fine, "parts": []}
+
+
+def _fitted(objects, say) -> tuple[list, list, int]:
+    """The parts of all, where each goes and how high the picture is: where there is no room for all, those that take most of it are made
+    coarser, and at last left out."""
+    while True:
+        found = [(o, *part) for o in objects for part in _DONE[o.name_full]["parts"]]
+        where, high = _packed([part[3].shape for part in found])
+        if high <= SIDE:
+            return found, where, high
+        o = max(objects, key=lambda o: sum(part[2].size for part in _DONE[o.name_full]["parts"]))
+        done = _DONE[o.name_full]
+        if done["fine"] < COARSE:
+            _DONE[o.name_full] = _drawn(o, done["is"], done["line"], min(COARSE, done["fine"] * 1.5), say)
+        else:
+            say(f"{o.name} is too large for a line of detachment")
+            done["parts"] = []
+
+
+def _png(rows: np.ndarray) -> bytes:
+    """A grey picture, its first row below: nearly all of it is white, and is written much faster so than by Blender."""
+    high, wide = rows.shape
+
+    def chunk(name: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+    lines = np.zeros((high, wide + 1), np.uint8)
+    lines[:, 1:] = rows[::-1]
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", wide, high, 8, 0, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(lines.tobytes(), 1)) + chunk(b"IEND", b"")
+
+
+def _marked(mesh, name: str, values: np.ndarray) -> None:
+    layer = mesh.attributes.get(name) or mesh.attributes.new(name, "FLOAT_VECTOR", "CORNER")
+    layer.data.foreach_set("vector", values.ravel())
+
+
 def put(scene, models, signature, say) -> None:
-    """The picture as the hypotheses whose material draws the line, and the ``models``, are now. One that is being moved keeps the line it has
-    until it is found twice the same."""
+    """The picture as the hypotheses whose material draws the line, and the ``models``, are now."""
     objects = [o for o in scene.objects if o.type == "MESH" and any(s.material is not None and s.material.get(MARK) for s in o.material_slots)]
     image = bpy.data.images.get(NAME)
     if not objects:
@@ -207,39 +291,51 @@ def put(scene, models, signature, say) -> None:
                 clean(o.data)
         if image is not None:
             bpy.data.images.remove(image)
+        for kept in (_LAST, _MODELS, _DONE):
+            kept.clear()
         return
-    place = [[(o.name_full, signature(o) if o in objects else str(o.get("ppg_sha1")), [round(v, 5) for row in o.matrix_world for v in row]) for o in many]
-             for many in (objects, models)]
-    key = hashlib.sha1(json.dumps(place).encode()).hexdigest()[:16]
-    image = picture()
-    before, _LAST["key"] = _LAST.get("key", key), key
-    if image.get(KEY) == key or (before != key and image.get(KEY)):
+    place = [_place(m, str(m.get("ppg_sha1"))) for m in models]
+    now = {o.name_full: hashlib.sha1(json.dumps([_place(o, signature(o)), place]).encode()).hexdigest()[:16] for o in objects}
+    key = hashlib.sha1(json.dumps(sorted(now.items())).encode()).hexdigest()[:16]
+    image, before = picture(), dict(_LAST)
+    _LAST.clear()
+    _LAST.update(now)
+    for name in [n for n in _DONE if n not in now]:
+        del _DONE[name]
+    lined = set(json.loads(image.get(LINED) or "[]"))
+    if image.get(KEY) == key and all(o.data.attributes.get(AT) is not None for o in objects if o.name_full in lined):  # a mesh may have come in anew
         return
-    found = []
+    began, waits = None, False
     for o in objects:
-        clean(o.data)
+        name = o.name_full
+        if name in _DONE and _DONE[name]["is"] == now[name]:
+            continue
+        if (image.get(KEY) and before.get(name) != now[name]) or (began is not None and time.monotonic() - began > BUDGET):
+            waits = True  # it moves, or it is for the next look
+            continue
+        there = _known(models)
+        began = began or time.monotonic()
         if len(o.data.polygons) > MOST or o.data.users > 1:
             say(f"{o.name} has no line of detachment")
-        elif len(points := _line(o, models)):
-            found += [(o, *part) for part in _parts(o, points)]
-    where, high = _packed([part[3].shape for part in found])
-    if high > SIDE or any(part[3].shape[1] > WIDE for part in found):
-        say("no line of detachment: the hypotheses are too large for it")
-        found, where, high = [], [], 0
-    high = max(1, high)
-    pixels = np.ones((high, WIDE), np.float32)
-    corners = {o: (np.zeros((len(o.data.loops), 3), np.float32), np.zeros((len(o.data.loops), 3), np.float32)) for o, *_ in found}
+            _DONE[name] = {"is": now[name], "line": np.empty((0, 3)), "fine": TEXEL, "parts": []}
+        else:
+            _DONE[name] = _drawn(o, now[name], _line(o, there), TEXEL, say)
+    if waits:
+        return
+    found, where, high = _fitted(objects, say)
+    pixels = np.full((max(1, high), WIDE), 255, np.uint8)
+    corners = {o: np.zeros((2, len(o.data.loops), 3), np.float32) for o, *_ in found}
     for (o, loops, at, part), (x, y) in zip(found, where):
         h, w = part.shape
         pixels[y:y + h, x:x + w] = part
         corners[o][0][loops] = np.column_stack([at, np.full(len(at), w / WIDE)])
         corners[o][1][loops] = (x / WIDE, y / high, h / high)
-    image.scale(WIDE, high)
-    image.pixels.foreach_set(np.repeat(pixels.ravel(), 4))
-    image.update()
-    image.pack()
-    image[KEY] = key
-    for o, both in corners.items():
-        for name, values in zip((AT, IN), both):
-            o.data.attributes.new(name, "FLOAT_VECTOR", "CORNER").data.foreach_set("vector", values.ravel())
+    _filled(image, pixels)
+    image[KEY], image[LINED] = key, json.dumps([o.name_full for o in corners])
+    for o in objects:
+        if o in corners:
+            for name, values in zip((AT, IN), corners[o]):
+                _marked(o.data, name, values)
+        else:
+            clean(o.data)
         o.data.update_tag()
