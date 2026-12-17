@@ -85,6 +85,7 @@ class Card(QFrame):
         self.setObjectName("card")
         self.row = row
         self.b_accept = self.b_retouch = self.b_discard = self.b_deliver = self.b_withdraw = None
+        self.b_choices: dict[str, QPushButton] = {}  # what only the user decides of the solids: "lean", "regular"
         self.c_type = self.c_epoch = self.c_area = self.c_later = None
         self.c_form = None
         lay = QVBoxLayout(self)
@@ -139,6 +140,15 @@ class Card(QFrame):
         self.c_later.clicked.connect(lambda on: pick(later=bool(on)))
         lay.addWidget(self.c_later)
         self._form(lay, row, section)
+        for what, text in row.choices:
+            self.b_choices[what] = button = _button(text, t("Rifà in Blender i suoi solidi così: lo decidi tu, non l'assistente, e la scheda dirà che è una tua scelta. "
+                                                            "In Blender un solo Ctrl+Z la annulla", "Makes its solids again so in Blender: you decide it, not the assistant, "
+                                                            "and the card will say that it is your choice. In Blender one Ctrl+Z undoes it") if row.retouch else
+                                                    t("Serve Blender collegato, con i suoi oggetti", "Blender has to be connected, with its objects in it"))
+            button.setEnabled(row.retouch)
+            button.clicked.connect(lambda _=False, what=what: section.follow(row.id, what))
+        if self.b_choices:
+            lay.addWidget(_bar(*self.b_choices.values()))
         if row.missing:
             lay.addWidget(_label(t("Per accettare manca: {0}", "Missing before accepting: {0}").format(", ".join(row.missing))))
         self.b_accept = _button(t("Accetta", "Accept"), t("Diventa un'unità virtuale della matrice, e la sua geometria un proxy del chunk",
@@ -617,6 +627,11 @@ class ReconSection(QWidget):
 
     def retouch(self, key: str) -> None:
         self._light(lambda now: self.steps.retouch(key, now))
+
+    def follow(self, key: str, what: str) -> None:
+        """A button of a card: its solids made again as the user chose."""
+        now = self.steps.project()
+        self._run(t("Ricostruzione rifatta come hai scelto", "Reconstruction made again as you chose"), lambda p: self.steps.follow(key, what, p.check, now), now=now)
 
     def discard(self, row: Row) -> None:
         now = self.steps.project()

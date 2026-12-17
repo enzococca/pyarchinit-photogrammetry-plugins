@@ -21,10 +21,10 @@ from . import recon
 from .inbox import holders, pending
 from .recon import ACCEPTED, DISCARDED, PROPOSED, Ledger, Proposal, live
 from .recon_back import database, deliver, form_there, to_pyarchinit
-from .recon_guard import Refused, leaning_axis, regularity
+from .recon_guard import Refused, even_button, follow_button, leaning_axis, regularity, to_even, to_follow
 from .recon_link import READY, Link
 from .recon_originals import of_another, originals, unsure_text
-from .recon_tools import assistant_tools
+from .recon_tools import assistant_tools, shapes
 from .texts import number, t
 
 log = logging.getLogger(__name__)
@@ -63,7 +63,8 @@ class Project:
 class Row:
     """A proposal as it is shown. ``lines``: what it is, one thing a line; ``text``: how it was made; ``missing``: what stops
     *Accetta*, in words, ``refused`` why the matrix does, ``where`` the chunk the proxy of an accepted one is in, ``retouch``
-    whether something of it can be selected in Blender, ``unsure`` whether an original is not known for sure; ``due``: what an accepted one still lacks (``geometry``, ``form``); ``form``: its form
+    whether something of it can be selected in Blender, ``unsure`` whether an original is not known for sure; ``choices``: what only the user
+    decides of how its solids are made, and was not done - "lean", "regular" -, with the text of the button that does it; ``due``: what an accepted one still lacks (``geometry``, ``form``); ``form``: its form
     in PyArchInit, when it was written, and ``written`` what is known of it now: ``there``, ``gone``, ``elsewhere`` (the database
     connected is another one), "" when nobody looked. The choices are
     ``(value, label)``, the value chosen beside them, None when there is none yet."""
@@ -89,6 +90,7 @@ class Row:
     areas: list[tuple] = field(default_factory=list)
     area: tuple | None = None
     later: bool = False
+    choices: list[tuple[str, str]] = field(default_factory=list)
 
 
 def kinds() -> list[tuple[str, str]]:
@@ -193,11 +195,25 @@ class Steps:
             log.debug("Blender not looked at: %s", exc)
             self._seen = None
             return
+        self._shaped(session)
         if self._kept(LEFT):  # those that are gone are done with: the name may be given to another object
             there = {*self._seen[1]["there"]}
             for p in Ledger(session.folders).all():
                 if p.id in self._kept(LEFT) and not there & {*p.objects}:
                     self._drop(LEFT, p.id)
+
+    def _shaped(self, session) -> None:
+        """The ledger as the solids of the pending proposals are in Blender: an undo there takes back what the user chose on a card."""
+        found = self._seen[1].get("shaped") or {}
+        for p in Ledger(session.folders).all():
+            if p.state != PROPOSED or not p.objects or not all(n in found for n in p.objects):
+                continue
+            made = shapes({n: found[n] for n in p.objects})
+            if made and (made.get("regular", []) != p.regular or made.get("axis", []) != p.axis):
+                try:
+                    recon.reshaped(p, session.folders, {**made, "measures": session.measures(p.objects)})
+                except Refused as exc:
+                    log.debug("%s not brought up to date: %s", p.name, exc)
 
     # -- what is shown --------------------------------------------------------------------------
 
@@ -259,6 +275,7 @@ class Steps:
             row.due = [*([] if entry else ["geometry"]), *(["form"] if p.id in self._due() else [])]
             return row
         row.kinds = kinds()
+        row.choices = [*(("lean", follow_button(m)) for m in p.axis if to_follow(m)), *(("regular", even_button(m)) for m in p.regular if to_even(m))]
         row.refused = self._refused.get(p.id, "")
         row.missing = [{"epoch": t("l'epoca", "the epoch"), "area": t("l'area", "the area")}[k] for k in p.to_choose]
         if gone or unsure:
@@ -389,6 +406,17 @@ class Steps:
         now = self._now(now)
         p = self.proposal(key, now)
         self.session(now).select(p.objects, proposal=p.id if p.state == ACCEPTED else "")
+
+    def follow(self, key: str, what: str, check=None, now: Project | None = None) -> None:
+        """The solids of a pending proposal made again as the user chose with a button of its card: ``what`` is "lean", to follow the
+        remains, or "regular", for a plan made regular. It waits for Blender."""
+        now = self._now(now)
+        p = self.proposal(key, now)
+        if p.state != PROPOSED:
+            raise Refused(t("La proposta «{0}» non è più da decidere", "The proposal '{0}' is no longer to be decided").format(p.name))
+        made = self.session(now).rebuild(p.objects, what, check)
+        recon.reshaped(p, now.folders, made)
+        self.recompute(now)
 
     def discard(self, key: str, now: Project | None = None) -> list[str]:
         """The proposal is not wanted: the objects that may go from Blender, remembered until they do (:meth:`remove`)."""

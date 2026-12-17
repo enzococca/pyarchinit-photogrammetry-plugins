@@ -708,6 +708,25 @@ def choose(proposal: Proposal, matrix: Matrix, folders: Folders, *, epoch: str |
     return p
 
 
+def reshaped(proposal: Proposal, folders: Folders, made: dict) -> Proposal:
+    """The solids of a proposal still to decide made again in Blender, as the user chose with a button of its card, or as they are back
+    after an undo there: how they were made (``regular``, ``axis``, whose marks say when the user chose) and, when they are given, their
+    ``measures`` (see :meth:`.recon_tools.LiveSession.rebuild`), written into the ledger."""
+    ledger = Ledger(folders)
+    with _LOCK:
+        p = ledger.get(proposal.id)
+        if p is not None:
+            ledger.standing(p)
+        if p is None or p.state != PROPOSED:
+            raise ReconError(t("La proposta «{0}» non è più da decidere", "The proposal '{0}' is no longer to be decided").format(proposal.name))
+        p.regular, p.axis = list(made.get("regular") or []), list(made.get("axis") or [])
+        if measures := made.get("measures"):
+            p.volume, p.height, p.footprint = measures.get("volume_m3"), measures.get("height_m"), measures.get("box_footprint_m2")
+            p.approximate = bool(measures.get("approximate"))
+        ledger.save(p)
+    return p
+
+
 def discard(proposal: Proposal, folders: Folders) -> list[str]:
     """A proposal the user does not want. Returns its objects, which may go from Blender; none when it was discarded
     already, or superseded: those are of the proposal that took its place, or of the user. An accepted one is withdrawn."""
@@ -927,5 +946,5 @@ def withdraw(node_id: str, folders: Folders, matrix: Matrix | None = None) -> Un
     return remains
 
 
-__all__ = ["Proposal", "Ledger", "ReconError", "AmbiguousArea", "TYPES", "live", "propose", "choose", "discard", "places", "next_name", "accept", "form_written",
+__all__ = ["Proposal", "Ledger", "ReconError", "AmbiguousArea", "TYPES", "live", "propose", "choose", "reshaped", "discard", "places", "next_name", "accept", "form_written",
            "withdraw", "overlay_path"]

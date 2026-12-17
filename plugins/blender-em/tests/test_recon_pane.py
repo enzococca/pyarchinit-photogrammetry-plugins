@@ -497,6 +497,57 @@ def test_a_card_says_how_the_axis_stands(pane):
         assert not recon_guard.an_axis(wrong)
 
 
+def test_the_buttons_of_what_only_the_user_chooses(pane):
+    """One for remains that lean by a number of degrees, one for a plan left as it is; none for a range, nor for what was done. Off without Blender."""
+    mark = {"degrees": 7.46, "towards": 44.0, "since": 2.0}
+    plan = {"made": False, "greatest_m": 0.33, "place": {"side": "ne", "end": "", "ring": "", "part": "", "along": 2.0}}
+    key = pane.propose("Muro", name="Torre", axis=[{"follows": False, **mark}], regular=[plan])
+    card = pane.card(key)
+    assert [b.text() for b in card.b_choices.values()] == ["Segui l'asse dei resti (7,5° verso NE)", "Regolarizza la pianta (sposta fino a 33 cm a NE)"]
+    assert not any(b.isEnabled() for b in card.b_choices.values())
+    pane.opened()
+    assert all(b.isEnabled() for b in pane.card(key).b_choices.values())
+    other = pane.propose("Merlo", name="Merlo", axis=[{"follows": False, **mark, "least": 4.1}, {"follows": True, **mark, "by": "user"}],
+                         regular=[{"made": True, "greatest_m": 0.33, "mean_m": 0.05, "by": "user"}])
+    assert not pane.card(other).b_choices and said(pane.card(other)).count("(scelta dell'utente)") == 2
+
+
+def test_the_button_makes_it_follow_the_remains(pane):
+    """The solid is made again in its place, as the remains lean; the ledger keeps that the user chose it, and the card says so. One undo
+    in Blender takes it back, and the card with it."""
+    import numpy as np
+    from test_recon_batter import OVAL, TAN, leaned
+    from test_recon_lean import middle
+    from test_recon_shapes import built
+
+    from ppg_blender_em import recon_shapes, scene
+
+    pane.opened()
+    folders = pane.plugin.folders(pane.chunk)
+    v, f = leaned(recon_shapes.prism(OVAL, 0.0, 2.0, (5, 0)), 7.5, 0.0)
+    scene.write_proxy_glb(folders.proxies / "US12.glb", "US12", v, f, (0, 0, 0))
+    pane.blender.objects["US12"]["props"]["ppg_file"] = (folders.proxies / "US12.glb").relative_to(folders.base).as_posix()
+    pane.blender.shapes["US12"] = v, f, np.eye(4)
+    session = pane.steps.link.session
+    answer = session.run("build", {"tool": "solid", "arguments": {"name": "Rialzo", "outline": "US12", "z": [2.0, 5.0], "batter": 5}, "epoch": "Età romana"})
+    assert any("pulsante «Segui l'asse dei resti»" in n for n in answer["notes"])
+    marked = json.loads(pane.blender.objects["Rialzo"]["props"]["ppg_axis"])
+    key = pane.propose("Rialzo", name="Torre", axis=[marked])
+    pane.blender.sent.clear()
+    pane.card(key).b_choices["lean"].click()
+    pane.settle()
+    points, _ = built(pane.blender)
+    assert middle(points, 5)[0] - middle(points, 2)[0] == pytest.approx(3 * TAN(7.5), abs=0.04)
+    chosen, = pane.proposal(key).axis
+    assert chosen["follows"] is True and chosen["by"] == "user" and json.loads(Path(folders.base / "recon.json").read_text(encoding="utf-8"))["proposals"][-1]["axis"] == [chosen]
+    card = pane.card(key)
+    assert not card.b_choices and "Segue l'inclinazione dei resti, che pendono di circa 8 gradi verso est (azimut 90°) (scelta dell'utente)" in said(card)
+    pane.blender.call("undo", {"steps": 1})
+    pane.section.look()
+    pane.settle()
+    assert pane.proposal(key).axis == [marked] and "lean" in pane.card(key).b_choices and "scelta dell'utente" not in said(pane.card(key))
+
+
 def test_numbers_are_written_as_in_the_language(pane, monkeypatch):
     from ppg_blender_em import texts
 

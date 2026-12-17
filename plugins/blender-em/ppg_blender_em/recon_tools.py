@@ -24,21 +24,21 @@ import struct
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import shapely
 
-from . import recon_batter, recon_consent, recon_rooms, recon_shapes
+from . import recon_batter, recon_rooms, recon_shapes
 from .emjson import Epoch, Matrix, Unit, _parsed
 from .inbox import world_of
 from .mcp_client import _without_folders
 from .recon import TYPES, Ledger, live, propose
-from .recon_guard import (AXIS, CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, NUM, OBJECT, RECON, REGULAR, Refused,
+from .recon_guard import (AXIS, CALL, CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, NUM, OBJECT, RECON, REGULAR, Refused,
                           a_regularity, absent, an_axis, fields, guard, inspected, judge, leaning_by, marked, matches, meant, read_scene, reserved, said, tidy,
-                          with_shapes)
+                          to_even, to_follow, with_shapes)
 from .recon_originals import MARKS, of_another, originals, refuse_unsure
 from .texts import t
 
@@ -53,7 +53,7 @@ STEP = "ppg_step"  # custom property of PPG Ricostruzioni: the last build
 _DEAD = re.compile(r"no (reachable )?Blender|Lost the connection to Blender|no instance with pid", re.IGNORECASE)
 _HIDDEN = re.compile(r"shift|epsg|geo_?position|(^|_)crs(_|$)", re.IGNORECASE)  # where the scene lies on Earth
 # the custom properties that serve the live link, not the reader
-_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original", "called", "number", "regular", "axis")}
+_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original", "called", "number", "regular", "axis", "call")}
 
 
 def _dead() -> Refused:
@@ -229,8 +229,6 @@ class LiveSession:
         self._token, self._count = uuid.uuid4().hex[:8], 0
         self._builds: list[_Build] = []
         self._doubted: set[tuple] = set()  # the proposals refused once, by turn
-        self._undecided: set[tuple[str, str]] = set()  # what was left to the user in this request: see recon_guard.Plan
-        self._offered: set[tuple[str, str]] = set()  # in the one before
         self._deleted: set[str] = set()  # by the builds of this session
         self._late: _Build | None = None  # sent, and not known to have ended
         self._lock = threading.Lock()
@@ -244,7 +242,6 @@ class LiveSession:
     def new_turn(self) -> None:
         """A new request of the user: what is built from now on is what it proposes."""
         self.turn_objects = []
-        self._undecided, self._offered = set(), self._undecided
         self._turn += 1
 
     def run(self, tool: str, arguments: dict) -> dict:
@@ -344,7 +341,7 @@ class LiveSession:
     def state(self) -> dict:
         """What the pane shows of the scene: the objects that are in PPG Ricostruzioni (``there``) and which of them are not
         seen in the view (``unseen``), those that illustrate the environment (``context``), and whether these are ``hidden``;
-        ``marks``, what the live link wrote on the originals, by object; ``copies``, the nodes of the proxies of
+        ``marks``, what the live link wrote on the originals, by object; ``shaped``, how the solids were made (see :func:`shapes`); ``copies``, the nodes of the proxies of
         the program that are there. It waits for the assistant to finish."""
         with self._held(patient=True):
             scene = self._listing()
@@ -353,10 +350,16 @@ class LiveSession:
             built = self._built(scene)
             there = [*built]
             marks = {n: {k: props[k] for k in MARKS if k in props} for n, props in built.items() if MARKS[0] in props}
+            shaped = {n: {k: props[k] for k in (REGULAR, AXIS) if k in props} for n, props in built.items() if REGULAR in props or AXIS in props}
             copies = {str(o["props"][LINK + "node_id"]) for o in scene["objects"].values()
                       if o["props"].get(LINK + "kind") == "proxy" and o["props"].get(LINK + "node_id")}
-            return {"marks": marks, "copies": sorted(copies), "there": there, "unseen": [n for n in there if scene["objects"][n]["hidden"]],
+            return {"marks": marks, "shaped": shaped, "copies": sorted(copies), "there": there, "unseen": [n for n in there if scene["objects"][n]["hidden"]],
                     "context": context, "hidden": re.search(r"^ *hide_viewport: True$", text, re.M) is not None}
+
+    def measures(self, names: list[str]) -> dict:
+        """The measures of a proposal made of the ``names``: see :meth:`_measures`. It waits for the assistant to finish."""
+        with self._held(patient=True):
+            return self._measures(names)
 
     def _delete(self, names: list[str], label: str) -> None:
         """One step of undo, or nothing. Whatever was built before it is no longer undone by the model."""
@@ -406,6 +409,40 @@ class LiveSession:
                 raise _hidden(exc) from None
             # the server has no tool that moves the view of the user; nothing of the scene or of the user is in the script
             self._ask("exec", {"code": "bpy.ops.view3d.view_selected()", "read_only": True, "timeout_s": 5})
+
+    def rebuild(self, objects: list[str], what: str, check: Callable[[], None] | None = None) -> dict:
+        """The solids among the ``objects`` of a proposal made again as the user chose with a button of its card: ``what`` is "lean", to
+        follow the remains they were raised upright on, or "regular", for the plan that was left as it is. Each keeps its name, its
+        collection and its material, and takes the shape that the call that made it gives with that, as a retouch would: one step of undo
+        in Blender. Returns those made again (``rebuilt``), the ``measures`` of all the objects and how their solids were made (``regular``,
+        ``axis``). Not offered to the model."""
+        with self._held(check):
+            _, revision = self._mark()
+            scene = self._listing()
+            found = scene["objects"]
+            again, steps = [], []
+            for name in dict.fromkeys(objects):
+                o = found.get(name)
+                call = _mark_of(o["props"].get(CALL), lambda v: isinstance(v, dict) and v.get("tool") == "solid" and isinstance(v.get("arguments"), dict)) \
+                    if o and o["writable"] and not o["context"] and o["collections"] else None
+                mark = None if call is None else _mark_of(o["props"].get(AXIS), an_axis) if what == "lean" else _mark_of(o["props"].get(REGULAR), a_regularity)
+                if not mark or not (to_follow(mark) if what == "lean" else to_even(mark)):
+                    continue
+                arguments = {**call["arguments"], "name": name, what: True}
+                others = {**scene, "objects": {n: v for n, v in found.items() if n != name}}  # its name is taken again
+                plan = judge("solid", arguments, others, o["collections"][0], *self._readers(others, {}, {k for k in ("lean", "regular") if arguments.get(k) is True}))
+                steps += _in_place(plan.steps, name, o["props"])
+                again.append(name)
+            if not again:
+                raise Refused(t("Nessun solido di questa proposta si può rifare così: è già com'è stato scelto, o è stato cambiato in Blender",
+                                "No solid of this proposal can be made again so: it is already as chosen, or it was changed in Blender"))
+            call = {"steps": steps, "atomic": True, "label": "PPG choice"}
+            if revision is not None:
+                call["expected_revision"] = revision
+            self._ask("batch", call)
+            there = [n for n in dict.fromkeys(objects) if n in found]
+            after = self._listing()["objects"]
+            return {"rebuilt": again, "measures": self._measures(there), **shapes({n: after[n]["props"] for n in there if n in after})}
 
     def export(self, objects: list[str], path: Path, check: Callable[[], None] | None = None, proposal: str = "") -> list[float]:
         """The ``objects`` of a reconstruction, and nothing else, into the glTF file ``path``. Returns the shift of the
@@ -587,9 +624,12 @@ class LiveSession:
                 batter = t("dal rilievo non si distingue la pendenza dalla scarpa", "the survey does not tell the lean from the batter") if least else \
                     t("scarpa non misurabile", "batter not measurable") if isinstance(leans[0], str) else \
                     t("scarpa {0} gradi", "batter {0} degrees").format(round(leans[0])) if leans[0] >= 1 else t("senza scarpa", "no batter")
-                lean["says"] = t("«{0}» pende {1}; {2}. Un solido si alza comunque diritto: {3}, perché segua l'inclinazione, solo se l'utente lo chiede",
-                                 "'{0}' leans {1}; {2}. A solid is raised upright all the same: {3}, for it to follow the lean, only when the user asks for it").format(
-                    name, leaning_by(most, lean["towards_deg"], least), batter, t("lean=[gradi, direzione], coi gradi che dice l'utente", "lean=[degrees, direction], with the degrees the user says") if least else "lean=true")
+                lean["says"] = t("«{0}» pende {1}; {2}. Un solido si alza comunque diritto, e lo dici all'utente: {3}",
+                                 "'{0}' leans {1}; {2}. A solid is raised upright all the same, and you tell the user: {3}").format(
+                    name, leaning_by(most, lean["towards_deg"], least), batter,
+                    t("il rilievo non dice di quanto pendono", "the survey does not say by how much they lean") if least else
+                    t("se vuole che segua l'inclinazione, sulla scheda della proposta c'è il pulsante «Segui l'asse dei resti»; non sei tu a sceglierlo",
+                      "when they want it to follow the lean, the card of the proposal has the button 'Follow the axis of the remains'; it is not for you to choose"))
             rows.append({"object": name, **found})
         return {"plans": rows, **({"left_out": [*names][10:]} if len(names) > 10 else {})}
 
@@ -701,32 +741,10 @@ class LiveSession:
                 out["arguments"] = {k: v for k, v in out["arguments"].items() if k != key}
         return out
 
-    def _allowed(self, what: str, unit: str) -> bool:
-        """Whether the user wants what is theirs to decide of a ``unit``: the request asks for it, or says yes to what was left to them."""
-        wanted = recon_consent.allows(what, self.request, offered=(what, unit) in self._offered)
-        if not wanted:  # the model tells them so: a yes to the next request is to this
-            self._undecided.add((what, unit))
-        return wanted
-
-    def _build(self, arguments: dict) -> dict:
-        arguments = self._meant(arguments)
-        words = said(lambda v: isinstance(v, str), "un testo", "a text")
-        fields(arguments, {"tool": words, "arguments": said(lambda v: isinstance(v, dict), "un oggetto JSON (il testo dato non è un JSON valido)",
-                                                            "a JSON object (the text given is not valid JSON)"),
-                           "epoch": words, "context": said(lambda v: isinstance(v, bool), "true o false", "true or false")}, "build")
-        if not {"tool", "arguments"} <= {*arguments}:
-            raise Refused(t("build: servono «tool» e «arguments»", "build: 'tool' and 'arguments' are needed"))
-        epoch, context = arguments.get("epoch") or None, arguments.get("context", False)
-        if epoch and context:
-            raise Refused(t("build: o un'epoca o il contesto ambientale, non tutti e due", "build: an epoch or the environment, not both"))
-        if epoch:
-            self._epoch(epoch)
-        mark, revision = self._sync()  # the revision first: what changes through the server from now on stops the build
-        scene = self._listing(arguments["arguments"])
-        before = {*scene["objects"]}
-        into, steps = self._where(scene, epoch, context)
-
-        lower: dict[str, int] = {}
+    def _readers(self, scene: dict, lower: dict[str, int], chosen: Collection[str] = ()) -> tuple:
+        """What :func:`.recon_guard.judge` reads the units of ``scene`` with: the plan of one at a height, how it leans, and what a solid by its
+        measures stands on; whether the user chose, with a button of a card, what is theirs ("lean", "regular"): the model never does. ``lower``
+        gets the stretches each plan leaves out."""
 
         def outline(name: str, z: float | None):
             shape = self._proxy(name, scene["objects"])
@@ -762,7 +780,30 @@ class LiveSession:
                             best = max(best or (0.5, ""), (share, name))
             return best[1] or None if best else None
 
-        plan = judge(arguments["tool"], arguments["arguments"], scene, into, outline, axis, self._allowed, below)
+        def mine(what: str, unit: str) -> bool:
+            return what in chosen
+
+        return outline, axis, mine, below
+
+    def _build(self, arguments: dict) -> dict:
+        arguments = self._meant(arguments)
+        words = said(lambda v: isinstance(v, str), "un testo", "a text")
+        fields(arguments, {"tool": words, "arguments": said(lambda v: isinstance(v, dict), "un oggetto JSON (il testo dato non è un JSON valido)",
+                                                            "a JSON object (the text given is not valid JSON)"),
+                           "epoch": words, "context": said(lambda v: isinstance(v, bool), "true o false", "true or false")}, "build")
+        if not {"tool", "arguments"} <= {*arguments}:
+            raise Refused(t("build: servono «tool» e «arguments»", "build: 'tool' and 'arguments' are needed"))
+        epoch, context = arguments.get("epoch") or None, arguments.get("context", False)
+        if epoch and context:
+            raise Refused(t("build: o un'epoca o il contesto ambientale, non tutti e due", "build: an epoch or the environment, not both"))
+        if epoch:
+            self._epoch(epoch)
+        mark, revision = self._sync()  # the revision first: what changes through the server from now on stops the build
+        scene = self._listing(arguments["arguments"])
+        before = {*scene["objects"]}
+        into, steps = self._where(scene, epoch, context)
+        lower: dict[str, int] = {}
+        plan = judge(arguments["tool"], arguments["arguments"], scene, into, *self._readers(scene, lower))
         plan.notes += [t("Da «{0}»: {1}. Dillo all'utente", "From '{0}': {1}. Tell the user").format(n, recon_shapes.lower(count)) for n, count in lower.items()]
         # the name goes to the mesh too, or to the curve
         taken = {*plan.names} - self._free(("object", "mesh", "curve"), plan.names)
@@ -794,7 +835,6 @@ class LiveSession:
                 raise
         self._builds.append(build)
         self._late = None
-        self._undecided |= plan.undecided
         try:
             after = {n: o for n, o in self._listing()["objects"].items() if o["writable"]}
         except Refused:
@@ -928,11 +968,7 @@ class LiveSession:
         proposal = {"name": arguments["name"].strip(), "type": kind, "part": part, "later": arguments.get("later"), "epoch": ref(epoch),
                     "completes": completes, "rests_on": rests_on, "method": arguments["method"].strip(), "objects": names,
                     "measures": self._measures(names)}
-        for key, prop, right, kind, size in (("regular", REGULAR, a_regularity, "made", "greatest_m"), ("axis", AXIS, an_axis, "follows", "degrees")):
-            marks = sorted(filter(None, (_mark_of(known[n]["props"].get(prop), right) for n in names)), key=lambda m: m[size])
-            worst = {m[kind]: m for m in marks}  # one left as it is, one made regular; one upright, one that leans
-            if worst:
-                proposal[key] = [worst[k] for k in sorted(worst, key=str)]
+        proposal |= shapes({n: known[n]["props"] for n in names})
         taken = self.propose({**proposal, "doubts": [*filled.values()], "deleted": sorted(self._deleted - {*known}), "built_in": ref(built), "collections": sorted({c for n in names for c in known[n]["collections"]})})
         if "error" in taken:
             return {"error": taken["error"]}
@@ -1062,6 +1098,37 @@ class LiveSession:
         return out
 
 
+def _in_place(steps: list[dict], name: str, props: dict) -> list[dict]:
+    """The ``steps`` that make the solid ``name`` turned into those that give its shape to the object that has that name already, with the
+    ``props`` it bears: it is put where the new one would be, straight, and its marks are those of the new one."""
+    out = []
+    for s in steps:
+        op, args = s["op"], s["args"]
+        if op == "object" and args.get("action") == "create":
+            out.append({"op": "object", "args": {"action": "transform", "objects": [name], "location": args["location"], "rotation": [0, 0, 0], "scale": [1, 1, 1]}})
+        elif op == "object" and args.get("action") == "custom_props":
+            gone = [k for k in (REGULAR, AXIS, CALL) if k in props and k not in (args.get("props") or {})]
+            out.append({"op": op, "args": {**args, **({"unset": [*args.get("unset", []), *gone]} if gone else {})}})
+        else:
+            out.append({"op": op, "args": args})
+    if not any(s["op"] == "object" and s["args"].get("action") == "custom_props" for s in out):
+        if gone := [k for k in (REGULAR, AXIS, CALL) if k in props]:
+            out.append({"op": "object", "args": {"action": "custom_props", "objects": [name], "unset": gone}})
+    return out
+
+
+def shapes(props: dict[str, dict]) -> dict[str, list[dict]]:
+    """What a proposal keeps of how its solids were made, from their custom ``props`` by name: the ``regular`` plans and the ``axis``,
+    of each kind the one that moves most - one left as it is, one made regular; one upright, one that leans."""
+    out = {}
+    for key, prop, right, kind, size in (("regular", REGULAR, a_regularity, "made", "greatest_m"), ("axis", AXIS, an_axis, "follows", "degrees")):
+        marks = sorted(filter(None, (_mark_of(p.get(prop), right) for p in props.values())), key=lambda m: m[size])
+        worst = {m[kind]: m for m in marks}
+        if worst:
+            out[key] = [worst[k] for k in sorted(worst, key=str)]
+    return out
+
+
 def _mark_of(text, right: Callable[[object], bool]) -> dict | None:
     """What the mark of a solid says, when it is ``right``: see :func:`.recon_guard.regularity` and :func:`.recon_guard.leaning_axis`."""
     try:
@@ -1132,11 +1199,12 @@ def _offered() -> list[tuple[str, str, dict]]:
          "of the proxy of a unit, for the plan it has - its rooms stay open and all its stretches rise -, or a list of [x, y], for a plan without "
          "holes) with z [bottom, top]; the plan of a unit that a survey left uneven is made regular by itself - straight sides, true curves - when nothing "
          "of it moves by more than 10 cm; the answer tells you that it was done and how far it is from the remains (when it does not, it was not done, and you do not say it was), or that "
-         "the plan was left as it is and where a recess or a projection may be: tell the user. regular=true, which may close it, only when the user asks for it; regular=false to keep every bump; batter for walls that lean: how many degrees from the vertical the outer faces go into the wall going up, "
+         "the plan was left as it is and where a recess or a projection may be: tell the user. Only the user makes it regular all the same, with a button on the card of the proposal: "
+         "regular=true is refused where it moves the plan more than 10 cm, whatever the request says; regular=false keeps every bump; batter for walls that lean: how many degrees from the vertical the outer faces go into the wall going up, "
          "or [outer, inner] when those of the rooms lean too (a negative number leans out of the wall: a room closes going up; of a straight wall all the faces are outer); to go on as "
          "the remains do give their name as outline and the outer_deg of plan as batter; on remains that lean as a whole (axis in plan) a solid is raised upright all the "
-         "same, and the answer says so: tell the user, and that it can follow them; lean=true (as the remains; [degrees, bearing from north, clockwise] for another) only when "
-         "the request of the user says that it is to lean; ring {centre [x, y], inner, outer, from, "
+         "same, and the answer says so: tell the user, and that the card of the proposal has a button that makes it follow them. lean is the user's, never yours: it is refused "
+         "whatever the request says; ring {centre [x, y], inner, outer, from, "
          "to} with z, and batter if it leans - radii in metres at the bottom, degrees anticlockwise from x: what is missing of a wall standing from 35 to 250 goes from 250 to 395; "
          "arch {centre [x, y, z], inner, outer, along [x, y], depth}: centre in the middle of the opening and of the depth, at the height of "
          "the springers; inner half the opening; along the direction from one springer to the other\n"

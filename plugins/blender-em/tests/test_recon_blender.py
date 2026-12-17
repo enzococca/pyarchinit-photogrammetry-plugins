@@ -220,7 +220,7 @@ def test_a_leaning_tower_goes_on_upright_or_along_its_axis(studio, tmp_path):
     shapes = []
     for lean in (False, True):
         steps = recon_guard.judge("solid", {"name": "Alzato", "outline": "Resti", "z": [start, 9.0], "batter": 5, "lean": lean}, {"collections": {RECON: True}}, RECON,
-                                  lambda name, z: recon_shapes.standing(v, f, z)[:2], lambda name: found["axis"]).steps
+                                  lambda name, z: recon_shapes.standing(v, f, z)[:2], lambda name: found["axis"], lambda what, unit: True).steps  # the button of the user
         shapes.append([steps[0]["args"]["location"], steps[1]["args"]["verts"], steps[1]["args"]["faces"]])
     told = studio.user("""
         import bmesh, math

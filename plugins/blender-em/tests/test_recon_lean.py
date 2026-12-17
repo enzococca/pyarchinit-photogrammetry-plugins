@@ -1,4 +1,4 @@
-"""A tower that leans: what is said of it, the solid that goes on upright or follows its axis, and what the user must have asked."""
+"""A tower that leans: what is said of it, the solid that goes on upright or follows its axis, which only the user chooses."""
 from __future__ import annotations
 
 import json
@@ -13,12 +13,14 @@ from test_recon_batter import OVAL, ROUND, TAN, WALLS, leaned, leans, mesh, oval
 import test_recon_shapes
 from test_recon_shapes import box, built, recess, run, solid
 
-from ppg_blender_em import recon_batter, recon_consent, recon_shapes, scene
+from ppg_blender_em import recon_batter, recon_guard, recon_shapes, scene
 
 blender, session = test_recon_shapes.blender, test_recon_shapes.session  # the fixtures
 
 LEAN = dict(outline="US12", z=[2.0, 5.0], batter=5)
 ASK = "Alza la torre fino a 5 m e falle seguire l'inclinazione dei resti"
+SAID = [ASK, "Completa la torre e segui i resti", "Segui i resti per la pianta", "Keep the tilt out of it", "Mantieni la pendenza zero", "È sbagliato seguire l'inclinazione",
+        "Aggiungi due finestre regolari", "Con merli regolari", "Sì", "Sì, come i resti", "Raddrizza i lati e falla pendere come i resti", "make it lean", ""]
 
 
 def tower(blender, axis=7.5, batter=5, towards=0.0, plan=OVAL):
@@ -53,7 +55,7 @@ def test_the_plan_says_how_it_leans(session, blender):
     tower(blender)
     told, = run(session, "measure", action="plan", objects=["US12"])["plans"]
     assert told["axis"]["lean_deg"] == pytest.approx(7.5, abs=0.3) and told["axis"]["towards_deg"] == pytest.approx(90, abs=2)  # from north, clockwise
-    for text in ("pende di circa 8 gradi verso est", "scarpa 5 gradi", "diritto", "lean=true", "l'utente"):
+    for text in ("pende di circa 8 gradi verso est", "scarpa 5 gradi", "diritto", "pulsante «Segui l'asse dei resti»", "l'utente", "non sei tu"):
         assert text in told["axis"]["says"], text
     assert told["batter"]["outer_deg"] == pytest.approx(5, abs=0.3) and told["batter"]["inner_deg"] == pytest.approx(0, abs=0.3)
     assert told["raise_with"] == {"outline": "US12", "batter": [told["batter"]["outer_deg"], told["batter"]["inner_deg"]]}
@@ -63,6 +65,12 @@ def test_the_plan_says_how_it_leans(session, blender):
     assert told["axis"]["towards_deg"] % 360 == pytest.approx(0, abs=2) or told["axis"]["towards_deg"] == pytest.approx(360, abs=2)
     tower(blender, axis=0)
     assert "axis" not in run(session, "measure", action="plan", objects=["US12"])["plans"][0]
+
+
+def chose(session, blender, what="lean", *objects):
+    """The button of the card: the solids made again as the user chose. Returns the answer, and the shape of the last one."""
+    blender.sent.clear()
+    return session.rebuild(list(objects or ["Rialzo"]), what), built(blender)
 
 
 def put(blender, found, name="US12"):
@@ -79,13 +87,12 @@ def test_a_lean_that_may_be_batter_is_told_as_it_is(session, blender):
     assert "pende fra 4 e 8 gradi verso nord-est; dal rilievo non si distingue la pendenza dalla scarpa" in told["axis"]["says"]
     assert "raise_with" not in told and "non si distingue" in told["batter"]["outer_deg"] and told["axis"]["lean_deg"] == pytest.approx([4, 7.5], abs=0.4)
     said = run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US12", "z": [2.5, 5.0]}, epoch="Fase II")
-    assert any("diritto: i resti pendono fra 4 e 8 gradi verso nord-est" in n and "[gradi, direzione]" in n for n in said["notes"])
+    assert any("diritto: i resti pendono fra 4 e 8 gradi verso nord-est" in n and "non dice di quanto" in n and "pulsante" not in n for n in said["notes"])
     mark, = props(blender)
-    assert mark["follows"] is False and mark["least"] == pytest.approx(4, abs=0.4)
-    session.request = ASK
-    error = session.run("build", {"tool": "solid", "arguments": {"name": "Segue", "outline": "US12", "z": [2.5, 5.0], "lean": True}, "epoch": "Fase II"})["error"]
-    assert "fra 4 e 8 gradi" in error and "[gradi, direzione]" in error and "l'utente" in error
-    run(session, "build", tool="solid", arguments={"name": "Segue", "outline": "US12", "z": [2.5, 5.0], "lean": [6, 45]}, epoch="Fase II")
+    assert mark["follows"] is False and mark["least"] == pytest.approx(4, abs=0.4) and not recon_guard.to_follow(mark)  # no button
+    assert "ppg_call" not in blender.objects["Rialzo"]["props"]
+    with pytest.raises(recon_guard.Refused, match="Nessun solido"):
+        session.rebuild(["Rialzo"], "lean")
 
 
 def test_the_sides_of_a_cut_are_told_as_such(session, blender):
@@ -114,8 +121,9 @@ def test_it_is_raised_upright_and_said(session, blender):
     assert set(np.round(leans(built(blender), 2e-5), 1)) == {0.0, 5.0} and middle(points, 2) == pytest.approx(middle(points, 5), abs=0.01)
     assert middle(points, 2)[0] == pytest.approx(2 * TAN(7.5), abs=0.02)  # on the top of the remains
     note = next(n for n in said["notes"] if "diritto" in n)
-    for text in ("«Rialzo»", "pendono di circa 8 gradi verso est", "l'utente", "lean=true"):
+    for text in ("«Rialzo»", "pendono di circa 8 gradi verso est", "l'utente", "pulsante «Segui l'asse dei resti»", "non sei tu"):
         assert text in note, text
+    assert json.loads(blender.objects["Rialzo"]["props"]["ppg_call"]) == {"tool": "solid", "arguments": {"name": "Rialzo", **LEAN}}
     mark, = props(blender)
     assert mark["follows"] is False and mark["degrees"] == pytest.approx(7.5, abs=0.3) and mark["towards"] == pytest.approx(90, abs=2)
     blender.shapes["Rialzo"] = box(at=(40, 0, 0))
@@ -123,70 +131,64 @@ def test_it_is_raised_upright_and_said(session, blender):
     assert given["axis"] == [mark] == Ledger(blender.folders).all()[-1].axis
 
 
-def test_it_follows_the_axis_when_the_user_says_so(session, blender):
+def test_the_model_never_makes_it_lean(session, blender):
+    """Whatever the request says: the answer tells of the button of the card, the only way to it."""
     tower(blender)
-    call = {"tool": "solid", "arguments": {"name": "Rialzo", **LEAN, "lean": True}, "epoch": "Fase II"}
-    for request in ("Alza la torre fino a 5 m con la stessa scarpa", "Alza la torre, ma non farla pendere"):
+    for request in SAID:
         session.request = request
-        error = session.run("build", call)["error"]
-        assert "l'utente" in error and "lean" in error and not blender.sent
-    session.request = ASK
-    said = run(session, "build", **call)
-    points, _ = built(blender)
-    assert middle(points, 5)[0] - middle(points, 2)[0] == pytest.approx(3 * TAN(7.5), abs=0.04) and abs(middle(points, 5)[1] - middle(points, 2)[1]) < 0.04
-    assert middle(points, 2)[0] == pytest.approx(2 * TAN(7.5), abs=0.02)
-    note = next(n for n in said["notes"] if "segue" in n)
-    assert "8 gradi verso est" in note and props(blender)[0]["follows"] is True
+        for lean in (True, [6, 45], 1):
+            error = session.run("build", {"tool": "solid", "arguments": {"name": "Rialzo", **LEAN, "lean": lean}, "epoch": "Fase II"})["error"]
+            assert "soltanto l'utente" in error and "«Segui l'asse dei resti»" in error and "pulsante" in error and not blender.sent, (request, lean)
 
 
-def test_a_yes_to_what_was_offered_is_enough(session, blender):
+def test_it_follows_the_axis_when_the_user_presses_the_button(session, blender):
     tower(blender)
-    session.request = "Alza la torre fino a 5 m"
     run(session, "build", tool="solid", arguments={"name": "Rialzo", **LEAN}, epoch="Fase II")
-    for request, done in (("Sì, ma lasciala com'è", False), ("Alza anche il muro est", False), ("", True)):  # "": a program that does not say what was asked
-        session.new_turn()
-        session.request = request
-        assert ("error" not in session.run("build", {"tool": "solid", "arguments": {"name": f"Prova {len(request)}", **LEAN, "lean": True}, "epoch": "Fase II"})) is done
-        session._undecided = {("lean", "US12")}
-    session.new_turn()
-    session.request = "Sì, falla così"
-    run(session, "build", tool="solid", arguments={"name": "Come prima", **LEAN, "lean": True}, epoch="Fase II")
+    upright = built(blender)
+    made, (points, _) = chose(session, blender)
+    assert made["rebuilt"] == ["Rialzo"] and made["axis"] == [props(blender)[-1]] and made["measures"]["height_m"]
+    assert middle(points, 5)[0] - middle(points, 2)[0] == pytest.approx(3 * TAN(7.5), abs=0.04) and abs(middle(points, 5)[1] - middle(points, 2)[1]) < 0.04
+    assert middle(points, 2) == pytest.approx(middle(upright[0], 2), abs=1e-6) and middle(points, 2)[0] == pytest.approx(2 * TAN(7.5), abs=0.02)
+    mark = props(blender)[-1]
+    assert mark["follows"] is True and mark["by"] == "user" and "Segue l'inclinazione dei resti" in recon_guard.leaning_axis(mark) and "scelta dell'utente" in recon_guard.leaning_axis(mark)
+    assert "ppg_call" not in blender.objects["Rialzo"]["props"] and [s["args"]["action"] for s in blender.sent if s["op"] == "object"][0] == "transform"
+    assert not any(s["args"].get("action") == "create" for s in blender.sent)  # the same object, as a retouch
+    with pytest.raises(recon_guard.Refused, match="Nessun solido"):
+        session.rebuild(["Rialzo"], "lean")  # done already
 
 
 def test_the_plan_below_the_top_goes_along_the_axis(session, blender):
     """A tower made again from its foot, or a phase higher up: the plan is that of the top of the remains, put back, or on, as they lean."""
     tower(blender)
-    session.request = ASK
-    run(session, "build", tool="batch", epoch="Fase II", arguments={"steps": [{"op": "solid", "args": {"name": n, "outline": "US12", "z": z, "batter": 5, "lean": True}}
+    run(session, "build", tool="batch", epoch="Fase II", arguments={"steps": [{"op": "solid", "args": {"name": n, "outline": "US12", "z": z, "batter": 5}}
                                                                               for n, z in (("Tutta", [0, 3]), ("Sopra", [4, 6]))]})
+    chose(session, blender, "lean", "Tutta", "Sopra")
     made = {}
     for create, geometry in zip(blender.sent, blender.sent[1:]):
         if geometry["args"].get("op") == "set_geometry":
-            made[create["args"]["name"]] = np.add(geometry["args"]["verts"], create["args"]["location"])
+            made[create["args"]["objects"][0]] = np.add(geometry["args"]["verts"], create["args"]["location"])
     for name, z in (("Tutta", 0), ("Tutta", 3), ("Sopra", 4), ("Sopra", 6)):
         assert middle(made[name], z)[0] == pytest.approx(z * TAN(7.5), abs=0.05), (name, z)
 
 
-def test_a_lean_by_its_measures(session, blender):
-    session.request = ASK
+def test_no_lean_by_its_measures(session, blender):
+    """There is no button for a lean the survey does not give, and the model cannot."""
     ring = {"centre": [0, 0], "inner": 2, "outer": 3, "from": 0, "to": 360}
-    for name, shape in (("Anello", {"ring": ring}), ("Pianta", {"outline": [[-1, -1], [1, -1], [1, 1], [-1, 1]]})):
-        said = run(session, "build", tool="solid", arguments={"name": name, **shape, "z": [1, 3], "batter": 4, "lean": [10, 0]}, epoch="Fase II")
-        points, _ = built(blender)
-        assert middle(points, 1) == pytest.approx([0, 0], abs=1e-3) and middle(points, 3) == pytest.approx([0, 2 * TAN(10)], abs=1e-3)
-        assert "10 gradi verso nord" in said["notes"][0]
-    for arguments, word in (({"ring": ring, "z": [1, 3], "lean": True}, "direzione"), ({"outline": "US13", "z": [0.5, 3], "lean": True}, "non pendono"),
-                            ({"arch": {"centre": [0, 0, 2], "inner": 1, "outer": 2, "along": [1, 0], "depth": 1}, "lean": [5, 90]}, "lean"),
-                            ({"ring": ring, "z": [1, 3], "lean": 5}, "lean"), ({"ring": ring, "z": [1, 3], "lean": [80, 0]}, "lean")):
-        assert word in session.run("build", {"tool": "solid", "arguments": {"name": "No", **arguments}})["error"]
+    for arguments in ({"ring": ring, "z": [1, 3], "lean": [10, 0]}, {"outline": [[-1, -1], [1, -1], [1, 1], [-1, 1]], "z": [1, 3], "lean": True},
+                      {"outline": "US13", "z": [0.5, 3], "lean": True}, {"ring": ring, "z": [1, 3], "lean": 5}):
+        assert "soltanto l'utente" in session.run("build", {"tool": "solid", "arguments": {"name": "No", **arguments}})["error"]
+    assert "lean" in session.run("build", {"tool": "solid", "arguments": {"name": "No", "arch": {"centre": [0, 0, 2], "inner": 1, "outer": 2, "along": [1, 0], "depth": 1},
+                                                                          "lean": True}})["error"]
+    run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US13", "z": [0.5, 3]}, epoch="Fase II")
+    with pytest.raises(recon_guard.Refused, match="Nessun solido"):
+        session.rebuild(["Rialzo"], "lean")
 
 
 def test_the_rooms_of_a_tower_that_follows_are_open(session, blender):
     """Three metres up its room has gone aside by forty centimetres: it is looked for where it is."""
     tower(blender)
-    session.request = ASK
-    run(session, "build", tool="solid", arguments={"name": "Rialzo", **LEAN, "z": [2.0, 6.0], "lean": True}, epoch="Fase II")
-    v, f = built(blender)
+    run(session, "build", tool="solid", arguments={"name": "Rialzo", **LEAN, "z": [2.0, 6.0]}, epoch="Fase II")
+    _, (v, f) = chose(session, blender)
     blender.shapes["Rialzo"] = mesh((v, f))[0], mesh((v, f))[1], np.eye(4)
     said = run(session, "recon_propose", name="Torre", completes=["1.US12"], method="prova", epoch="Fase II")
     assert not any("iempie" in w for w in said["warnings"])
@@ -196,80 +198,7 @@ def test_the_rooms_of_a_tower_that_follows_are_open(session, blender):
     assert "iempie 1 vano" in session.run("recon_propose", {"name": "Torre", "completes": ["1.US12"], "method": "prova", "objects": ["Rialzo"], "epoch": "Fase II"})["error"]
 
 
-# -- what the user must have asked -----------------------------------------------------------------
-
-R, L, BOTH = "regular", "lean", "regular lean"
-SAID = [  # the request, what it asks for by itself, and what it allows when both had been left to the user just before
-    # a plain yes, alone or with "as they are"
-    ("Sì", "", BOTH), ("sì, grazie", "", BOTH), ("Si, fallo", "", BOTH), ("Ok, procedi", "", BOTH), ("Va bene", "", BOTH), ("Sì, falla così", "", BOTH), ("Sì, così", "", BOTH),
-    ("D'accordo, procedi pure.", "", BOTH), ("Falla", "", BOTH), ("Yes", "", BOTH), ("Yes please", "", BOTH), ("OK, go ahead", "", BOTH), ("yes, like that", "", BOTH),
-    ("", "", BOTH),  # a program that does not say what was asked
-    ("Sì, come i resti", L, L), ("come i resti", L, L), ("seguendo i resti", L, L), ("Sì, seguendo i resti", L, L), ("Falla come i resti", L, L), ("Ok, segui i resti", L, L),
-    ("Yes, as the remains", L, L), ("like the remains", L, L), ("follow the remains", L, L), ("Sure, following the remains", L, L),
-    ("6 gradi verso nord-est", "", L), ("Sì, di 6,5 gradi", "", L), ("Yes, 6 degrees to the north", "", L), ("scarpa di 6 gradi", "", ""), ("6 m", "", ""),  # of how much, when the survey does not say
-    # with something else, or against it
-    ("Falla più alta", "", ""), ("Ok, ora il tetto", "", ""), ("Sì, diritta", "", ""), ("Sì, dritta", "", ""), ("Yes, upright", "", ""), ("Ok, ora alza il muro est fino a 4 metri", "", ""),
-    ("Sì, ma lasciala com'è", "", ""), ("ok, ma non inclinata", "", ""), ("Sì, ma più bassa", "", ""), ("Perfetto", "", ""), ("no", "", ""), ("No, diritta", "", ""), ("quanto è alta?", "", ""),
-    ("Ok, now the roof", "", ""), ("Yes, but leave it as it is", "", ""), ("Make it taller", "", ""), ("Sì, alta 5 m", "", ""),
-    # to lean, said in full
-    ("segui l'inclinazione della torre", L, L), ("falla pendere come i resti", L, L), ("che segua l'asse dei resti", L, L), ("segue l'asse", L, L), ("inclinata come adesso", L, L),
-    ("pendente come i resti", L, L), ("Alza la torre a 5 m, pendente come i resti", L, L), ("Alza la torre seguendo i resti", L, L), ("Sì, falla pendere", L, L), ("fagli seguire la pendenza dei resti", L, L),
-    ("Alza il muro e fallo pendere come i resti", L, L), ("Alza la torre con la stessa inclinazione dei resti", L, L), ("Non diritta: falla pendere come i resti", L, L), ("rialzala inclinata come sono i resti", L, L),
-    ("let it lean as the remains do", L, L), ("follow the tilt of the tower", L, L), ("follow the axis of the remains", L, L), ("raise it leaning like the remains", L, L), ("make it lean", L, L),
-    ("with the same lean as the remains", L, L),
-    # words of it that ask for something else, or tell how things are
-    ("muri inclinati di 5 gradi", "", ""), ("Alza i muri inclinati di 5 gradi", "", ""), ("con le facce inclinate di 5 gradi", "", ""), ("con una scarpa inclinata di 5 gradi", "", ""), ("in asse con il muro", "", ""),
-    ("diritta anche se i resti pendono", "", ""), ("I resti pendono: alza la torre diritta", "", ""), ("La torre pende, alzala di 3 m", "", ""), ("Alza la torre pendente", "", ""),
-    ("un tetto inclinato come quello accanto", "", ""), ("Colonne lungo l'asse della strada", "", ""), ("non farla pendere", "", ""), ("diritta, senza inclinazione", "", ""), ("non seguire i resti", "", ""),
-    ("Alza il muro", "", ""), ("alza la torre", "", ""), ("walls leaning by 5 degrees", "", ""), ("upright, even if the remains lean", "", ""), ("along the axis", "", ""), ("it must not lean", "", ""),
-    ("with the same batter", "", ""), ("clean the model", "", ""), ("the remains lean", "", ""), ("in pietra come i resti", "", ""), ("in stone like the remains", "", ""),
-    ("Alza la torre con i muri in pendenza", "", ""), ("con un'inclinazione del 5%", "", ""), ("segui la pendenza del terreno", "", ""), ("follow the slope of the ground", "", ""),
-    ("let the walls lean", "", ""), ("segui l'asse della strada", "", ""), ("seguendo la pianta dei resti", "", ""),
-    # a regular plan
-    ("Alza il muro con la pianta regolare", R, R), ("regolarizza la pianta di USM7", R, R), ("Raddrizza i muri", R, R), ("raddrizzala", R, R), ("fallo con i lati dritti", R, R), ("con i lati ben diritti", R, R),
-    ("Non lasciarlo storto, raddrizzalo", R, R), ("Rendi regolare la pianta", R, R), ("Sì, regolare", R, R), ("Make the plan regular", R, R), ("regularize it", R, R), ("straight sides, please", R, R),
-    ("straighten the walls", R, R),
-    ("regola l'altezza a 4 m", "", ""), ("puoi regolare l'altezza a 4 m?", "", ""), ("regolare la quota della sommità", "", ""), ("non regolarizzare la pianta", "", ""),
-    ("lascia la pianta com'è, senza regolarizzarla", "", ""), ("la pianta regolare non la voglio", "", ""), ("tieni le irregolarità", "", ""), ("filari disposti regolarmente", "", ""),
-    ("muratura a filari regolari", "", ""), ("finestre a intervalli regolari", "", ""), ("do not make it regular", "", ""), ("don't straighten anything", "", ""), ("without regular sides", "", ""),
-    ("windows at regular intervals", "", ""),
-    ("Raddrizza i lati e falla pendere come i resti", BOTH, BOTH)]
-
-
-@pytest.mark.parametrize("request_, asked, allowed", SAID, ids=[k[0] or "-" for k in SAID])
-def test_what_the_user_has_said(request_, asked, allowed):
-    for text in (request_, request_.upper(), request_.replace("'", "\u2019") + "."):
-        for what in ("regular", "lean"):
-            assert recon_consent.allows(what, text if request_ else "", offered=False) is (what in asked.split()), (what, text)
-            assert recon_consent.allows(what, text if request_ else "", offered=True) is (what in allowed.split()), (what, text)
-
-
-def test_a_refusal_is_an_offer(session, blender):
-    """The model asked for it before the user did: a plain yes, the next time, is to that."""
-    tower(blender)
-    call = {"tool": "solid", "arguments": {"name": "Rialzo", **LEAN, "lean": True}, "epoch": "Fase II"}
-    for number, request in enumerate(("Sì", "Sì, come i resti", "seguendo i resti")):
-        session.new_turn()
-        session.new_turn()
-        session.request = "Alza la torre fino a 5 m"
-        assert "l'utente" in session.run("build", call)["error"] and not blender.sent
-        session.new_turn()
-        session.request = "Falla più alta"
-        assert "error" in session.run("build", call)
-        session.new_turn()
-        session.request = request
-        call["arguments"]["name"] = f"Rialzo {number}"
-        run(session, "build", **call)
-        blender.sent.clear()
-    recess(blender)
-    call = {"tool": "solid", "arguments": {"name": "Muro", "outline": "US12", "z": [1.5, 4.5], "regular": True}, "epoch": "Fase II"}
-    session.new_turn()
-    session.request = "Alza il muro"
-    assert "error" in session.run("build", call)
-    session.new_turn()
-    session.request = "Sì"
-    run(session, "build", **call)
-
+# -- what only the user chooses ---------------------------------------------------------------------
 
 def test_a_solid_by_its_measures_over_a_unit_that_leans(session, blender):
     """The same is said as with the name of the unit, and the same marked."""
@@ -281,12 +210,14 @@ def test_a_solid_by_its_measures_over_a_unit_that_leans(session, blender):
         session.new_turn()
         said = run(session, "build", tool="solid", arguments={"name": f"Rialzo {len(blender.sent)}", **shape, "z": [2.0, 5.0]}, epoch="Fase II")
         note = next(n for n in said["notes"] if "diritto" in n)
-        assert "pendono di circa 8 gradi verso est" in note and "lean=true" in note and props(blender)[-1]["follows"] is False
+        assert "pendono di circa 8 gradi verso est" in note and "Segui l'asse dei resti" in note and props(blender)[-1]["follows"] is False
     for shape, z in (({"ring": {**ring, "centre": [40, 0]}}, [2.0, 5.0]), ({"outline": corners}, [9.0, 12.0])):  # elsewhere, or far above
         assert not any("pendono" in n for n in run(session, "build", tool="solid", arguments={"name": f"Altro {z[0]}", **shape, "z": z}, epoch="Fase II").get("notes", []))
     session.request = ASK
-    run(session, "build", tool="solid", arguments={"name": "Segue", "ring": ring, "z": [2.0, 5.0], "lean": True}, epoch="Fase II")
-    assert props(blender)[-1]["follows"] is True
+    assert "soltanto l'utente" in session.run("build", {"tool": "solid", "arguments": {"name": "Segue", "ring": ring, "z": [2.0, 5.0], "lean": True}, "epoch": "Fase II"})["error"]
+    run(session, "build", tool="solid", arguments={"name": "Segue", "ring": ring, "z": [2.0, 5.0]}, epoch="Fase II")
+    _, (points, _) = chose(session, blender, "lean", "Segue")
+    assert props(blender)[-1]["follows"] is True and middle(points, 5)[0] - middle(points, 2)[0] == pytest.approx(3 * TAN(7.5), abs=0.04)
 
 
 def test_the_posts_that_are_not_in_the_plan_are_said(session, blender):
@@ -311,16 +242,22 @@ def test_the_posts_that_are_not_in_the_plan_are_said(session, blender):
     assert "lower" not in run(session, "measure", action="plan", objects=["US12"])["plans"][0] and "notes" not in run(session, "build", **call)
 
 
-def test_a_regular_plan_far_from_the_remains_is_asked_first(session, blender):
-    """Also the first time, before the model has been told of the recess."""
+def test_a_regular_plan_far_from_the_remains_is_the_users(session, blender):
+    """Whatever the request says, the model cannot have it; the button of the card makes it, and the card says who chose."""
     recess(blender)
     call = {"tool": "solid", "arguments": {"name": "Rialzo", "outline": "US12", "z": [1.5, 4.5], "regular": True}, "epoch": "Fase II"}
-    session.request = "Alza il muro e regola l'altezza a 3 m"
-    error = session.run("build", call)["error"]
-    assert "l'utente" in error and "regular" in error and "31 cm" in error and not blender.sent
-    session.request = "Alza il muro e raddrizza i lati"
-    run(session, "build", **call)
-    assert math.isclose(len(built(blender)[0]), 8)
+    for request in (*SAID, "Alza il muro e raddrizza i lati"):
+        session.request = request
+        error = session.run("build", call)["error"]
+        assert "soltanto l'utente" in error and "«Regolarizza la pianta»" in error and "31 cm" in error and not blender.sent, request
+    del call["arguments"]["regular"]
+    note = run(session, "build", **call)["notes"][0]
+    assert "pulsante «Regolarizza la pianta»" in note and len(built(blender)[0]) > 8
+    mark = props(blender, "ppg_regular")[-1]
+    assert recon_guard.even_button(mark) == "Regolarizza la pianta (sposta fino a 31 cm a N)"
+    made, (points, _) = chose(session, blender, "regular")
+    assert math.isclose(len(points), 8) and made["regular"][0]["made"] is True and made["regular"][0]["by"] == "user"
+    assert "scelta dell'utente" in recon_guard.regularity(made["regular"][0]) and "ppg_call" not in blender.objects["Rialzo"]["props"]
 
 
 def test_a_bump_may_be_a_fallen_stone(session, blender):
