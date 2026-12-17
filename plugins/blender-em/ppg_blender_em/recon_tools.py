@@ -746,6 +746,12 @@ class LiveSession:
             answer["warnings"] = [t("«{0}»: {1} punti non hanno il rilievo sotto e sono rimasti fuori posto: rifalla con un contorno tutto sul rilievo",
                                     "'{0}': {1} points have no survey below them and were left out of place: make it again with an outline all on the "
                                     "survey").format(*m) for m in off]
+        under = [n for s in plan.steps if s["op"] == "object" and s["args"].get("action") == "drape" and s["args"].get("offset", 0) < 0 for n in s["args"]["objects"]]
+        if under:
+            answer["notes"] = [t("«{0}» sta sotto il rilievo, che la copre: di' all'utente che per vederla deve nascondere in Blender il rilievo e "
+                                 "i proxy che le stanno sopra (l'occhio nell'elenco degli oggetti)",
+                                 "'{0}' is under the survey, which covers it: tell the user that to see it they have to hide in Blender the survey and "
+                                 "the proxies above it (the eye in the list of the objects)").format(", ".join(under))]
         return answer
 
     # -- undoing -------------------------------------------------------------------------------

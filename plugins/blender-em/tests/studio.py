@@ -177,7 +177,8 @@ def _undo(redo: bool = False) -> None:
 
 
 def _picture(path: str, size=(1000, 700)) -> None:
-    """The reconstructions (orange) with the proxies (grey) and the survey, from the south-west and above, in a PNG."""
+    """The reconstructions (orange) with the proxies (grey) and the survey, from the south-west and above, in a PNG. What covers the
+    reconstructions - the ground over an older floor - is left out, else there would be nothing to see."""
     import bpy
     from mathutils import Vector
 
@@ -198,7 +199,23 @@ def _picture(path: str, size=(1000, 700)) -> None:
     scene.display.shading.color_type, scene.display.shading.show_cavity = "OBJECT", True
     scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = *size, 100
     scene.render.image_settings.file_format, scene.render.filepath = "PNG", path
+    covering = []
+    for _ in range(6):
+        bpy.context.view_layer.update()
+        hits, points = [], [o.matrix_world @ v.co for o in mine if o.type == "MESH" for v in o.data.vertices]
+        points = points[::max(1, len(points) // 500)]
+        for p in points:
+            way = p - camera.location
+            found, _at, _normal, _face, o, _matrix = scene.ray_cast(bpy.context.evaluated_depsgraph_get(), camera.location, way, distance=way.length - 0.01)
+            hits += [o.original] if found and o.original not in mine else []
+        if len(hits) < 0.5 * max(1, len(points)):
+            break
+        o = max({*hits}, key=hits.count)
+        covering.append(o)
+        o.hide_render = o.hide_viewport = True
     bpy.ops.render.render(write_still=True)
+    for o in covering:
+        o.hide_viewport = False
 
 
 def _asked(box: Path) -> list[Path]:

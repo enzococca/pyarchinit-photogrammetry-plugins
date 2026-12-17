@@ -469,17 +469,21 @@ def test_the_shapes_of_the_plugin(live):
     assert {*built["created"]} == {"Alzato", "Anello", "Giro", "Arco", "Piano"} and "warnings" not in built, built
     seen = live.user("""
         import bmesh
+        from mathutils import Vector
         out = {}
         for name in names:
             o, m = bpy.data.objects[name], bmesh.new()
             m.from_mesh(o.data)
             z = [(o.matrix_world @ v.co).z for v in m.verts]
-            out[name] = [m.calc_volume(signed=True), all(e.is_contiguous for e in m.edges), min(z), max(z)]
+            out[name] = [m.calc_volume(signed=True), all(e.is_contiguous for e in m.edges), min(z), max(z),
+                         max(v.angle(Vector(o.data.polygons[f].normal)) for f, p in enumerate(o.data.polygons) for k in p.loop_indices
+                             for v in [o.data.corner_normals[k].vector])]
     """, names=built["created"])
     ring = np.pi * 2.25 * 0.6
     for name, volume, z in (("Alzato", plan["area_m2"], [high, high + 1]), ("Anello", ring * 240 / 360, [0, 0.6]), ("Giro", ring, [0, 0.6]),
                             ("Arco", np.pi * (1.05**2 - 0.75**2) / 2 * 0.6, [2, 3.05])):
-        assert seen[name][0] == pytest.approx(volume, rel=3e-3) and seen[name][1] and seen[name][2:] == pytest.approx(z, abs=1e-3), name
+        assert seen[name][0] == pytest.approx(volume, rel=3e-3) and seen[name][1] and seen[name][2:4] == pytest.approx(z, abs=1e-3), name
+        assert seen[name][4] < 0.1, name  # radians: no normal leaves its face by more than half a side of a curve, so edges are edges
     assert high - 0.4 < seen["Piano"][2] <= seen["Piano"][3] == pytest.approx(high - 0.3, abs=2e-3)
     off = [[x0, y0], [x1 + 1, y0], [x1 + 1, y1], [x0, y1]]  # a part of it has no ground
     said = live.done("build", tool="surface", arguments={"name": "Fuori", "outline": off, "over": ["1.USM2"]}, epoch="Età romana")

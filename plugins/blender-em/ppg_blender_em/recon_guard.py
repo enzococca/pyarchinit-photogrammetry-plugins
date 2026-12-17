@@ -808,6 +808,10 @@ class _Judge:
         return [("object", {"action": "create", "kind": "cube", "name": name, "location": at}),
                 ("mesh_edit", {"op": "set_geometry", "objects": [name], "verts": np.round(verts - at, 5).tolist(), "faces": shape[1]})]
 
+    def walls(self, name, shape) -> list[tuple[str, dict]]:
+        """:meth:`mesh` with its edges: Blender shades a new mesh as if it were all round, and a box looks swollen."""
+        return [*self.mesh(name, shape), ("mesh_edit", {"op": "shade_auto", "objects": [name], "angle": 30})]
+
     def shape_solid(self, args: dict) -> list[tuple[str, dict]]:
         given = [k for k in ("outline", "ring", "arch") if k in args]
         if len(given) != 1:
@@ -820,7 +824,7 @@ class _Judge:
             raise Refused(t("solid: «z» vuole [base, sommità], la base più in basso", "solid: 'z' wants [bottom, top], the bottom lower"))
         if curve == "outline":
             ends = shapely.get_coordinates(self.flat(args["outline"], "solid").exterior)[:-1]
-            return self.mesh(args.get("name"), recon_shapes.prism(ends, *z))
+            return self.walls(args.get("name"), recon_shapes.prism(ends, *z))
         what = f"solid {curve}"
         given = fields(args[curve], _CURVES[curve], what)
         missing = [k for k in _CURVES[curve] if k not in given and not (curve == "arch" and k in ("from", "to"))]
@@ -833,12 +837,12 @@ class _Judge:
         if not 0 < end - start <= 360:
             raise Refused(t("{0}: da «from» a «to» vanno al più 360 gradi", "{0}: from 'from' to 'to' are at most 360 degrees").format(what))
         if curve == "ring":
-            return self.mesh(args.get("name"), recon_shapes.ring(given["centre"], inner, outer, start, end, *z))
+            return self.walls(args.get("name"), recon_shapes.ring(given["centre"], inner, outer, start, end, *z))
         along = given["along"][:2]
         if math.hypot(*along) < 1e-6:
             raise Refused(t("solid arch: «along» è la direzione in pianta da una spalla all'altra, come [1, 0]",
                             "solid arch: 'along' is the direction in plan from one springer to the other, as [1, 0]"))
-        return self.mesh(args.get("name"), recon_shapes.arch(given["centre"], inner, outer, start, end, along, given["depth"]))
+        return self.walls(args.get("name"), recon_shapes.arch(given["centre"], inner, outer, start, end, along, given["depth"]))
 
     def shape_surface(self, args: dict) -> list[tuple[str, dict]]:
         over = self.find(args["over"], "over") if "over" in args else \
@@ -847,10 +851,13 @@ class _Judge:
             raise Refused(t("surface: nella scena non c'è il rilievo: indica in «over» l'oggetto da seguire",
                             "surface: there is no survey in the scene: name in 'over' the object to follow"))
         name = args.get("name")
-        flat = self.flat(args.get("outline"), "surface").buffer(-0.001, join_style="mitre")  # on the very edge there may be nothing below
+        spacing, flat = args.get("spacing", 0.05), self.flat(args.get("outline"), "surface")
+        if isinstance(args["outline"], str):  # the proxy of a layer is made of the cells of a DEM: its slanting sides are stairs
+            flat = flat.simplify(2 * spacing)
+        flat = flat.buffer(-0.001, join_style="mitre")  # on the very edge there may be nothing below
         if flat.geom_type != "Polygon" or flat.is_empty:
             raise Refused(t("surface: «outline» è troppo stretto", "surface: 'outline' is too narrow"))
-        shape = recon_shapes.sheet(flat, args.get("spacing", 0.05))
+        shape = recon_shapes.sheet(flat, spacing)
         return [*self.mesh(name, shape), ("object", {"action": "drape", "objects": [name], "surface": over, "mode": "vertex_project",
                                                      "offset": args.get("offset", 0)})]
 

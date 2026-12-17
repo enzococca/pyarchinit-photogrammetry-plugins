@@ -171,7 +171,8 @@ def test_the_plan_is_where_the_proxy_stands(session, blender):
 
 def test_a_solid_on_the_plan_of_a_unit(session, blender):
     said = run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US12", "z": [0.8, 2.4]}, epoch="Fase II")
-    create, geometry = steps(blender)
+    create, geometry, shade = steps(blender)
+    assert shade["args"] == {"op": "shade_auto", "objects": ["Rialzo"], "angle": 30}
     assert said["created"] == ["Rialzo"] and said["collection"] == "Fase II" and [s["step"] for s in said["steps"]] == [1]
     assert create["args"]["location"] == [3, 1.3, 0.8] and geometry["args"]["op"] == "set_geometry"
     world = np.add(geometry["args"]["verts"], create["args"]["location"])
@@ -188,10 +189,27 @@ def test_the_solids_of_a_batch_keep_their_numbers(session, blender):
 
 
 def test_a_surface_follows_the_survey(session, blender):
-    run(session, "build", tool="surface", arguments={"name": "Calpestio", "outline": "US12", "offset": -0.3}, epoch="Fase II")
+    said = run(session, "build", tool="surface", arguments={"name": "Calpestio", "outline": "US12", "offset": -0.3}, epoch="Fase II")
+    assert "Calpestio" in said["notes"][0] and "nascondere" in said["notes"][0]  # it is under the ground
     create, geometry, drape = steps(blender)
     assert drape["args"] == {"action": "drape", "objects": ["Calpestio"], "surface": ["Rilievo"], "mode": "vertex_project", "offset": -0.3}
     assert len(geometry["args"]["faces"]) > 500
+
+
+def test_the_edge_of_a_surface_is_not_in_steps(session, blender):
+    """The proxy of a layer comes from the cells of a DEM: its slanting sides are stairs."""
+    cells = [(x, y) for x in np.arange(0, 4, 0.1) for y in np.arange(0, 4, 0.1) if y < 1 + 0.5 * x]
+    import shapely
+
+    stairs = shapely.union_all([rectangle(x, y, x + 0.1, y + 0.1) for x, y in cells], grid_size=1e-6)
+    v, f = recon_shapes.prism(shapely.get_coordinates(stairs.exterior)[:-1], 0, 0.5)
+    f = np.asarray([t for face in f for t in triangles(np.asarray(v), face)])
+    scene.write_proxy_glb(blender.folders.proxies / "US12.glb", "US12", np.asarray(v), f, (0, 0, 0))
+    blender.shapes["US12"] = np.asarray(v, float), f, np.eye(4)
+    run(session, "build", tool="surface", arguments={"name": "Calpestio", "outline": "US12"}, epoch="Fase II")
+    create, geometry, _ = steps(blender)
+    made = recon_shapes.footprint(geometry["args"]["verts"], [t for q in geometry["args"]["faces"] for t in triangles(np.asarray(geometry["args"]["verts"]), q)])
+    assert len(made.simplify(0.01).exterior.coords) < 10 and made.area == pytest.approx(stairs.area, rel=0.03)
 
 
 def test_a_surface_off_the_survey_is_said(session, blender, monkeypatch):
@@ -207,7 +225,7 @@ def test_a_surface_off_the_survey_is_said(session, blender, monkeypatch):
     monkeypatch.setattr(blender, "_batch", batch)
     for missing, name in (("", "A"), (", 40 with nothing below left in place", "B")):
         said = run(session, "build", tool="surface", arguments={"name": name, "outline": "US12"}, epoch="Fase II")
-        assert ("40" in str(said.get("warnings"))) is bool(missing)
+        assert ("40" in str(said.get("warnings"))) is bool(missing) and "notes" not in said
 
 
 @pytest.mark.parametrize("tool, arguments, says", [
