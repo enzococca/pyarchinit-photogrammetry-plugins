@@ -174,8 +174,8 @@ punto della pianta si sposta di più di 10 cm. La risposta e la scheda dicono lo
 sporgenza profonda meno di 10 cm si perde con il resto: chiedi «la pianta com'è nei resti» per tenere ogni irregolarità.
 
 Se una forma regolare sposterebbe la pianta di più, la pianta resta com'è, e la risposta e la scheda dicono di quanto e dove, per esempio «fino a 31 cm sul lato nord
-della faccia esterna, a 3,2 m dal capo ovest: forse una rientranza o una sporgenza». Guarda lì. Se è costruita, lascia la pianta com'è; se è uno spigolo caduto o un vuoto, chiedi di rendere
-regolare la pianta: il modello non può farlo di sua iniziativa. Allora la forma sta entro 10 cm da almeno tre quarti di ogni contorno (meno per un vano piccolo), e in nessun punto oltre 50 cm, o
+della faccia esterna, a 3,2 m dal capo ovest: forse una rientranza o una sporgenza, o una pietra caduta; così le irregolarità dei resti salgono per tutta l'altezza». Guarda lì. Se è costruita, lascia la pianta com'è; se è uno spigolo caduto o un vuoto, chiedi di rendere
+regolare la pianta, o di raddrizzarne i lati: il modello non può farlo di sua iniziativa, nemmeno la prima volta. Allora la forma sta entro 10 cm da almeno tre quarti di ogni contorno (meno per un vano piccolo), e in nessun punto oltre 50 cm, o
 oltre metà dello spessore del muro, e la scheda dice che può aver chiuso una rientranza o una sporgenza. Una pianta disegnata con pochi vertici non si tocca.
 
 **Vani riempiti.** A volte un modello copia i vertici di una pianta e ne perde i vani. Se una proposta chiude vani dell'unità che completa, al modello viene detto una volta,
@@ -185,11 +185,13 @@ contano; un blocco costruito in filari sottili sì. Puoi accettarla lo stesso.
 **Muri a scarpa.** Ciò che si rialza parte dalla pianta della *sommità* dei resti, il livello più alto dove sono ancora interi, e non dal
 loro piede, che in un muro inclinato è più largo. Lì l'assistente legge di quanti gradi sono inclinate le facce esterne e quelle interne, dai
 contorni a nove altezze nei due terzi superiori - il crollo al piede resta fuori -, con la differenza fra un tratto e l'altro; su meno di
-30 cm di altezza, o se i tratti differiscono di più di 5 gradi, dice che la scarpa non si misura: dalla tu. Se le facce sono inclinate in modo diverso - una sola delle due di un muro dritto, o un muro inclinato tutto intero - dice da quanti gradi a quanti, perché una sola scarpa non le descrive. Puoi dare la scarpa che vuoi,
+30 cm di altezza, o se i tratti differiscono di più di 5 gradi, dice che la scarpa non si misura: dalla tu. Se le facce sono inclinate in modo diverso - una sola delle due di un muro dritto - dice da quanti gradi a quanti, perché una sola scarpa non le descrive. Puoi dare la scarpa che vuoi,
 per le facce esterne e per quelle interne: ogni faccia è piana e ha quell'inclinazione. Le facce interne sono quelle intorno
 a una stanza, o dal lato del centro di un cerchio: di un muro dritto isolato sono tutte esterne, anche le due testate, e si inclinano allo stesso modo. Le estremità di un tratto di cerchio restano a piombo. Se le facce si incontrassero prima della sommità chiesta, il solido non si fa e
 viene detta l'altezza a cui si ferma. Il contorno di un rilievo, fatto di lati di pochi centimetri, viene per questo semplificato, al più di 10 cm (meno in
 un muro sottile), e la risposta dice di quanto.
+
+**Torri che pendono.** Se una torre pende tutta intera, come dove ha ceduto il terreno, pendenza e scarpa vengono dette separate («pende di circa 7 gradi verso est; scarpa 5 gradi»; in un rilievo dall'alto, che non vede ciò che è a sbalzo, con un grado o due di errore), e ciò che vi si rialza sta diritto, come dicono la risposta e la scheda, a meno che tu non chieda che segua l'inclinazione.
 
 Un piano antico è steso sul rilievo alla distanza che dici. **Uno più basso del rilievo ne è coperto**, come dal proxy dello
 strato che ha sopra: per vederlo nascondili in Blender (l'occhio nell'elenco degli oggetti). Le ipotesi sono forme semplici di un solo

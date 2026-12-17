@@ -175,8 +175,8 @@ point of the plan moves by more than 10 cm. The answer and the card say the grea
 projection less than 10 cm deep is smoothed with the rest: ask for "the plan as it is in the remains" to keep every unevenness.
 
 When a regular shape would move the plan farther than that, the plan stays as it is, and the answer and the card say by how much and where, as "up to 31 cm on the north
-side of the outer face, 3.2 m from its west end: perhaps a recess or a projection". Look there. If it was built, leave the plan as it is; if it is a fallen corner or a hollow, ask to make the
-plan regular: the model may not do it by itself. Then the shape keeps within 10 cm of at least three quarters of each outline (less for a small room), and nowhere farther than 50 cm, or
+side of the outer face, 3.2 m from its west end: perhaps a recess or a projection, or a fallen stone; so the bumps of the remains go up the whole height". Look there. If it was built, leave the plan as it is; if it is a fallen corner or a hollow, ask to make the
+plan regular, or its sides straight: the model may not do it by itself, not even the first time. Then the shape keeps within 10 cm of at least three quarters of each outline (less for a small room), and nowhere farther than 50 cm, or
 than half the thickness of the wall, and the card says that a recess or a projection may have been closed. A plan drawn with few corners is left alone.
 
 **Rooms filled.** A model sometimes copies the corners of a plan and loses its rooms. When a proposal closes rooms of the unit it completes, the model is told once,
@@ -187,10 +187,12 @@ counted; a block built in thin courses is. You may accept it all the same.
 their foot, which a leaning wall has wider. The assistant reads there how many degrees the outer faces and the inner ones lean, from the
 outlines at nine heights over the upper two thirds - the rubble at the foot is left out -, with the spread between one stretch and another;
 on less than 30 cm of height, or when the stretches differ by more than 5 degrees, it says that the batter cannot be measured: give it
-yourself. When the faces lean differently - one face of a straight wall and not the other, or a wall tilted as a whole - it says from how many degrees to how many, for one batter does not describe them. You may give any batter, for the outer faces and for the inner ones: every face is plane and has that lean. The inner faces are those around
+yourself. When the faces lean differently - one face of a straight wall and not the other - it says from how many degrees to how many, for one batter does not describe them. You may give any batter, for the outer faces and for the inner ones: every face is plane and has that lean. The inner faces are those around
 a room, or on the side of the centre of a circle: of a straight wall on its own all the faces are outer ones, its two ends included, and lean alike. The ends of a stretch of circle stay upright. When the faces would meet below the top you asked for, the solid is not made and the
 height where it stops is told. The outline of a survey, all of sides a few centimetres long, is made simpler for this, by 10 cm at most (less in a
 thin wall), and the answer says by how much.
+
+**Leaning towers.** When a whole tower leans, as where the ground has given way, its lean and its batter are told apart ("leans by about 7 degrees to the east; batter 5 degrees"; in a survey from above, which does not see what overhangs, within a degree or two), and what is raised on it stands upright, as the answer and the card say, unless you ask for it to follow the lean.
 
 An ancient ground is laid on the survey at the distance you say. **One lower than the survey is
 covered by it**, and by the proxy of the layer above: hide both in Blender (the eye in the list of the objects) to see it. The hypotheses
