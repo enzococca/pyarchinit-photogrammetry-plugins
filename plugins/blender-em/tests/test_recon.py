@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import threading
+from dataclasses import replace
 
 import pytest
 
@@ -325,6 +326,7 @@ def test_a_graph_with_another_id(em, folders):
 @pytest.mark.parametrize("damage", [
     b'{"graphs": {"Prova": {"nodes": [{"id": "x", "node_type": ["USVs"]}]}}}', b'{"graphs": {"Prova": {"nodes": [{"id": ["x"], "node_type": "USVs"}]}}}',
     b'{"graphs": {"Prova": {"nodes": [{"id": "x", "node_type": "USVs", "data": {"completes": [{}]}}]}}}',
+    b'{"graphs": {"Prova": {"nodes": [{"id": "x", "node_type": "USVs", "data": {"completes": [{"id": "n12", "name": 3}]}}]}}}',
     b'{"graphs": {"Prova": {"nodes": [{"id": "x", "node_type": "USVs", "data": [1]}]}}}',
     b'{"graphs": {"Prova": {"edges": [{"source": ["x"], "target": "n12", "edge_type": "is_after"}]}}}',b'{"header": {"format": "em.json"', b"\xff\xfe\x00", b"[]", b'{"graphs": {"Prova": {"nodes": 3}}}',
                                     b'{"header": {"format": "altro"}, "graphs": {}}'])
@@ -481,6 +483,107 @@ def test_no_write_closes_a_cycle(em, folders):
         proposed(em, folders, epoch=SECOND)
 
 
+def add(em, *more, without_epoch=(), **nodes):
+    """More edges ``(type, source, target)`` in the em.json, more units ``id="name"``, and units without their epoch."""
+    doc = json.loads(em.read_text(encoding="utf-8"))
+    [g] = doc["graphs"].values()
+    g["nodes"] += [{"id": nid, "node_type": "US", "name": name, "data": {"us": name.split("US")[1], "area": name[0], "unita_tipo": "US",
+                                                                     "sito": "Prova"}} for nid, name in nodes.items()]
+    g["edges"] = [e for e in g["edges"] if e["source"] not in without_epoch or e["edge_type"] != "has_first_epoch"]
+    g["edges"] += [{"id": f"{k}{s}{t}", "edge_type": k, "source": s, "target": t} for k, s, t in more]
+    em.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def in_pyarchinit(em, node, name, epoch=None):
+    """The hypothesis ``node`` has its form by now."""
+    doc = json.loads(em.read_text(encoding="utf-8"))
+    [g] = doc["graphs"].values()
+    g["nodes"].append({"id": node, "node_type": "USVs", "name": name, "data": {"us": name[-1], "area": "1", "unita_tipo": "USVs", "sito": "Prova"}})
+    if epoch:
+        g["edges"].append({"id": "f" + node, "edge_type": "has_first_epoch", "source": node, "target": epoch})
+    em.write_text(json.dumps(doc), encoding="utf-8")
+
+
+@pytest.mark.parametrize("through", [None, "has_same_time", "equals", "bonded_to"])
+def test_a_unit_without_an_epoch_is_of_the_time_of_one_phase_only(em, folders, through):
+    add(em, without_epoch=("n12",))
+    other = US12
+    if through:
+        add(em, (through, "n12", "n14"), n14="1.US14")
+        other = {"id": "n14", "name": "1.US14"}
+    first = accepted(em, folders)
+    p = proposed(em, folders, epoch=SECOND, completes=[other])
+    assert len(p.warnings) == 1 and other["name"] in p.warnings[0] and "1.USVs1" in p.warnings[0]
+    second = accept(p, emjson.load(em), folders)
+    wanted = {("has_first_epoch", "e2")} | ({("is_after", first)} if not through else set())
+    assert links(em, second) == wanted
+    again = proposed(em, folders, name="Altro")  # of the same phase as the first: nothing to say
+    assert again.warnings == []
+    assert ("has_same_time", "n12") in links(em, accept(again, emjson.load(em), folders))
+
+
+def test_a_unit_without_an_epoch_equal_to_one_of_another_phase(em, folders):
+    add(em, ("equals", "n14", "n12"), n14="1.US14")
+    p = proposed(em, folders, epoch=SECOND, completes=[{"id": "n14", "name": "1.US14"}])
+    assert len(p.warnings) == 1 and "1.US12" in p.warnings[0] and "Fase I" in p.warnings[0]
+    assert links(em, accept(p, emjson.load(em), folders)) == {("has_first_epoch", "e2")}
+
+
+@pytest.mark.parametrize("through", [None, "has_same_time", "equals", "bonded_to", "equals reversed"])
+def test_no_cycle_through_what_is_of_the_same_time(em, folders, through):
+    """Hypothesis I of the time of 1.US12, that overlies hypothesis III; III would be after I."""
+    third = accepted(em, folders, epoch=THIRD)
+    in_pyarchinit(em, third, "1.USVs1", "e3")
+    if through is None:
+        add(em, ("overlies", "n12", third))
+    else:
+        kind, *back = through.split()
+        add(em, (kind, "n14", "n12") if back else (kind, "n12", "n14"), ("overlies", "n14", third), n14="1.US14")
+    before = overlay_path(em).read_bytes()
+    with pytest.raises(ReconError, match="ciclo"):
+        proposed(em, folders)
+    assert overlay_path(em).read_bytes() == before
+
+
+def test_no_cycle_through_another_hypothesis(em, folders):
+    third = accepted(em, folders, epoch=THIRD)
+    add(em, ("has_first_epoch", "n14", "e1"), n14="1.US14")
+    first = accepted(em, folders, rests_on=[{"id": "n14", "name": "1.US14"}])  # of the time of 1.US14 too
+    in_pyarchinit(em, third, "1.USVs1", "e3")
+    add(em, ("overlies", "n14", third))
+    with pytest.raises(ReconError, match="ciclo"):
+        proposed(em, folders, completes=[US12, {"id": first, "name": "1.USVs2"}])
+    with pytest.raises(ReconError, match="ciclo"):  # after the first, which is of the time of what is over the third
+        proposed(em, folders, epoch=SECOND)
+
+
+def test_no_cycle_back_to_what_it_is_contemporary_with(em, folders):
+    """After 1.US12, that overlies 1.US13, which would be of its own time."""
+    add(em, ("overlies", "n12", "n13"))
+    with pytest.raises(ReconError, match="ciclo"):
+        proposed(em, folders, epoch=SECOND, completes=[US13], rests_on=[US12])
+    add(em, without_epoch=("n13",))  # no phase to contradict: it is before, whatever the form does not say
+    p = proposed(em, folders, epoch=SECOND, completes=[US13], rests_on=[US12])
+    assert len(p.warnings) == 1 and "1.US13" in p.warnings[0]
+    assert links(em, accept(p, emjson.load(em), folders)) == {("is_after", "n12"), ("has_first_epoch", "e2")}
+
+
+def test_units_one_over_the_other_are_completed_together(em, folders):
+    """Common: a wall and its footing in one phase. Of the time of the upper one; the lower one is before that."""
+    add(em, ("overlies", "n12", "n14"), ("has_first_epoch", "n14", "e1"), n14="1.US14")
+    p = proposed(em, folders, completes=[US12, {"id": "n14", "name": "1.US14"}])
+    assert len(p.warnings) == 1 and "1.US14" in p.warnings[0]
+    node = accept(p, emjson.load(em), folders)
+    assert links(em, node) == {("has_same_time", "n12"), ("has_first_epoch", "e1")}
+    assert [c["id"] for c in emjson.load(em).unit(node).data["completes"]] == ["n12", "n14"]
+
+
+def test_the_order_of_the_units_around_is_no_cycle(em, folders):
+    add(em, ("overlies", "n13", "n12"), ("equals", "n12", "n14"), ("overlies", "n14", "n15"), n14="1.US14", n15="1.US15")
+    first, second = accepted(em, folders), accepted(em, folders, epoch=SECOND, completes=[US12, US13])
+    assert links(em, second) == {("is_after", "n12"), ("is_after", first), ("has_same_time", "n13"), ("has_first_epoch", "e2")}
+
+
 def test_epochs_without_dates_are_not_ordered(em, folders):
     doc = json.loads(em.read_text(encoding="utf-8"))
     for n in doc["graphs"]["Prova"]["nodes"]:
@@ -496,7 +599,10 @@ def test_a_unit_found_again_by_its_name(em, folders):
     em.write_text(em.read_text(encoding="utf-8").replace('"n12"', '"uuid-12"'), encoding="utf-8")
     second = accept(p, emjson.load(em), folders)
     third = accepted(em, folders, epoch=THIRD, completes=[{"id": "uuid-12", "name": "1.US12"}])
-    assert ("is_after", "uuid-12") in links(em, second) and ("is_after", second) in links(em, third) and first
+    assert {("is_after", "uuid-12"), ("is_after", first)} <= links(em, second) and ("is_after", second) in links(em, third)
+    assert ("has_same_time", first, "uuid-12") in edges(em)
+    node = next(n for n in overlay(em)["nodes"] if n["id"] == first)
+    assert node["data"]["completes"] == [US12]
 
 
 def test_phases_through_a_hypothesis(em, folders):
@@ -564,19 +670,6 @@ def test_one_overlay_for_the_two_em_json_of_a_site(tmp_path, name):
     other = write(tmp_path, theirs, {name: [("1", "12", 1)]}, sito=name)
     node = accepted(one, scene.project_folders(emjson=one))
     assert emjson.load(other).unit(node).name == "1.USVs1"
-
-
-def test_an_overlay_under_its_old_name_is_adopted(tmp_path):
-    em = write(tmp_path, "Scavo archeologico.ppg.em.json", {"Scavo": [("1", "12", 1)]})
-    folders = scene.project_folders(emjson=em)
-    node = accepted(em, folders)
-    old = em.with_name("Scavo archeologico.recon.em.json")
-    overlay_path(em).rename(old)
-    assert emjson.load(em).unit(node) is not None and overlay_path(em).exists() and not old.exists()
-    overlay_path(em).rename(old)
-    assert len(emjson.load(old).units) == 1 and old.exists()  # opened by itself it is read and left alone
-    withdraw(node, folders)
-    assert emjson.load(em).unit(node) is None
 
 
 def test_an_em_json_that_is_a_link(em, folders, tmp_path):
@@ -665,6 +758,57 @@ def test_entries_of_the_ledger_out_of_shape_are_left_out(em, folders):
     assert json.loads(path.read_text(encoding="utf-8"))["proposals"][1:5] == doc["proposals"][1:]
 
 
+def bare(em, graph=None):
+    """The em.json as PyArchInit exports it now: the units do not say their site."""
+    doc = json.loads(em.read_text(encoding="utf-8"))
+    for g in doc["graphs"].values():
+        for n in g["nodes"]:
+            (n.get("data") or {}).pop("sito", None)
+    if graph:
+        [g] = doc["graphs"].values()
+        doc["graphs"], doc["active_graph_id"] = {graph: {**g, "graph_id": graph, "name": graph}}, graph
+    em.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def test_two_sites_with_one_overlay_do_not_show_each_other(tmp_path, caplog):
+    """``A B`` and ``A_B`` are written ``A_B`` in the names of the files; their units do not say the site."""
+    one, other = write(tmp_path, "A B.em.json", {"A B": [("1", "12", 1)]}), write(tmp_path, "A_B.em.json", {"A_B|1": [("1", "12", 1)]})
+    bare(one), bare(other)
+    folders = scene.project_folders(emjson=one)
+    assert overlay_path(one) == overlay_path(other)
+    a, b = accepted(one, folders), accepted(other, folders)
+    assert emjson.load(one).unit(a) and emjson.load(one).unit(b) is None
+    assert emjson.load(other).unit(b) and emjson.load(other).unit(a) is None and "another site" in caplog.text
+
+
+def test_the_site_said_later_is_the_same_site(em, folders):
+    bare(em, "Prova|A")
+    node = accepted(em, folders)
+    site(folders.base)
+    assert emjson.load(em).unit(node) is not None
+
+
+def test_numbers_of_a_site_known_by_its_graph_only(em, folders):
+    """Another program calls the graph otherwise, and the units do not say the site: the number may be of this one."""
+    Ledger(folders).save(dropped := replace(proposed(em, folders), state="discarded"))
+    bare(em, "Prova_2")
+    p = proposed(em, folders, name="Altro")
+    assert (dropped.unit, p.unit, p.site) == ("1.USVs1", "1.USVs2", "Prova_2")
+    site(folders.base)
+    assert proposed(em, folders, name="Terzo").unit == "1.USVs3"
+    assert accept(p, emjson.load(em), folders)  # its units are there: the same site
+
+
+@pytest.mark.parametrize("empty", [{"nodes": None, "edges": None}, None])
+def test_an_empty_overlay(em, folders, empty):
+    overlay_path(em).write_text(json.dumps({"header": {"format": "em.json"}, "graphs": {"Prova": empty, "B": {"nodes": []}}}), encoding="utf-8")
+    assert len(emjson.load(em).units) == 3
+    node = accepted(em, folders)
+    assert emjson.load(em).unit(node) is not None and not list(em.parent.glob("*.damaged-*"))
+    withdraw(node, folders)
+    assert emjson.load(em).unit(node) is None
+
+
 # -- withdrawing what PyArchInit has -----------------------------------------------------------------
 
 @pytest.mark.parametrize("same", [True, False])
@@ -679,3 +823,49 @@ def test_withdraw_of_a_unit_in_pyarchinit_keeps_the_edges_of_the_others(em, fold
     assert next(p for p in Ledger(folders).all() if p.node_id == first).state == "discarded"
     assert withdraw(second, folders) is None
     assert overlay(em)["edges"] == []
+
+
+@pytest.mark.parametrize("same", [True, False])
+@pytest.mark.parametrize("form_first", [True, False])
+def test_withdraw_keeps_what_it_is_after(em, folders, same, form_first):
+    """The third phase accepted, then the second: the edge is of the third, whose form is in PyArchInit."""
+    third = accepted(em, folders, epoch=THIRD)
+    theirs = third if same else "altro-id"
+    if form_first:
+        in_pyarchinit(em, theirs, "1.USVs1", "e3")
+    second = accepted(em, folders, epoch=SECOND)
+    if not form_first:
+        in_pyarchinit(em, theirs, "1.USVs1", "e3")
+    assert ("is_after", theirs, second) in edges(em)
+    assert withdraw(third, folders).id == theirs
+    assert ("is_after", theirs, second) in edges(em)
+    kept = {(e["edge_type"], e["source"], e["target"]) for e in overlay(em)["edges"] if theirs in (e["source"], e["target"])}
+    assert kept == {("is_after", theirs, second)}  # the rest is of its form
+    withdraw(second, folders)
+    assert overlay(em)["edges"] == []
+
+
+def test_what_remains_is_of_the_linked_em_json(em, folders):
+    """A file beside it, older or newer, has nothing to say."""
+    first = accepted(em, folders)
+    second = accepted(em, folders, epoch=SECOND)
+    plain = em.read_text(encoding="utf-8")
+    beside = em.with_name("Prova.ppg.em.json")
+    in_pyarchinit(em, first, "1.USVs1")
+    em.rename(beside)
+    em.write_text(plain, encoding="utf-8")
+    os.utime(beside, (1, 1))
+    assert overlay_path(beside) == overlay_path(em)
+    stored = overlay_path(em).read_bytes()
+    assert withdraw(first, folders) is None  # the newest, when none is said
+    for linked, remains in ((em, None), (beside, first)):
+        overlay_path(em).write_bytes(stored)
+        u = withdraw(first, folders, emjson.load(linked))
+        assert (u.id if u else None) == remains
+        assert (("is_after", second, first) in edges(beside)) == (remains is not None)
+    overlay_path(em).write_bytes(stored)
+    matrix = emjson.load(em)
+    em.write_text("{", encoding="utf-8")
+    with pytest.raises(ReconError, match="non si legge"):  # it cannot say: nothing is taken away
+        withdraw(first, folders, matrix)
+    assert overlay_path(em).read_bytes() == stored

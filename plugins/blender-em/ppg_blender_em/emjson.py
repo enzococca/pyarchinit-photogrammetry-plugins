@@ -28,7 +28,7 @@ import logging
 import os
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -239,7 +239,6 @@ def load(path: str | Path) -> Matrix:
     if not path.name.lower().endswith(OVERLAY):
         overlay, added = overlay_path(path), None
         try:
-            _adopt(overlay)
             added = read_or_set_aside(overlay, check_overlay)
         except OSError as exc:
             log.warning("%s not read: %s", overlay.name, exc)
@@ -266,17 +265,6 @@ def overlay_path(emjson_path: str | Path) -> Path:
     return path.with_name((stem or "sito") + OVERLAY)
 
 
-def _adopt(overlay: Path) -> None:
-    """An overlay of the same site under a name not written as PyArchInit does takes the name it has now."""
-    for other in sorted(overlay.parent.glob("*" + OVERLAY)):
-        if other.name != overlay.name and overlay_path(other) == overlay:
-            if overlay.exists():
-                log.warning("%s is of the same site as %s and is not read", other.name, overlay.name)
-            else:
-                os.replace(other, overlay)
-                log.info("%s is now %s", other.name, overlay.name)
-
-
 def stamp(emjson_path: str | Path) -> tuple[int, int]:
     """The times of the em.json and of its overlay (0: not there): the matrix is another when they change."""
     def when(path: Path) -> int:
@@ -300,7 +288,8 @@ def check_overlay(doc) -> None:
         for n in rows(g, "nodes", "id", "node_type"):
             data = n.get("data") or {}
             completes, epoch = (data.get("completes") or [], data.get("epoch") or {}) if isinstance(data, dict) else (None, None)
-            if not isinstance(completes, list) or not all(isinstance(x, str) for x in completes) or not isinstance(epoch, dict):
+            if not isinstance(completes, list) or not all(
+                    isinstance(x, dict) and isinstance(x.get("id"), str) and isinstance(x.get("name"), str) for x in completes) or not isinstance(epoch, dict):
                 raise EmJsonError(f"the data of {n['id']} of an unexpected shape")
 
 
@@ -326,6 +315,11 @@ def read_or_set_aside(path: Path, check: Callable) -> dict | None:
         return None
 
 
+def _site_of(graph_id: str) -> str:
+    """The site of a graph as PyArchInit calls it: ``site``, or ``site|saggio``."""
+    return graph_id.split("|")[0].strip()
+
+
 def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: str) -> tuple[dict[str, str], dict[str, dict]]:
     """The units of the overlay ``added``, and their edges, into the ``graphs`` of an em.json just read. Returns the ids
     of the units of the overlay that the em.json has by now, with the id they have there, and the data of all of them."""
@@ -333,7 +327,7 @@ def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: s
         return [x for x in g.get(key) or [] if isinstance(x, dict)]
 
     there = {gid: {str(n["id"]): n for n in rows(g, "nodes") if n.get("id") is not None} for gid, g in graphs.items()}
-    where, uuids, names, sites = {}, {}, {}, set()
+    where, uuids, names, sites, called = {}, {}, {}, set(), set()  # the sites as the units say them, and as the graphs are called
     for gid, nodes in there.items():
         for nid, n in nodes.items():
             if n.get("node_type") in UNIT_TYPES:
@@ -341,7 +335,8 @@ def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: s
                 where[nid] = gid
                 uuids[str(data.get("node_uuid") or nid)] = nid
                 names.setdefault(_text(n.get("name")).casefold(), nid)
-                sites.add(str(data.get("sito") or ""))
+                sites.add(str(data.get("sito") or "").strip())
+                called.add(_site_of(gid))
     sites.discard("")
 
     # the units: in the em.json by now, or still of the overlay only
@@ -352,7 +347,8 @@ def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: s
             if n["node_type"] not in UNIT_TYPES:  # the documents: the matrix has no use for them
                 left_out.add(nid)
                 continue
-            if sites and data.get("sito") and str(data["sito"]) not in sites:
+            said = str(data.get("sito") or "").strip()
+            if called and (said not in (sites or called) if said else _site_of(gid) not in sites | called):
                 log.warning("%s: %s is of another site, left out", name, _text(n.get("name")))
                 left_out.add(nid)
                 continue
@@ -366,11 +362,18 @@ def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: s
             else:
                 own[nid] = (gid, n)
 
+    def there_is(nid: str, hypotheses: Iterable[str]) -> str:
+        """The id in the em.json of the node ``nid`` of an edge; by the name those ``hypotheses`` have for it, when the ids changed."""
+        if (found := alias.get(nid) or uuids.get(nid)) or nid in where:
+            return found or nid
+        known = (c["name"] for h in hypotheses for c in (all_data.get(h) or {}).get("completes") or [] if c["id"] == nid)
+        return next((names[k] for name in known if (k := name.casefold()) in names), nid)
+
     links, near = [], {nid: [] for nid in own}
     for g in added.values():
         for e in rows(g, "edges"):
             if not {e["source"], e["target"]} & left_out and {e["source"], e["target"]} & {*own}:  # else the em.json decides
-                a, b = (x if x in own else alias.get(x) or uuids.get(x, x) for x in (e["source"], e["target"]))
+                a, b = (x if x in own else there_is(x, (e["source"], e["target"])) for x in (e["source"], e["target"]))
                 links.append((e, a, b))
                 for x, other in ((a, b), (b, a)):
                     if x in near:
@@ -391,9 +394,9 @@ def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: s
     for e, a, b in links:
         home = homes.get(a) or where.get(a)
         if e["edge_type"] == FIRST_EPOCH and home and b not in there[home]:  # the ids of the epochs are of who wrote the em.json
-            called = _text((all_data[a].get("epoch") or {}).get("name") if a in all_data else "").strip().casefold()
-            b = next((i for i, n in there[home].items() if called and n.get("node_type") == "EpochNode" and
-                      _text(n.get("name")).strip().casefold() == called), b)
+            epoch = _text((all_data[a].get("epoch") or {}).get("name") if a in all_data else "").strip().casefold()
+            b = next((i for i, n in there[home].items() if epoch and n.get("node_type") == "EpochNode" and
+                      _text(n.get("name")).strip().casefold() == epoch), b)
         if home and all(x in there[home] or homes.get(x) == home for x in (a, b)):
             graphs[home]["edges"] = [*(graphs[home].get("edges") or []), {**e, "source": a, "target": b}]
         else:
