@@ -2,25 +2,27 @@
 
 *[English](README.md)*
 
-**[Guida d'uso](https://enzococca.github.io/pyarchinit-photogrammetry/it/plugins/blender-em/)**: che cosa deve contenere il progetto, l'em.json, il progetto EM, Blender dal vivo, le camere con le foto, il ritorno da Blender, la sincronizzazione con EMtools.
+**[Guida d'uso](https://enzococca.github.io/pyarchinit-photogrammetry/it/plugins/blender-em/)**: che cosa deve contenere il progetto, l'em.json, il progetto EM, Blender dal vivo, le camere con le foto, il ritorno da Blender, la sincronizzazione con EMtools, le ricostruzioni su richiesta.
 
 Plugin di [pyarchinit-photogrammetry](https://github.com/enzococca/pyarchinit-photogrammetry)
-(2.1.0 o successiva; la 0.1.3 funziona dalla 1.3.4): i **proxy 3D delle unità stratigrafiche**, il **rilievo fotogrammetrico** e le **camere
+(2.1.0 o successiva, 2.4.0 per le ricostruzioni su richiesta; la 0.1.3 funziona dalla 1.3.4): i **proxy 3D delle unità stratigrafiche**, il **rilievo fotogrammetrico** e le **camere
 allineate con le loro foto** in [Blender](https://www.blender.org) e nell'Extended Matrix di
 [EMtools](https://github.com/zalmoxes-laran/EM-blender-tools), aggiornati mentre il lavoro va avanti,
 come il collegamento con QGIS tiene aggiornati i disegni; e ciò che si modella in Blender di nuovo nel
-programma, come proxy delle unità con il loro volume.
+programma, come proxy delle unità con il loro volume. Dalla 0.4.0 l'assistente del programma vi costruisce anche, su richiesta,
+**ipotesi ricostruttive**, che accetti come unità virtuali della matrice o scarti.
 
 | | Che cosa | Come |
 |---|---|---|
 | **La matrice** | l'em.json del sito, scritto da PyArchInit (*Extended Matrix → Esporta sito in em.json…*, o *Esporta progetto EM per EMStudio…* con tutto l'albero `EM/`), EMStudio o EMtools 1.6; oppure creato dal plugin dal database PyArchInit collegato (*Crea l'em.json da PyArchInit...*, dalla 0.3.0) | un em.json collegato è letto, mai modificato: le unità, i loro rapporti, le epoche e i colori, lo spostamento del progetto |
-| **L'abbinamento** | ogni proxy del chunk (*Strumenti > Proxy 3D delle US*) con la sua unità | con il `node_uuid` della scheda US (un database PyArchInit collegato), altrimenti con area, tipo e numero, altrimenti con il nome; le ambiguità sono dette, non indovinate |
+| **L'abbinamento** | ogni proxy del chunk (*Strumenti > Archeologia > Proxy 3D delle US*) con la sua unità | con il `node_uuid` della scheda US (un database PyArchInit collegato), altrimenti con area, tipo e numero, altrimenti con il nome; le ambiguità sono dette, non indovinate |
 | **Il progetto EM** | `EM/proxies/<unità>.glb`, `RB/<chunk>/<chunk>.glb`, `ppg_scene.json` | l'albero standard di s3dgraphy e di EMtools 1.6; ogni proxy con il nome del suo nodo (`1.US12`), il nome con cui EMtools abbina un oggetto proxy |
 | **Blender, dal vivo** | Blender aperto sul progetto EM con uno script del plugin | gli oggetti del manifest importati e seguiti: un proxy ricostruito è sostituito entro un secondo, tenendo il suo oggetto e il materiale che EMtools gli ha dato |
 | **EMtools, dal vivo** | la selezione condivisa con EMtools 1.6 | il programma si collega al WebSocket della sincronizzazione di EMtools (porta 8788, wire 2, come EMStudio): un proxy scelto in Blender seleziona la sua unità nel pannello, un'unità scelta nel pannello seleziona e inquadra il suo proxy in Blender |
 | **Camere e foto** | le camere allineate del chunk in Blender, ciascuna con dietro la sua foto | ogni foto raddrizzata con la calibrazione del suo sensore (anche i fisheye, con pycolmap) e rimpicciolita in `RB/<chunk>/foto`; la camera con la sua posa, la focale e il punto principale: guardando attraverso la camera, rilievo e proxy stanno sulla foto |
 | **Da Blender** | gli oggetti modellati in Blender e mandati con *Invia al programma* (pannello PPG) | nel chunk come proxy delle loro unità (dall'id del nodo o dal nome), un PLY in doppia precisione con volume (i buchi piccoli chiusi prima), area in pianta e quote; un proxy con lo stesso nome è sostituito, e l'oggetto resta in Blender come proxy del programma |
 | **Proxy in Blender** | il comando `create_proxy_for_unit` di EMtools 1.6 | per le unità scelte che non hanno proxy, EMtools crea un parallelepipedo legato al nodo, grande quanto l'unità disegnata nel chunk e con il tetto sul DEM (un'unità disegnata su un prospetto o una sezione, programma 1.10.0: centrato sulla superficie del prospetto, dalla 0.1.3), da modellare e rimandare; serve *Accept commands from EMStudio* in EMtools |
+| **Le ricostruzioni** | l'assistente costruisce in Blender ciò che chiedi e lo propone come unità virtuale (USVs, USVn, VSF) | con [rust-blender-mcp](https://github.com/EL4CTEO/rust-blender-mcp), installato su richiesta; accettata, va in `<sito>.recon.em.json` e nel chunk come proxy ([sotto](#ricostruzioni-su-richiesta)) |
 
 ## Il progetto EM
 
@@ -30,6 +32,8 @@ programma, come proxy delle unità con il loro volume.
 <progetto>/RB/<chunk>/<chunk>.glb   il rilievo (reality-based), con i suoi colori o la texture
 <progetto>/RB/<chunk>/foto/         le foto raddrizzate delle camere
 <progetto>/ppg_scene.json           il manifest che lo script in Blender segue
+<progetto>/EM/<sito>.recon.em.json  le unità virtuali accettate, aggiunte alla matrice quando è letta
+<progetto>/recon.json               le ricostruzioni proposte, accettate e scartate
 <progetto>/ppg_inbox/               ciò che Blender rimanda, finché il programma non lo prende
 ```
 
@@ -117,6 +121,88 @@ proxy non usa un uuid di due schede). I cicli dell'ordine nel tempo (US 1 copre 
 corregge l'archeologo, in PyArchInit. Un file che c'è già non è mai sovrascritto senza chiedere (la riga di
 comando vuole `--force`).
 
+## Ricostruzioni su richiesta
+
+L'assistente del programma può costruire in Blender, su richiesta, la parte perduta di una struttura: legge la matrice e misura i
+resti, costruisce l'ipotesi accanto a essi e la propone come **unità virtuale** dell'Extended Matrix. Decidi tu: solo ciò che
+accetti entra nella matrice e nel chunk. Servono pyarchinit-photogrammetry 2.4.0 o successivo, Blender 4.2 o successivo, un em.json
+collegato al chunk e *rust-blender-mcp*, un programma libero che collega l'assistente a Blender. Il resto del plugin funziona senza.
+
+### Installazione
+
+Nel pannello, sotto *Ricostruzioni*, **Installa rust-blender-mcp...** dice che cosa sta per fare e chiede prima di farlo:
+
+* scarica la versione 0.5.7 di [rust-blender-mcp](https://github.com/EL4CTEO/rust-blender-mcp) (6-7 MB, licenza Apache-2.0) dalla
+  sua release su GitHub, ne controlla lo SHA-256 e la tiene nella cartella dei dati del plugin, `bin/rust-blender-mcp-0.5.7`;
+* installa e attiva nel tuo Blender l'estensione **Blender MCP (Rust)**, che da allora parte con Blender. L'installatore di
+  rust-blender-mcp tiene anche una copia di sé in una sua cartella del tuo account.
+
+Blender deve essere chiuso. *Controlla l'installazione* mostra che cosa trova rust-blender-mcp. Per toglierlo: in Blender, *Modifica >
+Preferenze > Estensioni*, rimuovi *Blender MCP (Rust)*; poi cancella la cartella del plugin qui sopra. **Windows su ARM**:
+rust-blender-mcp non c'è per quel sistema; lì le ricostruzioni fatte su un altro computer si possono rivedere e accettare, non costruire.
+
+### Come si chiede
+
+1. *Apri in Blender*: l'assistente costruisce solo nel Blender aperto dal programma. Uno rimasto aperto da una sessione precedente
+   non viene riconosciuto: salva e chiudilo prima.
+2. Se vuoi, seleziona un'unità in Blender, poi chiedi nel pannello *Assistente*. Di' l'altezza, la forma e l'epoca, quando le conosci:
+    * «Rialza il muro USM 12 fino a 2,40 m dalla sua base, con la pianta che ha. È di età romana.»
+    * «Chiudi l'apertura tra USM 4 e USM 5 con un arco a tutto sesto spesso 30 cm, impostato sulla loro sommità.»
+    * «Completa la struttura circolare di cui resta USM 8: stesso centro, spessore e altezza.»
+    * «Ricostruisci il piano di calpestio antico nell'area di US 20: il terreno del rilievo 30 cm più in basso.»
+    * «Ricostruisci la torre in due fasi: alta 4 m nella prima, rialzata a 6 m nella seconda.»
+    * «Mettici intorno delle palme e un canale, per ambientare la scena.»
+3. Ogni ipotesi compare nel pannello come una scheda: tipo, epoca, che cosa completa o su che cosa poggia, dimensioni, volume, su che
+   cosa si basa e che cosa è supposto. Correggi il tipo, l'epoca, l'area, o di' che è un'aggiunta posteriore.
+4. **Accetta**: diventa un'unità della matrice (USVs, USVn o VSF, con il primo numero libero) e la sua geometria un proxy del chunk.
+   Con un database PyArchInit collegato si può scrivere anche la sua scheda US: una scheda che c'è già non viene mai cambiata.
+   **Ritocca in Blender** seleziona i suoi oggetti perché tu ci lavori; **Aggiorna da Blender** porta nel chunk la nuova forma.
+   **Scarta** toglie i suoi oggetti da Blender, e lì un Ctrl+Z li rimette. **Ritira** toglie un'ipotesi accettata dalla matrice e
+   dal chunk.
+
+Chiedere di nuovo di un'ipotesi non ancora accettata («falla più alta») la sostituisce, e tiene ciò che avevi scelto.
+
+### Ipotesi e contesto illustrativo
+
+Ciò che è proposto come unità è un'**ipotesi**: va nella collezione `PPG Ricostruzioni` di Blender, una collezione per
+epoca, e nella vista 3D del programma è in trasparenza. Piante, acqua, campi, persone vanno in `PPG Contesto ambientale`: sono
+**illustrativi**, aiutano a leggere la scena e non sono mai proposti, né scritti nella matrice, nel chunk o in PyArchInit. Dal pannello si
+possono nascondere o svuotare.
+
+Le unità virtuali sono scritte in un file loro, `<sito>.recon.em.json`, accanto all'em.json del sito, che non viene toccato: PyArchInit
+ed EMtools possono riscriverlo senza perderle. Un'unità dello stesso tempo di quella che completa ha nella matrice il rapporto
+`has_same_time`; la scheda US lo dice a parole e non come *Si lega a* o *Uguale a*, che affermano un legame fisico.
+
+### Riservatezza
+
+* **Al modello** vanno la tua richiesta e ciò che legge per rispondere: nomi, tipi, epoche, descrizioni (i primi 200 caratteri) e
+  rapporti delle unità, nomi e misure degli oggetti in Blender, con le coordinate nel sistema traslato del progetto. Con un modello su
+  questo computer non esce niente.
+* **Non** vanno la traslazione, quindi nemmeno dov'è il sito, né i percorsi dei tuoi file, le foto, le texture o un'immagine della
+  scena: l'assistente la guarda a parole. Le regole di riservatezza dell'assistente valgono come per ogni altra domanda.
+* Il modello non può eseguire Python in Blender, né leggere o scrivere file. Scrive solo nelle due collezioni qui sopra: i proxy, il
+  rilievo, le camere e tutto il resto del file per lui sono in sola lettura.
+* **Che cosa resta nel progetto.** La tua richiesta, parola per parola, è conservata solo in `recon.json`, nella cartella del progetto
+  EM. In `<sito>.recon.em.json`, che viaggia con l'em.json, la richiesta e il metodo sono scritti dopo le stesse regole: senza le persone e
+  i luoghi che il programma conosce, le cartelle, gli indirizzi e le posizioni; di un modello tenuto in una cartella c'è solo il nome. La
+  richiesta non è scritta né nella descrizione dell'unità né nella scheda US.
+* Da quei testi è tolto ciò che è chiaramente una posizione (due coordinate cartografiche o geografiche insieme, un numero di 6-7
+  cifre accanto a E o N), perché il testo di scavo resti intero. Un modo insolito di scriverla può passare: leggi il file prima di
+  pubblicarlo.
+
+### Limiti
+
+* Una ricostruzione vale ciò su cui si basa: prima di accettarla controlla le misure sulla scheda e la forma in Blender. Le misure
+  *approssimate* sono quelle della scatola che racchiude un oggetto.
+* I modelli sono molto diversi tra loro, e la stessa richiesta può riuscire diversamente due volte: riescono meglio le richieste
+  brevi, con i numeri.
+* Per una richiesta: al massimo 40 giri di strumenti, 100 passi in una costruzione e circa due milioni di facce aggiunte da una costruzione.
+* Un oggetto con una scala obliqua (figlio ruotato di un oggetto stirato) non si può esportare com'è: applica prima la scala.
+* Ciò che il programma aggiorna in Blender azzera il suo *ripeti* (Ctrl+Shift+Z), non il suo *annulla*.
+* Chiudere il programma chiude il collegamento, mai Blender.
+
+<!-- EVALUATION, to fill after evaluation/run_recon.py (date, model, requests passed of those asked): not filled yet -->
+
 ## Sul sito web
 
 Con il programma 2.1.0 o successivo, il sito web del rilievo (`ppg web build`, il pannello *Pubblica sul
@@ -162,11 +248,16 @@ networkx, che il programma impacchettato non ha), lo script dal vivo gira nel Py
 pip install -e .
 pytest -q tests
 PPG_TEST_BLENDER=/percorso/di/blender pytest -q tests/test_blender_live.py   # o un Python con bpy
+PPG_TEST_BLENDER=... PPG_TEST_BMCP=/percorso/di/rust-blender-mcp pytest -q tests/test_recon_blender.py   # apre finestre di Blender
 ```
 
 I test con Blender (o con il modulo `bpy`) fanno il giro completo: esportazione, importazione nella
 scena, un proxy modellato e mandato, preso dal programma e adottato da Blender senza duplicarlo; le
 camere registrate sulle foto raddrizzate. La sincronizzazione gira contro un host che parla il
 protocollo di EMtools, con il `cmd_id` controllato sul valore che dà EMtools 1.6.
+
+`tests/test_recon_blender.py` prova le ricostruzioni in un Blender vero con una cartella utente sua; senza `PPG_TEST_BMCP` solo ciò che
+chiede soltanto Blender. `evaluation/run_recon.py` chiede a un modello cinque ricostruzioni su una trincea sintetica e ne valuta la
+geometria (altezza, pianta, aperture): vedi le sue prime righe.
 
 Licenza: GPL-2.0-or-later, come il programma in cui il plugin gira. Autore: Enzo Cocca.

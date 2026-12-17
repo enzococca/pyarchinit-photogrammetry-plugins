@@ -4,8 +4,8 @@ in Blender and in the Extended Matrix of EMtools, kept up to date while the work
 * **The matrix is the em.json** that PyArchInit (*Extended Matrix > Esporta sito in em.json*),
   EMStudio or EMtools 1.6 wrote (:mod:`.emjson`), or the one the plugin builds from the PyArchInit database
   (:mod:`.build`); an em.json linked is read, never changed. Its units are paired with the proxies
-  of the chunk (*Strumenti > Proxy 3D delle US*) by the ``node_uuid`` of the US form, or by area,
-  type and number, or by name.
+  of the chunk (*Tools > Archaeology > 3D proxies of the units*) by the ``node_uuid`` of the US form,
+  or by area, type and number, or by name.
 * **The EM project** (:mod:`.scene`): each proxy into ``EM/proxies/<unit>.glb`` named as its node -
   the name EMtools pairs a proxy object with - and the survey into ``RB/<chunk>/<chunk>.glb``,
   shifted by whole metres, with the manifest ``ppg_scene.json``.
@@ -688,10 +688,10 @@ class BlenderEmPlugin(Plugin):
             return
         if not (chunk.meta or {}).get("proxies") and (chunk.product_path("model") is None
                                                       or not chunk.product_path("model").exists()):
-            self._message("warning", t("Il chunk non ha proxy delle US né un modello: crea i proxy (Strumenti > Proxy 3D "
-                                       "delle US) o costruisci il modello.",
-                                       "The chunk has no unit proxies and no model: make the proxies (Tools > 3D proxies "
-                                       "of the units) or build the model."))
+            self._message("warning", t("Il chunk non ha proxy delle US né un modello: crea i proxy (Strumenti > Archeologia > "
+                                       "Proxy 3D delle US) o costruisci il modello.",
+                                       "The chunk has no unit proxies and no model: make the proxies (Tools > Archaeology > "
+                                       "3D proxies of the units) or build the model."))
             return
         folders = self.folders(chunk, ask=True)
         if folders is None:

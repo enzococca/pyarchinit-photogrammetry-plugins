@@ -2,25 +2,27 @@
 
 *[Italiano](README.it.md)*
 
-**[User guide](https://enzococca.github.io/pyarchinit-photogrammetry/plugins/blender-em/)**: what the project must hold, the em.json, the EM project, Blender live, the cameras with their photos, the way back from Blender, the sync with EMtools.
+**[User guide](https://enzococca.github.io/pyarchinit-photogrammetry/plugins/blender-em/)**: what the project must hold, the em.json, the EM project, Blender live, the cameras with their photos, the way back from Blender, the sync with EMtools, the reconstructions on request.
 
 A plugin of [pyarchinit-photogrammetry](https://github.com/enzococca/pyarchinit-photogrammetry)
-(2.1.0 or later; 0.1.3 runs on 1.3.4): the **3D proxies of the stratigraphic units**, the **photogrammetric survey** and
+(2.1.0 or later, 2.4.0 for the reconstructions on request; 0.1.3 runs on 1.3.4): the **3D proxies of the stratigraphic units**, the **photogrammetric survey** and
 the **aligned cameras with their photos** in [Blender](https://www.blender.org) and in the Extended
 Matrix of [EMtools](https://github.com/zalmoxes-laran/EM-blender-tools), kept up to date while the
 work goes on, as the QGIS link keeps the drawings up to date; and what is modelled in Blender back
-into the program, as the proxies of the units with their volume.
+into the program, as the proxies of the units with their volume. Since 0.4.0 the assistant of the program also builds there, on
+request, **reconstructive hypotheses**, which you accept as virtual units of the matrix or discard.
 
 | | What | How |
 |---|---|---|
 | **The matrix** | the em.json of the site, written by PyArchInit (*Extended Matrix → Esporta sito in em.json…*, or *Esporta progetto EM per EMStudio…* with the whole `EM/` tree), EMStudio or EMtools 1.6; or built by the plugin from the PyArchInit database connected (*Crea l'em.json da PyArchInit...*, since 0.3.0) | an em.json linked is read, never changed: the units, their relations, epochs and colours, the shift of the project |
-| **The pairing** | each proxy of the chunk (*Strumenti > Proxy 3D delle US*) with its unit | by the `node_uuid` of the US form (a PyArchInit database connected), else by area, type and number, else by name; ambiguities said, not guessed |
+| **The pairing** | each proxy of the chunk (*Tools > Archaeology > 3D proxies of the units*) with its unit | by the `node_uuid` of the US form (a PyArchInit database connected), else by area, type and number, else by name; ambiguities said, not guessed |
 | **The EM project** | `EM/proxies/<unit>.glb`, `RB/<chunk>/<chunk>.glb`, `ppg_scene.json` | the standard tree of s3dgraphy and EMtools 1.6; each proxy named as its node (`1.US12`), the name EMtools pairs a proxy object with |
 | **Blender, live** | Blender opened on the EM project with a script of the plugin | the objects of the manifest imported and followed: a proxy built again is replaced within a second, keeping its object and the material EMtools gave it |
 | **EMtools, live** | the selection shared with EMtools 1.6 | the program joins the WebSocket of EMtools' live sync (port 8788, wire 2, as EMStudio): a proxy picked in Blender selects its unit in the pane, a unit picked in the pane selects and frames its proxy in Blender |
 | **Cameras and photos** | the aligned cameras of the chunk in Blender, each with its photo behind it | each photo undistorted with the calibration of its sensor (fisheye too, through pycolmap) and made smaller into `RB/<chunk>/foto`; the camera with its pose, focal length and principal point: looking through it, the survey and the proxies lie on the photo |
 | **Back from Blender** | the objects modelled in Blender and sent with *Invia al programma* (PPG panel) | into the chunk as the proxies of their units (by node id or by name), a PLY in double precision with its volume (small holes closed first), area in plan and elevations; a proxy of the same name is replaced, and the object stays in Blender as the program's proxy |
 | **Proxy in Blender** | the command `create_proxy_for_unit` of EMtools 1.6 | for the units picked that have no proxy, EMtools makes a box bound to the node, as large as the unit drawn in the chunk and with its top on the DEM (a unit drawn on an elevation or a section, program 1.10.0: centred on the surface of the elevation, since 0.1.3), to model and send back; EMtools must *Accept commands from EMStudio* |
+| **Reconstructions** | the assistant builds what you ask in Blender and proposes it as a virtual unit (USVs, USVn, VSF) | through [rust-blender-mcp](https://github.com/EL4CTEO/rust-blender-mcp), installed on request; accepted, it goes into `<site>.recon.em.json` and into the chunk as a proxy ([below](#reconstructions-on-request)) |
 
 ## The EM project
 
@@ -30,6 +32,8 @@ into the program, as the proxies of the units with their volume.
 <project>/RB/<chunk>/<chunk>.glb   the survey (reality-based), with its colours or its texture
 <project>/RB/<chunk>/foto/         the photos of the cameras, undistorted
 <project>/ppg_scene.json           the manifest the live script in Blender follows
+<project>/EM/<site>.recon.em.json  the virtual units accepted, added to the matrix when it is read
+<project>/recon.json               the reconstructions proposed, accepted and discarded
 <project>/ppg_inbox/               what Blender sends back, until the program takes it
 ```
 
@@ -117,6 +121,88 @@ over US 1, or a unit over one it *equals*) are reported and the edges written as
 archaeologist's to correct, in PyArchInit. A file already there is never written over without asking (the
 command line wants `--force`).
 
+## Reconstructions on request
+
+The assistant of the program can build in Blender, on request, the part of a structure that is lost: it reads the matrix and
+measures the remains, builds the hypothesis beside them and proposes it as a **virtual unit** of the Extended Matrix. You decide:
+only what you accept enters the matrix and the chunk. It needs pyarchinit-photogrammetry 2.4.0 or later, Blender 4.2 or later, an
+em.json linked to the chunk, and *rust-blender-mcp*, a free program that links the assistant to Blender. The rest of the plugin
+works without it.
+
+### Install
+
+In the pane, under *Reconstructions*, **Install rust-blender-mcp...** says what it is about to do and asks before doing it:
+
+* it downloads version 0.5.7 of [rust-blender-mcp](https://github.com/EL4CTEO/rust-blender-mcp) (6-7 MB, Apache-2.0 licence)
+  from its GitHub release, checks its SHA-256 and keeps it in the data folder of the plugin, `bin/rust-blender-mcp-0.5.7`;
+* it installs and enables the extension **Blender MCP (Rust)** in your Blender, which from then on starts with Blender. The
+  installer of rust-blender-mcp also keeps a copy of itself in its own folder of your account.
+
+Blender must be closed. *Check the installation* shows what rust-blender-mcp finds. To remove it: in Blender, *Edit > Preferences >
+Extensions*, remove *Blender MCP (Rust)*; then delete the folder of the plugin above. **Windows on ARM**: rust-blender-mcp has no
+build for it; the reconstructions made on another computer can be reviewed and accepted there too, but not built.
+
+### How to ask
+
+1. *Open in Blender*: the assistant builds only in the Blender opened from the program. One left open by an earlier session is not
+   recognised: save and close it first.
+2. Select a unit in Blender, if you like, and ask in the *Assistant* pane. Say the height, the shape and the epoch when you know them:
+    * "Raise the wall USM 12 up to 2.40 m above its base, with the plan it has. It is of the Roman age."
+    * "Close the opening between USM 4 and USM 5 with a round arch 30 cm thick, springing from their tops."
+    * "Complete the circular structure of which USM 8 is left: same centre, thickness and height."
+    * "Reconstruct the ancient walking surface in the area of US 20: the ground of the survey 30 cm lower."
+    * "Reconstruct the tower in two phases: 4 m high in the first, raised to 6 m in the second."
+    * "Put some palms and a canal around it, to set the scene."
+3. Each hypothesis appears in the pane as a card: type, epoch, what it completes or rests on, size, volume, what it is based on and
+   what is guessed. Correct the type, the epoch, the area, or say that it is a later addition.
+4. **Accept**: it becomes a unit of the matrix (USVs, USVn or VSF, with the first free number) and its geometry a proxy of the chunk.
+   With a PyArchInit database connected you can have its US form written too: a form that is already there is never changed.
+   **Retouch in Blender** selects its objects for you to work on; **Update from Blender** brings the new shape into the chunk.
+   **Discard** takes its objects out of Blender, and one Ctrl+Z there brings them back. **Withdraw** takes an accepted one out of the
+   matrix and of the chunk.
+
+Asking again about a hypothesis not accepted yet ("make it higher") replaces it, and keeps what you had chosen.
+
+### Hypotheses and illustrative context
+
+What is proposed as a unit is a **hypothesis**: it goes into the collection `PPG Ricostruzioni` of Blender, one
+collection per epoch, and is seen through in the 3D view of the program. Plants, water, fields, people go into
+`PPG Contesto ambientale`: they are **illustrative** - they help to read the scene, and are never proposed, nor written into the matrix,
+the chunk or PyArchInit. In the pane they can be hidden or emptied.
+
+The virtual units are written in a file of their own, `<site>.recon.em.json`, beside the em.json of the site, which is not touched:
+PyArchInit and EMtools can write it again without losing them. A unit of the same time as the one it completes has the relation
+`has_same_time` in the matrix; the US form says it in words and not as *Si lega a* or *Uguale a*, which state a physical bond.
+
+### Privacy
+
+* **To the model** go your request and what it reads to answer: the names, types, epochs, descriptions (the first 200 characters) and
+  relations of the units, the names and measures of the objects in Blender, with coordinates in the shifted frame of the project. With
+  a model on this computer nothing leaves it.
+* **Not** the shift, hence not where the site is, nor the paths of your files, the photos, the textures or any picture of the scene: the
+  assistant looks at it in words. The privacy rules of the assistant apply as for any other question.
+* The model cannot run Python in Blender, nor read or write files. It writes only in the two collections above: the proxies, the
+  survey, the cameras and everything else in the file are read-only for it.
+* **What stays in the project.** Your request, word for word, is kept only in `recon.json`, in the folder of the EM project. In
+  `<site>.recon.em.json`, which travels with the em.json, the request and the method are written after the same rules: without people and
+  places the program knows, folders, addresses and positions; a model kept in a folder is only its name. The request is written neither
+  in the description of the unit nor in the US form.
+* What is taken out of those texts is what is plainly a position - two map or geographic coordinates together, a number of 6-7
+  digits beside E or N - so that the excavation text stays whole. An unusual way of writing one may get through: read the file before
+  you publish it.
+
+### Limits
+
+* A reconstruction is worth what it is based on: check the measures on the card, and the shape in Blender, before accepting. *Approximate*
+  measures are those of the box around an object.
+* The models differ a lot, and the same request may come out differently twice: short requests, with numbers, come out best.
+* For one request: at most 40 rounds of tools, 100 steps in a build, and about two million faces added by a build.
+* An object with a sheared scale (a turned child of a stretched parent) cannot be exported as it is: apply the scale first.
+* What the program updates in Blender clears its redo (Ctrl+Shift+Z), not its undo.
+* Closing the program closes the link, never Blender.
+
+<!-- EVALUATION, to fill after evaluation/run_recon.py (date, model, requests passed of those asked): not filled yet -->
+
 ## On the web site
 
 With program 2.1.0 or later, a web site of the survey (`ppg web build`, the pane *Pubblica sul web*) colours
@@ -162,6 +248,7 @@ numpy (no networkx, which the packaged program lacks), the live script runs in B
 pip install -e .
 pytest -q tests
 PPG_TEST_BLENDER=/path/to/blender pytest -q tests/test_blender_live.py   # or a Python with bpy
+PPG_TEST_BLENDER=... PPG_TEST_BMCP=/path/to/rust-blender-mcp pytest -q tests/test_recon_blender.py   # opens Blender windows
 ```
 
 The em.json of [s3dgraphy](https://pypi.org/project/s3dgraphy/) 1.6 is read in a test when it is
@@ -169,5 +256,9 @@ installed; the sync runs against a host that speaks EMtools' wire, with the `cmd
 the value EMtools 1.6 gives. The tests with Blender (or the `bpy` module) go the whole way round:
 export, import into the scene, a proxy modelled and sent, taken by the program and adopted by Blender
 without a duplicate; the cameras registered on the undistorted photos.
+
+`tests/test_recon_blender.py` runs the reconstructions in a real Blender with a user folder of its own; without `PPG_TEST_BMCP` only
+what needs Blender alone. `evaluation/run_recon.py` asks a model five reconstructions on a synthetic trench and scores their geometry
+(height, footprint, openings): see its first lines.
 
 Licence: GPL-2.0-or-later, like the program the plugin runs in. Author: Enzo Cocca.

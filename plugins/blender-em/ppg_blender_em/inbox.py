@@ -4,7 +4,7 @@ The panel of the live script in Blender sends a proxy - modelled there by hand, 
 EMtools for a unit the program has no proxy of - with *Invia al programma*: ``ppg_inbox/<name>.glb``
 beside the manifest, Y-up and shifted as the files of the project, and ``<name>.json`` saying what it
 is (the name of the object, the id of its node, the shift of the scene). :func:`take` brings each into
-the chunk as a proxy of the program, as *Strumenti > Proxy 3D delle US* makes them:
+the chunk as a proxy of the program, as *Tools > Archaeology > 3D proxies of the units* makes them:
 
 * the PLY in world coordinates, in double precision, beside the others (``proxies/<name>.ply``, or the file
   its proxy has already: never the one of another);
