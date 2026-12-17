@@ -821,6 +821,42 @@ def test_the_whole_tower_filled_through_the_remains(session, blender):
     assert len([w for w in run(session, "recon_propose", **call)["warnings"] if "Riempie 2 vani" in w or "part=whole" in w]) == 2
 
 
+COVERS = ("Tetto della torre", "Copertura", "Solaio", "Pavimento 1", "Volta", "Cupola", "Riempimento dei vani", "Terrapieno", "Massicciata", "Roof", "Tower roof",
+          "Floor", "Floor 2", "Stone floor", "Floor of the tower", "Ceiling", "Vault", "Dome", "Slab", "Backfill", "Paving", "roof_2")
+WALLS = ("Domestic building", "Domus", "Rubble wall", "Platform", "Filled tower", "Fill", "First floor", "Second floor", "Ground floor", "Upper floor", "Wall floor 1",
+         "Tower floor", "Floor wall", "Piattaforma", "Muro coperto", "Torre", "Recovered wall", "Discovery", "Volterra", "Tettonica", "Pavimentale", "Infilled wall", "1st floor")
+
+
+@pytest.mark.parametrize("name, yes", [*((n, True) for n in COVERS), *((n, False) for n in WALLS)])
+def test_the_words_for_what_covers_a_room(name, yes):
+    from ppg_blender_em import recon_rooms
+
+    assert recon_rooms.covers(name) is yes and recon_rooms.covers(name.upper()) is yes
+
+
+def test_a_block_in_thin_courses_is_a_block(session, blender):
+    """Each course is as thin as a floor: it is the stack that fills the rooms. Floors with air between them do not, nor a roof in steps."""
+    put(blender, "US12", ROOMS, 0, 0.8)
+
+    def said(title, made):
+        for n, (plan, low, high) in made.items():
+            stands(session, blender, n, plan, low, high)
+        call = dict(name=title, completes=["1.US12"], method="prova", objects=[*made], epoch="Fase II")
+        answer = session.run("recon_propose", call)
+        for n in made:
+            blender.user(lambda state, n=n: state["objects"].pop(n))
+        return answer.get("error", "")
+
+    courses = {f"Filare {k}": (FULL, 0.8 + 0.3 * k, 1.1 + 0.3 * k) for k in range(6)}
+    assert "riempie 2 vani" in said("Blocco", courses)
+    half = {f"Corso {k}": (rectangle(0, 0, 4, 5), 0.8 + 0.3 * k, 1.09 + 0.3 * k) for k in range(6)}  # with a joint
+    assert "riempie 1 vano" in said("Metà", half)
+    bond = {f"{k}{side}": (rectangle(a, 0, b, 5), 0.8 + 0.3 * k, 1.1 + 0.3 * k) for k in range(6) for side, a, b in (("a", 0, 2 + 4 * (k % 2)), ("b", 2 + 4 * (k % 2), 8))}
+    assert "riempie 2 vani" in said("Conci", bond)
+    assert not said("Piani", {f"Piano {k}": (FULL, 0.8 + 2 * k, 1.1 + 2 * k) for k in range(3)})
+    assert not said("Gradoni", {f"Giro {k}": (FULL.buffer(-0.6 * k, join_style="mitre"), 0.8 + 0.3 * k, 1.1 + 0.3 * k) for k in range(4)})
+
+
 def test_a_proposal_deleted_to_be_made_again_leaves_no_card(session, blender):
     """The model takes away what it had proposed and builds it under another name: one card, not one more with nothing in Blender."""
     from ppg_blender_em.recon import Ledger, live
