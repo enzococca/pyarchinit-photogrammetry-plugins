@@ -173,6 +173,22 @@ def test_a_material_of_the_user_does_not_become_ours_by_using_it(blender, built,
     assert refused(blender, batch(built, take if take[1].get("objects") == ["Muro"] else ("measure", {}), edits[0]), "Pietra utente")
 
 
+@pytest.mark.parametrize("tool, arguments", [
+    ("material", {"action": "set", "name": "PPG aspetto Come 1.USM2", "roughness": 0.1}),
+    ("material", {"action": "assign", "name": "PPG aspetto Come 1.USM2", "objects": ["Muro"]}),
+    ("material", {"action": "replace", "name": "PPG aspetto Come 1.USM2", "replace_with": "Mat proxy", "objects": ["Muro"]}),
+    ("material", {"action": "set", "name": "ppg Aspetto mio"}),
+    ("set", {"target": "material:PPG aspetto Come 1.USM2", "values": {"roughness": 0.1}}),
+    ("mesh_edit", {"op": "set_face_material", "objects": ["Muro"], "material": "PPG aspetto Come 1.USM2"}),
+    ("object", {"action": "create", "kind": "cube", "name": "Cubo", "material": "PPG aspetto Come 1.USM2"}),
+])
+def test_the_materials_of_the_looks_are_of_the_plugin(built, blender, tool, arguments):
+    """Read by their name, never written nor used: not even when they bear the mark of the assistant's."""
+    blender.user(lambda s: (s["materials"].append("PPG aspetto Come 1.USM2"),
+                            s["material_props"].update({"PPG aspetto Come 1.USM2": {"ppg_made": "PPG aspetto Come 1.USM2"}})))
+    assert refused(blender, build(built, tool, **arguments), "spetto")
+
+
 def test_the_mark_of_our_materials_cannot_be_forged(blender, built):
     blender.user(lambda s: s["materials"].append("Pietra utente"))
     for key in ("ppg_made", '["ppg_made"]', '["PPG_made"]', '[" ppg_made"]'):
