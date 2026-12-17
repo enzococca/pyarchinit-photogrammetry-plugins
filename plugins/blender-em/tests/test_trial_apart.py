@@ -119,7 +119,27 @@ for f in (test_it_is_a_step_paler_than_the_remains_as_they_are_seen, test_a_line
     f.pytestmark = [*getattr(f, "pytestmark", []), *blend]
 
 
-# more of the program's: a long strip of ground and walls on it, all in the material of "Muro"; what is worked out is counted
+def test_the_lightness_can_be_given_up(tmp_path, monkeypatch):
+    """With the tile there already nothing else looks at *Annulla*."""
+    from test_recon import site
+
+    from ppg_blender_em import emjson
+
+    em = site(tmp_path, units=(("1", "USM", "2"),))
+    chunk = walls.flat(tmp_path, walls.masonry(4, 2, 0.005), 4, 2)
+    chunk.meta["proxies"][0]["sito"] = "Prova"
+    folders, unit_, known = scene.project_folders(emjson=em), emjson.load(em).units[0], {}
+    from pyarchinit_photogrammetry.core.progress import Cancelled, as_progress
+
+    recon_aspect._tile(chunk, folders, unit_, known, as_progress(None))
+    monkeypatch.setattr(recon_aspect, "APART", "a")
+    stopped = as_progress(None)
+    stopped.cancel()
+    with pytest.raises(Cancelled):
+        recon_aspect._tile(chunk, folders, unit_, known, stopped)
+
+
+# a long strip of ground and walls on it, all in the material of "Muro"; what is worked out is counted
 LINES = """
 E = live["LOOKS"].blender_edge
 def wall(name, x, y, long, low=-.5):
