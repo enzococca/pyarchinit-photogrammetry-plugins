@@ -1,5 +1,5 @@
 {
- "about": "A battered round tower, apart from the two trenches: written with the tools that make walls lean, and not counted in the published figures. Same form as recon_requests.json; 'batter' of a unit: the degrees its outer face leans inwards.",
+ "about": "A battered round tower, apart from the two trenches: written with the tools that make walls lean; its figures are given on their own. Same form as recon_requests.json; 'batter' of a unit: the degrees its outer face leans inwards.",
  "scene": {
   "epochs": [
    {

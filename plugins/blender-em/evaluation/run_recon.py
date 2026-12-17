@@ -304,7 +304,7 @@ def main(arguments=None) -> int:
     parser.add_argument("--key-env", default="", help="the environment variable that holds the key, when it is not the usual one")
     parser.add_argument("--only", nargs="+", help="the ids of the requests to ask")
     parser.add_argument("--control", action="store_true", help="the second trench, recon_control.json: the tools were improved on the first, but for two messages mended on this")
-    parser.add_argument("--battered", action="store_true", help="a battered round tower, recon_battered.json: apart, not in the published figures")
+    parser.add_argument("--battered", action="store_true", help="a battered round tower, recon_battered.json: apart from the two trenches")
     parser.add_argument("--times", type=int, default=1)
     parser.add_argument("--again", action="store_true", help="also what is already in the results")
     parser.add_argument("--language", choices=("it", "en"), default="it")
