@@ -304,6 +304,23 @@ def test_an_uneven_top_has_no_holes():
     assert len(recon_batter.Remains(*relief(lambda x, y: 0.8 + rng.normal(0, 0.03, x.shape), half=3, within=pierced)).plan(1.0)[0].interiors) == 1
 
 
+def test_a_stone_that_stands_out_is_no_stretch():
+    """Beside a notch of the top a stone is left alone at the height of the plan: below it is of the wall, and no lean is possible with it.
+    A post, as small, stands by itself from its foot."""
+    long, post = rectangle(-10, -1, 10, 1), rectangle(10.4, -0.1, 10.6, 0.1)
+
+    def height(x, y):
+        notch = (np.abs(x) < 0.2) & (y < 0)
+        stone = (np.abs(x) < 0.1) & (np.abs(y + 0.5) < 0.1)
+        return np.where(notch & ~stone, 0.6, 0.8)
+
+    plan, at = recon_batter.Remains(*relief(height, half=11, within=long)).plan(0.8)
+    assert at > 0.6 and plan.geom_type == "Polygon" and plan.area == pytest.approx(39.6, rel=0.01)
+    assert recon_batter.fitted(plan, TAN(4), 0, 5)[2] > 5
+    plan, _ = recon_batter.Remains(*relief(height, half=11, within=shapely.union(long, post))).plan(0.8)
+    assert sorted(round(p.area, 2) for p in shapely.get_parts(plan)) == [0.04, pytest.approx(39.6, rel=0.01)]
+
+
 def test_a_layer_does_not_stand():
     """A level layer has the plan of its edge; one that thins out, or a heap, is seen from above."""
     bump = lambda x, y: 0.4 * np.exp(-(x**2 + y**2) / 8)  # noqa: E731

@@ -193,7 +193,7 @@ class Remains:
 
     def plan(self, z: float):
         """The plan to start a solid from at ``z``, and the height it is of: no higher than the remains are whole, nor so low
-        that their uneven foot has gaps. The small hollows of an uneven top are not holes of the plan."""
+        that their uneven foot has gaps. The small hollows of an uneven top are not holes of the plan, nor a stone that stands out of it a stretch."""
         z = min(max(z, self.low), self.top)
         whole = self.at(self.top)
         for k in np.linspace(z, self.top, 8):
@@ -203,8 +203,9 @@ class Remains:
 
     def _full(self, plan):
         below = self.at(self.low + FOOT * (self.high - self.low))
+        wider = [p for p in shapely.get_parts(below) if p.area > 0.05]
         parts = [Polygon(p.exterior, [r for r in p.interiors if (hole := Polygon(r)).area > 0.05 or hole.intersection(below).area < hole.area / 2])
-                 for p in shapely.get_parts(plan)]
+                 for p in shapely.get_parts(plan) if p.area > 0.05 or not any(w.intersects(p) for w in wider)] or [*shapely.get_parts(plan)]
         return parts[0] if len(parts) == 1 else MultiPolygon(parts)
 
 
