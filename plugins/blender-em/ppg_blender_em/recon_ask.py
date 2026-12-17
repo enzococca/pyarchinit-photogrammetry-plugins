@@ -3,7 +3,7 @@
 Beside the manifest, in ``ppg_ask``: a question ``<id>.json``, the answer ``<id>.out``, with a picture ``<id>.npy`` beside it. The
 live link (``blender_live.py``) looks there every second, after it put on what the manifest says. Nothing stays: whatever happens the
 files of a question, and the folder, are gone when it ends. ``<id>.wait`` is there as long as the answer is waited for: without it Blender
-writes nothing, and what it wrote in that very moment goes with the next question.
+writes nothing, and what it wrote in that very moment goes with the next question, or when the pane opens the project again (:func:`sweep`).
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def ask(folders: Folders, what: dict, check: Callable[[], None] | None = None, s
     folder, name = folders.base / FOLDER, uuid.uuid4().hex
     question, answer, picture, part, waiting = (folder / f"{name}{end}" for end in (".json", ".out", ".npy", ".part", ".wait"))
     try:
-        _sweep(folder)
+        sweep(folders)
         folder.mkdir(exist_ok=True)
         waiting.touch()
         part.write_text(json.dumps({**what, "until": time.time() + seconds}), encoding="utf-8")
@@ -63,14 +63,17 @@ def ask(folders: Folders, what: dict, check: Callable[[], None] | None = None, s
             os.rmdir(folder)
 
 
-def _sweep(folder) -> None:
+def sweep(folders: Folders) -> None:
     """Without the answers of questions nobody waits for: given up as Blender wrote, or asked by a program that was closed."""
+    folder = folders.base / FOLDER
     with suppress(OSError):
         files, old = [*folder.iterdir()], time.time() - SECONDS - BEGUN
         there = {f.stem for f in files if f.suffix == ".wait" and f.stat().st_mtime > old}
         for f in files:
             if f.name.split(".")[0] not in there:
                 f.unlink(missing_ok=True)
+        if not there:
+            os.rmdir(folder)
 
 
 def _why(error: str) -> str:
@@ -82,4 +85,4 @@ def _why(error: str) -> str:
     return t("Blender non ci è riuscito: {0}", "Blender could not do it: {0}").format(error)
 
 
-__all__ = ["FOLDER", "ask"]
+__all__ = ["FOLDER", "ask", "sweep"]

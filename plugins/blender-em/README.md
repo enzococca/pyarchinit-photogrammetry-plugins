@@ -223,10 +223,13 @@ form, the IFC, the web site and the 3D view of the program stay those of the hyp
 * **The reconstructed masonry is a little paler than that of the remains**, of the same hue: it is meant so, as in a
   restoration, for what is added to be told from what was found.
 * **The proxies of the units that the photographic model shows hide by themselves**, for they would cover it with their colour; not when the model
-  is missing or hidden, and never the accepted hypotheses. One you show again with its eye stays visible. Back in *Hypothesis* each is as you had left it.
+  is missing or hidden, and never the accepted hypotheses. The proxies of what was dug away are seen instead, such as the fill of a pit or of a post-hole,
+  a foundation trench, a floor that was removed, even of 3 cm: the model has only its cut, or what was under it. A hidden one you show again with its eye
+  stays visible. Back in *Hypothesis* each is as you had left it.
 * **Daylight**: when the scene has no lights of yours and has the world Blender starts with, the *Rendered* views have a soft sun from the south-west, 45
-  degrees high, and a sky (*PPG Sole*, *PPG Cielo*), the same for the remains and for the hypotheses. *Hypothesis* takes them away and puts your world back.
-  With lights or a world of yours the plugin touches nothing.
+  degrees high, and a sky (*PPG Sole*, *PPG Cielo*), the same for the remains and for the hypotheses. The lamp Blender puts in every new scene,
+  when it is as it was, is off meanwhile. *Hypothesis* takes the sun and the sky away, with what you changed in them, and puts your world and the lamp
+  back: for a sky that stays make a new world. With lights or a world of yours the plugin touches nothing.
 * Plants, water and ground of the context have their material in the box *Environment*, in both looks; with *Hypothesis* it is muted. What you
   choose, *None* included, the assistant does not change, not even when it makes the object again; an object removed from Blender loses its own.
 * **Save a picture...** saves the 3D view of Blender as a PNG, 1600 or 3200 pixels along its longer side. In its corner is written *Hypothetical

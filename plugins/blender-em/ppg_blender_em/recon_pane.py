@@ -27,6 +27,7 @@ from . import blender, recon_aspect, recon_picture, server
 from .checks import Check
 from .emjson import stamp
 from .recon import Ledger
+from .recon_ask import sweep
 from .recon_guard import CONTEXT, Refused
 from .recon_link import FAILED, READY, STARTING
 from .recon_steps import Project, Row, Steps, day, in_database, was_written
@@ -297,6 +298,7 @@ class ReconSection(QWidget):
         self.dressing = False  # the looks followed, in a thread of their own
         self._looks_of = None  # what they were followed for
         self._again = self._closed = False
+        self._swept = None  # the folder where the answers nobody waited for were removed
         self._shown = self._stamp = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, 0)
@@ -385,8 +387,13 @@ class ReconSection(QWidget):
                                  "To change the look and to save a picture Blender has to be connected."))
         inner.addWidget(_bar(_label(t("Aspetto:", "Look:")), self.b_hypothesis, self.b_realistic, self.b_picture))
         inner.addWidget(self.l_aspect)
-        self.l_around = _label(t("In Blender i proxy delle unità che il modello fotografico mostra sono nascosti; se la scena non ha luci tue c'è la luce del giorno.",
-                                 "In Blender the proxies of the units that the photographic model shows are hidden; a scene without lights of yours has daylight."))
+        self.l_around = _label(t(
+            "In Blender i proxy delle unità che il modello fotografico mostra sono nascosti; quelli delle unità scavate, che il modello non ha più, si "
+            "vedono. Se la scena non ha luci tue c'è la luce del giorno, e la lampada iniziale di Blender intanto è spenta; quello che cambi in PPG Sole "
+            "e in PPG Cielo si perde tornando a Ipotesi.",
+            "In Blender the proxies of the units that the photographic model shows are hidden; those of the units dug away, which the model no longer "
+            "has, are seen. A scene without lights of yours has daylight, and the lamp Blender starts with is off meanwhile; what you change in PPG "
+            "Sole and in PPG Cielo is lost when you go back to Hypothesis."))
         inner.addWidget(self.l_around)
         self.b_hypothesis.clicked.connect(lambda: self.set_aspect(False))
         self.b_realistic.clicked.connect(lambda: self.set_aspect(True))
@@ -506,6 +513,10 @@ class ReconSection(QWidget):
         if self._closed:
             return
         self._show_state()
+        now = self.steps.project()
+        if now is not None and now.folders.base != self._swept:
+            self._swept = now.folders.base
+            sweep(now.folders)
         problem, rows = "", []
         try:
             rows = self.steps.rows()

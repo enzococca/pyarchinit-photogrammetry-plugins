@@ -76,6 +76,31 @@ def test_the_switch_is_there_with_a_reconstruction_and_works_with_blender(dig):
     assert section.b_realistic.isEnabled() and section.b_picture.isEnabled() and section.l_aspect.isHidden()
 
 
+def test_what_nobody_waits_for_goes_when_the_pane_opens(dig):
+    """Answers left by a program that was closed, which may be of tens of megabytes; not the question of another window."""
+    folder = dig.folders.base / recon_ask.FOLDER
+    folder.mkdir(exist_ok=True)
+    for name in ("old.npy", "old.out", "other.wait", "other.json"):
+        (folder / name).write_bytes(b"x")
+    section = type(dig.section)(dig.section.plugin, dig.section.steps, True)
+    section.refresh()
+    assert sorted(f.name for f in folder.iterdir() if f.name.split(".")[0] in ("old", "other")) == ["other.json", "other.wait"]
+    (folder / "old.npy").write_bytes(b"x")  # looked at once for a project, not at each refresh
+    section.refresh()
+    assert (folder / "old.npy").exists()
+    for f in folder.iterdir():
+        f.unlink()
+    section.close_section()
+
+
+def test_what_happens_round_the_hypotheses_is_said(dig, monkeypatch):
+    dig.opened()
+    dig.propose("Muro")
+    realistic(dig)
+    text = dig.section.l_around
+    assert not text.isHidden() and all(w in text.text() for w in ("scavate", "nascost", "lampada iniziale", "PPG Cielo", "Ipotesi"))
+
+
 def test_the_whole_scene_changes_and_goes_back(dig):
     dig.opened()
     a, b = dig.propose("Muro"), dig.propose("Tetto", name="Tetto", unit="1")

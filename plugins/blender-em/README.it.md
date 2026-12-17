@@ -222,10 +222,13 @@ US, l'IFC, il sito web e la vista 3D del programma restano quelli dell'ipotesi.
 * **La muratura ricostruita è un po' più chiara di quella dei resti**, della stessa tinta: è voluto, come in un
   restauro, perché ciò che è aggiunto si distingua da ciò che è stato trovato.
 * **I proxy delle unità che il modello fotografico mostra si nascondono da soli**, perché lo coprirebbero con il loro colore; non se il modello
-  manca o è nascosto, e mai le ipotesi accettate. Se ne rimostri uno con il suo occhio resta visibile. Tornando a *Ipotesi* ognuno è come l'avevi lasciato.
+  manca o è nascosto, e mai le ipotesi accettate. Si vedono invece i proxy di ciò che è stato scavato, come il riempimento di una fossa o di una buca di
+  palo, la fossa di fondazione, un pavimento rimosso anche di 3 cm: il modello ne ha solo il taglio o quello che c'era sotto. Se ne rimostri uno nascosto
+  con il suo occhio resta visibile. Tornando a *Ipotesi* ognuno è come l'avevi lasciato.
 * **Luce del giorno**: se la scena non ha luci tue e ha il mondo iniziale di Blender, nelle viste *Rendered* ci sono un sole morbido da sud-ovest, alto 45
-  gradi, e un cielo (*PPG Sole*, *PPG Cielo*), uguali per i resti e per le ipotesi. *Ipotesi* li toglie e rimette il tuo mondo. Con luci o un mondo
-  tuoi il plugin non tocca niente.
+  gradi, e un cielo (*PPG Sole*, *PPG Cielo*), uguali per i resti e per le ipotesi. La lampada che Blender mette in ogni scena nuova, se è
+  com'era, intanto è spenta. *Ipotesi* toglie sole e cielo, con i cambiamenti che ci hai fatto, e rimette il tuo mondo e la lampada: per un cielo che
+  resti crea un mondo nuovo. Con luci o un mondo tuoi il plugin non tocca niente.
 * Piante, acqua e terreno del contesto hanno il loro materiale nel riquadro *Ambiente*, in tutti e due gli aspetti; con *Ipotesi* è smorzato. Quello che
   scegli tu, *Nessuno* compreso, l'assistente non lo cambia, nemmeno se rifà l'oggetto; un oggetto tolto da Blender perde il suo.
 * **Salva immagine...** salva la vista 3D di Blender in PNG, 1600 o 3200 pixel sul lato lungo. Nell'angolo c'è scritto *Ricostruzione
