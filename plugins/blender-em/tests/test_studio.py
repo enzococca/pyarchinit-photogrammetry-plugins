@@ -55,11 +55,12 @@ def test_also_when_one_folder_alone_is_of_the_user(elsewhere, caught):
 
 
 def test_the_rest_starts_as_before(bare, elsewhere, tmp_path):
+    # close_fds=False, here as in the plugin: without it Python forks, and after SpatiaLite is loaded a fork may abort on macOS
     script = tmp_path / "blender_project.py"
     script.write_text("print('here')")
-    assert subprocess.run([sys.executable, str(script)], capture_output=True, text=True).stdout.strip() == "here"
+    assert subprocess.run([sys.executable, str(script)], capture_output=True, text=True, close_fds=False).stdout.strip() == "here"
     with pytest.raises(FileNotFoundError):  # isolated: it is really looked for
-        subprocess.run([NOWHERE + "blender"])
+        subprocess.run([NOWHERE + "blender"], close_fds=False)
 
 
 def test_a_studio_wants_the_isolation(bare, tmp_path):
@@ -73,7 +74,7 @@ def test_blender_itself_sees_only_those(elsewhere):
     from ppg_blender_em import blender
 
     script = "import bpy; print('SEEN', [bpy.utils.user_resource(k) for k in ('CONFIG', 'SCRIPTS', 'EXTENSIONS', 'DATAFILES')] + [bpy.app.tempdir])"
-    said = subprocess.run([studio.blender_program(), "--background", "--python-expr", script], env=blender.environment(), capture_output=True, text=True, timeout=120)
+    said = subprocess.run([studio.blender_program(), "--background", "--python-expr", script], env=blender.environment(), capture_output=True, text=True, timeout=120, close_fds=False)
     places = eval(next(line for line in said.stdout.splitlines() if line.startswith("SEEN"))[5:])
     assert len(places) == 5 and all(Path(p).resolve().is_relative_to(elsewhere.resolve()) for p in places), places
 

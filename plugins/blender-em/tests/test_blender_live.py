@@ -37,7 +37,7 @@ def test_blender_keeps_out_of_the_user_folder(apart, tmp_path):
     script = tmp_path / "where.py"
     script.write_text("import bpy\nprint('PPG_RESULT', [bpy.utils.user_resource(k) for k in ('CONFIG', 'SCRIPTS', 'EXTENSIONS', 'DATAFILES')])", encoding="utf-8")
     said = subprocess.run([exe, *([] if Path(exe).name.startswith("python") else ["--background", "--factory-startup", "--python"]), str(script)],
-                          env=blender.environment(), capture_output=True, text=True, timeout=120).stdout
+                          env=blender.environment(), capture_output=True, close_fds=False, text=True, timeout=120).stdout
     where = next(line for line in said.splitlines() if line.startswith("PPG_RESULT"))
     assert where.count(str(apart)) == 4, where
 
@@ -96,7 +96,7 @@ def _run(exe, tmp_path, manifest, step):
     else:
         cmd = [exe, "--background", "--factory-startup", "--python-exit-code", "1", "--python", str(script)]
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env=env)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env=env, close_fds=False)
     line = next((ln for ln in r.stdout.splitlines() if ln.startswith("PPG_RESULT ")), None)
     assert line is not None, (r.stdout + r.stderr)[-3000:]
     return json.loads(line.split(" ", 1)[1])
@@ -473,7 +473,7 @@ def _round(exe, tmp_path, manifest, step, dot):
     cmd = [exe, str(script)] if Path(exe).name.startswith("python") else \
         [exe, "--background", "--factory-startup", "--python-exit-code", "1", "--python", str(script)]
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env=env)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env=env, close_fds=False)
     line = next((ln for ln in r.stdout.splitlines() if ln.startswith("PPG_RESULT ")), None)
     assert line is not None, (r.stdout + r.stderr)[-3000:]
     return json.loads(line.split(" ", 1)[1])
