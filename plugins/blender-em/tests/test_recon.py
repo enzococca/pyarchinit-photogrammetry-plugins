@@ -9,6 +9,7 @@ import threading
 from collections import Counter
 from dataclasses import replace
 from itertools import count
+from pathlib import Path
 
 import pytest
 
@@ -325,7 +326,10 @@ def test_no_private_text_in_the_overlay(em, folders):
     "muro lungo 4,50 E-W", "US 100234, 100235 e 100236", "US 100234 E 100235", "reperti 100234, 100235", "inv. 100234 N", "N 120000 mattoni", "E 100000 a.C.",
     "da 100000 a 120000 a.C.", "tra 100000 e 120000 anni fa", "1:100000 e 1:200000", "pianta 486.320 x 125.500 m", "125.500 m, 486.320 m", "N. 100234",
     "120000, 130000 mattoni", "E 120.500 m", "41.9 N", "12,48° E", "57.123456", "lat 41.9", "quota 197,4 m s.l.m.", "1012 m a.s.l.", "2577982", "486298.25",
-    "23°17'42.1\" N", "direzione N 45° 30' E", "20241217 1250", "tel. 1234567890", "rapporto 1.6180 e 2", "0.6250, 0.3125, 0.1250", "lungo 1234567 mm", "tra 125000 e 130000 kg", "1.US100234 e 1.US100235"])
+    "23°17'42.1\" N", "direzione N 45° 30' E", "20241217 1250", "tel. 1234567890", "rapporto 1.6180 e 2", "0.6250, 0.3125, 0.1250", "lungo 1234567 mm", "tra 125000 e 130000 kg", "1.US100234 e 1.US100235",
+    "lati 12.1250, 3.2505", "rapporti 1.6180 2.7183", "41.9028, 12.4964", "41.90281, 12.4963", "punti 486298, 2577982", "points 486298 2577982", "€ 120000, 130000",
+    "budget 120000, 130000", "budget: 120000.50 130000.50", "budget di 486298 2577982", "120000 130000 euro", "120000,50 130000,50 €", "$ 120000 130000", "EUR 120000.50; 130000.50",
+    "120000 e 130000 dollari"])
 def test_the_text_of_the_excavation_stays_whole(text):
     from ppg_blender_em.recon_private import plain_name, plain_words
 
@@ -337,7 +341,7 @@ def test_the_text_of_the_excavation_stays_whole(text):
     "486298E 2577982N", "486298 mE 2577982 mN", "X=486298 Y=2577982", "x: 486298, y: 2577982", "Est 486298 Nord 2577982", "est 486298 e nord 2577982",
     "Easting: 486298, Northing: 2577982", "2577982 486298", "1786298.25; 4641234.5", "486298.25 m, 2577982.5 m", "486298 2577982, 486300 2577985",
     "E 486298", "486298 E", "N 2577982.5", "2577982 m N", "Y=2577982", "easting 486298", "northing: 2577982.5", "Nord 2.577.982", "Est 486298,25",
-    "41.90281, 12.49637", "41,90281 12,49637", "41.90281° N, 12.49637° E", "N 41.90281 E 12.49637", "lat 41.90281 lon 12.49637", "latitudine: 41.90281, longitudine: 12.49637",
+    "41.90281, 12.49637", "41,90281 12,49637", "41.9028° 12.4964°", "41.9028 N, 12.4964 E", "N 41.9028 E 12.4964", "lat 41.9028, lon 12.4964", "41.90281° N, 12.49637° E", "N 41.90281 E 12.49637", "lat 41.90281 lon 12.49637", "latitudine: 41.90281, longitudine: 12.49637",
     "-33.85678 151.21529", "23°17'42.1\" N 57°30'10\" E", "23° 17' 42\" N, 57° 30' 10\" E", "23°17'42.1''N, 57°30'10''E", "N 41°54'10\" E 12°29'00\"", "486298.25;2577982.5"])
 def test_a_position_does_not_travel(private):
     from ppg_blender_em.recon_private import plain_name, plain_words
@@ -367,6 +371,20 @@ def test_names_have_no_placeholders(em, folders):
     assert method.startswith("Come il Muro a est di Prova") and not any(x in method for x in ("Rossi", "Nascosto", "mario@"))
 
 
+def test_a_project_called_after_the_site_is_still_hidden(em, folders, tmp_path):
+    """Only the very name of the site, or of a chunk, stays: not a longer one."""
+    from types import SimpleNamespace
+
+    from ppg_blender_em.recon_private import plain_words
+
+    doc = SimpleNamespace(meta={"sito": "Prova"}, path=Path("/lavori/Committente Bianchi/Prova 2024 riservato.ppg"), files_dir=None, chunks=[])
+    said = plain_words("Come a Prova, nel progetto Prova 2024 riservato di Committente Bianchi", doc, sites=("Prova",))
+    assert said.startswith("Come a Prova, nel progetto ") and "2024" not in said and "Bianchi" not in said
+    doc.path = Path("/lavori/Committente Bianchi/Prova.ppg")
+    said = plain_words("Come a Prova di Committente Bianchi", doc, sites=("Prova",))
+    assert said.startswith("Come a Prova di ") and "Bianchi" not in said
+
+
 def test_a_name_loses_folders_addresses_and_positions_only(em, folders):
     p = proposed(em, folders, name="Muro /Users/qualcuno/torre a 486298.25 2577982.5 (mario@esempio.it)")
     node = accept(p, emjson.load(em), folders)
@@ -374,7 +392,7 @@ def test_a_name_loses_folders_addresses_and_positions_only(em, folders):
     assert name == "Muro torre a"
 
 
-def test_a_written_form_is_in_the_ledger(em, folders):
+def test_a_written_form_is_in_the_ledger(em, folders, monkeypatch):
     p = proposed(em, folders)
     accept(p, emjson.load(em), folders)
     assert Ledger(folders).get(p.id).form == {}
@@ -383,6 +401,17 @@ def test_a_written_form_is_in_the_ledger(em, folders):
     assert (form["site"], form["name"]) == ("Prova", "1.USVs1") and len(form["date"]) >= 10
     recon.form_written(p.id, folders, site="Prova", name="1.USVs1")
     assert Ledger(folders).get(p.id).form == form  # the date is of the first time
+    one, two = {"id": "aa", "name": "scavo.sqlite"}, {"id": "bb", "name": "altro.sqlite"}
+    recon.form_written(p.id, folders, site="Prova", name="1.USVs1", database=one)  # which one it was is known now
+    there = Ledger(folders).get(p.id).form
+    assert there == {**form, "database": "scavo.sqlite", "database_id": "aa"}
+    recon.form_written(p.id, folders, site="Prova", name="1.USVs1", database=two)
+    assert Ledger(folders).get(p.id).form["database_id"] == "bb" and Ledger(folders).get(p.id).form["date"] >= form["date"]
+    monkeypatch.setattr(recon, "_stamp", lambda: "2030-01-02T03:04:05+00:00")
+    recon.form_written(p.id, folders, site="Prova", name="1.USVs1", database=two)
+    assert Ledger(folders).get(p.id).form["date"] != "2030-01-02T03:04:05+00:00"
+    recon.form_written(p.id, folders, site="Prova", name="1.USVs1", database=two, again=True)  # it had been deleted there
+    assert Ledger(folders).get(p.id).form["date"] == "2030-01-02T03:04:05+00:00"
 
 
 def test_what_is_asked_next_is_recorded_with_what_it_changes(em, folders):

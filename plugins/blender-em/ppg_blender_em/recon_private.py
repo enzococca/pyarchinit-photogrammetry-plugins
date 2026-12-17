@@ -10,14 +10,15 @@ assistant stays, as it was written, in ``recon.json``, which is of this computer
 
 The text of an excavation is full of numbers, and has to stay whole: only what is plainly a position is taken out
 (:func:`without_positions`). What can get through, on purpose: a coordinate alone and without a letter beside it (``2577982``), a
-latitude or a longitude alone, degrees with fewer than four decimals, degrees and whole minutes without seconds, an elevation,
-a pair written in another way (``486298 - 2577982``, ``486298/2577982``), a pair of whole numbers after a word such as *US* or *foto*
-or before one such as *mattoni* or *a.C.*, and numbers of a local frame.
+latitude or a longitude alone, degrees with fewer than four decimals, or with four and neither a sign nor a letter, degrees and whole minutes without seconds, an elevation,
+a pair written in another way (``486298 - 2577982``, ``486298/2577982``), a pair of whole numbers after a word such as *US*, *punti*
+or *budget* or before one such as *mattoni*, *euro* or *a.C.*, and numbers of a local frame.
 """
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 from types import SimpleNamespace
 
 from .mcp_client import _without_folders
@@ -35,16 +36,19 @@ _PROJECTED = re.compile(r"""
     (?(before)|(?P<after>\s?(?:m\s?)?(?-i:[EN])""" + _LETTER + r"""|\s(?:m\s)?(?:east|north|est|nord)\b(?!-))?)
     (?P<unit>\s?(?:m|metri|metres|meters)(?![\w²³]))?(?!\w)""", re.IGNORECASE | re.VERBOSE)
 _DEGREES = re.compile(r"""
-    (?:\b(?:lat(?:itud(?:ine|e))?|lon(?:g(?:itud(?:ine|e))?)?|lng)\b\.?\s*[:=]?\s*)?(?P<before>\b(?-i:[NSEWO])\s*)?
-    [-+]?(?P<value>\d{1,3}[.,]\d{4,})(?!\d|[.,]\d)\s*°?
-    (?(before)|(?:\s*(?-i:[NSEWO])""" + _LETTER + r""")?)(?!\w)""", re.IGNORECASE | re.VERBOSE)
+    (?P<said>\b(?:lat(?:itud(?:ine|e))?|lon(?:g(?:itud(?:ine|e))?)?|lng)\b\.?\s*[:=]?\s*)?(?P<before>\b(?-i:[NSEWO])\s*)?
+    [-+]?(?P<value>\d{1,3}[.,]\d{4,})(?!\d|[.,]\d)\s*(?P<sign>°)?
+    (?(before)|(?P<after>\s*(?-i:[NSEWO])""" + _LETTER + r""")?)(?!\w)""", re.IGNORECASE | re.VERBOSE)
 _SEXAGESIMAL = re.compile(r"""
     (?P<before>\b[NSEWO]\s*)?\d{1,3}\s*°\s*(?:\d{1,2}[.,]\d+\s*['′’]|\d{1,2}\s*['′’]\s*\d{1,2}(?:[.,]\d+)?\s*(?:["″”]|''|’’|′′))
     (?(before)|\s*(?P<after>[NSEWO])""" + _LETTER + ")", re.VERBOSE)
 _NEXT = re.compile(r"\s*[,;|&]\s*|\s+(?:e|ed|and)\s+|\s+")
 _LISTED = re.compile(  # the number of something
     r"(?:\b(?:US[A-Z]{0,3}|SU|SF|UT|RA|TMA|n|nn|nr|no|nos|num|numer[oi]|inv|cat|id|cod|codic[ei]|tel|figg?|tavv?|fot[oi]|photos?|img|dsc|file|sched[ae]|"
-    r"reperti?|finds?|sacchett[oi]|cassett[ae]|bust[ae]|particell[ae]|mappal[ei]|fogli[oi]?|units?|unità)\.?|[№#°])\s*(?:n+\.?\s*)?$", re.IGNORECASE)
+    r"reperti?|finds?|sacchett[oi]|cassett[ae]|bust[ae]|particell[ae]|mappal[ei]|fogli[oi]?|units?|unità|punti|points)\.?|[№#°])\s*(?:n+\.?\s*)?$", re.IGNORECASE)
+_MONEY = r"(?:[€$£]|\b(?:euro|EUR|USD|GBP|dollar[io]|dollars?|sterline|pounds?|budget)\b)"
+_PAID = re.compile(_MONEY + r"(?:\s|:|=|\bdi\b|\bof\b|\btotale\b)*$", re.IGNORECASE)
+_PAYS = re.compile(r"\s*" + _MONEY, re.IGNORECASE)
 _COUNTED = re.compile(  # a date, a quantity
     r"\s*(?:(?:[ad]\.?\s?C\b|BCE?\b|CE\b|AD\b|BP\b|ann[oi]\b|years?\b)|(?:matton[ei]|laterizi|tegole|coppi|pietr[ae]|conc[io]|blocchi|ciottoli|framment[oi]|frr|"
     r"pezz[oi]|repert[oi]|cocci|tessere|ossa|semi|monete|punti|foto|facce|vertici|bricks?|tiles?|stones?|blocks?|fragments?|sherds?|pieces?|finds|tesserae|"
@@ -73,6 +77,8 @@ def _on_a_map(run: list[re.Match], text: str) -> int:
     if not sure:
         return 0
     first, last = run[0], run[(sure if sure > 1 else 1) - 1]
+    if _PAID.search(text[:first.start()]) or _PAYS.match(text, last.end()):
+        return 0
     named = first["before"] or first["after"]
     if not first["decimals"] and not first["before"] and _LISTED.search(text[:first.start()]):
         return sure if len(run) == sure and sure > 1 and any(m["decimals"] for m in run) else 0
@@ -85,7 +91,9 @@ def _on_a_map(run: list[re.Match], text: str) -> int:
 
 def _on_the_earth(run: list[re.Match], text: str) -> int:
     values = [float(m["value"].replace(",", ".")) for m in run]
-    return len(run) if len(run) > 1 and 1 <= max(values) <= 180 and not re.match(r"\s*(?:[cmk]?m|k?g)\b", text[run[-1].end():]) else 0
+    signed = any(m["said"] or m["before"] or m["sign"] or m["after"] for m in run)
+    precise = all(len(re.split(r"[.,]", m["value"])[1]) >= 5 for m in run)
+    return len(run) if len(run) > 1 and (signed or precise) and 1 <= max(values) <= 180 and not re.match(r"\s*(?:[cmk]?m|k?g)\b", text[run[-1].end():]) else 0
 
 
 def _sexagesimal(run: list[re.Match], text: str) -> int:
@@ -95,7 +103,7 @@ def _sexagesimal(run: list[re.Match], text: str) -> int:
 
 def without_positions(text: str, instead: str) -> str:
     """``text`` with ``instead`` in the place of what is plainly a position: two coordinates of a map together, one with its
-    letter or word (E, N, X, Y, Est, Nord, easting, northing), a pair of degrees with four decimals or more, a pair of degrees with
+    letter or word (E, N, X, Y, Est, Nord, easting, northing), a pair of degrees with four decimals and a sign or a letter, or with five, a pair of degrees with
     minutes, seconds and the letter."""
     begins, out, at = re.compile(_BEGINS + r"(?=[-+\dA-Za-z])"), [], 0
     position = 0
@@ -141,8 +149,9 @@ def _known(document, sites: Iterable[str]):
     chunks = list(getattr(document, "chunks", None) or [])
     path = getattr(document, "path", None)
     kept = said | {str(getattr(c, "label", "") or "").strip().casefold() for c in chunks}
-    if path is not None and any(n.casefold() in kept or any(s in n.casefold() for s in said) for n in (path.stem, path.parent.name)):
-        path = None  # a project called as the site, or as a chunk
+    if path is not None:  # a project, or its folder, called just as the site or as a chunk: not that name, the other one is
+        folder, stem = ("x" if n.strip().casefold() in kept else n for n in (path.parent.name, path.stem))
+        path = Path(folder or "x") / f"{stem}.ppg"
     return SimpleNamespace(meta=_without(getattr(document, "meta", None) or {}, said), path=path, chunks=[
         SimpleNamespace(label=None, cameras=getattr(c, "cameras", None) or [],
                         meta={"drawings": _without((getattr(c, "meta", None) or {}).get("drawings") or {}, said)}) for c in chunks])

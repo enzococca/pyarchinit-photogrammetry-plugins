@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -707,3 +708,35 @@ def test_the_words_are_the_inverse_of_those_read():
     for edge, word in recon_back.words().items():
         assert RELATION_EDGES[word.lower()][1] == edge and RELATION_EDGES[word.lower()][2] is not True
     assert recon_back.words()["is_after"] == ">" and "has_same_time" not in recon_back.words()
+
+
+def test_a_database_is_known_without_its_credentials(tmp_path):
+    from types import SimpleNamespace
+
+    from sqlalchemy.engine import make_url
+
+    def said(url):
+        url = make_url(url)
+        return recon_back.database(SimpleNamespace(db=SimpleNamespace(engine=SimpleNamespace(url=url), is_postgres=url.drivername.startswith("postgres"),
+                                                                      sqlite_path=Path(url.database) if url.drivername == "sqlite" else None)))
+
+    one = said("postgresql://mario:segreta@Scavi.esempio.it/tell")
+    assert one["name"] == "tell" and not any(x in json.dumps(one).lower() for x in ("mario", "segreta", "esempio"))
+    assert said("postgresql+psycopg://anna:altra@scavi.esempio.it:5432/tell?sslmode=require") == one  # the same, another user
+    assert said("postgresql://mario:segreta@scavi.esempio.it/tell2") != one != said("postgresql://mario:segreta@altro.it/tell")
+    file = said(f"sqlite:///{tmp_path}/scavo.sqlite")
+    assert file["name"] == "scavo.sqlite" and str(tmp_path) not in json.dumps(file) and file == said(f"sqlite:///{tmp_path}/x/../scavo.sqlite")
+    assert file["id"] != said(f"sqlite:///{tmp_path}/copia/scavo.sqlite")["id"]
+    assert recon_back.database(None) == {} and recon_back.database(SimpleNamespace()) == {}
+
+
+def test_whether_a_form_is_there(tmp_path):
+    dig = Excavation(tmp_path)
+    p = dig.accepted()
+    assert recon_back.form_there({p.node_id}, "Scavo", dig.pa) is False
+    recon_back.to_pyarchinit(p, dig.pa, "Scavo", dig.matrix, dig.folders)
+    assert recon_back.form_there({p.node_id}, "Scavo", dig.pa) is True and recon_back.form_there({p.node_id}, "Altro", dig.pa) is False
+    dig.sql("DELETE FROM us_table WHERE unita_tipo = 'USVs'")
+    assert recon_back.form_there({p.node_id}, "Scavo", dig.pa) is False
+    dig.sql("DROP TABLE us_table")
+    assert recon_back.form_there({p.node_id}, "Scavo", dig.pa) is None  # not known

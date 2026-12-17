@@ -80,7 +80,8 @@ class Proposal:
     has or would have in the matrix; ``node_id``: its unit once accepted, kept when it is withdrawn (then it is
     ``discarded``). Volume in m3, height in m, footprint of the box in m2; None: not measured; ``approximate``: not all
     of them are exact. ``chosen``: what the user chose (``type``, ``epoch``, ``later``, ``area`` with ``graph_id``);
-    ``form``: the ``site``, the ``name`` and the ``date`` of its form in PyArchInit, once it is there;
+    ``form``: the ``site``, the ``name`` and the ``date`` of its form in PyArchInit, once it was written, and in which
+    ``database`` (its name, and ``database_id``);
     ``replaced_by``: the id of the proposal that took its place; ``left``: the objects of those it replaced that are not
     its own."""
 
@@ -185,7 +186,8 @@ def _proposal(row) -> Proposal:
             not all(isinstance(x, list) and all(map(named, x)) for x in (p.completes, p.rests_on)) or \
             not (p.epoch is None or named(p.epoch)) or not (p.area is None or isinstance(p.area, str)) or not isinstance(p.chosen, dict) or \
             not (p.chosen.get("epoch") is None or named(p.chosen["epoch"])) or \
-            not isinstance(p.form, dict) or (p.form and not all(isinstance(p.form.get(k), str) for k in ("site", "name", "date"))):
+            not isinstance(p.form, dict) or (p.form and not all(isinstance(p.form.get(k), str) for k in ("site", "name", "date")) or
+                                                      not all(isinstance(v, str) for v in p.form.values())):
         raise TypeError("a field of an unexpected type")
     return p
 
@@ -787,13 +789,24 @@ def accept(proposal: Proposal, matrix: Matrix, folders: Folders, document=None) 
         return p.node_id
 
 
-def form_written(key: str, folders: Folders, site: str, name: str) -> None:
-    """The form of the proposal ``key`` is in PyArchInit: kept in the ledger, with the day it was first known to be there."""
-    ledger = Ledger(folders)
+def _stamp() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def form_written(key: str, folders: Folders, site: str, name: str, database: dict | None = None, again: bool = False) -> None:
+    """The form of the proposal ``key`` is in PyArchInit: kept in the ledger, with the day it was first known to be there, or
+    with today when it was written ``again``, and the ``database`` (:func:`.recon_back.database`)."""
+    ledger, database = Ledger(folders), database or {}
     with _LOCK:
         p = ledger.get(key)
-        if p is not None and (p.form.get("site"), p.form.get("name")) != (site, name):
-            p.form = {"site": site, "name": name, "date": datetime.now().astimezone().isoformat(timespec="seconds")}
+        if p is None:
+            return
+        same = (p.form.get("site"), p.form.get("name")) == (site, name) and p.form.get("database_id") in (None, database.get("id"))
+        form = {"site": site, "name": name, "date": p.form["date"] if same and not again else _stamp()}
+        if database:
+            form |= {"database": database["name"], "database_id": database["id"]}
+        if form != p.form:
+            p.form = form
             ledger._put(p)
 
 

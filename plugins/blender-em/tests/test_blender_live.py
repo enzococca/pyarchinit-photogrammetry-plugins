@@ -203,10 +203,13 @@ class _Original(dict):
     """An object of PPG Ricostruzioni, with its custom properties."""
 
     type = "MESH"
+    made = 100
 
-    def __init__(self, name):
-        super().__init__()
+    def __init__(self, name, of=None):
+        super().__init__(of or {})  # a copy takes the custom properties too
         self.name = name
+        _Original.made += 1
+        self.session_uid = _Original.made  # Blender gives each object its own, and keeps it when it is renamed
 
 
 def _imports(live, monkeypatch, tmp_path, scene, originals=()):
@@ -252,6 +255,72 @@ def test_an_original_renamed_makes_no_second_copy(live, tmp_path, monkeypatch):
     assert _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo), [muro, merlo])["spared"] == ["1.USVs1"]
     other = _Original("Muro nord, rivisto")  # without the mark it is another object
     assert _imports(live, monkeypatch, tmp_path, _Scene(other, merlo), [other, merlo])["imported"] == ["1.USVs1"]
+
+
+def _spared(live, monkeypatch, tmp_path, *there) -> bool:
+    """Whether the originals are there for the link: else the proxy of the program comes."""
+    return bool(_imports(live, monkeypatch, tmp_path, _Scene(*there), there)["spared"])
+
+
+def test_a_copy_never_stands_for_its_original(live, tmp_path, monkeypatch):
+    """Blender copies the marks with the object."""
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    assert _spared(live, monkeypatch, tmp_path, muro, merlo)
+    copy = _Original("Muro.001", muro)
+    assert _spared(live, monkeypatch, tmp_path, muro, merlo, copy)
+    assert not _spared(live, monkeypatch, tmp_path, merlo, copy)
+    muro.name = "Muro vecchio"  # the original, whatever it is called
+    assert _spared(live, monkeypatch, tmp_path, muro, merlo, copy)
+    second = _Original("Muro vecchio.001", muro)
+    assert not _spared(live, monkeypatch, tmp_path, merlo, copy, second)
+    copy.name = "Muro"  # chosen by the user
+    assert _spared(live, monkeypatch, tmp_path, merlo, copy, second)
+    assert not _spared(live, monkeypatch, tmp_path, merlo, copy, muro)  # which of the two is not known
+
+
+def test_an_original_renamed_while_nobody_looked_is_not_guessed(live, tmp_path, monkeypatch):
+    """The scene was saved, and the object renamed without the link: it looks like a copy whose original is gone."""
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    _spared(live, monkeypatch, tmp_path, muro, merlo)
+    monkeypatch.setattr(live, "RUN", "another")
+    muro.session_uid, muro.name = 9001, "Muro vecchio"
+    assert not _spared(live, monkeypatch, tmp_path, muro, merlo)
+    muro.name = "Muro"
+    assert _spared(live, monkeypatch, tmp_path, muro, merlo)
+    muro.name = "Muro vecchio"  # from now on it is followed again
+    assert _spared(live, monkeypatch, tmp_path, muro, merlo)
+    monkeypatch.setattr(live, "RUN", "a third")  # and a Blender that gives no number
+    for o in (muro, merlo):
+        o.session_uid = None
+    assert _spared(live, monkeypatch, tmp_path, muro, merlo)
+    muro.name = "Altro"
+    assert not _spared(live, monkeypatch, tmp_path, muro, merlo)
+
+
+def test_the_original_of_another_hypothesis_is_not_marked_again(live, tmp_path, monkeypatch):
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    muro.update(ppg_proposal="p2", ppg_original="Torre", ppg_called="Muro")
+    (tmp_path / "t.glb").write_bytes(b"x")
+    manifest = live.read_manifest
+    other = {"name": "1.USVs2", "file": "t.glb", "sha1": "b", "kind": "proxy", "virtual": True, "objects": ["Torre"], "proposal": "p2"}
+    monkeypatch.setattr(live, "read_manifest", lambda path: (d := manifest(path)) and {**d, "objects": [*d["objects"], other]})
+    assert _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo), [muro, merlo])["spared"] == ["1.USVs2"]
+    assert muro["ppg_proposal"] == "p2"
+
+
+def test_the_timer_follows_a_new_name_without_a_step(live, tmp_path, monkeypatch):
+    """A step of its own after each new name would stand between the user and the undo of it."""
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    live.bpy.context.scene = _Scene(muro, merlo)
+    _imports(live, monkeypatch, tmp_path, live.bpy.context.scene, [muro, merlo])
+    live.STATE.update(manifest=str(tmp_path / "manifest.json"), mtime=(tmp_path / "manifest.json").stat().st_mtime_ns, live=True)
+    muro.name = "Muro vecchio"
+    live._tick()
+    assert muro["ppg_called"] == "Muro vecchio" and live.bpy.ops.ed.undo_push.call_count == 1
+    live.STATE["live"] = False  # the updates of the program are off: the names are followed all the same
+    muro.name = "Muro"
+    live._tick()
+    assert muro["ppg_called"] == "Muro"
 
 
 def test_the_marks_are_one_undo_step(live, tmp_path, monkeypatch):

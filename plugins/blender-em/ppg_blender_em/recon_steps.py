@@ -13,14 +13,16 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 
 from . import recon
 from .inbox import holders, pending
 from .recon import ACCEPTED, DISCARDED, PROPOSED, Ledger, Proposal, live
-from .recon_back import deliver, to_pyarchinit
+from .recon_back import database, deliver, form_there, to_pyarchinit
 from .recon_guard import Refused
 from .recon_link import READY, Link
+from .recon_originals import of_another, originals, unsure_text
 from .recon_tools import assistant_tools
 from .texts import number, t
 
@@ -61,7 +63,8 @@ class Row:
     """A proposal as it is shown. ``lines``: what it is, one thing a line; ``text``: how it was made; ``missing``: what stops
     *Accetta*, in words, ``refused`` why the matrix does, ``where`` the chunk the proxy of an accepted one is in, ``retouch``
     whether something of it can be selected in Blender; ``due``: what an accepted one still lacks (``geometry``, ``form``); ``form``: its form
-    in PyArchInit, when it is there. The choices are
+    in PyArchInit, when it was written, and ``written`` what is known of it now: ``there``, ``gone``, ``elsewhere`` (the database
+    connected is another one), "" when nobody looked. The choices are
     ``(value, label)``, the value chosen beside them, None when there is none yet."""
 
     id: str
@@ -76,6 +79,7 @@ class Row:
     retouch: bool = False
     due: list[str] = field(default_factory=list)
     form: dict = field(default_factory=dict)
+    written: str = ""
     kinds: list[tuple] = field(default_factory=list)
     kind: str = ""
     epochs: list[tuple] = field(default_factory=list)
@@ -91,18 +95,35 @@ def kinds() -> list[tuple[str, str]]:
             ("VSF", t("VSF - reperto speciale virtuale", "VSF - virtual special find"))]
 
 
+def day(stamp: str) -> str:
+    """The day of a date of the ledger, as it is written in the language of the interface."""
+    try:
+        return datetime.fromisoformat(stamp).strftime(t("%d/%m/%Y", "%Y-%m-%d"))
+    except ValueError:
+        return stamp[:10]
+
+
+def was_written(form: dict) -> str:
+    """When a form was written, and in which database, for who cannot say whether it is still there."""
+    text = t("La scheda {0} era stata scritta il {1} in PyArchInit", "The form {0} had been written on {1} in PyArchInit").format(form["name"], day(form["date"]))
+    return text + (t(" (database {0})", " (database {0})").format(form["database"]) if form.get("database") else "")
+
+
 def _names(refs: list[dict]) -> str:
     return ", ".join(r["name"] for r in refs)
 
 
 class Steps:
     """``project() -> Project | None``: the chunk open now, None without an EM project; ``settings`` and ``save``: those of
-    the plugin; ``asked() -> (request, provider, model)``: of the conversation of the assistant, "" what is not known."""
+    the plugin; ``asked() -> (request, provider, model)``: of the conversation of the assistant, "" what is not known;
+    ``bridge()``: the PyArchInit database the program is connected to, or None."""
 
     def __init__(self, project: Callable[[], Project | None], link: Link, settings: dict, save: Callable[[], None] = lambda: None,
-                 asked: Callable[[], tuple[str, str, str]] = lambda: ("", "", ""), proposed: Callable[[], None] = lambda: None):
+                 asked: Callable[[], tuple[str, str, str]] = lambda: ("", "", ""), proposed: Callable[[], None] = lambda: None,
+                 bridge: Callable[[], object] = lambda: None):
         self.project, self.link, self.settings, self._save, self._asked = project, link, settings, save, asked
-        self._proposed = proposed
+        self._proposed, self.bridge = proposed, bridge
+        self._checked: tuple[str, dict] = ("", {})  # the database last looked into, and which of the forms written there are there
         self._seen: tuple[Path, dict] | None = None  # the EM project of the last look at Blender, and what there was
         self._refused: dict[str, str] = {}  # why the matrix of now refuses a pending one, by its id
 
@@ -138,7 +159,7 @@ class Steps:
     def _record(self, session, given: dict) -> dict:
         answer = session._record(given)
         if (seen := self._seen) is not None:  # measured just now: they are there, whatever the last look saw
-            self._seen = (seen[0], {**seen[1], "there": [*seen[1]["there"], *(given.get("objects") or [])]})
+            self._seen = (seen[0], {**seen[1], "there": [*dict.fromkeys([*seen[1]["there"], *(given.get("objects") or [])])]})
         self._proposed()
         return answer
 
@@ -176,8 +197,10 @@ class Steps:
         if now is None:
             return []
         seen, linked = self.seen, self.link.state == READY and not self.elsewhere()
-        mine = [p for p in Ledger(now.folders).all() if p.state in (PROPOSED, ACCEPTED) and self._here(p, now.matrix)]
-        return [self._row(p, now, seen, linked) for p in sorted(mine, key=lambda p: p.state == ACCEPTED)]
+        every = Ledger(now.folders).all()
+        mine = [p for p in every if p.state in (PROPOSED, ACCEPTED) and self._here(p, now.matrix)]
+        standing = {p.id: p.objects for p in every if live(p)}
+        return [self._row(p, now, seen, linked, standing) for p in sorted(mine, key=lambda p: p.state == ACCEPTED)]
 
     @staticmethod
     def _here(p: Proposal, matrix) -> bool:
@@ -189,7 +212,7 @@ class Steps:
             return False
         return True
 
-    def _row(self, p: Proposal, now: Project, seen: dict | None, linked: bool) -> Row:
+    def _row(self, p: Proposal, now: Project, seen: dict | None, linked: bool, standing: dict) -> Row:
         accepted = p.state == ACCEPTED
         held = self._entries(p, now)
         entry = held[0][1] if held else {}
@@ -202,28 +225,32 @@ class Steps:
                  t("aggiunta posteriore", "later addition") if p.later and accepted else ""]
         row.lines = [x for x in ((" · ".join(w for w in what if w) if accepted else ""), " · ".join(a for a in about if a), self._size(p, entry),
                                  t("Richiesta: «{0}»", "Request: '{0}'").format(" ".join(p.request.split())[:300]) if p.request else "") if x]
-        called = {n: n for n in p.objects if seen is None or n in seen["there"]}
-        if seen is not None and accepted:  # one renamed in Blender is known by its mark
-            called |= seen["marked"].get(p.id) or {}
-        gone = [n for n in p.objects if n not in called]
+        called, unsure = {n: n for n in p.objects}, {}
+        if seen is not None:
+            called, unsure = originals(p.objects, p.id, {n: seen["marks"].get(n, {}) for n in seen["there"]},
+                                       {k: v for k, v in standing.items() if k != p.id})
+        row.lines += [t("«{0}» ora si chiama «{1}»", "'{0}' is now called '{1}'").format(k, n) for k, n in called.items() if k != n]
+        gone = [n for n in p.objects if n not in called and n not in unsure]
         unseen = [n for n in called.values() if seen is not None and n in seen["unseen"]]
-        row.retouch = linked and len(gone) < len(p.objects)
+        row.retouch = linked and bool(called) and not unsure
         if unseen:
             row.warnings.insert(0, t("Nascosto in Blender: {0}. Finché resta nascosto l'ipotesi non si vede, e la sua geometria non si può portare nel chunk",
                                      "Hidden in Blender: {0}. As long as it is hidden the hypothesis is not seen, and its geometry cannot be brought into "
                                      "the chunk").format(", ".join(unseen)))
+        for n, candidates in unsure.items():
+            row.warnings.insert(0, unsure_text(n, candidates))
         if gone:
             row.warnings.insert(0, t("Non più in Blender: {0}", "No longer in Blender: {0}").format(", ".join(gone)) +
-                                self._replaced([n for k, n in called.items() if k in p.objects], self._nodes(p, now) & {*seen["copies"]}))
+                                self._replaced([*called.values()], self._nodes(p, now) & {*seen["copies"]}))
         if accepted:
-            row.form = dict(p.form)
+            row.form, row.written = dict(p.form), self._written(p)
             row.where = getattr(held[0][0], "label", "") if held else ""
             row.due = [*([] if entry else ["geometry"]), *(["form"] if p.id in self._due() else [])]
             return row
         row.kinds = kinds()
         row.refused = self._refused.get(p.id, "")
         row.missing = [{"epoch": t("l'epoca", "the epoch"), "area": t("l'area", "the area")}[k] for k in p.to_choose]
-        if gone:
+        if gone or unsure:
             row.missing.append(t("gli oggetti in Blender", "the objects in Blender"))
         if now.matrix is None or now.matrix.path is None:
             row.missing.append(t("l'em.json del sito", "the em.json of the site"))
@@ -367,7 +394,8 @@ class Steps:
         if not kept or now is None or seen is None:
             return {}
         rows = Ledger(now.folders).all()
-        taken = {n for p in rows if live(p) for n in p.objects}
+        standing = {p.id for p in rows if live(p)}
+        taken = {n for p in rows if live(p) for n in p.objects} | {n for n, m in seen["marks"].items() if of_another(n, m, "", standing)}
         out = {p.id: [n for n in p.objects if n in seen["there"] and n not in taken] for p in rows if p.id in kept and p.state == DISCARDED}
         return {k: v for k, v in out.items() if v}
 
@@ -395,16 +423,22 @@ class Steps:
         said = []
         for chunk, entry in held:
             chunk.meta["proxies"] = [e for e in chunk.meta["proxies"] if e is not entry]
+            if str(entry.get("file")).casefold() in {str(e.get("file")).casefold() for e in chunk.meta["proxies"]}:
+                continue  # the solid of another unit too
             try:
                 (Path(chunk.data_dir) / str(entry.get("file") or "-")).unlink(missing_ok=True)
             except OSError as exc:
                 log.warning("the file of %s was not deleted: %s", p.unit, exc)
             if entry.get("id_media"):
                 said.append(t("Il suo modello pubblicato in PyArchInit resta lì.", "Its model published in PyArchInit stays there."))
-        if unit is not None or p.form:
+        state = self._written(p)
+        if unit is not None or state == "there":
             said.insert(0, t("La scheda {0} resta in PyArchInit: da qui non si cancella mai. Se non serve più, eliminala lì.",
                              "The form {0} stays in PyArchInit: it is never deleted from here. If it is no longer needed, delete it there.")
                         .format(p.form.get("name") or unit.name))
+        elif p.form and state != "gone":
+            said.insert(0, was_written(p.form) + t(": da qui non si cancella mai. Se c'è ancora e non serve più, eliminala lì.",
+                                                   ": it is never deleted from here. If it is still there and no longer needed, delete it there."))
         self.recompute(now)
         return "\n".join(said)
 
@@ -446,6 +480,26 @@ class Steps:
     def give_up_form(self, key: str) -> None:
         self._drop(FORMS, key)
 
+    def _written(self, p: Proposal) -> str:
+        """What is known of the form of ``p`` (:class:`Row`)."""
+        here = database(self.bridge()).get("id") if p.form else None
+        if here is None:
+            return ""
+        if p.form.get("database_id") not in (None, here):
+            return "elsewhere"
+        there = self._checked[1].get(p.id) if self._checked[0] == here else None
+        return "" if there is None else "there" if there else "gone"
+
+    def check_forms(self) -> None:
+        """Whether the forms written in the database connected now are still there. It waits for the database."""
+        now, bridge = self.project(), self.bridge()
+        here = database(bridge).get("id")
+        if now is None or here is None:
+            return
+        found = {p.id: form_there(self._nodes(p, now), p.form["site"], bridge) for p in Ledger(now.folders).all()
+                 if p.state == ACCEPTED and p.form and p.form.get("database_id") in (None, here)}
+        self._checked = (here, found)
+
     def site(self, key: str, now: Project | None = None) -> str:
         """The site of the proposal, when the forms of its units say it."""
         p = self.proposal(key, self._now(now))
@@ -457,9 +511,12 @@ class Steps:
         now = self._now(now)
         done = to_pyarchinit(self.proposal(key, now), bridge, site, now.matrix, now.folders)
         if done.mine:
-            recon.form_written(key, now.folders, site=site, name=done.name)
+            where = database(bridge)
+            recon.form_written(key, now.folders, site=site, name=done.name, database=where, again=done.created)
+            if where:
+                self._checked = (where["id"], {**(self._checked[1] if self._checked[0] == where["id"] else {}), key: True})
         self.give_up_form(key)
         return done.text()
 
 
-__all__ = ["Steps", "Project", "Row", "kinds"]
+__all__ = ["Steps", "Project", "Row", "kinds", "day", "was_written"]

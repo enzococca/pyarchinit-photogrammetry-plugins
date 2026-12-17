@@ -31,9 +31,10 @@ import numpy as np
 
 from .emjson import Epoch, Matrix, Unit, _parsed
 from .mcp_client import _without_folders
-from .recon import TYPES, propose
+from .recon import TYPES, Ledger, live, propose
 from .recon_guard import (CONTEXT, LINK, MEASURE, MODIFIERS, NAME_BYTES, RECON, Refused, absent, fields, guard,
                           inspected, judge, marked, matches, read_scene, reserved)
+from .recon_originals import MARKS, of_another, originals, refuse_unsure
 from .texts import t
 
 log = logging.getLogger(__name__)
@@ -47,7 +48,7 @@ STEP = "ppg_step"  # custom property of PPG Ricostruzioni: the last build
 _DEAD = re.compile(r"no (reachable )?Blender|Lost the connection to Blender|no instance with pid", re.IGNORECASE)
 _HIDDEN = re.compile(r"shift|epsg|geo_?position|(^|_)crs(_|$)", re.IGNORECASE)  # where the scene lies on Earth
 # the custom properties that serve the live link, not the reader
-_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original")}
+_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original", "called", "number")}
 
 
 def _dead() -> Refused:
@@ -284,19 +285,20 @@ class LiveSession:
         return read_scene(self._ask, [*_texts(request)])
 
     @staticmethod
-    def _now_called(objects: list[str], proposal: str, there: dict) -> dict[str, str]:
-        """What each of the ``objects`` of an accepted hypothesis is called now in the scene ``there``: the live link marks them with
-        the ``proposal`` and the name they had then, so that one renamed in Blender is known. Those not found are left out."""
-        marks: dict[str, list[str]] = {}
-        for name, o in there.items():
-            if proposal and o["props"].get(LINK + "proposal") == proposal:
-                marks.setdefault(str(o["props"].get(LINK + "original")), []).append(name)
-        out = {}
-        for n in objects:
-            mine = marks.get(n) or []  # several: one was copied
-            if found := (n if n in mine or (not mine and n in there) else next(iter(mine), None)):
-                out[n] = found
-        return out
+    def _built(scene: dict) -> dict[str, dict]:
+        """The custom properties of the objects of PPG Ricostruzioni: the only place where an original is looked for."""
+        return {n: o["props"] for n, o in scene["objects"].items()
+                if not o["context"] and any(_inside(c, scene["collections"]) for c in o["collections"])}
+
+    def _others(self, proposal: str) -> dict[str, list[str]]:
+        """The objects of the proposals that stand, but for ``proposal``."""
+        return {p.id: p.objects for p in Ledger(self.folders).all() if live(p) and p.id != proposal} if self.folders is not None else {}
+
+    def _now_called(self, objects: list[str], proposal: str, scene: dict) -> dict[str, str]:
+        """What each of the ``objects`` of a reconstruction is called now; those not found are left out. Raises when it cannot be told."""
+        called, unsure = originals(objects, proposal, self._built(scene), self._others(proposal))
+        refuse_unsure(unsure)
+        return called
 
     # -- of the user, not offered to the model ---------------------------------------------------
 
@@ -332,23 +334,18 @@ class LiveSession:
     def state(self) -> dict:
         """What the pane shows of the scene: the objects that are in PPG Ricostruzioni (``there``) and which of them are not
         seen in the view (``unseen``), those that illustrate the environment (``context``), and whether these are ``hidden``;
-        ``marked``, the originals the live link marked: ``{proposal: {name then: name now}}``; ``copies``, the nodes of the proxies of
+        ``marks``, what the live link wrote on the originals, by object; ``copies``, the nodes of the proxies of
         the program that are there. It waits for the assistant to finish."""
         with self._held(patient=True):
             scene = self._listing()
             context = [n for n, o in scene["objects"].items() if o["context"]]
             text = inspected(self._ask, [f"collection:{CONTEXT}"])[0][1] if CONTEXT in scene["collections"] else ""
-            there = [n for n, o in scene["objects"].items()
-                     if n not in context and any(_inside(c, scene["collections"]) for c in o["collections"])]
-            marks: dict[str, dict] = {}
-            for n in there:
-                props = scene["objects"][n]["props"]
-                if props.get(LINK + "proposal") and props.get(LINK + "original"):
-                    marks.setdefault(str(props[LINK + "proposal"]), {})[str(props[LINK + "original"])] = n
-            marked = {key: self._now_called([*names], key, {n: scene["objects"][n] for n in there}) for key, names in marks.items()}
+            built = self._built(scene)
+            there = [*built]
+            marks = {n: {k: props[k] for k in MARKS if k in props} for n, props in built.items() if MARKS[0] in props}
             copies = {str(o["props"][LINK + "node_id"]) for o in scene["objects"].values()
                       if o["props"].get(LINK + "kind") == "proxy" and o["props"].get(LINK + "node_id")}
-            return {"marked": marked, "copies": sorted(copies), "there": there, "unseen": [n for n in there if scene["objects"][n]["hidden"]],
+            return {"marks": marks, "copies": sorted(copies), "there": there, "unseen": [n for n in there if scene["objects"][n]["hidden"]],
                     "context": context, "hidden": re.search(r"^ *hide_viewport: True$", text, re.M) is not None}
 
     def _delete(self, names: list[str], label: str) -> None:
@@ -363,6 +360,8 @@ class LiveSession:
         with self._held(check):
             found = self._listing()["objects"]
             here = [n for n in dict.fromkeys(objects) if n in found]
+            others = self._others("")
+            here = [n for n in here if not of_another(n, found[n]["props"], "", others)]  # renamed, it has the name of one of these
             mine = [n for n in here if found[n]["writable"] and not found[n]["context"]]
             self._delete(mine, "PPG discard")
             return mine, [n for n in here if n not in mine]
@@ -386,7 +385,7 @@ class LiveSession:
         """The ``objects`` selected in Blender, and framed in its largest 3D view; those of an accepted ``proposal`` also when they
         were renamed, and then those that are left."""
         with self._held(seconds=BRIEF):
-            called = self._now_called(objects, proposal, self._listing()["objects"])
+            called = self._now_called(objects, proposal, self._listing())
             gone = [n for n in objects if n not in called]
             if gone and not (proposal and called):
                 raise Refused(_gone().format(", ".join(gone)))
@@ -406,7 +405,7 @@ class LiveSession:
         along, and when a shape in the file is not the one in Blender."""
         with self._held(check):
             scene = self._listing()
-            called = self._now_called(objects, proposal, scene["objects"])
+            called = self._now_called(objects, proposal, scene)
             objects = [called.get(n, n) for n in objects]
             found = {n: scene["objects"].get(n) for n in objects}
             for wrong, text in (

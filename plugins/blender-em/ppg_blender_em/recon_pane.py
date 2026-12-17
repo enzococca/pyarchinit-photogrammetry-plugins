@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from datetime import datetime
+import time
 
 from PySide6.QtCore import QEvent, QPointF, Qt, QTimer
 from PySide6.QtGui import QPainter, QPalette, QPen, QPolygonF
@@ -24,13 +24,14 @@ from .emjson import stamp
 from .recon import Ledger
 from .recon_guard import CONTEXT, Refused
 from .recon_link import FAILED, READY, STARTING
-from .recon_steps import Project, Row, Steps
+from .recon_steps import Project, Row, Steps, day, was_written
 from .texts import plural, t
 
 log = logging.getLogger(__name__)
 
 NEEDED = "2.4.0"  # the first program whose assistant takes the tools of a plugin
 TICK = 2000  # ms between two looks at the processes and at the files
+FORMS_EVERY = 30.0  # seconds between two looks at the forms in PyArchInit, while the pane is seen
 
 
 def _label(text: str = "", name: str = "") -> QLabel:
@@ -74,14 +75,6 @@ class _Combo(QComboBox):
 
     def wheelEvent(self, event) -> None:  # noqa: N802 - Qt
         event.ignore()
-
-
-def _day(stamp: str) -> str:
-    """The day of a date of the ledger, as it is written in the language of the interface."""
-    try:
-        return datetime.fromisoformat(stamp).strftime(t("%d/%m/%Y", "%Y-%m-%d"))
-    except ValueError:
-        return stamp[:10]
 
 
 class Card(QFrame):
@@ -177,13 +170,20 @@ class Card(QFrame):
         lay.addWidget(_bar(self.b_deliver, self.b_retouch, self.b_withdraw))
 
     def _form(self, lay: QVBoxLayout, row: Row, section: ReconSection) -> None:
-        """Whether the form is wanted too: of this one, and as long as it is not written; then, that it is there."""
-        if row.form and "form" not in row.due:
-            lay.addWidget(_label(t("Scheda {0} in PyArchInit: scritta il {1}", "Form {0} in PyArchInit: written on {1}").format(
-                row.form["name"], _day(row.form["date"]))))
-            return
-        there = section.bridge() is not None
-        self.c_form = Check(t("Scrivi anche la scheda US in PyArchInit", "Write the US form in PyArchInit too"))
+        """What is known of the form, and whether it is wanted, or wanted again: one that is there is never written over."""
+        there, again = section.bridge() is not None, False
+        if row.form:
+            about = row.form["name"], day(row.form["date"]), row.form.get("database") or "-"
+            again = row.written in ("", "there")
+            lay.addWidget(_label((
+                t("Scheda {0} in PyArchInit: era stata scritta il {1}, ma non c'è più", "Form {0} in PyArchInit: it had been written on {1}, but is no longer there")
+                if row.written == "gone" else
+                t("Scheda {0}: scritta il {1} in un altro database ({2}), non in quello collegato",
+                  "Form {0}: written on {1} in another database ({2}), not in the one connected") if row.written == "elsewhere" else
+                t("Scheda {0} in PyArchInit: scritta il {1}", "Form {0} in PyArchInit: written on {1}")).format(*about)))
+        self.c_form = Check(t("Scrivi di nuovo la scheda US, se non c'è più", "Write the US form again, if it is no longer there") if again else
+                            t("Scrivi anche la scheda US in PyArchInit", "Write the US form in PyArchInit too"))
+        self.c_form.setToolTip(t("Una scheda che c'è già resta com'è", "A form that is already there is left as it is"))
         self.c_form.setChecked("form" in row.due if row.accepted else row.id in section.forms)
         self.c_form.setEnabled(there or self.c_form.isChecked())  # one that is due can always be given up
         self.c_form.clicked.connect(lambda on: section.want_form(row, bool(on)))
@@ -209,7 +209,8 @@ class ReconSection(QWidget):
         self.plugin, self.steps, self.hook = plugin, steps, hook
         self.cards: dict[str, Card] = {}
         self.forms: set[str] = set()  # the pending ones whose form is wanted too
-        self.looking = self.working = False  # a look at the scene, something to show in Blender: each in its thread
+        self.looking = self.working = self.checking = False  # a look at the scene, something to show in Blender, at the forms: each in its thread
+        self._checked_in, self._check_at = None, 0.0  # the database whose forms were looked for, and when to look again
         self._again = self._closed = False
         self._shown = self._stamp = None
         lay = QVBoxLayout(self)
@@ -288,6 +289,31 @@ class ReconSection(QWidget):
                 self._stamp = self._files()
                 self.look()  # with the matrix of now: the assistant reads that one
             self.refresh()
+        if self.bridge() is not self._checked_in or (self.isVisible() and time.monotonic() > self._check_at):
+            self.check_forms()
+
+    def check_forms(self) -> None:
+        """Whether the forms that were written are still in the database, asked in a thread."""
+        if self._closed or self.checking:
+            return
+        self._checked_in, self._check_at = self.bridge(), time.monotonic() + FORMS_EVERY
+        if self._checked_in is None:
+            self.refresh()
+            return
+        self.checking = True
+
+        def work():
+            try:
+                self.steps.check_forms()
+            except Exception as exc:  # the cards go on with what they knew
+                log.info("the forms were not looked for (%s)", type(exc).__name__)
+            self.plugin.context.call_in_gui(checked)
+
+        def checked():
+            self.checking = False
+            self.refresh()
+
+        threading.Thread(target=work, name="blender-em-forms", daemon=True).start()
 
     def _files(self) -> tuple:
         now = self.steps.project()
@@ -413,7 +439,7 @@ class ReconSection(QWidget):
 
     def bridge(self):
         """The PyArchInit database the program is connected to, or None."""
-        return getattr(self.plugin.context.window, "pa", None)
+        return self.steps.bridge()
 
     # -- looking at Blender ---------------------------------------------------------------------
 
@@ -621,7 +647,9 @@ class ReconSection(QWidget):
 
     def withdraw(self, row: Row) -> None:
         now = self.steps.project()
-        stays = t(" La sua scheda {0} resta in PyArchInit.", " Its form {0} stays in PyArchInit.").format(row.form["name"]) if row.form else ""
+        stays = "" if not row.form or row.written == "gone" else \
+            t(" La sua scheda {0} resta in PyArchInit.", " Its form {0} stays in PyArchInit.").format(row.form["name"]) if row.written == "there" else \
+            " " + was_written(row.form) + t(": se c'è ancora, resta lì.", ": if it is still there, it stays.")
         if not self.plugin._confirm(t("Ritiro «{0}»? L'unità esce dalla matrice e il suo proxy dal chunk. Gli oggetti restano in Blender, in «PPG "
                                       "Ricostruzioni».", "Withdraw '{0}'? The unit goes out of the matrix and its proxy out of the chunk. The objects "
                                       "stay in Blender, in 'PPG Ricostruzioni'.").format(row.title) + stays, t("Ritira", "Withdraw")):

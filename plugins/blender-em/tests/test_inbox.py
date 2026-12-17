@@ -213,7 +213,7 @@ def test_take_the_proxies_sent_from_blender(tmp_path):
     assert "1.USVs101" in out["written"] and "1.USM2" in out["written"]
 
 
-@pytest.mark.parametrize("name, area", [("2.US1", "2"), ("2.US1", None), ("2.US1-2", "2")])
+@pytest.mark.parametrize("name, area", [("2.US1", "2"), ("2.US1", None), ("2.US1-2", "2"), ("02.US1", "02"), ("02.US1", None), ("2.US1", "02")])
 def test_the_proxy_the_program_named_with_its_area_is_replaced(tmp_path, name, area):
     """US 1 of two areas in one chunk: the program calls the second with its area, and gives it no node."""
     doc = project(tmp_path, model=False)

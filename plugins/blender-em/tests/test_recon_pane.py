@@ -18,6 +18,7 @@ from test_recon_back import CONTEXT, RECON, SHIFT
 from ppg_blender_em import BlenderEmPlugin, blender, inbox, recon, recon_link, server
 from ppg_blender_em import emjson as em
 from ppg_blender_em.recon import Ledger
+from ppg_blender_em.recon_guard import Refused
 
 UNITS = [("1", "US", "1"), ("1", "USM", "2"), ("1", "US", "3"), ("2", "US", "4")]
 
@@ -79,7 +80,7 @@ def pane(tmp_path, window, monkeypatch):  # noqa: F811
         for _ in range(5):
             w.runner.wait()
             qapp.processEvents()
-        assert _wait(qapp, lambda: not work.section.looking and not work.section.working and not w.runner.busy)
+        assert _wait(qapp, lambda: not work.section.looking and not work.section.working and not getattr(work.section, "checking", False) and not w.runner.busy)
 
     def opened():
         plugin.open_blender()
@@ -778,7 +779,7 @@ def test_a_renamed_original_is_found_by_its_mark(pane):
     pane.settle()
 
     def renamed(state):
-        state["objects"]["Muro"]["props"] = {"ppg_proposal": key, "ppg_original": "Muro"}
+        state["objects"]["Muro"]["props"] = {"ppg_proposal": key, "ppg_original": "Muro", "ppg_called": "Muro nord, rivisto"}
         state["objects"]["Muro nord, rivisto"] = state["objects"].pop("Muro")
 
     pane.blender.shapes["Muro nord, rivisto"] = box((2, 1, 5))
@@ -786,6 +787,7 @@ def test_a_renamed_original_is_found_by_its_mark(pane):
     pane.blender.hidden = {"Muro nord, rivisto"}
     pane.section.look()
     pane.settle()
+    assert "«Muro» ora si chiama «Muro nord, rivisto»" in said(pane.card(key)) and "Merlo» ora" not in said(pane.card(key))
     assert "Non più in Blender" not in said(pane.card(key)) and "Nascosto in Blender: Muro nord, rivisto" in said(pane.card(key))
     pane.blender.hidden = set()
     pane.card(key).b_retouch.click()
@@ -795,6 +797,100 @@ def test_a_renamed_original_is_found_by_its_mark(pane):
     pane.card(key).b_deliver.click()
     pane.settle()
     assert not pane.messages and pane.proxies()["USVs1"]["volume_m3"] > before
+
+
+def _marked(pane, key, name, original, called=None, where="Età romana", size=(2, 1, 12.5)):
+    """An object of Blender with the marks of the proposal ``key``, ``called`` as when they were last written."""
+    pane.blender.shapes[name] = box(size)
+    pane.blender.add(name, where, ppg_proposal=key, ppg_original=original, ppg_called=called or name)
+
+
+def _accepted(pane, *names):
+    pane.opened()
+    key = pane.propose(*names)
+    pane.card(key).b_accept.click()
+    pane.settle()
+    for n in names:
+        pane.blender.objects[n]["props"] = {"ppg_proposal": key, "ppg_original": n, "ppg_called": n}
+    return key
+
+
+def _look(pane):
+    pane.section.look()
+    pane.settle()
+
+
+def test_a_copy_never_takes_the_place_of_the_original(pane):
+    key = _accepted(pane, "Muro")
+    _marked(pane, key, "Muro.001", "Muro", called="Muro")  # a variant, of 25 m³
+    _look(pane)
+    assert "Muro.001" not in said(pane.card(key))
+    pane.card(key).b_deliver.click()
+    pane.settle()
+    assert pane.proxies()["USVs1"]["volume_m3"] == pytest.approx(6, abs=0.01) and not pane.messages
+    pane.blender.user(lambda s: s["objects"].pop("Muro"))
+    _look(pane)
+    text = said(pane.card(key))
+    assert "Muro.001" in text and "copia" in text and not pane.card(key).b_retouch.isEnabled()
+    pane.card(key).b_deliver.click()
+    pane.settle()
+    assert pane.proxies()["USVs1"]["volume_m3"] == pytest.approx(6, abs=0.01) and "Muro.001" in pane.messages[-1][1]
+    _marked(pane, key, "Muro.002", "Muro", called="Muro")
+    with pytest.raises(Refused, match=r"Muro\.001.*Muro\.002"):
+        pane.steps.retouch(key)
+    assert not pane.blender.selected
+    # the user says which one it is
+    pane.blender.user(lambda s: s["objects"].update({"Muro": s["objects"].pop("Muro.001")}))
+    pane.blender.shapes["Muro"] = box((2, 1, 12.5))
+    _look(pane)
+    assert "Muro.00" not in said(pane.card(key))
+    pane.card(key).b_deliver.click()
+    pane.settle()
+    assert pane.proxies()["USVs1"]["volume_m3"] == pytest.approx(25, abs=0.01)
+
+
+def test_two_that_may_be_the_original_are_refused(pane):
+    """The original renamed, and a copy with its old name."""
+    key = _accepted(pane, "Muro")
+    _marked(pane, key, "Muro vecchio", "Muro")
+    _look(pane)
+    assert "Muro vecchio" in said(pane.card(key)) and "PPG Ricostruzioni" in said(pane.card(key))
+    pane.card(key).b_deliver.click()
+    pane.settle()
+    assert "«Muro»" in pane.messages[-1][1] and "Muro vecchio" in pane.messages[-1][1]
+    assert pane.proxies()["USVs1"]["volume_m3"] == pytest.approx(6, abs=0.01)
+
+
+def test_a_copy_out_of_the_reconstructions_does_not_count(pane):
+    """For what is shown and for what is exported."""
+    key = _accepted(pane, "Muro")
+    pane.blender.user(lambda s: s["objects"].pop("Muro"))
+    _marked(pane, key, "Muro vecchio", "Muro", size=(2, 1, 4))
+    _marked(pane, key, "Muro", "Muro", where="Collection")
+    _look(pane)
+    assert "«Muro» ora si chiama «Muro vecchio»" in said(pane.card(key)) and "⚠" not in said(pane.card(key))
+    pane.card(key).b_deliver.click()
+    pane.settle()
+    assert not pane.messages and pane.proxies()["USVs1"]["volume_m3"] == pytest.approx(8, abs=0.01)
+
+
+def test_the_object_of_another_proposal_is_never_taken(pane):
+    key = _accepted(pane, "Muro")
+    _marked(pane, key, "Muro.001", "Muro", called="Muro")
+    variant = pane.propose("Muro.001", name="Variante")
+    pane.blender.user(lambda s: s["objects"].pop("Muro"))
+    _look(pane)
+    assert "Non più in Blender: Muro" in said(pane.card(key)) and "Muro.001" not in said(pane.card(key))
+    assert "⚠" not in said(pane.card(variant)) and pane.card(variant).b_accept.isEnabled()
+    pane.card(key).b_deliver.click()
+    pane.settle()
+    assert "Muro" in pane.messages[-1][1] and "Muro.001" not in pane.messages[-1][1]
+    # nor taken out of Blender with a discarded one that had an object of this name
+    pane.blender.user(lambda s: s["objects"].pop("Muro.001"))
+    _marked(pane, key, "Muro.001", "Muro")  # the original, with a new name
+    pane.card(variant).b_discard.click()
+    pane.settle()
+    assert "Muro.001" in pane.blender.objects and not pane.steps.left()
 
 
 def test_the_copy_that_took_the_place_of_the_original_is_said(pane):
@@ -902,9 +998,10 @@ def test_a_written_form_is_on_the_card_and_said_at_the_withdrawal(pane, database
     pane.card(key).b_accept.click()
     pane.settle()
     card = pane.card(key)
-    assert card.c_form is None and f"Scheda 1.USVs1 in PyArchInit: scritta il {date.today():%d/%m/%Y}" in said(card)
+    assert f"Scheda 1.USVs1 in PyArchInit: scritta il {date.today():%d/%m/%Y}" in said(card)
+    assert card.c_form.isEnabled() and not card.c_form.isChecked() and "di nuovo" in card.c_form.text()
     form = pane.proposal(key).form
-    assert (form["site"], form["name"]) == ("Scavo", "1.USVs1")
+    assert (form["site"], form["name"], form["database"]) == ("Scavo", "1.USVs1", "demo.sqlite") and str(database.db.sqlite_path) not in json.dumps(form)
     card.b_withdraw.click()
     pane.settle()
     assert "1.USVs1" in pane.asked[-1] and "resta in PyArchInit" in pane.asked[-1]
@@ -923,11 +1020,90 @@ def test_a_form_found_there_is_on_the_card_only_if_it_is_its_own(pane, database)
         pane.card(key).c_form.click()
         pane.card(key).b_deliver.click()
         pane.settle()
-    assert pane.card(first).c_form is None and "Scheda 1.USVs1 in PyArchInit" in said(pane.card(first))
-    assert pane.card(second).c_form is not None and not pane.proposal(second).form
+    assert "Scheda 1.USVs1 in PyArchInit" in said(pane.card(first))
+    assert "Scheda 1.USVs2" not in said(pane.card(second)) and not pane.proposal(second).form
     pane.card(second).b_withdraw.click()
     pane.settle()
     assert "PyArchInit" not in pane.asked[-1]
+
+
+def _written(pane):
+    pane.opened()
+    key = pane.propose("Muro")
+    pane.card(key).c_form.click()
+    pane.card(key).b_accept.click()
+    pane.settle()
+    return key
+
+
+def _delete_form(database):
+    from sqlalchemy import text
+
+    with database.db.begin() as con:
+        con.execute(text("DELETE FROM us_table WHERE unita_tipo = 'USVs'"))
+
+
+def test_a_form_deleted_there_can_be_written_again(pane, database):
+    key = _written(pane)
+    _delete_form(database)
+    pane.section.check_forms()
+    pane.settle()
+    card = pane.card(key)
+    assert "non c'è più" in said(card) and "era stata scritta il" in said(card)
+    pane.answer = False
+    card.b_withdraw.click()
+    assert "PyArchInit" not in pane.asked[-1]  # nothing stays there
+    card.c_form.click()
+    pane.card(key).b_deliver.click()
+    pane.settle()
+    assert database.us_record("Scavo", "1", "1", "USVs") and "era stata" not in said(pane.card(key)) and "scritta il" in said(pane.card(key))
+
+
+def test_a_form_written_in_another_database(tmp_path, pane, database):
+    from test_recon_back import UNITS as FORMS
+    from test_recon_back import Excavation
+
+    key = _written(pane)
+    (tmp_path / "db2").mkdir()
+    other = Excavation(tmp_path / "db2", FORMS).pa
+    pane.w.pa = other
+    pane.section.tick()
+    pane.settle()
+    card = pane.card(key)
+    assert "in un altro database" in said(card) and "demo.sqlite" in said(card) and card.c_form.isEnabled()
+    pane.answer = False
+    card.b_withdraw.click()
+    assert "era stata scritta il" in pane.asked[-1] and "demo.sqlite" in pane.asked[-1]
+    pane.answer = True
+    card.c_form.click()
+    pane.card(key).b_deliver.click()
+    pane.settle()
+    assert other.us_record("Scavo", "1", "1", "USVs") and database.us_record("Scavo", "1", "1", "USVs")
+    assert "in un altro database" not in said(pane.card(key))
+    pane.w.pa = None  # none to look into
+    pane.section.tick()
+    pane.settle()
+    assert "scritta il" in said(pane.card(key)) and not pane.card(key).c_form.isEnabled()
+    pane.card(key).b_withdraw.click()
+    pane.settle()
+    assert "era stata scritta il" in pane.asked[-1] and "era stata scritta" in pane.messages[-1][1]
+
+
+def test_the_database_is_looked_at_out_of_the_interface(pane, database, monkeypatch):
+    import threading
+
+    from ppg_blender_em import recon_steps
+
+    key, threads = _written(pane), []
+    monkeypatch.setattr(recon_steps, "form_there", lambda *a: threads.append(threading.current_thread()) or None)
+    pane.section.check_forms()
+    pane.settle()
+    assert threads and threading.main_thread() not in threads and "scritta il" in said(pane.card(key))
+    monkeypatch.setattr(recon_steps, "form_there", lambda *a: 1 / 0)  # whatever goes wrong there, the card stays
+    del pane.messages[:]
+    pane.section.check_forms()
+    pane.settle()
+    assert "scritta il" in said(pane.card(key)) and not pane.messages
 
 
 def test_every_tick_of_the_pane_has_its_box(pane):
@@ -938,6 +1114,15 @@ def test_every_tick_of_the_pane_has_its_box(pane):
     pane.propose("Muro")
     ticks = pane.plugin.pane.findChildren(QCheckBox)
     assert len(ticks) >= 5 and all(isinstance(c, Check) for c in ticks)
+
+
+def test_withdraw_leaves_a_file_another_unit_uses(pane):
+    key = _accepted(pane, "Muro")
+    mine = pane.proxies()["USVs1"]
+    pane.chunk.meta["proxies"].append({"name": "US9", "us": "9", "file": mine["file"]})
+    pane.card(key).b_withdraw.click()
+    pane.settle()
+    assert "USVs1" not in pane.proxies() and (pane.chunk.data_dir / mine["file"]).exists()
 
 
 def test_withdraw_says_that_the_form_remains(pane, monkeypatch):

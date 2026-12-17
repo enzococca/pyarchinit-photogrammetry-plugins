@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import hashlib
 import json
 import logging
 import uuid
@@ -155,6 +156,30 @@ def _database(what: str):
     except Exception as exc:
         log.warning("PyArchInit: %s (%s)", what, type(exc).__name__)
         raise ReconError(f"{what}: {_cause(exc)}") from exc
+
+
+def database(bridge) -> dict[str, str]:
+    """Which database ``bridge`` is connected to: its ``name`` and an ``id`` made of where it is, without the user, the password
+    or the address. Empty when there is none. It asks the database nothing."""
+    try:
+        db, url = bridge.db, bridge.db.engine.url
+        if db.is_postgres:
+            name, where = str(url.database), f"{(url.host or '').lower()}:{url.port or 5432}/{url.database}"
+        else:
+            path = Path(db.sqlite_path).resolve()
+            name, where = path.name, str(path)
+    except (AttributeError, TypeError, OSError):
+        return {}
+    return {"id": hashlib.sha256(where.encode("utf-8")).hexdigest()[:16], "name": name}
+
+
+def form_there(ids, sito: str, bridge) -> bool | None:
+    """Whether a form of the site has one of the node ``ids``; None when the database does not say. It waits for the database."""
+    try:
+        return any(bridge.db.query("us_table", sito=sito, node_uuid=x) for x in ids if x)
+    except Exception as exc:  # noqa: BLE001 - gone, closed, older: the card does without
+        log.info("PyArchInit was not asked for a form (%s)", type(exc).__name__)
+        return None
 
 
 def words() -> dict[str, str]:
@@ -387,4 +412,4 @@ def _relations(unit: Unit, number: tuple[str, str], matrix: Matrix, sito: str, r
     return mine, others, contemporary
 
 
-__all__ = ["deliver", "to_pyarchinit", "Form", "words"]
+__all__ = ["deliver", "to_pyarchinit", "database", "form_there", "Form", "words"]

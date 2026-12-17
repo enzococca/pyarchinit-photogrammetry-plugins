@@ -308,15 +308,24 @@ def _same_unit(entries: list[dict], label: str, area: str, unit) -> dict | None:
             return found
     numbered = [e for e in entries if _called(str(e.get("name") or ""), label, area)]
 
+    area = _number(area)
+
     def said(e) -> str:
-        return str(e.get("area") or "") or (area if area and str(e["name"]).startswith(area + ".") else "")
+        return _number(e.get("area")) or (area if e.get("name") != label else "")
 
     return next((e for e in numbered if said(e) == area), None) or next((e for e in numbered if not area or not said(e)), None)
 
 
 def _called(name: str, label: str, area: str) -> bool:
     """Whether ``name`` is one the program, or :func:`take`, gives to the unit ``label`` of ``area``: ``US1``, ``2.US1``, ``2.US1-2``."""
-    return name == label or bool(area) and re.fullmatch(re.escape(f"{area}.{label}") + r"(?:-\d+)?", name) is not None
+    before = re.fullmatch(r"(.+)\." + re.escape(label) + r"(?:-\d+)?", name)
+    return name == label or bool(area) and before is not None and _number(before[1]) == _number(area)
+
+
+def _number(area) -> str:
+    """An area as the program compares it: ``01`` is ``1``."""
+    text = str("" if area is None else area).strip()
+    return (text.lstrip("0") or "0") if text.isdigit() else text
 
 
 def _done(glb: Path, desc: Path, raw: bytes) -> None:

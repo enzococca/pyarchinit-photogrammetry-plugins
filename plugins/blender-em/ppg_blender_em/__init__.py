@@ -242,7 +242,8 @@ class BlenderEmPlugin(Plugin):
             return Project(chunk, folders, self.matrix(chunk), self.context.app.document, self.matrix) if folders is not None else None
 
         link = Link(lambda: self.context.data_dir)  # one Blender for each EM project, and one server
-        steps = Steps(project, link, self.context.settings, self.context.save_settings, self._asked, lambda: section.proposed())
+        steps = Steps(project, link, self.context.settings, self.context.save_settings, self._asked, lambda: section.proposed(),
+                      lambda: getattr(self.context.window, "pa", None))
         section = ReconSection(self, steps, hook)
         link.changed = section.link_changed
         return section
