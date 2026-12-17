@@ -150,6 +150,68 @@ def test_pale_mortar_lies_low_when_the_model_says_so(plain):
         assert (t.height[g > np.percentile(g, 97)].mean() < 0.3) == low
 
 
+@pytest.mark.parametrize("wall", ["tall", "faint"])
+def test_the_courses_go_on_from_one_end_of_the_tile_to_the_other(tmp_path, wall):
+    """In strips a metre wide the bed joints lie on the same levels, also where the courses are high or hardly seen: the pieces
+    move by whole courses. Free, they agree here to 0.5 and to 0.1 for one seed or another (1: all on one level)."""
+    if wall == "tall":
+        picture = masonry(5, 2.4, TEXEL, seed=5, course=0.4, stone=0.6)
+    else:
+        picture = masonry(5, 2.4, TEXEL, seed=8, jitter=0.3)
+        picture = picture * 0.3 + cv2.GaussianBlur(picture, (0, 0), 30) * 0.7 + np.random.default_rng(1).normal(0, 9, picture.shape)
+    s = look.sample(walls.flat(tmp_path, picture, 5, 2.4), unit())
+    for seed in range(6):
+        t = quilt.tile(s, seed)
+        g = walls.grey(t.image)
+        level = np.maximum(cv2.morphologyEx(g, cv2.MORPH_BLACKHAT, np.ones((int(0.05 / t.mpp) | 1, 1), np.uint8)), 0)
+        turn, n = np.exp(2j * np.pi * np.arange(len(g)) * t.mpp / t.course), int(1 / t.mpp)
+        strips = [(level[:, c:c + n].mean(1) - level[:, c:c + n].mean()) @ turn for c in range(0, g.shape[1] - n // 2, n)]
+        assert abs(sum(strips)) / sum(map(abs, strips)) > 0.93, seed
+
+
+def test_the_model_says_that_pale_mortar_lies_deep(tmp_path):
+    """Pale joints 2 cm deep in a model fine enough to hold them: low in the height map; in a smooth one they are taken to stand out."""
+    picture = (255 - walls.grey(masonry(2.4, 1.6, TEXEL, joint=0.03)))[..., None] * np.array([1.0, 0.95, 0.85])
+    low = []
+    for depth in (0.02, 0.0):
+        folder = tmp_path / str(depth)
+        folder.mkdir()
+        joints = np.clip(walls.grey(cv2.GaussianBlur(picture, (0, 0), 2)) / 255 * 2 - 1, 0, 1)
+
+        def where(u, v):
+            at = np.clip(((1.6 - v) / TEXEL).astype(int), 0, joints.shape[0] - 1), np.clip((u / TEXEL).astype(int), 0, joints.shape[1] - 1)
+            return np.column_stack([u, depth * joints[at], v])
+
+        t = quilt.tile(look.sample(walls.site(folder, [(where, 2.4, 1.6, picture)], walls.box(0, 0, 0, 2.4, 0.6, 1.6), step=0.01, rough=0.001), unit()), 1)
+        g = walls.grey(t.image)
+        low.append(t.height[g > np.percentile(g, 95)].mean() < 0.3)
+    assert low == [True, False]
+
+
+def test_a_stone_that_stands_out_does_not_come_back_more_than_it_is(tmp_path):
+    """One grey stone of 60 x 25 cm on 8 m²: of the tile it takes no larger a part than of the wall, over five seeds. By such a
+    stone, at every metre, a repeated wall is known for one."""
+    picture = walls.rubble(4, 2, 0.005)
+    yy, xx = np.mgrid[0:400, 0:800]
+    stone = np.maximum(np.abs(xx - 430) / 60, np.abs(yy - 210) / 25) < 1
+    picture[stone] = picture[stone].mean(1, keepdims=True) * [1.0, 1.0, 0.97]
+    s = look.sample(walls.flat(tmp_path, picture, 4, 2), unit())
+
+    def share(image, mask) -> float:
+        r, _, b = cv2.GaussianBlur(image, (0, 0), 2)[mask].astype(float).T
+        return float((b > 0.88 * r).mean())
+
+    tiles = [quilt.tile(s, seed).image for seed in range(5)]
+    part = share(s.image, s.mask)
+    assert part > 0.01
+    assert np.mean([share(t, np.ones(t.shape[:2], bool)) for t in tiles]) < part
+
+
+def test_the_tile_is_six_by_four_from_six_square_metres(tmp_path):
+    t = quilt.tile(look.sample(walls.flat(tmp_path, masonry(3.4, 2.1, TEXEL), 3.4, 2.1), unit()), 1)
+    assert t.width_m == pytest.approx(6, abs=0.15) and t.height_m == pytest.approx(4, abs=0.15)
+
+
 @pytest.mark.parametrize("size", [0.8, 1.5, (3.0, 1.5)])
 def test_a_tile_of_the_size_asked(plain, size):
     t = quilt.tile(plain.sample, 7, size_m=size)

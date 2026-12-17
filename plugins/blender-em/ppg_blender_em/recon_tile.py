@@ -28,7 +28,7 @@ from .scene import _UNSAFE, Folders, _replace
 from .texts import t
 
 TILE_PX = 2048
-TILE_M = (6.0, 4.0)
+TILE_M, ENOUGH_M2 = (6.0, 4.0), 6.0  # the tile, when there is so much good wall; smaller from less
 
 
 @dataclass
@@ -269,8 +269,8 @@ def _size(size_m, area: float) -> tuple[float, float]:
     if size_m is not None:
         width, height = size_m if isinstance(size_m, (tuple, list)) else (size_m, size_m)
         return max(SMALLEST_M, float(width)), max(SMALLEST_M, float(height))
-    width = min(TILE_M[0], max(1.8, 1.6 * math.sqrt(area)))
-    return width, min(TILE_M[1], max(1.2, 1.5 * area / width))
+    part = min(1.0, max(0.3, math.sqrt(area / ENOUGH_M2)))
+    return TILE_M[0] * part, TILE_M[1] * part
 
 
 def _rng(seed) -> np.random.Generator:
@@ -427,6 +427,8 @@ def _choose(small, coarse, used, laid, allowed, window, band, cell, rng) -> tupl
     cost = cv2.matchTemplate(small[..., :3], old[..., :3], cv2.TM_SQDIFF, mask=np.repeat(over[..., None], 3, 2)) / over.sum()
     s = cv2.integral(used)
     again = (s[ph:, pw:] - s[:-ph, pw:] - s[ph:, :-pw] + s[:-ph, :-pw]) / (ph * pw)
+    # only from what came least so far: the stone that agrees with everything would come at every metre
+    allowed = allowed & (again <= np.percentile(again[allowed], 25))
     cost = np.where(allowed, (np.maximum(cost, 0) + 20) * (1 + 0.5 * again), np.inf).astype(np.float64)
     reach = max(2, int(0.15 * pw)), max(2, int(0.1 * ph))
     found = []
