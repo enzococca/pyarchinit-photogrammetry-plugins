@@ -214,13 +214,16 @@ def read_scene(ask: Callable[[str, dict], dict], mentioned: Iterable[str] = ()) 
     for _, rows in _pages(ask, "material", {"action": "list"}, "materials", until):
         for row in rows:
             name, users = row["name"], row.get("users")
-            if not isinstance(users, list) or name in materials:
+            if not isinstance(users, list):
                 raise _unread()
+            twice = name in materials  # the one of a linked library has the name of another: which is which is not known
             materials[name] = False
             for user in users:
                 if user in objects:
                     objects[user]["materials"].append(name)
-            if row.get("user_count") == len(users) and all(objects.get(u, {}).get("writable") for u in users) and \
+            if twice:
+                free = [n for n in free if n != name]
+            elif row.get("user_count") == len(users) and all(objects.get(u, {}).get("writable") for u in users) and \
                     any(name in text for text in mentioned):
                 free.append(name)
     for name, (there, text) in zip(free, inspected(ask, [f"material:{n}" for n in free])):
@@ -590,8 +593,10 @@ class _Judge:
 
     def reasonable(self) -> None:
         if self.added > MAX_FACES:
-            raise Refused(t("La costruzione aggiungerebbe circa {0} facce, più di {1}: usa celle più grandi, meno copie o meno suddivisioni",
-                            "The build would add about {0} faces, more than {1}: use larger cells, fewer copies or fewer subdivisions")
+            raise Refused(t("La costruzione aggiungerebbe circa {0} facce, più di {1}: usa celle più grandi, meno copie o meno "
+                            "suddivisioni; se l'oggetto è già pesante, decima una copia in una costruzione a parte e poi usa quella copia",
+                            "The build would add about {0} faces, more than {1}: use larger cells, fewer copies or fewer "
+                            "subdivisions; when the object is heavy already, decimate a copy in a build of its own, then use that copy")
                           .format(f"{self.added:,}", f"{MAX_FACES:,}"))
 
     def new_name(self, name, what: str = "name") -> str:

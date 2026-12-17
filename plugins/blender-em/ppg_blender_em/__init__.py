@@ -283,11 +283,11 @@ class BlenderEmPlugin(Plugin):
     def matrix(self, chunk):
         """The matrix of the chunk: its em.json (read again when it changes), else the snapshot EMtools
         sent; None without either."""
-        from .emjson import EmJsonError, load
+        from .emjson import EmJsonError, load, stamp
 
         path = self._resolve(chunk, self.linked(chunk), "emjson") if chunk is not None else None
         if path is not None and path.exists():
-            mtime = path.stat().st_mtime_ns
+            mtime = stamp(path)  # of the overlay of the reconstructions too
             cached = self._matrices.get(str(path))
             if cached is None or cached[0] != mtime:
                 try:
@@ -774,6 +774,8 @@ class BlenderEmPlugin(Plugin):
             (self._timer.start if on else self._timer.stop)()
 
     def _signature(self, chunk):
+        from .emjson import stamp
+
         if chunk is None:
             return None
         sig = []
@@ -784,7 +786,7 @@ class BlenderEmPlugin(Plugin):
         model = chunk.product_path("model")
         sig.append(("model", str(model), model.stat().st_mtime_ns if model is not None and model.exists() else 0))
         emjson = self._resolve(chunk, self.linked(chunk), "emjson")
-        sig.append(("emjson", str(emjson), emjson.stat().st_mtime_ns if emjson is not None and emjson.exists() else 0))
+        sig.append(("emjson", str(emjson), stamp(emjson) if emjson is not None else 0))
         sig.append(("snapshot", id(self.snapshot)))
         return tuple(sig)
 

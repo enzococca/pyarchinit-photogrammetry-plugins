@@ -25,6 +25,7 @@ from dataclasses import dataclass
 
 from .emjson import Epoch, Matrix, Unit, _parsed
 from .mcp_client import _without_folders
+from .recon import TYPES, propose
 from .recon_guard import (CONTEXT, LINK, MEASURE, MODIFIERS, NAME_BYTES, RECON, Refused, absent, fields, guard,
                           inspected, judge, marked, matches, read_scene, reserved)
 from .texts import t
@@ -34,7 +35,6 @@ log = logging.getLogger(__name__)
 ANSWER = 3600  # characters of an answer: the program cuts a longer one anywhere (TOOL_RESULT_CHARS)
 SECONDS = 240.0  # of one tool, over all its calls to the server
 ROUNDS = 40  # tool calls the program grants a request
-TYPES = ("USVs", "USVn", "VSF")  # the virtual units of the Extended Matrix a proposal may be
 STEP = "ppg_step"  # custom property of PPG Ricostruzioni: the last build
 _DEAD = re.compile(r"no (reachable )?Blender|Lost the connection to Blender|no instance with pid", re.IGNORECASE)
 _HIDDEN = re.compile(r"shift|epsg|geo_?position|(^|_)crs(_|$)", re.IGNORECASE)  # where the scene lies on Earth
@@ -116,17 +116,18 @@ class LiveSession:
     """The Blender a conversation builds in.
 
     ``client`` answers ``call(name, arguments) -> dict`` and ``alive()``, as :class:`.mcp_client.McpClient`;
-    ``pid`` is the Blender it must speak to (without it nothing is done); ``folders`` the ones of the project (for the caller); ``matrix`` the
-    Extended Matrix, None without an em.json. ``propose(dict) -> dict`` takes a proposal and returns its ``id``:
-    unless one is given, the proposals stay in ``proposals``. ``turn_objects`` are the objects built since
-    :meth:`new_turn`.
+    ``pid`` is the Blender it must speak to (without it nothing is done); ``folders`` the ones of the project, where
+    the ledger of the proposals is; ``matrix`` the Extended Matrix, None without an em.json (whoever accepts a
+    proposal gives the new one). ``propose(dict) -> dict`` takes a proposal and returns its ``id``: unless one is
+    given, :func:`.recon.propose` writes it into the ledger, with ``request``, ``provider`` and ``model``, which the
+    owner of the session sets at each request of the user. ``turn_objects`` are the objects built since :meth:`new_turn`.
     """
 
     def __init__(self, client, pid: int | None = None, folders=None, matrix: Matrix | None = None,
                  propose: Callable[[dict], dict] | None = None):
         self.client, self.pid, self.folders, self.matrix = client, pid, folders, matrix
-        self.propose = propose or self._remember
-        self.proposals: dict[str, dict] = {}
+        self.propose = propose or self._record
+        self.request = self.provider = self.model = ""
         self.turn_objects: list[str] = []
         self._turn = 0
         self._token, self._count = uuid.uuid4().hex[:8], 0
@@ -433,17 +434,18 @@ class LiveSession:
 
     # -- proposals -----------------------------------------------------------------------------
 
-    def _remember(self, proposal: dict) -> dict:
-        key = f"p{len(self.proposals) + 1}"
-        self.proposals[key] = proposal
-        return {"id": key}
+    def _record(self, proposal: dict) -> dict:
+        if self.folders is None:
+            raise Refused(t("Il chunk non ha un progetto EM in cui tenere le proposte: collega l'em.json del sito",
+                            "The chunk has no EM project to keep the proposals in: link the em.json of the site"))
+        return propose(proposal, self.matrix, self.folders, request=self.request, provider=self.provider, model=self.model)
 
     def _propose(self, arguments: dict) -> dict:
         words = lambda v: isinstance(v, str) and bool(v.strip())  # noqa: E731
         refs = lambda v: isinstance(v, list) and len(v) <= 50 and all(map(words, v))  # noqa: E731
         fields(arguments, {"name": words, "type": lambda v: isinstance(v, str), "completes": refs, "rests_on": refs,
                            "epoch": lambda v: v is None or isinstance(v, str), "part": lambda v: v in ("missing", "whole"),
-                           "method": words, "objects": MEASURE["objects"]}, "recon_propose")
+                           "later": lambda v: isinstance(v, bool), "method": words, "objects": MEASURE["objects"]}, "recon_propose")
         for key in ("name", "method"):
             if key not in arguments:
                 raise Refused(t("recon_propose: manca «{0}»", "recon_propose: '{0}' is missing").format(key))
@@ -453,7 +455,7 @@ class LiveSession:
         if self.matrix is None:
             raise Refused(t("Senza un em.json del sito non c'è matrice in cui proporre la ricostruzione",
                             "Without an em.json of the site there is no matrix to propose the reconstruction in"))
-        epoch = self._epoch(arguments.get("epoch"))
+        epoch = self._epoch(arguments["epoch"]) if arguments.get("epoch") else None  # None: the user chooses it
         completes, rests_on = ([self._unit_named(n) for n in arguments.get(k, [])] for k in ("completes", "rests_on"))
         if not completes and not rests_on:
             raise Refused(t("recon_propose: di' quali unità completa (completes) o su quali poggia (rests_on)",
@@ -471,7 +473,7 @@ class LiveSession:
         if not names:
             raise Refused(t("In questa richiesta non è stato costruito nulla: indica gli oggetti in «objects»",
                             "Nothing was built in this request: name the objects in 'objects'"))
-        elsewhere = {f: e.name for e in self.matrix.epochs if e is not epoch for f in self._folders_of(e)}
+        elsewhere = {f: e.name for e in self.matrix.epochs if epoch and e is not epoch for f in self._folders_of(e)}
         for name in names:
             if name not in known or not known[name]["writable"]:
                 raise Refused(t("«{0}» non è tra gli oggetti di {1}", "'{0}' is not among the objects of {1}").format(name[:80], RECON))
@@ -479,13 +481,13 @@ class LiveSession:
             if other:
                 raise Refused(t("«{0}» è costruito nell'epoca «{1}», non in «{2}»", "'{0}' is built in the epoch '{1}', not in '{2}'")
                               .format(name, other, epoch.name))
-        proposal = {"name": arguments["name"].strip(), "type": kind, "part": part, "epoch": {"id": epoch.id, "name": epoch.name},
-                    "completes": completes, "rests_on": rests_on, "method": arguments["method"].strip(), "objects": names,
+        proposal = {"name": arguments["name"].strip(), "type": kind, "part": part, "later": arguments.get("later", False),
+                    "epoch": {"id": epoch.id, "name": epoch.name} if epoch else None, "completes": completes, "rests_on": rests_on, "method": arguments["method"].strip(), "objects": names,
                     "measures": self._measures(names)}
-        taken = self.propose(dict(proposal))
+        taken = self.propose({**proposal, "collections": sorted({c for n in names for c in known[n]["collections"]})})
         if "error" in taken:
             return {"error": taken["error"]}
-        answer = {**{k: v for k, v in taken.items() if k != "id"}, "proposal": taken.get("id"), **proposal, "epoch": epoch.name,
+        answer = {**{k: v for k, v in taken.items() if k != "id"}, "proposal": taken.get("id"), **proposal, "epoch": epoch.name if epoch else None,
                   "completes": [u["name"] for u in completes], "rests_on": [u["name"] for u in rests_on]}
         if context:
             answer["left_out"] = context
@@ -575,7 +577,8 @@ def _offered() -> list[tuple[str, str, dict]]:
          "- material: action set (name, base_color, roughness, metallic, alpha, objects), assign, replace; no image files\n"
          "- batch: steps [{op, args}] of the tools above and measure, at most 100, all or nothing. Prefer it.\n"
          "Every new object needs a new name of its own; to delete and create the same name in one batch is refused. Materials: you edit "
-         "only those you made; others you may assign, not change. A build that would add more than about two million faces is refused. epoch: the epoch of the matrix the reconstruction belongs to; its objects "
+         "only those you made; others you may assign, not change. A build that would add more than about two million faces is refused: when an "
+         "object is heavy, decimate a copy in a build of its own, then use that copy. epoch: the epoch of the matrix the reconstruction belongs to; its objects "
          f"go into the collection of that epoch. context=true: plants, water, people and other surroundings, which go into '{CONTEXT}' "
          "marked as illustrative and are never proposed as units.\n"
          "For an ancient ground surface do not invent the relief: duplicate the survey mesh (or sample it with measure "
@@ -592,11 +595,14 @@ def _offered() -> list[tuple[str, str, dict]]:
          "discards it. type: USVs (default, a structural hypothesis resting on remains), USVn (a non structural hypothesis), VSF (a virtual "
          "special find). completes: the units it completes; rests_on: the units it rests on; at least one of the two. "
          "part: missing (default, only the lost part) or whole (remains included). method: in one or two sentences what the shape is "
-         f"based on - measures, symmetry, comparisons - and what is guessed. Objects of '{CONTEXT}' are never proposed.",
+         "based on - measures, symmetry, comparisons - and what is guessed. epoch: the one the request is about; leave it out only when "
+         "the request does not say it. later=true only when the request says that the hypothesis is a later addition to those units, not "
+         "of their time. The answer says in to_choose what the user still has to choose: ask. "
+         f"Objects of '{CONTEXT}' are never proposed.",
          _schema({"name": text, "type": {"type": "string", "enum": list(TYPES)}, "completes": {"type": "array", "items": text},
                   "rests_on": {"type": "array", "items": text}, "epoch": text, "part": {"type": "string", "enum": ["missing", "whole"]},
-                  "method": text, "objects": {**_NAMES, "description": "default: what you built in this request"}},
-                 "name", "epoch", "method")),
+                  "later": flag, "method": text, "objects": {**_NAMES, "description": "default: what you built in this request"}},
+                 "name", "method")),
     ]
 
 

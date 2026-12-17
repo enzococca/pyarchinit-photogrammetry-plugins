@@ -6,7 +6,9 @@ saggio when PyArchInit splits the site), or the single graph of the files before
 and of the snapshots of the live sync, ``{"header", "graph"}``. A graph is a flat list of nodes
 ``{id, node_type, name, description, data}`` and of edges ``{id, edge_type, source, target}``.
 
-This module only reads it (:mod:`.build` writes one from the US forms of a PyArchInit database). It needs
+This module only reads it (:mod:`.build` writes one from the US forms of a PyArchInit database). The virtual units
+of the reconstructions accepted in the program are in a file of their own beside it, ``<site>.recon.em.json``, of the
+same format (:mod:`.recon` writes it): :func:`load` adds them to the matrix. It needs
 
 * the stratigraphic units: their id (for PyArchInit the ``node_uuid`` of the US form), their name
   (``1.US12``, the composite label of PyArchInit; the name EMtools pairs a proxy object with) and
@@ -22,9 +24,15 @@ the form, else by name; a unit goes to one proxy only, and what stays ambiguous 
 from __future__ import annotations
 
 import json
+import logging
+import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 # the stratigraphic node types of s3dgraphy (s3Dgraphy_node_datamodel.json, stratigraphic_nodes)
 # that stand for a unit with a body; BR (continuity) and SE (event) have no proxy
@@ -47,6 +55,7 @@ class Epoch:
     start: float | None = None
     end: float | None = None
     color: str | None = None
+    graphs: tuple[str, ...] = ()  # the graphs that have it: a site split per saggio repeats its epochs
 
 
 @dataclass
@@ -184,7 +193,8 @@ def read(doc: dict, path: Path | None = None) -> Matrix:
                 data = n.get("data") or {}
                 local_epochs[str(n["id"])] = Epoch(str(n["id"]), _text(n.get("name")), _number(data.get("start_time")),
                                                    _number(data.get("end_time")),
-                                                   data.get("color") or data.get("fill_color"))
+                                                   data.get("color") or data.get("fill_color"),
+                                                   (*(epochs[str(n["id"])].graphs if str(n["id"]) in epochs else ()), graph_id))
             elif n.get("node_type") == "geo_position" and graph_id == active:
                 data = n.get("data") or {}
                 xyz = tuple(_number(data.get(k)) or 0.0 for k in ("shift_x", "shift_y", "shift_z"))
@@ -213,13 +223,116 @@ def read(doc: dict, path: Path | None = None) -> Matrix:
 
 
 def load(path: str | Path) -> Matrix:
-    """The em.json at ``path`` (see :func:`read`)."""
+    """The em.json at ``path`` (see :func:`read`), with the virtual units of the overlay beside it: their ``data`` has
+    ``recon`` True. One that the em.json has by now, by its ``node_uuid`` or by its name, is only there once, as the
+    em.json has it. An overlay that cannot be read never stops the matrix."""
     path = Path(path)
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise EmJsonError(f"{path.name}: {exc}") from exc
+    overlay = overlay_path(path)
+    if overlay.name != path.name:
+        graphs, active = graph_sections(doc)
+        try:
+            added = read_or_set_aside(overlay, check_graphs)
+        except OSError as exc:
+            log.warning("%s not read: %s", overlay.name, exc)
+            added = None
+        if added is not None:
+            _merge(graphs, active, graph_sections(added)[0], overlay.name)
     return read(doc, path.resolve())
+
+
+# -- the overlay of the reconstructions --------------------------------------------------------------
+
+def overlay_path(emjson_path: str | Path) -> Path:
+    """The file of the virtual units beside an em.json: ``<site>.recon.em.json``, the same for the one of PyArchInit
+    (``<site>.em.json``) and the one built here (``<site>.ppg.em.json``)."""
+    path = Path(emjson_path)
+    stem = re.sub(r"(\.em\.json|\.emj|\.json)$", "", path.name, flags=re.IGNORECASE)
+    return path.with_name(re.sub(r"(\.ppg|\.recon)$", "", stem, flags=re.IGNORECASE) + ".recon.em.json")
+
+
+def stamp(emjson_path: str | Path) -> tuple[int, int]:
+    """The times of the em.json and of its overlay (0: not there): the matrix is another when they change."""
+    def when(path: Path) -> int:
+        try:
+            return path.stat().st_mtime_ns
+        except OSError:
+            return 0
+    return when(Path(emjson_path)), when(overlay_path(emjson_path))
+
+
+def check_graphs(doc) -> None:
+    """Raises when ``doc`` is no em.json document with lists of nodes and edges."""
+    for g in graph_sections(doc)[0].values():
+        if not all(isinstance(g.get(key, []), list) for key in ("nodes", "edges")):
+            raise EmJsonError("nodes and edges are not lists")
+
+
+def read_or_set_aside(path: Path, check: Callable) -> dict | None:
+    """The JSON document at ``path``, None when there is none. A damaged one - ``check(doc)`` raises - is renamed
+    ``<name>.damaged-<time>``, said in the log, and counts as none. ``OSError`` when the file cannot be read or renamed."""
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return None
+    try:
+        doc = json.loads(raw.decode("utf-8-sig"))
+        check(doc)
+        return doc
+    except (ValueError, TypeError, AttributeError, RecursionError) as exc:
+        name = base = f"{path.name}.damaged-{datetime.now():%Y%m%d-%H%M%S}"
+        n = 1
+        while path.with_name(name).exists():
+            n += 1
+            name = f"{base}-{n}"
+        os.replace(path, path.with_name(name))
+        log.warning("%s is damaged (%s): kept as %s", path.name, exc, name)
+        return None
+
+
+def _merge(graphs: dict[str, dict], active: str, added: dict[str, dict], name: str) -> None:
+    """The units of the overlay ``added``, and their edges, into the ``graphs`` of an em.json just read."""
+    def nodes_of(g: dict) -> dict[str, dict]:
+        return {str(n["id"]): n for n in g.get("nodes") or [] if isinstance(n, dict) and n.get("id") is not None}
+
+    there = {gid: nodes_of(g) for gid, g in graphs.items()}
+    uuids = {str((n.get("data") or {}).get("node_uuid") or nid): nid for nodes in there.values() for nid, n in nodes.items()
+             if n.get("node_type") in UNIT_TYPES}
+    homes, new, alias, papers = {}, {}, {}, set()
+    for gid, g in added.items():
+        home = gid
+        if home not in graphs:  # the em.json was written again with another id: where the units it speaks of are
+            ends = [str(e.get("target")) for e in g.get("edges") or [] if isinstance(e, dict)]
+            home = max(there, key=lambda k: (sum(x in there[k] for x in ends), k == active))
+        homes[gid] = home
+        names = {_text(n.get("name")).casefold(): nid for nid, n in there[home].items() if n.get("node_type") in UNIT_TYPES}
+        for nid, n in nodes_of(g).items():
+            if n.get("node_type") not in UNIT_TYPES:
+                papers.add(nid)
+                continue
+            data = n.get("data") if isinstance(n.get("data"), dict) else {}
+            same = uuids.get(str(data.get("node_uuid") or nid)) or uuids.get(nid) or names.get(_text(n.get("name")).casefold())
+            if same is not None:
+                alias[nid] = same
+            else:
+                new[nid] = home
+                graphs[home]["nodes"] = [*(graphs[home].get("nodes") or []), {**n, "data": {**data, "recon": True}}]
+    for gid, g in added.items():
+        home = homes[gid]
+        for e in g.get("edges") or []:
+            if not isinstance(e, dict):
+                continue
+            ends = [str(e.get("source")), str(e.get("target"))]
+            if {*ends} & papers or not {*ends} & {*new}:  # between units of the em.json, the em.json decides
+                continue
+            ends = [x if x in new else alias.get(x) or uuids.get(x, x) for x in ends]
+            if all(x in there[home] or new.get(x) == home for x in ends):
+                graphs[home]["edges"] = [*(graphs[home].get("edges") or []), {**e, "source": ends[0], "target": ends[1]}]
+            else:
+                log.warning("%s: %s from %s to %s left out, the em.json has no such node now", name, e.get("edge_type"), *ends)
 
 
 @dataclass
@@ -298,4 +411,4 @@ def match(entries: list[dict], matrix: Matrix | None, node_uuids: dict | None = 
 
 
 __all__ = ["Edge", "Epoch", "Unit", "Matrix", "Match", "EmJsonError", "UNIT_TYPES", "read", "load", "match",
-           "graph_sections"]
+           "graph_sections", "overlay_path", "stamp", "check_graphs", "read_or_set_aside"]

@@ -11,8 +11,9 @@ from pathlib import Path
 import pytest
 from fake_blender import FakeBlender, thing
 
-from ppg_blender_em import emjson, recon_guard
+from ppg_blender_em import emjson, recon_guard, scene
 from ppg_blender_em import recon_tools as rt
+from ppg_blender_em.recon import Ledger
 
 RECON, CONTEXT = "PPG Ricostruzioni", "PPG Contesto ambientale"
 
@@ -37,8 +38,8 @@ def blender():
 
 
 @pytest.fixture
-def session(blender):
-    return rt.LiveSession(blender, pid=4242, matrix=matrix())
+def session(blender, tmp_path):
+    return rt.LiveSession(blender, pid=4242, folders=scene.project_folders(root=tmp_path), matrix=matrix())
 
 
 @pytest.fixture
@@ -355,6 +356,18 @@ def test_a_material_with_more_users_than_are_named(blender, built):
     assert refused(blender, build(built, "material", action="set", name="Calce", roughness=0.1), "Calce")
 
 
+def test_two_materials_of_one_name_are_both_read_only(blender, built):
+    """The one of a linked library may have the name of one of the file."""
+    for name in ("Calce", "Mattoni"):
+        assert "error" not in build(built, "material", action="set", name=name)
+    blender.user(lambda s: s["materials"].append("Calce"))
+    blender.calls.clear()
+    assert refused(blender, build(built, "material", action="set", name="Calce", roughness=0.1), "Calce")
+    assert refused(blender, build(built, "set", target="material:Calce", values={"roughness": 1}), "Calce")
+    assert "error" not in build(built, "material", action="set", name="Mattoni", roughness=0.1)
+    assert "error" not in build(built, "object", action="transform", objects=["Muro"], location=[0, 0, 1])
+
+
 def test_the_mark_is_read_only_when_it_is_there_once():
     line = '  ["ppg_made"]: "assistant"'
     assert recon_guard.marked("<M>\n" + line, "ppg_made") == "assistant"
@@ -658,6 +671,15 @@ def test_a_build_out_of_reason_is_refused_with_its_size(blender, built):
         assert "error" not in build(built, tool, **arguments), (tool, arguments)
 
 
+def test_a_build_too_large_says_how_to_make_it_lighter(blender, built):
+    blender.user(lambda s: s["objects"].update(Grande=thing(RECON, tris=900_000)))
+    blender.calls.clear()
+    answer = build(built, "mesh_edit", op="subdivide", objects=["Grande"], levels=4)
+    assert refused(blender, answer, "decima una copia in una costruzione a parte", "usa quella copia")
+    said = next(d for n, d, _ in rt._offered() if n == "build")
+    assert "decimate a copy in a build of its own, then use that copy" in said
+
+
 def test_a_name_is_not_used_twice_in_a_batch(blender, built):
     new = ("object", {"action": "create", "kind": "cube", "name": "Torre"})
     old = ("object", {"action": "delete", "objects": ["Muro"]})
@@ -886,15 +908,38 @@ def test_a_proposal_takes_what_was_built_in_the_turn(blender, built):
     assert answer["proposal"] and answer["objects"] == ["Muro"] and answer["type"] == "USVs" and answer["part"] == "missing"
     assert answer["measures"] == {"size_m": [2, 1, 3], "height_m": 3, "box_footprint_m2": 2, "volume_m3": 6}
     assert answer["left_out"] == ["Palma"]  # illustrative: said, not proposed
-    kept = built.proposals[answer["proposal"]]
-    assert kept["completes"] == [{"id": "n12", "name": "1.US12"}] and kept["epoch"] == {"id": "e2", "name": "Fase II"}
+    kept = Ledger(built.folders).get(answer["proposal"])
+    assert kept.completes == [{"id": "n12", "name": "1.US12"}] and kept.epoch == {"id": "e2", "name": "Fase II"}
 
 
-def test_the_ledger_takes_the_place_of_the_memory(blender, built):
+def test_a_proposal_reaches_the_ledger(blender, built):
+    built.request, built.provider, built.model = "Alza il muro", "anthropic", "un-modello"
+    answer = propose(built, later=True)
+    assert answer["unit"] == "1.USVs1" and answer["to_choose"] == [] and "error" not in answer
+    [kept] = Ledger(built.folders).all()
+    assert (kept.id, kept.unit, kept.objects, kept.later, kept.state) == (answer["proposal"], "1.USVs1", ["Muro"], True, "proposed")
+    assert (kept.request, kept.provider, kept.model) == ("Alza il muro", "anthropic", "un-modello")
+    assert (kept.volume, kept.height, kept.footprint) == (6, 3, 2) and RECON not in answer and CONTEXT not in kept.collections
+    assert propose(built)["unit"] == "1.USVs2"
+
+
+def test_a_proposal_without_an_epoch_is_kept_to_be_completed(blender, built):
+    for more in ({"epoch": None}, {"epoch": ""}):
+        answer = propose(built, **more)
+        assert answer["to_choose"] == ["epoch"] and answer["epoch"] is None
+        assert Ledger(built.folders).get(answer["proposal"]).epoch is None
+
+
+def test_without_a_project_there_is_no_ledger(blender, built):
+    built.folders = None
+    assert "progetto EM" in propose(built)["error"]
+
+
+def test_a_proposal_can_go_elsewhere(blender, built):
     taken = []
     built.propose = lambda p: taken.append(p) or {"id": "r7", "note": "nel pannello"}
     answer = propose(built, type="USVn", part="whole", rests_on=["us14"], objects=["Muro"])
-    assert answer["proposal"] == "r7" and answer["note"] == "nel pannello" and built.proposals == {}
+    assert answer["proposal"] == "r7" and answer["note"] == "nel pannello" and Ledger(built.folders).all() == []
     assert taken[0]["rests_on"] == [{"id": "n14", "name": "1.USM14"}] and taken[0]["objects"] == ["Muro"]
 
 
@@ -904,11 +949,11 @@ def test_illustrative_objects_are_not_proposed(blender, built):
     built.new_turn()
     build(built, "object", context=True, action="create", kind="cone", name="Cespuglio")
     assert "Contesto" in propose(built)["error"]
-    assert built.proposals == {}
+    assert Ledger(built.folders).all() == []
 
 
 def test_a_proposal_that_lacks_something_asks(blender, built):
-    for more, word in (({"epoch": None}, "Fase I"), ({"epoch": "Fase IX"}, "Fase II"), ({"completes": []}, "unità"),
+    for more, word in (({"epoch": "Fase IX"}, "Fase II"), ({"completes": []}, "unità"),
                        ({"completes": ["US99"]}, "US99"), ({"type": "US"}, "USVs"), ({"part": "half"}, "part"),
                        ({"method": " "}, "method"), ({"name": ""}, "name"), ({"objects": ["US12"]}, "US12"),
                        ({"objects": ["Torre"]}, "Torre"), ({"epoch": "Fase I"}, "Fase II"), ({"altro": 1}, "altro")):
