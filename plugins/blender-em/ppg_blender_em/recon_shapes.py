@@ -11,6 +11,9 @@ import numpy as np
 import shapely
 from shapely.geometry import MultiPolygon, Polygon
 
+from . import recon_batter
+from .texts import t
+
 STEP = 5.0  # degrees of one side of a curve
 CELLS = 10_000  # of a surface, at most
 CORNERS = 60  # of an outline told to the model
@@ -53,38 +56,52 @@ def tidy(plan):
     return parts[0] if len(parts) == 1 else MultiPolygon(parts)
 
 
-def _body(part: Polygon, low: float, high: float) -> Shape:
-    """One stretch of a plan between two heights. A face of Blender has no holes: a plan with rooms is divided into triangles,
-    with no corner that the sides do not have."""
+def _body(part: Polygon, low: float, high: float, batter=(0.0, 0.0), since: float | None = None) -> Shape:
+    """One stretch of a plan between two heights, each ring of it moved as its ``batter`` asks from the height ``since``. A face
+    of Blender has no holes: a plan with rooms is divided into triangles, with no corner that the sides do not have."""
     part = shapely.orient_polygons(part)
     rings = [shapely.get_coordinates(r)[:-1] for r in (part.exterior, *part.interiors)]
-    flat = np.concatenate(rings)
-    lower, upper = (np.column_stack([flat, np.full(len(flat), z)]) for z in (low, high))
+    rates = [math.tan(math.radians(batter[k > 0])) for k in range(len(rings))]
+    ends = [[recon_batter.moved(r, rate * (z - (low if since is None else since))) if rate else r for r, rate in zip(rings, rates)] for z in (low, high)]
+    lower, upper = (np.column_stack([flat := np.concatenate(end), np.full(len(flat), z)]) for end, z in zip(ends, (low, high)))
     if len(rings) == 1:
         return _loops(lower, upper)
-    n, at = len(flat), {tuple(p): k for k, p in enumerate(flat.tolist())}
-    caps = [[at[tuple(p)] for p in shapely.get_coordinates(t)[:3].tolist()]
-            for t in shapely.get_parts(shapely.orient_polygons(shapely.constrained_delaunay_triangles(part)))]
+    n = len(lower)
+
+    def cap(end):
+        at = {tuple(p): k for k, p in enumerate(np.concatenate(end).tolist())}
+        return [[at[tuple(p)] for p in shapely.get_coordinates(t)[:3].tolist()]
+                for t in shapely.get_parts(shapely.orient_polygons(shapely.constrained_delaunay_triangles(Polygon(end[0], end[1:]))))]
+
+    bottom = cap(ends[0])
+    top = cap(ends[1]) if any(rates) else bottom
     sides, first = [], 0
     for ring in rings:  # the plan on the left of each: the sides look away from it
         k = [*range(first, first + len(ring))]
         sides += [[a, b, n + b, n + a] for a, b in zip(k, k[1:] + k[:1])]
         first += len(ring)
-    return np.concatenate([lower, upper]).tolist(), [*(t[::-1] for t in caps), *([n + a for a in t] for t in caps), *sides]
+    return np.concatenate([lower, upper]).tolist(), [*(t[::-1] for t in bottom), *([n + a for a in t] for t in top), *sides]
 
 
-def prism(plan, low: float, high: float) -> Shape:
-    """The solid on ``plan`` - a polygon with its holes, several of them, or the corners (x, y) of one - between two heights:
-    a closed body for each stretch."""
-    verts, faces = [], []
-    todo = [*shapely.get_parts(plan if isinstance(plan, shapely.Geometry) else Polygon(plan))]
+def apart(plan):
+    """``plan`` opened by a hair where two of its rings touch: there the solid has no thickness, and would not be closed."""
+    out, todo = [], [*shapely.get_parts(plan)]
     while todo:
         part = todo.pop(0)
         if part.interiors and not shapely.MultiLineString([part.exterior, *part.interiors]).is_simple:
-            # where two rings touch the solid has no thickness, and would not be closed: opened there by a hair
             todo = [*shapely.get_parts(part.buffer(-1e-4, join_style="mitre")), *todo]
-            continue
-        v, f = _body(part, low, high)
+        else:
+            out.append(part)
+    return out[0] if len(out) == 1 else MultiPolygon(out)
+
+
+def prism(plan, low: float, high: float, batter=(0.0, 0.0), since: float | None = None) -> Shape:
+    """The solid on ``plan`` - a polygon with its holes, several of them, or the corners (x, y) of one - between two heights:
+    a closed body for each stretch. ``batter``: how many degrees the outer faces and those of the holes lean into the wall
+    going up, ``plan`` being that at the height ``since`` (the lower one); whether they meet is for :mod:`.recon_batter`."""
+    verts, faces = [], []
+    for part in shapely.get_parts(apart(plan if isinstance(plan, shapely.Geometry) else Polygon(plan))):
+        v, f = _body(part, low, high, batter, since)
         faces += [[len(verts) + k for k in face] for face in f]
         verts += v
     return verts, faces
@@ -116,10 +133,29 @@ def _ring(inner, outer, whole: bool, at) -> Shape:
     return verts.tolist(), faces
 
 
-def ring(centre, inner: float, outer: float, start: float, end: float, low: float, high: float) -> Shape:
-    """A stretch of a circular wall, from ``start`` to ``end`` degrees, anticlockwise from the x axis."""
+def ring(centre, inner: float, outer: float, start: float, end: float, low: float, high: float, batter=(0.0, 0.0)) -> Shape:
+    """A stretch of a circular wall, from ``start`` to ``end`` degrees, anticlockwise from the x axis; the radii are those at its
+    foot, ``batter`` is that of :func:`prism`. The two ends of a stretch are upright, as the wall goes on there."""
     a, b, whole = _band(inner, outer, start, end)
-    return _ring(a, b, whole, lambda uv, k: np.column_stack([uv + np.asarray(centre, float)[:2], np.full(len(uv), (low, high)[k])]))
+    on = math.cos(math.radians((end - start if not whole else 360) / (2 * (len(a) - (not whole)))))  # a side is nearer to the centre than its corners
+    out, into = (math.tan(math.radians(k)) * (high - low) / on for k in batter)
+    ends = (a, b), (a * (1 + into / inner), b * (1 - out / outer))
+    flat = [np.concatenate(e) for e in ends]
+    n = len(a)
+
+    def at(which, k):
+        return np.column_stack([flat[k][which] + np.asarray(centre, float)[:2], np.full(len(which), (low, high)[k])])
+
+    return _ring(np.arange(n), np.arange(n, 2 * n), whole, at)
+
+
+def rises(inner: float, outer: float, start: float, end: float, batter) -> float:
+    """How high a :func:`ring` may go before its faces meet, or before its room closes."""
+    out, into = (math.tan(math.radians(k)) for k in batter)
+    *_, whole = _band(inner, outer, start, end)
+    on = math.cos(math.radians(STEP / 2))
+    met = [(outer - inner) * on / (out + into) if out + into > 0 else math.inf, inner * on / -into if into < 0 else math.inf]
+    return min(met) - recon_batter.margin(out, into)
 
 
 def arch(centre, inner: float, outer: float, start: float, end: float, along, depth: float) -> Shape:
@@ -281,19 +317,39 @@ def _told(polygon: Polygon, most: int) -> dict:
             **({"holes_left_out": len(short) - 1 - PIECES} if len(short) - 1 > PIECES else {}), **({"circle": found} if found else {})}
 
 
-def plan(vertices, faces) -> dict | None:
-    """What the model is told of a solid seen from above: heights, area, outline and holes - of each of its ``parts`` when it is in
-    several -, the circle of a curved wall."""
-    polygon = footprint(vertices, faces)
-    if polygon is None:
+def standing(vertices, faces, z: float | None = None):
+    """The plan for a solid that starts at ``z`` on top of the remains, the height it is of, and the remains; of what does not stand
+    - a layer, a heap - the plan seen from above, and no height. ``z`` None: that of the top."""
+    remains = recon_batter.Remains(vertices, faces)
+    if remains.top is None:
+        return footprint(vertices, faces), None, remains
+    return (*remains.plan(remains.top if z is None else z), remains)
+
+
+def plan(vertices, faces, z: float | None = None) -> dict | None:
+    """What the model is told of the remains of a unit: their heights, the outline and the holes - of each of their ``parts`` when
+    they are in several - at the height ``z`` or, without it, at the top of what is whole (``outline_z``; a layer is seen from
+    above, and has none), the circle of a curved wall, and the batter of the faces."""
+    polygon, at, remains = standing(vertices, faces)
+    if z is not None:
+        polygon, at = remains.at(z), float(z)
+    if polygon is None or polygon.is_empty:
         return None
-    z = np.asarray(vertices, float)[np.unique(faces), 2]
+    polygon = MultiPolygon(sorted(parts, key=lambda p: -p.area)) if len(parts := shapely.get_parts(polygon)) > 1 else polygon
     parts = shapely.get_parts(polygon)
-    out = {"z": _round([z.min(), z.max()]), "area_m2": round(polygon.area, 3)}
+    out = {"z": _round([remains.low, remains.high]), **({} if at is None else {"outline_z": round(at, 3)}), "area_m2": round(polygon.area, 3)}
+    if remains.top is not None:
+        out["batter"] = {}
+        for side, found in recon_batter.measured(remains, circle).items():
+            if isinstance(found, str):
+                out["batter"][f"{side}_deg"] = t("non misurabile: ", "not measurable: ") + (
+                    t("i resti sono troppo bassi", "the remains are too low") if found == "low" else t("le facce sono troppo irregolari", "the faces are too uneven"))
+            else:
+                out["batter"] |= {f"{side}_deg": round(found[0], 1) + 0.0, f"{side}_spread_deg": round(found[1], 1)}
     if len(parts) == 1:
         return {**out, **_told(parts[0], CORNERS if not parts[0].interiors else CORNERS // 2)}
     return {**out, "parts": [{"area_m2": round(p.area, 3), **_told(p, CORNERS // 3)} for p in parts[:PIECES]],
             **({"parts_left_out": len(parts) - PIECES} if len(parts) > PIECES else {})}
 
 
-__all__ = ["arch", "cell", "circle", "corners", "footprint", "older", "plan", "prism", "ring", "sheet", "simple", "thick", "tidy"]
+__all__ = ["arch", "cell", "circle", "corners", "footprint", "older", "plan", "prism", "ring", "rises", "sheet", "simple", "standing", "thick", "tidy"]

@@ -243,9 +243,9 @@ def test_the_plan_is_where_the_proxy_stands(session, blender):
     assert "section" in session.run("build", {"tool": "solid", "arguments": {"name": "A", "outline": "US12", "z": [0.8, 2]}})["error"]
 
 
-def put(blender, name, plan, low, high):
+def put(blender, name, plan, low, high, batter=(0, 0)):
     """The proxy ``name`` with another plan."""
-    v, f = recon_shapes.prism(plan, low, high)
+    v, f = recon_shapes.prism(plan, low, high, batter)
     f = np.asarray([t for face in f for t in triangles(np.asarray(v), face)])
     scene.write_proxy_glb(blender.folders.proxies / f"{name}.glb", name, np.asarray(v), f, (0, 0, 0))
     blender.shapes[name] = np.asarray(v, float), f, np.eye(4)
@@ -259,6 +259,107 @@ def test_a_wall_raised_keeps_the_rooms_of_the_remains(session, blender, what):
     _, geometry, _ = steps(blender)
     mesh = solid((geometry["args"]["verts"], geometry["args"]["faces"]))
     assert mesh.is_watertight and mesh.volume == pytest.approx(2 * plan.area, rel=2e-3) and len(mesh.split()) == bodies
+
+
+TOWER = disc(5, 120).difference(disc(3.8, 120))  # of the first metre and a half, 8 degrees of batter are left
+
+
+def leaning(blender):
+    """US12 becomes what is left of a battered tower."""
+    put(blender, "US12", TOWER, 0, 1.5, (8, 0))
+
+
+def radius(points, z):
+    """Of the outer face at a height."""
+    flat = np.asarray(points)[np.isclose(np.asarray(points)[:, 2], z, atol=1e-3)][:, :2] - (6, 6)
+    return np.hypot(*flat.T).max()
+
+
+def built(blender):
+    create, geometry = steps(blender)[-3:-1]
+    return np.add(geometry["args"]["verts"], create["args"]["location"]), geometry["args"]["faces"]
+
+
+def test_the_plan_tells_height_and_batter(session, blender):
+    leaning(blender)
+    top, = run(session, "measure", action="plan", objects=["US12"])["plans"]
+    assert top["z"] == [0, 1.5] and top["outline_z"] == 1.5 and top["circle"]["outer_radius"] == pytest.approx(5 - 1.5 * np.tan(np.radians(8)), abs=0.01)
+    assert top["batter"]["outer_deg"] == pytest.approx(8, abs=0.2) and top["batter"]["outer_spread_deg"] < 0.3 and top["batter"]["inner_deg"] == pytest.approx(0, abs=0.2)
+    low, = run(session, "measure", action="plan", objects=["US12"], z=0.2)["plans"]
+    assert low["outline_z"] == 0.2 and low["circle"]["outer_radius"] == pytest.approx(5 - 0.2 * np.tan(np.radians(8)), abs=0.01)
+    error = session.run("measure", {"action": "plan", "objects": ["US12"], "z": 1.7})["error"]
+    assert "1.5" in error and "1.7" in error
+
+
+def test_the_batter_of_low_remains_is_not_told(session, blender):
+    put(blender, "US12", TOWER, 0, 0.3, (8, 0))
+    batter = run(session, "measure", action="plan", objects=["US12"])["plans"][0]["batter"]
+    assert "non misurabile" in batter["outer_deg"] and "outer_spread_deg" not in batter
+
+
+@pytest.mark.parametrize("batter", [8, [8, 0], 8.0])
+def test_a_battered_tower_goes_on_from_its_remains(session, blender, batter):
+    """Its foot is as wide as the top of the remains, not as their foot."""
+    leaning(blender)
+    said = run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US12", "z": [1.5, 6], "batter": batter}, epoch="Fase II")
+    points, faces = built(blender)
+    lean = np.tan(np.radians(8))
+    assert radius(points, 1.5) == pytest.approx(5 - 1.5 * lean, abs=0.01) and radius(points, 6) == pytest.approx(5 - 6 * lean, abs=0.02)
+    (a, b), h = (5 - 1.5 * lean, 5 - 6 * lean), 4.5
+    assert solid((points, faces)).volume == pytest.approx(np.pi * h * ((a * a + a * b + b * b) / 3 - 3.8**2), rel=0.01) and "notes" not in said
+
+
+def test_the_phase_above_goes_on_with_the_lean(session, blender):
+    leaning(blender)
+    said = run(session, "build", tool="solid", arguments={"name": "Seconda fase", "outline": "US12", "z": [4, 6], "batter": 8}, epoch="Fase II")
+    assert radius(built(blender)[0], 4) == pytest.approx(5 - 4 * np.tan(np.radians(8)), abs=0.02) and "1.5" in said["notes"][0]
+
+
+def test_the_whole_tower_from_its_foot(session, blender):
+    leaning(blender)
+    run(session, "build", tool="solid", arguments={"name": "Torre", "outline": "US12", "z": [0, 6], "batter": 8}, epoch="Fase II")
+    assert radius(built(blender)[0], 0) == pytest.approx(5, abs=0.01) and radius(built(blender)[0], 6) == pytest.approx(5 - 6 * np.tan(np.radians(8)), abs=0.02)
+
+
+def test_a_ring_with_batter(session, blender):
+    ring = {"centre": [6, 6], "inner": 3.8, "outer": 5, "from": 0, "to": 360}
+    for name, given in (("A", {"ring": ring, "batter": [8, 2]}), ("B", {"ring": {**ring, "batter": [8, 2]}})):  # also where a model may put it
+        run(session, "build", tool="solid", arguments={"name": name, "z": [0, 4], **given}, epoch="Fase II")
+        points, faces = built(blender)
+        assert radius(points, 4) == pytest.approx(5 - 4 * np.tan(np.radians(8)), abs=0.01) and solid((points, faces)).is_watertight
+
+
+def test_a_plan_made_simple_is_said(session, blender):
+    """The outline of a survey, in steps: told how far from it the solid is."""
+    k = np.arange(-5.2, 5.2, 0.05) + 6
+    x, y = (a.ravel() for a in np.meshgrid(k, k))
+    inside = shapely.contains_xy(TOWER, x + 0.025, y + 0.025)
+    put(blender, "US12", shapely.union_all(shapely.box(x[inside], y[inside], x[inside] + 0.05, y[inside] + 0.05), grid_size=1e-6), 0, 1.5)
+    notes = run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US12", "z": [1.5, 6], "batter": 8}, epoch="Fase II")["notes"]
+    assert "cm" in notes[0] and solid(built(blender)).is_watertight
+
+
+@pytest.mark.parametrize("arguments, height", [
+    ({"outline": [[0, 0], [8, 0], [8, 1], [0, 1]], "batter": 8}, 3.54),
+    ({"ring": {"centre": [0, 0], "inner": 2, "outer": 3, "from": 0, "to": 360}, "batter": [8, 8]}, 3.54),
+    ({"ring": {"centre": [0, 0], "inner": 2, "outer": 3, "from": 20, "to": 300}, "batter": [0, -30]}, 3.44),
+    ({"outline": "US12", "batter": 8}, 2.1),
+])
+def test_faces_that_meet_say_where(session, blender, arguments, height):
+    """The height told is one it can be made of."""
+    error = session.run("build", {"tool": "solid", "arguments": {"name": "A", "z": [0, 6], **arguments}})["error"]
+    told = float(error.split("z = ")[1].split()[0].rstrip(",:;."))
+    assert "batter" in error and told == pytest.approx(height, abs=0.03) and not blender.sent
+    run(session, "build", tool="solid", arguments={"name": "A", "z": [0, told], **arguments}, epoch="Fase II")
+    assert solid(built(blender)).is_watertight
+
+
+def test_a_batter_that_is_none(session, blender):
+    arch = {"centre": [8, 1, 2], "inner": 0.7, "outer": 1, "along": [1, 0], "depth": 0.6}
+    assert "batter" in session.run("build", {"tool": "solid", "arguments": {"name": "A", "arch": arch, "batter": 5}})["error"]
+    for batter in (80, [5], "5", [5, 5, 5], True):
+        assert "batter" in session.run("build", {"tool": "solid", "arguments": {"name": "A", "outline": "US12", "z": [0, 1], "batter": batter}})["error"]
+    assert not blender.sent
 
 
 def test_a_surface_in_two_stretches(session, blender):

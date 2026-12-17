@@ -34,8 +34,8 @@ from .emjson import Epoch, Matrix, Unit, _parsed
 from .inbox import world_of
 from .mcp_client import _without_folders
 from .recon import TYPES, Ledger, live, propose
-from .recon_guard import (CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, OBJECT, RECON, Refused, absent,
-                          fields, guard, inspected, judge, marked, matches, meant, read_scene, reserved, said, tidy, with_shapes)
+from .recon_guard import (CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, NUM, OBJECT, RECON, Refused,
+                          absent, fields, guard, inspected, judge, marked, matches, meant, read_scene, reserved, said, tidy, with_shapes)
 from .recon_originals import MARKS, of_another, originals, refuse_unsure
 from .texts import t
 
@@ -553,7 +553,7 @@ class LiveSession:
         return vertices, faces
 
     def _plans(self, arguments: dict) -> dict:
-        arguments = fields({k: v for k, v in arguments.items() if k != "action"}, {"objects": MEASURE["objects"]}, "measure plan")
+        arguments = fields({k: v for k, v in arguments.items() if k != "action"}, {"objects": MEASURE["objects"], "z": NUM}, "measure plan")
         with_shapes()
         objects = self._listing(arguments)["objects"]
         patterns = arguments.get("objects")
@@ -562,7 +562,13 @@ class LiveSession:
         names = dict.fromkeys(n for p in patterns for n in ([p] if p in objects else [x for x in objects if matches(p, x)] or [p]))
         rows = []
         for name in [*names][:10]:
-            found = recon_shapes.plan(*self._proxy(name, objects))
+            v, f = self._proxy(name, objects)
+            low, high = v[np.unique(f), 2].min(), v[np.unique(f), 2].max()
+            z = arguments.get("z")
+            if z is not None and not low - 0.01 <= z <= high + 0.01:
+                raise Refused(t("«{0}» sta tra z {1:.3g} e {2:.3g}: a {3:g} non ha una pianta", "'{0}' is between z {1:.3g} and {2:.3g}: it has no plan at {3:g}")
+                              .format(name, low, high, z))
+            found = recon_shapes.plan(v, f, z)
             if found is None:
                 raise Refused(t("«{0}» visto dall'alto non copre nulla", "'{0}' covers nothing seen from above").format(name))
             rows.append({"object": name, **found})
@@ -694,11 +700,12 @@ class LiveSession:
         before = {*scene["objects"]}
         into, steps = self._where(scene, epoch, context)
 
-        def outline(name: str):
-            found = recon_shapes.footprint(*self._proxy(name, scene["objects"]))
+        def outline(name: str, z: float | None):
+            shape = self._proxy(name, scene["objects"])
+            found, at = (recon_shapes.footprint(*shape), None) if z is None else recon_shapes.standing(*shape, z)[:2]
             if found is None:
                 raise Refused(t("«{0}» visto dall'alto non copre nulla", "'{0}' covers nothing seen from above").format(name[:80]))
-            return found
+            return found, at
 
         plan = judge(arguments["tool"], arguments["arguments"], scene, into, outline)
         # the name goes to the mesh too, or to the curve
@@ -975,15 +982,16 @@ def _offered() -> list[tuple[str, str, dict]]:
          _schema({"names": {**_NAMES, "description": "only the units and objects of these names or globs"},
                   "epoch": {**text, "description": "only what belongs to this epoch"}, "offset": {"type": "integer", "minimum": 0}})),
         ("measure",
-         "Measure in Blender, changing nothing. action: plan (the proxies of units in objects: outline seen from above as [x, y] corners, "
+         "Measure in Blender, changing nothing. action: plan (the proxies of units in objects: outline as [x, y] corners at outline_z - "
+         "the top of what is whole, or the height z when you give it -, "
          "z [bottom, top], area, holes - the rooms inside the walls - and, for a round or curved wall, its circle: centre, inner and outer radius, from "
-         "which to which degree it stands, anticlockwise from x; remains in separate stretches come as parts, each with its own: start from this), bounds (boxes of objects), distance (first two objects), raycast (origin, "
+         "which to which degree it stands, anticlockwise from x; remains in separate stretches come as parts, each with its own; batter: how many degrees the outer faces and the inner ones lean into the wall going up, and their spread from stretch to stretch: start from this), bounds (boxes of objects), distance (first two objects), raycast (origin, "
          "direction or rays), nearest (points), surface_sample (heights of a surface on a grid), section (cut by the plane through "
          "origin of normal direction), overlaps, islands, placement (objects on ground), check (closed mesh, volume with "
          "profile=print), camera_pick. Measure the remains before you build on them.",
          _schema({"action": {"type": "string", "enum": ["plan", "bounds", "distance", "raycast", "nearest", "surface_sample", "section",
                                                         "overlaps", "islands", "placement", "check", "camera_pick"]},
-                  "objects": _NAMES, "origin": _V3, "direction": _V3, "max_distance": number,
+                  "objects": _NAMES, "origin": _V3, "direction": _V3, "max_distance": number, "z": {**number, "description": "plan: the height of the outline"},
                   "points": {"type": "array", "items": _V3}, "spacing": number, "bounds": {"type": "array", "items": _V3},
                   "rays": {"type": "array", "items": _schema({"origin": _V3, "direction": _V3, "max_distance": number}, "origin")},
                   "ground": _NAMES, "exclude": _NAMES, "max_tilt_deg": number, "tolerance": number, "camera": text,
@@ -1004,8 +1012,10 @@ def _offered() -> list[tuple[str, str, dict]]:
          "tool and its arguments (objects is always a list of names; prefer solid to a list of faces):\n"
          "- solid: a closed solid by its measures, the way to make walls, towers, curved walls and arches. name and one of: outline (the name "
          "of the proxy of a unit, for the plan it has - its rooms stay open and all its stretches rise -, or a list of [x, y], for a plan without "
-         "holes) with z [bottom, top]; ring {centre [x, y], inner, outer, from, "
-         "to} with z - radii in metres, degrees anticlockwise from x: what is missing of a wall standing from 35 to 250 goes from 250 to 395; "
+         "holes) with z [bottom, top]; batter for walls that lean: how many degrees from the vertical the outer faces go into the wall going up, "
+         "or [outer, inner] when those of the rooms lean too (a negative number leans out of the wall: a room closes going up; of a straight wall all the faces are outer); to go on as "
+         "the remains do give their name as outline and the outer_deg of plan as batter; ring {centre [x, y], inner, outer, from, "
+         "to} with z, and batter if it leans - radii in metres at the bottom, degrees anticlockwise from x: what is missing of a wall standing from 35 to 250 goes from 250 to 395; "
          "arch {centre [x, y, z], inner, outer, along [x, y], depth}: centre in the middle of the opening and of the depth, at the height of "
          "the springers; inner half the opening; along the direction from one springer to the other\n"
          "- surface: an ancient ground. name, outline as above, offset (metres from the survey, negative is lower), over (default the survey)\n"

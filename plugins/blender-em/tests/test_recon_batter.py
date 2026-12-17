@@ -1,0 +1,284 @@
+"""Walls that lean: the solids against their formulas, the height where their faces meet, the batter read from the remains."""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+import shapely
+from shapely.affinity import rotate
+from shapely.geometry import MultiPolygon, Polygon
+from shapely.geometry import box as rectangle
+from test_recon_shapes import L, disc, solid, triangles
+
+from ppg_blender_em import recon_batter, recon_shapes
+
+TAN = lambda degrees: math.tan(math.radians(degrees))  # noqa: E731
+
+
+def leans(shape) -> list[float]:
+    """How much each face that is not level leans: more than zero when it looks up, as that of a wall thinner at the top."""
+    v, out = np.asarray(shape[0]), []
+    for face in shape[1]:
+        a, b, c = (v[k] for k in face[:3])
+        normal = np.cross(b - a, c - a)
+        normal /= np.linalg.norm(normal)
+        assert np.abs((v[face] - a) @ normal).max() < 1e-6  # plane
+        if abs(normal[2]) < 0.99:
+            out.append(math.degrees(math.asin(normal[2])))
+    return out
+
+
+def oval(a, b, n=200, centre=(0, 0), turn=20):
+    k = np.radians(np.arange(n) * 360 / n)
+    return rotate(Polygon(np.column_stack([np.cos(k) * a, np.sin(k) * b]) + centre), turn, origin=centre)
+
+
+TOWER = oval(5, 4).difference(oval(3.6, 2.6).difference(shapely.union_all([rectangle(-0.3, -4, 0.3, 4)])))  # an oval ring with a wall across: two rooms
+
+
+# -- solids ----------------------------------------------------------------------------------------
+
+def test_a_battered_tower_is_a_frustum():
+    for low, high, lean in ((0.0, 4.0, 8.0), (1.5, 2.0, 20.0)):
+        mesh = solid(recon_shapes.ring((4, 7), 2.0, 3.0, 0, 360, low, high, (lean, 0)))
+        top, h = 3 - (high - low) * TAN(lean), high - low
+        assert mesh.is_watertight and mesh.volume == pytest.approx(math.pi * h * ((9 + 3 * top + top**2) / 3 - 4), rel=5e-3)
+        # the same as the plan of that ring
+        plan = disc(3, 72, (4, 7)).difference(disc(2, 72, (4, 7)))
+        assert mesh.volume == pytest.approx(solid(recon_shapes.prism(plan, low, high, (lean, 0))).volume, rel=1e-6)
+
+
+@pytest.mark.parametrize("batter", [(8, 0), (8, 3), (0, 5), (6, -6), (-4, 0)])
+@pytest.mark.parametrize("start, end", [(0, 360), (140, 380)])
+def test_every_face_of_a_ring_has_the_lean_asked(batter, start, end):
+    shape = recon_shapes.ring((4, 7), 2.0, 3.0, start, end, 0.0, 3.0, batter)
+    found, n = leans(shape), (end - start) // 5
+    assert solid(shape).is_watertight and solid(shape).volume > 0
+    ends = 0 if end - start == 360 else 2  # upright: the wall goes on there
+    assert sorted(found) == pytest.approx(sorted([batter[0]] * n + [batter[1]] * n + [0] * ends), abs=1e-6)
+
+
+def test_a_battered_room():
+    room, (out, into), h = rectangle(0, 0, 6, 5).difference(rectangle(0.9, 0.9, 5.1, 4.1)), (7, 2), 3.0
+    shape = recon_shapes.prism(room, 1.0, 1.0 + h, (out, into))
+    area = lambda z: (6 - 2 * z * TAN(out)) * (5 - 2 * z * TAN(out)) - (4.2 + 2 * z * TAN(into)) * (3.2 + 2 * z * TAN(into))  # noqa: E731
+    mesh = solid(shape)
+    assert mesh.is_watertight and mesh.volume == pytest.approx(h / 6 * (area(0) + 4 * area(h / 2) + area(h)))
+    assert sorted(leans(shape)) == pytest.approx([into] * 4 + [out] * 4)
+
+
+def test_a_battered_oval_with_walls_inside_that_stay_upright():
+    h = 4.0
+    shape = recon_shapes.prism(TOWER, 0.0, h, (8, 0))
+    mesh, outline = solid(shape), Polygon(TOWER.exterior)
+    rooms = outline.area - TOWER.area
+    steps = [outline.buffer(-z * TAN(8), join_style="mitre", mitre_limit=20).area for z in (0, h / 2, h)]
+    assert mesh.is_watertight and mesh.volume == pytest.approx(h * ((steps[0] + 4 * steps[1] + steps[2]) / 6 - rooms), rel=1e-6)
+    found = leans(shape)
+    assert sum(abs(k) < 1e-6 for k in found) == sum(len(r.coords) - 1 for r in TOWER.interiors) and sum(abs(k - 8) < 1e-6 for k in found) == 200
+
+
+def test_a_battered_wall_in_two_stretches():
+    shape = recon_shapes.prism(MultiPolygon([rectangle(0, 0, 3, 1), rectangle(4, 0, 9, 1)]), 0.0, 2.0, (6, 0))
+    mesh = solid(shape)
+    area = lambda a, z: (a - 2 * z * TAN(6)) * (1 - 2 * z * TAN(6))  # noqa: E731
+    assert mesh.is_watertight and len(mesh.split()) == 2
+    assert mesh.volume == pytest.approx(sum(2 / 6 * (area(a, 0) + 4 * area(a, 1) + area(a, 2)) for a in (3, 5)))
+    assert leans(shape) == pytest.approx([6] * 8)
+
+
+def test_a_concave_plan_leans_too():
+    shape = recon_shapes.prism(L, 0.0, 2.0, (10, 0))
+    d = 2 * TAN(10)
+    assert leans(shape) == pytest.approx([10] * 6) and solid(shape).is_watertight
+    top = Polygon(np.asarray(shape[0])[6:, :2])
+    assert top.area == pytest.approx(4 - Polygon(L).length * d + 4 * d * d)  # five corners out and one in
+
+
+def test_a_solid_that_starts_higher_goes_on_with_the_lean():
+    """The outline is that of the remains at 1 m; the solid stands from 3 to 5 m."""
+    v = np.asarray(recon_shapes.prism(rectangle(0, 0, 4, 4), 3.0, 5.0, (10, 0), since=1.0)[0])
+    for z, off in ((3, 2 * TAN(10)), (5, 4 * TAN(10))):
+        assert v[v[:, 2] == z][:, 0].min() == pytest.approx(off)
+
+
+# -- where the faces meet --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("plan, rates, height", [
+    (rectangle(0, 0, 4, 1), (0.1, 0), 5.0),  # the two long faces
+    (rectangle(0, 0, 4, 4).difference(rectangle(1, 1, 3, 3)), (0.1, 0.1), 5.0),  # a wall between two faces
+    (rectangle(0, 0, 4, 4).difference(rectangle(1, 1, 3, 3)), (0.0, -0.1), 10.0),  # a room that closes
+    (Polygon([(0, 0), (4, 0), (4, 4), (3.2, 4), (3.2, 1), (0.8, 1), (0.8, 4), (0, 4)]), (0.1, 0), 4.0),  # arms thinner than the rest
+    (Polygon([(0, 0), (6, 0), (6, 2), (3.1, 2), (3, 1), (2.9, 2), (0, 2)]), (0.1, 0), 1 / (0.1 + 0.1 / math.sin(math.atan(0.1)))),  # the bottom of a narrow notch, faster than its sides
+    (MultiPolygon([rectangle(0, 0, 2, 2), rectangle(3, 0, 5, 2)]), (-0.1, 0), 5.0),  # two stretches that spread
+    (rectangle(0, 0, 4, 4), (-0.1, 0), math.inf),
+])
+def test_the_height_where_two_faces_meet(plan, rates, height):
+    assert recon_batter.meeting(plan, *rates) == pytest.approx(height)
+
+
+def test_below_the_meeting_every_plan_is_sound():
+    """Plans of any shape: at the height found two faces touch, a little below none does, a little above they cross."""
+    rng = np.random.default_rng(5)
+    for _ in range(40):
+        around = np.sort(rng.uniform(0, 2 * np.pi, 14))
+        plan = Polygon(np.column_stack([np.cos(around), np.sin(around)]) * rng.uniform(3, 6, (14, 1)))
+        if not plan.contains(hole := rectangle(-0.5, -0.5, 0.6, 0.4)):
+            continue
+        plan = plan.difference(hole)
+        rates = tuple(rng.uniform(-0.2, 0.3, 2))
+        rise = recon_batter.meeting(plan, *rates)
+        if not math.isfinite(rise):
+            continue
+
+        def at(z):
+            rings, holes = recon_batter._rings(plan)
+            rings = [recon_batter.moved(r, z * rates[h]) for r, h in zip(rings, holes)]
+            whole = Polygon(rings[0], rings[1:])
+            same = [(recon_batter._inwards(a)[0] * recon_batter._inwards(b)[0]).sum(1).min() > 0 for a, b in zip(rings, recon_batter._rings(plan)[0])]
+            return whole.is_valid and all(same)  # no side has turned round
+
+        assert at(rise * 0.999) and not at(rise * 1.01)
+
+
+def test_the_short_sides_of_a_survey_are_made_simple():
+    """An outline in steps of five centimetres, as a survey gives it: some of its sides would come to nothing at once."""
+    cells = np.arange(-6, 6, 0.05)
+    x, y = (k.ravel() for k in np.meshgrid(cells, cells))
+    real = oval(5, 4).difference(oval(3.6, 2.6))
+    inside = shapely.contains_xy(real, x + 0.025, y + 0.025)
+    stairs = shapely.union_all(shapely.box(x[inside], y[inside], x[inside] + 0.05, y[inside] + 0.05), grid_size=1e-6)
+    assert len(stairs.exterior.coords) > 300 and recon_batter.meeting(stairs, TAN(8), 0) < 1
+    plan, off, rise = recon_batter.fitted(stairs, TAN(8), 0.0, 5.0)
+    assert rise >= 5 and 0 < off <= recon_batter.AWAY + 0.001 and len(plan.interiors) == 1
+    assert plan.symmetric_difference(real).area < 0.03 * real.area
+    shape = recon_shapes.prism(plan, 0.0, 5.0, (8, 0))
+    assert solid(shape).is_watertight and set(np.round(leans(shape), 6)) == {0.0, 8.0}
+
+
+def test_what_cannot_rise_so_far_says_how_far():
+    plan, off, rise = recon_batter.fitted(rectangle(0, 0, 4, 0.6), TAN(8), 0.0, 5.0)
+    assert plan.equals(rectangle(0, 0, 4, 0.6)) and off == 0 and rise == pytest.approx(0.3 / TAN(8) - 0.01, abs=0.001)
+
+
+# -- the remains -----------------------------------------------------------------------------------
+
+def mesh(shape):
+    v, f = np.asarray(shape[0], float), shape[1]
+    return v, np.array([t for face in f for t in triangles(v, face)])
+
+
+def relief(height, half=6.0, step=0.05, base=0.0, within=None):
+    """What the program makes of a survey: ``height(x, y)`` over the cells of a grid."""
+    from pyarchinit_photogrammetry.archaeo.proxies import prism_mesh
+
+    k = np.arange(-half, half, step) + step / 2
+    x, y = np.meshgrid(k, -k)
+    z = height(x, y)
+    mask = z > base + 0.01 if within is None else shapely.contains_xy(within, x, y)
+    found = prism_mesh(np.maximum(z, base + 0.002), np.full_like(z, base), mask, -half, half, step, -step)
+    return np.asarray(found.vertices), np.asarray(found.faces)
+
+
+def wall(x, y, top, lean, outer=4.0, inner=2.8):
+    """A round wall whose outer face leans ``lean`` degrees and whose inner one is upright."""
+    r = np.hypot(x, y)
+    return np.where(r < inner, 0, np.minimum(top, np.maximum(0, (outer - r) / max(TAN(lean), 1e-3))))
+
+
+def test_the_plan_at_a_height():
+    v, f = mesh(recon_shapes.prism(TOWER, 0.0, 4.0, (8, 0)))
+    for z in (0.5, 2.0, 3.9):
+        found = recon_batter.section(v, f, z)
+        want = Polygon(Polygon(TOWER.exterior).buffer(-z * TAN(8), join_style="mitre", mitre_limit=20).exterior, TOWER.interiors)
+        assert found.symmetric_difference(want).area < 1e-3 and len(found.interiors) == 2
+    assert recon_batter.section(v, f, 5.0).is_empty
+    # two solids that overlap are one
+    a, b = (mesh(recon_shapes.prism(rectangle(x, 0, x + 2, 1), 0.0, 1.0)) for x in (0, 1))
+    both = np.concatenate([a[0], b[0]]), np.concatenate([a[1], b[1] + len(a[0])])
+    assert recon_batter.section(*both, 0.5).equals(rectangle(0, 0, 3, 1))
+
+
+def test_the_batter_of_what_stands():
+    v, f = mesh(recon_shapes.prism(TOWER, 1.0, 3.0, (8, 2)))
+    remains = recon_batter.Remains(v, f)
+    assert remains.top == pytest.approx(3.0)
+    found = recon_batter.measured(remains)
+    assert found["outer"] == pytest.approx((8, 0), abs=0.15) and found["inner"] == pytest.approx((2, 0), abs=0.3)
+
+
+def test_the_batter_read_from_a_survey():
+    """The top broken by up to 60 cm, the faces rough by some centimetres, rubble at the foot."""
+    rng = np.random.default_rng(2)
+
+    def height(x, y):
+        a = np.arctan2(y, x)
+        top = 3.0 - 0.6 * np.clip(np.sin(2 * a), 0, 1)
+        r = np.hypot(x, y) + rng.normal(0, 0.01, x.shape)
+        rubble = np.maximum(0, 0.6 - 0.8 * (r - 3.6))
+        return np.where(r < 2.8, 0, np.maximum(wall(x, y, top, 8), np.where(r > 3.6, rubble, 0)))
+
+    remains = recon_batter.Remains(*relief(height))
+    assert 2.3 < remains.top < 2.5  # below the gaps, which would open the ring
+    outer, spread = recon_batter.measured(remains)["outer"]
+    assert outer == pytest.approx(8, abs=1) and spread < 2
+    plan, at = remains.plan(3.0)
+    assert at == remains.top and np.hypot(*shapely.get_coordinates(plan.exterior).T).mean() == pytest.approx(4 - at * TAN(8), abs=0.04)
+
+
+def test_the_batter_of_a_stretch_of_a_curved_wall():
+    parts = [mesh(recon_shapes.ring((4, 7), 2.0, 2.8, *k, 0.0, 1.5, (9, 0))) for k in ((20, 160), (190, 300))]
+    v, f = np.concatenate([p[0] for p in parts]), np.concatenate([parts[0][1], parts[1][1] + len(parts[0][0])])
+    remains = recon_batter.Remains(v, f)
+    found = recon_batter.measured(remains, recon_shapes.circle)
+    assert found["outer"] == pytest.approx((9, 0), abs=0.3) and found["inner"] == pytest.approx((0, 0), abs=0.3)
+
+
+def test_no_batter_where_there_is_none_to_tell():
+    low = recon_batter.Remains(*mesh(recon_shapes.prism(rectangle(0, 0, 4, 1), 0.0, 0.4, (8, 0))))
+    assert recon_batter.measured(low) == {"outer": "low"}
+    rng = np.random.default_rng(1)
+    broken = np.cumsum(rng.normal(0, 0.12, 90)) % 0.9  # a face that has come away in places
+
+    def height(x, y):
+        a = ((np.arctan2(y, x) + np.pi) / (2 * np.pi) * 89).astype(int)
+        return np.minimum(1.5, np.maximum(0, (4 - np.hypot(x, y)) / np.maximum(0.02, broken[a])))
+
+    assert recon_batter.measured(recon_batter.Remains(*relief(height)))["outer"] == "rough"
+
+
+def test_an_uneven_top_has_no_holes():
+    """The stones of the top are at heights that differ by some centimetres."""
+    rng = np.random.default_rng(6)
+    v, f = relief(lambda x, y: 0.8 + rng.normal(0, 0.03, x.shape), half=3, within=rectangle(-2, -1, 2, 1))
+    remains = recon_batter.Remains(v, f)
+    plan, at = remains.plan(remains.high)
+    assert 0.6 < at < 0.8 and not plan.interiors and plan.symmetric_difference(rectangle(-2, -1, 2, 1)).area < 0.02 * 8
+    # a hole that goes down through the wall is kept, small as it is
+    pierced = rectangle(-2, -1, 2, 1).difference(rectangle(0, 0, 0.15, 0.15))
+    assert len(recon_batter.Remains(*relief(lambda x, y: 0.8 + rng.normal(0, 0.03, x.shape), half=3, within=pierced)).plan(1.0)[0].interiors) == 1
+
+
+def test_a_layer_does_not_stand():
+    """A level layer has the plan of its edge; one that thins out, or a heap, is seen from above."""
+    bump = lambda x, y: 0.4 * np.exp(-(x**2 + y**2) / 8)  # noqa: E731
+    assert recon_batter.Remains(*relief(bump)).top is None
+    v, f = relief(lambda x, y: np.full_like(x, 0.3), within=oval(4, 3))
+    assert recon_batter.Remains(v, f).top == pytest.approx(0.3)
+
+
+def test_remains_on_a_wide_foundation():
+    """The wall above, not the foundation it stands on."""
+    parts = [mesh(recon_shapes.prism(rectangle(-g, -g, 4 + g, 1 + g), *z)) for g, z in ((0.3, (0.0, 0.5)), (0, (0.5, 2.0)))]
+    v, f = np.concatenate([p[0] for p in parts]), np.concatenate([parts[0][1], parts[1][1] + len(parts[0][0])])
+    remains = recon_batter.Remains(v, f)
+    assert remains.top == pytest.approx(2.0) and remains.plan(2.0)[0].symmetric_difference(rectangle(0, 0, 4, 1)).area < 0.01
+
+
+def test_the_outline_for_a_solid_that_starts_at_the_foot():
+    """The foot of a proxy follows the ground: at its lowest point there is only a corner of the wall."""
+    v, f = mesh(recon_shapes.prism(rectangle(0, 0, 4, 1), 0.0, 2.0, (5, 0)))
+    v[(v[:, 2] == 0) & (v[:, 0] > 2), 2] = 0.15
+    plan, at = recon_batter.Remains(v, f).plan(0.0)
+    assert 0.1 < at < 0.5 and plan.area == pytest.approx((4 - 2 * at * TAN(5)) * (1 - 2 * at * TAN(5)), rel=0.02)

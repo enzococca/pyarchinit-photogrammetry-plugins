@@ -10,6 +10,7 @@ its extension answers from the loop of events: the assistant's tools from end to
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -127,6 +128,64 @@ def test_a_reconstruction_goes_round(studio, site):
     there = studio.objects()
     assert "Muro" in there and "1.USVs1" not in there and there["Muro"]["props"]["ppg_proposal"] == p.id
     assert studio.user("out = live['STATE']['counts']['spared']") == 1
+
+
+@alone
+def test_a_battered_tower_goes_on_in_blender(studio, tmp_path):
+    """Oval, its outer face leaning 8 degrees, two rooms inside upright walls, broken at the top, as a survey gives it: plan and batter
+    are read from the remains alone, and the part above goes on from them."""
+    from shapely.geometry import Polygon, box
+    from test_recon_batter import TAN, relief
+
+    from ppg_blender_em import recon_guard, recon_shapes
+
+    k = np.radians(np.arange(180) * 2)
+    oval = lambda a, b: Polygon(np.column_stack([np.cos(k) * a, np.sin(k) * b]))  # noqa: E731
+    rooms = oval(3.4, 2.6).difference(box(-0.3, -3, 0.3, 3))
+    rng, foot = np.random.default_rng(4), oval(5, 4.2).exterior
+    import shapely
+
+    def height(x, y):
+        edge = shapely.distance(foot, shapely.points(x, y)) + rng.normal(0, 0.01, x.shape)
+        top = 2.0 - 0.5 * np.clip(np.sin(2 * np.arctan2(y, x)), 0, 1)
+        inside = shapely.contains_xy(oval(5, 4.2), x, y) & ~shapely.contains_xy(rooms, x, y)
+        return np.where(inside, np.minimum(top, np.maximum(0, edge) / TAN(8)), 0)
+
+    v, f = relief(height)
+    told = recon_shapes.plan(v, f)
+    assert told["batter"]["outer_deg"] == pytest.approx(8, abs=1) and told["batter"]["inner_deg"] == pytest.approx(0, abs=1) and 1.4 < told["outline_z"] < 1.6
+    made = recon_guard.judge("solid", {"name": "Alzato", "outline": "Resti", "z": [told["outline_z"], 6.0], "batter": told["batter"]["outer_deg"]},
+                             {"collections": {RECON: True}}, RECON, lambda name, z: recon_shapes.standing(v, f, z)[:2])
+    create, geometry = (s["args"] for s in made.steps if s["op"] in ("object", "mesh_edit") and s["args"].get("op") != "shade_auto" and s["args"].get("action") != "custom_props")
+    volume, closed, leans, tops = studio.user("""
+        import bmesh, math
+        for name, into, at, v, f, kind in (("Resti", "PPG Proxy", (0, 0, 0), *remains, "proxy"), ("Alzato", RECON, *shape, "")):
+            make(name, (1, 1, 1), at, into)
+            mesh = bpy.data.meshes.new(name)
+            mesh.from_pydata(v, [], f)
+            assert not mesh.validate()
+            bpy.data.objects[name].data = mesh
+            if kind:
+                bpy.data.objects[name]["ppg_kind"] = kind
+        for o in bpy.context.scene.objects:
+            o.hide_render = o.name not in ("Resti", "Alzato")
+            if o.get("ppg_kind") and o.name != "Resti":
+                del o["ppg_kind"]
+        bpy.context.view_layer.update()
+        o, m = bpy.data.objects["Alzato"], bmesh.new()
+        m.from_mesh(o.data)
+        m.normal_update()
+        leans = [(math.degrees(math.asin(p.normal.z)), p.calc_area()) for p in m.faces if abs(p.normal.z) < 0.9]
+        tops = sorted({round((o.matrix_world @ v.co).z, 3) for v in m.verts})
+        out = [m.calc_volume(signed=True), all(e.is_contiguous for e in m.edges), leans, tops]
+        picture(path, size=(1100, 750))
+    """, RECON=RECON, remains=[v.tolist(), f.tolist()], shape=[create["location"], geometry["verts"], geometry["faces"]], path=str(
+        picture := Path(os.environ.get("PPG_TEST_PICTURES") or tmp_path) / "battered-tower.png"))
+    asked = told["batter"]["outer_deg"]
+    assert closed and tops == [pytest.approx(told["outline_z"], abs=2e-3), 6.0] and picture.stat().st_size > 10_000
+    assert all(min(abs(lean), abs(lean - asked)) < 0.05 for lean, area in leans if area > 0.05)
+    steps = [oval(5, 4.2).buffer(-z * TAN(8)).area - rooms.area for z in np.linspace(told["outline_z"], 6.0, 3)]
+    assert volume == pytest.approx((6.0 - told["outline_z"]) * (steps[0] + 4 * steps[1] + steps[2]) / 6, rel=0.04)
 
 
 @alone
