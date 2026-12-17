@@ -14,6 +14,7 @@ import walls
 from walls import COURSE, STONE, alike, masonry, period, unit, wrap_visible
 
 from ppg_blender_em import recon_look as look
+from ppg_blender_em import recon_tile as quilt
 from ppg_blender_em.recon import ReconError
 from ppg_blender_em.scene import project_folders
 
@@ -26,7 +27,7 @@ def plain(tmp_path_factory):
     picture = masonry(6, 2.5, TEXEL) * np.linspace(1.1, 0.62, 1500)[None, :, None]
     chunk = walls.flat(tmp_path_factory.mktemp("plain"), picture, 6, 2.5, degrees=37)
     sample = look.sample(chunk, unit())
-    return SimpleNamespace(chunk=chunk, sample=sample, tile=look.tile(sample, 7), picture=picture)
+    return SimpleNamespace(chunk=chunk, sample=sample, tile=quilt.tile(sample, 7), picture=picture)
 
 
 def test_the_sample_is_the_face_seen_straight_on_at_its_scale(plain):
@@ -109,7 +110,7 @@ def test_the_cuts_go_along_the_joints(tmp_path):
     """Rubble, where a straight cut meets a stone everywhere: the cuts that leave a stone of two colours, away from any joint, are
     less than 20 cm for a square metre of wall (25 to 35 when only the colours are compared)."""
     s = look.sample(walls.flat(tmp_path, walls.rubble(4, 2.5, 0.005), 4, 2.5), unit())
-    assert np.mean([walls.two_tone(look.tile(s, seed)) for seed in range(4)]) < 0.2
+    assert np.mean([walls.two_tone(quilt.tile(s, seed)) for seed in range(4)]) < 0.2
 
 
 def test_the_scale_is_true_within_a_hundredth(tmp_path):
@@ -118,14 +119,14 @@ def test_the_scale_is_true_within_a_hundredth(tmp_path):
     s = look.sample(chunk, unit())
     assert period(s.image, s.mpp, STONE, 1, times=5, within=0.05, mask=s.mask) == pytest.approx(STONE, rel=0.01)
     assert period(s.image, s.mpp, COURSE, 0, times=8, within=0.05, mask=s.mask) == pytest.approx(COURSE, rel=0.01)
-    t = look.tile(s, 1)
+    t = quilt.tile(s, 1)
     assert period(t.image, t.mpp, STONE, 1, within=0.15) == pytest.approx(STONE, rel=0.01)
 
 
 def test_the_same_twice_and_another_with_another_seed(plain):
-    again = look.tile(look.sample(plain.chunk, unit()), 7)
+    again = quilt.tile(look.sample(plain.chunk, unit()), 7)
     assert np.array_equal(again.image, plain.tile.image) and np.array_equal(again.height, plain.tile.height)
-    assert not np.array_equal(look.tile(plain.sample, 8).image, plain.tile.image)
+    assert not np.array_equal(quilt.tile(plain.sample, 8).image, plain.tile.image)
 
 
 def test_the_height_map_is_light_and_has_the_joints_low(plain):
@@ -144,14 +145,14 @@ def test_pale_mortar_lies_low_when_the_model_says_so(plain):
     joints = walls.grey(s.image) / 255
     deep = look.Sample(255 - s.image, s.mask, s.mpp, relief=(0.01 * joints).astype(np.float32))
     for made, low in ((pale, False), (deep, True)):
-        t = look.tile(made, 1)
+        t = quilt.tile(made, 1)
         g = walls.grey(t.image)
         assert (t.height[g > np.percentile(g, 97)].mean() < 0.3) == low
 
 
 @pytest.mark.parametrize("size", [0.8, 1.5, (3.0, 1.5)])
 def test_a_tile_of_the_size_asked(plain, size):
-    t = look.tile(plain.sample, 7, size_m=size)
+    t = quilt.tile(plain.sample, 7, size_m=size)
     width, height = size if isinstance(size, tuple) else (size, size)
     assert t.width_m == pytest.approx(width, rel=0.02)
     assert abs(t.height_m - height) <= COURSE / 2 + 0.01
@@ -182,7 +183,7 @@ def test_a_round_battered_tower_is_unrolled(tmp_path, ratio):
     assert period(s.image[half], s.mpp, girth / stones, 1, times=3, within=0.06, mask=s.mask[half]) == pytest.approx(girth / stones, rel=0.01 if ratio == 1 else 0.02)
     assert period(s.image, s.mpp, COURSE, 0, times=4, within=0.06, mask=s.mask) == pytest.approx(COURSE * np.hypot(1, batter), rel=0.01)
     assert alike(s.image, picture, s.mpp, TEXEL, turn=True) > max(0.7, 0.2 + alike(s.image[:, ::-1], picture, s.mpp, TEXEL, turn=True))
-    t = look.tile(s, 3)
+    t = quilt.tile(s, 3)
     assert t.course == pytest.approx(COURSE, rel=0.03) and max(wrap_visible(t.image)) < SEAM
 
 
@@ -198,7 +199,7 @@ def test_courses_that_climb_are_levelled(tmp_path):
     flat = masonry(6, 3.2, TEXEL)
     turn = np.array([[1, 0, 0], [-0.06, 1, 0]], np.float32)
     s = look.sample(walls.flat(tmp_path, cv2.warpAffine(flat.astype(np.float32), turn, (1500, 800))[:700], 6, 2.8), unit())
-    t = look.tile(s, 4)
+    t = quilt.tile(s, 4)
     assert t.course == pytest.approx(COURSE, rel=0.03)
     ends = [period(t.image, t.mpp, COURSE, 0, times=2), wrap_visible(t.image)[0]]
     assert ends[0] == pytest.approx(COURSE, rel=0.03) and ends[1] < SEAM
@@ -252,7 +253,7 @@ def test_a_hole_is_left_out(tmp_path):
     u, v = (np.arange(n) * s.mpp for n in s.mask.shape[::-1])
     middle = s.mask[int(len(v) * 0.40):int(len(v) * 0.60), int(len(u) * 0.43):int(len(u) * 0.53)]
     assert not middle.any() and s.mask.mean() > 0.7
-    t = look.tile(s, 1)
+    t = quilt.tile(s, 1)
     assert (t.image.max(axis=2) > 20).mean() > 0.995  # nothing of the hole in it
     assert period(t.image, t.mpp, COURSE, 0) == pytest.approx(COURSE, rel=0.03)
 
@@ -263,7 +264,7 @@ def test_the_vegetation_is_left_out(tmp_path):
     picture[:, band] = walls.foliage(picture[:, band].shape[:2], TEXEL)
     s = look.sample(walls.flat(tmp_path, picture, 6, 2.5), unit())
     assert s.usable and 0.6 < s.mask.mean() < 0.88
-    t = look.tile(s, 1)
+    t = quilt.tile(s, 1)
     r, g, b = t.image.astype(int).transpose(2, 0, 1)
     assert ((g > r + 8) & (g > b + 8)).mean() < 0.001
 
@@ -282,7 +283,7 @@ def reason_of(chunk) -> str:
     s = look.sample(chunk, unit())
     assert not s.usable and s.reason
     with pytest.raises(ReconError) as caught:
-        look.tile(s, 1)
+        quilt.tile(s, 1)
     assert s.reason in str(caught.value)
     good, why = look.usable(chunk, unit())
     assert not good and why
@@ -357,14 +358,14 @@ def test_a_texture_larger_than_the_photographs_is_not_believed(tmp_path):
 
 def test_rubble_has_no_course_and_still_a_tile(tmp_path):
     s = look.sample(walls.flat(tmp_path, walls.rubble(4, 2.5, 0.005), 4, 2.5), unit())
-    t = look.tile(s, 2)
+    t = quilt.tile(s, 2)
     assert t.course is None and t.width_m > 2
     assert max(wrap_visible(t.image)) < SEAM
 
 
 def test_a_small_sample_still_gives_a_wide_tile(tmp_path):
     s = look.sample(walls.flat(tmp_path, masonry(1.1, 1.0, TEXEL), 1.1, 1.0), unit())
-    t = look.tile(s, 2)
+    t = quilt.tile(s, 2)
     assert t.width_m >= 1.4 and t.course == pytest.approx(COURSE, rel=0.03)
     assert period(t.image, t.mpp, COURSE, 0) == pytest.approx(COURSE, rel=0.03)
 
@@ -378,7 +379,7 @@ def test_usable_is_quick_and_agrees(plain):
 
 def test_the_tile_is_saved_beside_the_survey(tmp_path, plain):
     folders = project_folders(tmp_path / "EMprogetto")
-    path = look.save(plain.tile, folders, unit())
+    path = quilt.save(plain.tile, folders, unit())
     assert path.parent == folders.survey / "looks" and re.fullmatch(r"1\.USM2-[0-9a-f]{8}\.jpg", path.name)
     back = cv2.imread(str(path))[..., ::-1]
     assert back.shape == plain.tile.image.shape and np.abs(back.astype(int) - plain.tile.image).mean() < 5
@@ -390,14 +391,14 @@ def test_the_tile_is_saved_beside_the_survey(tmp_path, plain):
     text = path.with_suffix(".json").read_text(encoding="utf-8")
     assert str(tmp_path) not in text and "4500" not in text and "300000" not in text  # no path, no place
     before = sorted(p.name for p in path.parent.iterdir())
-    assert look.save(plain.tile, folders, unit()) == path and sorted(p.name for p in path.parent.iterdir()) == before
+    assert quilt.save(plain.tile, folders, unit()) == path and sorted(p.name for p in path.parent.iterdir()) == before
 
 
 def test_the_name_of_a_unit_never_leaves_the_folder(tmp_path, plain):
     folders = project_folders(tmp_path / "EMprogetto")
     u = unit()
     u.name = "../../1.USM:2"
-    assert look.save(plain.tile, folders, u).parent == folders.survey / "looks"
+    assert quilt.save(plain.tile, folders, u).parent == folders.survey / "looks"
 
 
 def test_the_progress_is_told_and_may_stop_it(plain):
