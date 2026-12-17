@@ -253,7 +253,7 @@ def _picture(path: str, size=(1000, 700)) -> None:
         o.hide_viewport = False
 
 
-def _daylight(path: str, size=(1600, 1100)) -> None:
+def _daylight(path: str, size=(1600, 1100), away=(-0.45, -0.8, 0.75)) -> None:
     """The reconstructions on the remains in the light of a day, from the south-west and high enough to look into the rooms, in a PNG."""
     import math
 
@@ -287,7 +287,7 @@ def _daylight(path: str, size=(1600, 1100)) -> None:
     for o in made.values():
         scene.collection.objects.link(o)
     made["sun"].rotation_euler = Vector((-0.75, -0.2, 0.75)).to_track_quat("Z", "Y").to_euler()
-    away = Vector((-0.45, -0.8, 0.75)).normalized()
+    away = Vector(away).normalized()
     made["daylight"].location = middle + away * large * 1.75
     made["daylight"].rotation_euler = away.to_track_quat("Z", "Y").to_euler()
     scene.world = bpy.data.worlds.new("sky")

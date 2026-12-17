@@ -15,7 +15,7 @@ from samples import emjson
 from test_plugin import _wait, window  # noqa: F401 - the fixture
 from test_recon_back import CONTEXT, RECON, SHIFT
 
-from ppg_blender_em import BlenderEmPlugin, blender, inbox, recon, recon_link, server
+from ppg_blender_em import BlenderEmPlugin, blender, inbox, recon, recon_guard, recon_link, server
 from ppg_blender_em import emjson as em
 from ppg_blender_em.recon import Ledger
 from ppg_blender_em.recon_guard import Refused
@@ -482,6 +482,19 @@ def test_a_card_says_where_a_plan_is_not_regular(pane):
                  "Pianta regolarizzata, scarto massimo 24 cm, medio 2 cm dai resti: può aver chiuso una rientranza o una sporgenza sulla curva del vano a est nel tratto a sud, a nord-est, "
                  "3,4 m da est in senso antiorario"):
         assert text in shown, text
+
+
+def test_a_card_says_how_the_axis_stands(pane):
+    """Upright on remains that lean, as they do, or as it was asked; a mark that cannot be read is no proposal of ours."""
+    pane.opened()
+    mark = {"degrees": 7.46, "towards": 2.0, "since": 2.0}
+    key = pane.propose("Muro", name="Torre", axis=[{"follows": False, **mark}, {"follows": True, **mark}, {"follows": None, **mark, "towards": 268}])
+    shown = said(pane.card(key))
+    for text in ("Alzato diritto: i resti pendono di circa 7 gradi verso est", "Segue l'inclinazione dei resti, che pendono di circa 7 gradi verso est",
+                 "Inclinato di circa 7 gradi verso sud"):
+        assert text in shown, text
+    for wrong in ({**mark}, {"follows": 1, **mark}, {"follows": True, **mark, "degrees": "7"}, "x"):
+        assert not recon_guard.an_axis(wrong)
 
 
 def test_numbers_are_written_as_in_the_language(pane, monkeypatch):

@@ -41,7 +41,7 @@ from .build import LATER, _name
 from .build import SAME_TIME as SAME  # equals, bonded_to
 from .emjson import (FIRST_EPOCH, OVERLAY, EmJsonError, Epoch, Matrix, Unit, check_overlay, graph_sections, load, overlay_path,
                      read_or_set_aside)
-from .recon_guard import CONTEXT, Refused, a_regularity
+from .recon_guard import CONTEXT, Refused, a_regularity, an_axis
 from .recon_private import model_name, plain_name, plain_words
 from .scene import Folders
 from .texts import number, t
@@ -119,6 +119,7 @@ class Proposal:
     form: dict = field(default_factory=dict)
     doubts: list[str] = field(default_factory=list)  # of its shape, found when it was proposed: always among the warnings
     regular: list[dict] = field(default_factory=list)  # the uneven plans of the remains, made regular or left: see recon_guard.regularity
+    axis: list[dict] = field(default_factory=list)  # of remains that lean, followed or not: see recon_guard.leaning_axis
 
     @property
     def to_choose(self) -> list[str]:
@@ -183,7 +184,7 @@ def _proposal(row) -> Proposal:
     def named(value) -> bool:
         return isinstance(value, dict) and all(isinstance(value.get(k), str) for k in ("id", "name"))
 
-    if not isinstance(p.regular, list) or not all(map(a_regularity, p.regular)):
+    if not all(isinstance(x, list) for x in (p.regular, p.axis)) or not all(map(a_regularity, p.regular)) or not all(map(an_axis, p.axis)):
         raise TypeError("a field of an unexpected type")
     if not texts([p.id, p.name, p.node_type, p.state, p.node_id, p.unit, p.site, p.graph_id, p.overlay, p.request, p.method, p.provider,
                   p.model, p.created, p.replaced_by]) or not all(map(texts, (p.objects, p.collections, p.warnings, p.doubts, p.left))) or \
@@ -626,7 +627,7 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
                      measures.get("volume_m3"), measures.get("height_m"), measures.get("box_footprint_m2"), method=given.get("method", ""),
                      later=bool(kept.get("later") if given.get("later") is None else given["later"]),
                      collections=list(given.get("collections") or []), approximate=bool(measures.get("approximate")),
-                     unit=old[0].unit if old else "", doubts=list(given.get("doubts") or []), regular=list(given.get("regular") or []))
+                     unit=old[0].unit if old else "", doubts=list(given.get("doubts") or []), regular=list(given.get("regular") or []), axis=list(given.get("axis") or []))
         _check(p)
         p.left = [n for n in dict.fromkeys(n for x in old for n in (*x.left, *x.objects)) if n not in mine and n not in deleted and
                   not any(n in x.objects for x in standing if x not in old)]
@@ -752,7 +753,7 @@ def _document(p: Proposal, epoch: Epoch, units: dict[str, str]) -> dict:
                   "completes": [units.get(u["id"], u["name"]) for u in p.completes], "rests_on": [units.get(u["id"], u["name"]) for u in p.rests_on],
                   "objects": p.objects, "volume_m3": p.volume, "height_m": p.height, "box_footprint_m2": p.footprint,
                   "approximate": p.approximate or None,
-                  "regular_plan": p.regular or None}
+                  "regular_plan": p.regular or None, "axis": p.axis or None}
     data = {"request": p.request, "provider": p.provider, "model": model_name(p.model), "date": p.created, "acquired": p.created[:10],
             "content_nature": "2d_object", "parameters": {k: v for k, v in parameters.items() if v is not None}}
     who = " ".join(x for x in (p.provider, model_name(p.model)) if x)

@@ -193,6 +193,64 @@ def test_a_battered_tower_goes_on_in_blender(studio, tmp_path):
 
 
 @alone
+def test_a_leaning_tower_goes_on_upright_or_along_its_axis(studio, tmp_path):
+    """An oval tower whose ground has given way, 7.5 degrees to the east, its outer face battered by 5: from its first three metres, as a survey
+    from above gives them, the two reconstructions the user may ask for, side by side."""
+    import shapely
+    from shapely.geometry import Polygon
+    from test_recon_batter import TAN, leaned, relief
+
+    from ppg_blender_em import recon_batter, recon_guard, recon_shapes
+
+    k = np.radians(np.arange(180) * 2)
+    oval = lambda a, b: Polygon(np.column_stack([np.cos(k) * a, np.sin(k) * b]))  # noqa: E731
+    whole, rng = recon_batter.Remains(*leaned(recon_shapes.prism(oval(5, 4.2).difference(oval(3.7, 2.9)), 0.0, 3.0, (5, 0)), 7.5, 0.0)), np.random.default_rng(4)
+
+    def height(x, y):
+        a, b = (c + rng.normal(0, 0.01, c.shape) for c in (x, y))
+        out = np.zeros(x.shape)
+        for z in np.linspace(0, 3, 120):
+            out[shapely.contains_xy(whole.at(z), a, b)] = z
+        return np.minimum(out, 3.0 - 0.6 * np.clip(np.sin(2 * np.arctan2(y, x)), 0, 1))
+
+    v, f = relief(height, half=7.0)
+    found = recon_batter.measured(recon_batter.Remains(v, f))
+    assert found["axis"][:2] == pytest.approx((7.5, 0), abs=2) and found["outer"][0] == pytest.approx(5, abs=1.5)
+    start = round(recon_shapes.standing(v, f)[1], 3)
+    shapes = []
+    for lean in (False, True):
+        steps = recon_guard.judge("solid", {"name": "Alzato", "outline": "Resti", "z": [start, 9.0], "batter": 5, "lean": lean}, {"collections": {RECON: True}}, RECON,
+                                  lambda name, z: recon_shapes.standing(v, f, z)[:2], lambda name: found["axis"]).steps
+        shapes.append([steps[0]["args"]["location"], steps[1]["args"]["verts"], steps[1]["args"]["faces"]])
+    told = studio.user("""
+        import bmesh, math
+        out = []
+        for k, (shape, x) in enumerate(zip(shapes, (-7, 7))):
+            for name, into, at, v, f in ((f"Resti {k}", "PPG Proxy", (0, 0, 0), *remains), (f"Alzato {k}", RECON, *shape)):
+                make(name, (1, 1, 1), (at[0] + x, *at[1:]), into)
+                mesh = bpy.data.meshes.new(name)
+                mesh.from_pydata(v, [], f)
+                assert not mesh.validate()
+                bpy.data.objects[name].data = mesh
+                mesh.shade_smooth()
+                mesh.set_sharp_from_angle(angle=math.radians(30))
+            m = bmesh.new()
+            m.from_mesh(mesh)
+            ends = [[v.co.x for v in m.verts if abs(v.co.z - z) < 1e-3] for z in (min(v.co.z for v in m.verts), max(v.co.z for v in m.verts))]
+            out.append([m.calc_volume(signed=True), all(e.is_contiguous for e in m.edges), *((min(e) + max(e)) / 2 for e in ends)])
+        for o in bpy.context.scene.objects:
+            o.hide_render = o.name[:-2] not in ("Resti", "Alzato")
+        bpy.context.view_layer.update()
+        daylight(path, away=(-0.25, -0.9, 0.42))
+    """, RECON=RECON, remains=[v.tolist(), f.tolist()], shapes=shapes, path=str(
+        picture := Path(os.environ.get("PPG_TEST_PICTURES") or tmp_path) / "leaning-towers.png"))
+    upright, along = told
+    assert upright[1] and along[1] and along[0] == pytest.approx(upright[0], rel=1e-4) and picture.stat().st_size > 10_000
+    assert upright[3] - upright[2] == pytest.approx(0, abs=0.02)
+    assert along[3] - along[2] == pytest.approx((9.0 - start) * TAN(found["axis"].degrees), abs=0.02)
+
+
+@alone
 def test_an_object_sent_by_hand_is_the_hypothesis_it_is_of(studio, site):
     """*Invia al programma*, with the collections of a real Blender: also in the collection of an epoch, and of the environment."""
     sent = studio.user("""

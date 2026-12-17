@@ -460,8 +460,8 @@ def test_the_model_does_not_ask_for_it_by_itself(session, blender):
         assert "l'utente" in error and "regular" in error and "US12" in error
     session.request = "Alza il muro, con la pianta regolare anche se la nicchia si perde"
     run(session, "build", tool="solid", arguments={**call, "name": "Detto", "regular": True}, epoch="Fase II")
-    session.request = ""
     session.new_turn()
+    session.request = "Sì, rendila regolare"
     note = run(session, "build", tool="solid", arguments={**call, "name": "Deciso", "regular": True}, epoch="Fase II")["notes"][0]
     assert "regolarizzata" in note and "rientranza" in note and "lato nord" in note and len(built(blender)[0]) == 8
     mark = json.loads(marks(blender)[-1])
@@ -470,6 +470,7 @@ def test_the_model_does_not_ask_for_it_by_itself(session, blender):
 
 def test_asked_from_the_start_it_is_made(session, blender):
     recess(blender)
+    session.request = "Alza il muro, con la pianta regolare"
     run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US12", "z": [1.5, 4.5], "regular": True}, epoch="Fase II")
     assert len(built(blender)[0]) == 8
 

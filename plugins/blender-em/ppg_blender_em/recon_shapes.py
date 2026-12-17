@@ -107,6 +107,14 @@ def prism(plan, low: float, high: float, batter=(0.0, 0.0), since: float | None 
     return verts, faces
 
 
+def sheared(shape: Shape, way, since: float) -> Shape:
+    """``shape`` on an axis that goes aside by ``way`` (x, y) at every metre above the height ``since``, where it stays: level by level it
+    is the same, and its volume too."""
+    v = np.array(shape[0], float)
+    v[:, :2] += (v[:, 2:] - since) * np.asarray(way, float)
+    return v.tolist(), shape[1]
+
+
 def _band(inner: float, outer: float, start: float, end: float) -> tuple[np.ndarray, np.ndarray, bool]:
     """The corners (u, v) of the two edges of a ring about the origin, and whether it goes all round."""
     whole = end - start >= 360 - ROUND
@@ -329,7 +337,7 @@ def standing(vertices, faces, z: float | None = None):
 def plan(vertices, faces, z: float | None = None) -> dict | None:
     """What the model is told of the remains of a unit: their heights, the outline and the holes - of each of their ``parts`` when
     they are in several - at the height ``z`` or, without it, at the top of what is whole (``outline_z``; a layer is seen from
-    above, and has none), the circle of a curved wall, and the batter of the faces."""
+    above, and has none), the circle of a curved wall, the batter of the faces, and how the whole leans (``axis``)."""
     polygon, at, remains = standing(vertices, faces)
     if z is not None:
         polygon, at = remains.at(z), float(z)
@@ -340,7 +348,10 @@ def plan(vertices, faces, z: float | None = None) -> dict | None:
     out = {"z": _round([remains.low, remains.high]), **({} if at is None else {"outline_z": round(at, 3)}), "area_m2": round(polygon.area, 3)}
     if remains.top is not None:
         out["batter"] = {}
-        for side, found in recon_batter.measured(remains, circle).items():
+        measured = recon_batter.measured(remains, circle)
+        if axis := measured.pop("axis", None):
+            out["axis"] = {"lean_deg": round(axis.degrees, 1), "towards_deg": round(axis.towards, 1) % 360}
+        for side, found in measured.items():
             if isinstance(found, str):
                 out["batter"][f"{side}_deg"] = t("non misurabile: ", "not measurable: ") + (
                     t("i resti sono troppo bassi", "the remains are too low") if found == "low" else t("le facce sono troppo irregolari", "the faces are too uneven"))
@@ -356,4 +367,4 @@ def plan(vertices, faces, z: float | None = None) -> dict | None:
             **({"parts_left_out": len(parts) - PIECES} if len(parts) > PIECES else {})}
 
 
-__all__ = ["arch", "cell", "circle", "corners", "footprint", "older", "plan", "prism", "ring", "rises", "sheet", "simple", "standing", "thick", "tidy"]
+__all__ = ["arch", "cell", "circle", "corners", "footprint", "older", "plan", "prism", "ring", "rises", "sheared", "sheet", "simple", "standing", "thick", "tidy"]

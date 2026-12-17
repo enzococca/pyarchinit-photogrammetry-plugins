@@ -29,13 +29,14 @@ from pathlib import Path
 
 import numpy as np
 
-from . import recon_rooms, recon_shapes
+from . import recon_batter, recon_consent, recon_rooms, recon_shapes
 from .emjson import Epoch, Matrix, Unit, _parsed
 from .inbox import world_of
 from .mcp_client import _without_folders
 from .recon import TYPES, Ledger, live, propose
-from .recon_guard import (CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, NUM, OBJECT, RECON, REGULAR, Refused,
-                          a_regularity, absent, fields, guard, inspected, judge, marked, matches, meant, read_scene, reserved, said, tidy, with_shapes)
+from .recon_guard import (AXIS, CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, NUM, OBJECT, RECON, REGULAR, Refused,
+                          a_regularity, absent, an_axis, compass, fields, guard, inspected, judge, marked, matches, meant, read_scene, reserved, said, tidy,
+                          with_shapes)
 from .recon_originals import MARKS, of_another, originals, refuse_unsure
 from .texts import t
 
@@ -50,7 +51,7 @@ STEP = "ppg_step"  # custom property of PPG Ricostruzioni: the last build
 _DEAD = re.compile(r"no (reachable )?Blender|Lost the connection to Blender|no instance with pid", re.IGNORECASE)
 _HIDDEN = re.compile(r"shift|epsg|geo_?position|(^|_)crs(_|$)", re.IGNORECASE)  # where the scene lies on Earth
 # the custom properties that serve the live link, not the reader
-_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original", "called", "number", "regular")}
+_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original", "called", "number", "regular", "axis")}
 
 
 def _dead() -> Refused:
@@ -226,7 +227,8 @@ class LiveSession:
         self._token, self._count = uuid.uuid4().hex[:8], 0
         self._builds: list[_Build] = []
         self._doubted: set[tuple] = set()  # the proposals refused once, by turn
-        self._undecided: set[str] = set()  # the units whose plan was left as it is in this request: the user decides
+        self._undecided: set[tuple[str, str]] = set()  # what was left to the user in this request: see recon_guard.Plan
+        self._offered: set[tuple[str, str]] = set()  # in the one before
         self._deleted: set[str] = set()  # by the builds of this session
         self._late: _Build | None = None  # sent, and not known to have ended
         self._lock = threading.Lock()
@@ -240,7 +242,7 @@ class LiveSession:
     def new_turn(self) -> None:
         """A new request of the user: what is built from now on is what it proposes."""
         self.turn_objects = []
-        self._undecided = set()
+        self._undecided, self._offered = set(), self._undecided
         self._turn += 1
 
     def run(self, tool: str, arguments: dict) -> dict:
@@ -576,6 +578,11 @@ class LiveSession:
             leans = [found.get("batter", {}).get(f"{side}_deg", 0.0) for side in ("outer", "inner")]
             if not any(isinstance(k, str) for k in leans) and max(map(abs, leans)) >= 1:
                 found = {"raise_with": {"outline": name, "batter": leans}, **found}  # ready to use: a model that works the radii out gets them wrong
+            if lean := found.get("axis"):
+                batter = leans[0] if not isinstance(leans[0], str) else 0
+                lean["says"] = t("«{0}» pende di circa {1} gradi verso {2}; {3}. Un solido si alza comunque diritto: lean=true, perché segua l'inclinazione, solo se l'utente lo chiede",
+                                 "'{0}' leans by about {1} degrees to the {2}; {3}. A solid is raised upright all the same: lean=true, for it to follow the lean, only when the user asks for it").format(
+                    name, round(lean["lean_deg"]), compass(lean["towards_deg"]), t("scarpa {0} gradi", "batter {0} degrees").format(round(batter)) if batter >= 1 else t("senza scarpa", "no batter"))
             rows.append({"object": name, **found})
         return {"plans": rows, **({"left_out": [*names][10:]} if len(names) > 10 else {})}
 
@@ -687,6 +694,10 @@ class LiveSession:
                 out["arguments"] = {k: v for k, v in out["arguments"].items() if k != key}
         return out
 
+    def _allowed(self, what: str, unit: str) -> bool:
+        """Whether the user wants what is theirs to decide of a ``unit``: the request asks for it, or says yes to what was left to them."""
+        return recon_consent.asks(what, self.request) or (what, unit) in self._offered and (recon_consent.agrees(self.request) or not self.request.strip())
+
     def _build(self, arguments: dict) -> dict:
         arguments = self._meant(arguments)
         words = said(lambda v: isinstance(v, str), "un testo", "a text")
@@ -712,8 +723,15 @@ class LiveSession:
                 raise Refused(t("«{0}» visto dall'alto non copre nulla", "'{0}' covers nothing seen from above").format(name[:80]))
             return found, at
 
-        # a request that speaks of it has decided
-        plan = judge(arguments["tool"], arguments["arguments"], scene, into, outline, () if re.search(r"\bregol|\bregular", self.request, re.IGNORECASE) else self._undecided)
+        leans: dict[str, recon_batter.Lean | None] = {}
+
+        def axis(name: str):
+            if name not in leans:
+                remains = recon_batter.Remains(*self._proxy(name, scene["objects"]))
+                leans[name] = recon_batter.measured(remains, recon_shapes.circle).get("axis") if remains.top is not None else None
+            return leans[name]
+
+        plan = judge(arguments["tool"], arguments["arguments"], scene, into, outline, axis, self._allowed)
         # the name goes to the mesh too, or to the curve
         taken = {*plan.names} - self._free(("object", "mesh", "curve"), plan.names)
         if taken:
@@ -878,10 +896,11 @@ class LiveSession:
         proposal = {"name": arguments["name"].strip(), "type": kind, "part": part, "later": arguments.get("later"), "epoch": ref(epoch),
                     "completes": completes, "rests_on": rests_on, "method": arguments["method"].strip(), "objects": names,
                     "measures": self._measures(names)}
-        marks = sorted(filter(None, (_mark_of(known[n]["props"].get(REGULAR)) for n in names)), key=lambda m: m["greatest_m"])
-        worst = {m["made"]: m for m in marks}  # one left as it is, one made regular
-        if worst:
-            proposal["regular"] = [worst[k] for k in sorted(worst)]
+        for key, prop, right, kind, size in (("regular", REGULAR, a_regularity, "made", "greatest_m"), ("axis", AXIS, an_axis, "follows", "degrees")):
+            marks = sorted(filter(None, (_mark_of(known[n]["props"].get(prop), right) for n in names)), key=lambda m: m[size])
+            worst = {m[kind]: m for m in marks}  # one left as it is, one made regular; one upright, one that leans
+            if worst:
+                proposal[key] = [worst[k] for k in sorted(worst, key=str)]
         taken = self.propose({**proposal, "doubts": [*filled.values()], "deleted": sorted(self._deleted - {*known}), "built_in": ref(built), "collections": sorted({c for n in names for c in known[n]["collections"]})})
         if "error" in taken:
             return {"error": taken["error"]}
@@ -917,6 +936,13 @@ class LiveSession:
         names = [n for n in names if known[n]["type"] == "MESH" and not recon_rooms.covers(n)]
         if not names or recon_rooms.covers(title, 2) or recon_shapes.older():
             return {}
+        ways = {n: (recon_batter.Lean(mark["degrees"], mark["towards"], False).way(), mark["since"]) for n in names
+                if (mark := _mark_of(known[n]["props"].get(AXIS), an_axis)) and mark["follows"] is not False}
+
+        def inside(name: str, points: np.ndarray) -> np.ndarray:  # the rooms go aside with the walls
+            way, since = ways.get(name, (np.zeros(2), 0.0))
+            return self._inside(name, points + np.column_stack([(points[:, 2:] - since) * way, np.zeros(len(points))]))
+
         called, out = {u["id"]: u["name"] for u in units}, {}
         for proxy, o in known.items():
             unit = str(o["props"].get(LINK + "node_id"))
@@ -927,7 +953,7 @@ class LiveSession:
             except Refused:  # changed in Blender: its plan is not known
                 continue
             rooms = recon_rooms.rooms(plan) if plan is not None else []
-            count = recon_rooms.closed([recon_rooms.points(r) for r in rooms], self._boxes(names), self._inside) if rooms else 0
+            count = recon_rooms.closed([recon_rooms.points(r) for r in rooms], self._boxes(names), inside) if rooms else 0
             if count:
                 out[proxy] = (t("riempie 1 vano della pianta di {1}", "fills 1 room of the plan of {1}") if count == 1 else
                               t("riempie {0} vani della pianta di {1}", "fills {0} rooms of the plan of {1}")).format(count, called[unit])
@@ -1004,13 +1030,13 @@ class LiveSession:
         return out
 
 
-def _mark_of(text) -> dict | None:
-    """What the mark of a solid says of its plan: see :func:`.recon_guard.regularity`."""
+def _mark_of(text, right: Callable[[object], bool]) -> dict | None:
+    """What the mark of a solid says, when it is ``right``: see :func:`.recon_guard.regularity` and :func:`.recon_guard.leaning_axis`."""
     try:
         mark = json.loads(str(text or ""))
     except ValueError:
         return None
-    return mark if a_regularity(mark) else None
+    return mark if right(mark) else None
 
 
 # -- the tools offered -----------------------------------------------------------------------------
@@ -1045,7 +1071,7 @@ def _offered() -> list[tuple[str, str, dict]]:
          "Measure in Blender, changing nothing. action: plan (the proxies of units in objects: outline as [x, y] corners at outline_z - "
          "the top of what is whole, or the height z when you give it -, "
          "z [bottom, top], area, holes - the rooms inside the walls - and, for a round or curved wall, its circle: centre, inner and outer radius, from "
-         "which to which degree it stands, anticlockwise from x - outline, holes and radii are those at outline_z, so a solid that starts there takes them as they are -; remains in separate stretches come as parts, each with its own; batter: how many degrees the outer faces and the inner ones lean into the wall going up, and their spread from stretch to stretch, or words when one batter does not describe them; raise_with, when they lean: outline and batter for a solid that goes on as they do, better than radii worked out: start from this), bounds (boxes of objects), distance (first two objects), raycast (origin, "
+         "which to which degree it stands, anticlockwise from x - outline, holes and radii are those at outline_z, so a solid that starts there takes them as they are -; remains in separate stretches come as parts, each with its own; batter: how many degrees the outer faces and the inner ones lean into the wall going up, and their spread from stretch to stretch, or words when one batter does not describe them; axis, when the whole leans as a tower whose ground gave way: how many degrees and where to, the batter being that of the faces about it: tell the user; raise_with, when they lean: outline and batter for a solid that goes on as they do, better than radii worked out: start from this), bounds (boxes of objects), distance (first two objects), raycast (origin, "
          "direction or rays), nearest (points), surface_sample (heights of a surface on a grid), section (cut by the plane through "
          "origin of normal direction), overlaps, islands, placement (objects on ground), check (closed mesh, volume with "
          "profile=print), camera_pick. Measure the remains before you build on them.",
@@ -1076,7 +1102,9 @@ def _offered() -> list[tuple[str, str, dict]]:
          "of it moves by more than 10 cm; the answer tells you that it was done and how far it is from the remains (when it does not, it was not done, and you do not say it was), or that "
          "the plan was left as it is and where a recess or a projection may be: tell the user. regular=true, which may close it, only when the user asks for it; regular=false to keep every bump; batter for walls that lean: how many degrees from the vertical the outer faces go into the wall going up, "
          "or [outer, inner] when those of the rooms lean too (a negative number leans out of the wall: a room closes going up; of a straight wall all the faces are outer); to go on as "
-         "the remains do give their name as outline and the outer_deg of plan as batter; ring {centre [x, y], inner, outer, from, "
+         "the remains do give their name as outline and the outer_deg of plan as batter; on remains that lean as a whole (axis in plan) a solid is raised upright all the "
+         "same, and the answer says so: tell the user, and that it can follow them; lean=true (as the remains; [degrees, direction anticlockwise from x] for another) only when "
+         "the request of the user says that it is to lean; ring {centre [x, y], inner, outer, from, "
          "to} with z, and batter if it leans - radii in metres at the bottom, degrees anticlockwise from x: what is missing of a wall standing from 35 to 250 goes from 250 to 395; "
          "arch {centre [x, y, z], inner, outer, along [x, y], depth}: centre in the middle of the opening and of the depth, at the height of "
          "the springers; inner half the opening; along the direction from one springer to the other\n"

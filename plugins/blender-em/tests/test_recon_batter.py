@@ -305,17 +305,49 @@ def sides(height, *lean) -> tuple:
 
 
 def test_faces_that_lean_differently_have_no_one_batter():
-    """Between two faces, one of 8 degrees and one upright, there is no batter of 0 with a spread of 4; nor in a wall tilted as a whole."""
-    for lean, low, high in (((0, 0, 8, 0), 0, 8), ((8, 0, 0, 0), 0, 8), ((-3, 0, 3, 0), -3, 3), ((-8, 0, 8, 0), -8, 8), ((6, 0, 1, 0), 0, 6)):
-        found = recon_batter.measured(recon_batter.Remains(*sides(1.5, *lean)))["outer"]
-        assert isinstance(found, recon_batter.Apart) and found == pytest.approx((low, high), abs=1.1), lean
+    """Between two faces, one of 8 degrees and one upright, there is no batter of 0 with a spread of 4."""
+    for lean, low, high in (((0, 0, 8, 0), 0, 8), ((8, 0, 0, 0), 0, 8), ((6, 0, 1, 0), 0, 6)):
+        found = recon_batter.measured(recon_batter.Remains(*sides(1.5, *lean)))
+        assert isinstance(found["outer"], recon_batter.Apart) and found["outer"] == pytest.approx((low, high), abs=1.1) and "axis" not in found, lean
     for lean, want in (((8, 8, 8, 8), 8), ((0, 0, 0, 0), 0), ((5.5, 5, 4.5, 5), 5)):
-        assert recon_batter.measured(recon_batter.Remains(*sides(1.5, *lean)))["outer"][0] == pytest.approx(want, abs=0.6)
-    v, f = mesh(recon_shapes.prism(TOWER, 0.0, 2.0, (5, 0)))
-    v[:, 0] += v[:, 2] * TAN(4)  # the whole tower tilted
-    found = recon_batter.measured(recon_batter.Remains(v, f))
-    assert found["outer"] == pytest.approx((1, 9), abs=0.8) and found["inner"] == pytest.approx((-4, 4), abs=0.8)
-    assert all(isinstance(k, recon_batter.Apart) for k in found.values())
+        found = recon_batter.measured(recon_batter.Remains(*sides(1.5, *lean)))
+        assert found["outer"][0] == pytest.approx(want, abs=0.6) and "axis" not in found
+
+
+def test_a_wall_that_leans_as_a_whole():
+    """Its ends say so: they stay as they are, while one face leans out as much as the other goes in."""
+    for lean, batter, axis in (((-3, 0, 3, 0), 0, 3), ((-8, 0, 8, 0), 0, 8), ((-3, 4, 11, 4), 4, 7)):
+        found = recon_batter.measured(recon_batter.Remains(*sides(1.5, *lean)))
+        assert found["outer"] == pytest.approx((batter, 0), abs=0.6) and found["axis"][:2] == pytest.approx((axis, 270), abs=0.6), lean
+
+
+@pytest.mark.parametrize("plan", [ROUND, OVAL, TOWER, rectangle(0, 0, 6, 5).difference(rectangle(1, 1, 5, 4))], ids=["round", "oval", "two rooms", "room"])
+@pytest.mark.parametrize("high", [3.0, 10.0])
+@pytest.mark.parametrize("batter", [0.0, 5.0])
+@pytest.mark.parametrize("axis", [2.0, 7.5, 12.0])
+def test_a_tower_that_leans_has_its_batter_and_the_lean_of_its_axis(plan, high, batter, axis):
+    shape = recon_shapes.prism(plan, 0.0, high if plan is not TOWER else 3.0, (batter, 0))
+    for clean in (True, False):
+        found = recon_batter.measured(recon_batter.Remains(*(leaned(shape, axis) if clean else seen_from_above(shape, axis))))
+        near = 0.3 if clean else 1.8  # in 3 m two degrees are 10 cm, two cells
+        assert found["outer"][0] == pytest.approx(batter, abs=near) and found["inner"][0] == pytest.approx(0, abs=near), clean
+        assert found["axis"].degrees == pytest.approx(axis, abs=near) and found["axis"].towards == pytest.approx(30, abs=1 if clean else 35 / axis), clean
+        if clean or axis > batter + 2:
+            assert found["axis"].hidden is not clean
+
+
+def test_a_rough_survey_leaves_specks_that_face_nothing():
+    """Four centimetres of noise: bits of the top stand apart from it, and at the levels below there is no face of theirs."""
+    found = recon_batter.measured(recon_batter.Remains(*seen_from_above(recon_shapes.prism(OVAL, 0.0, 7.0, (2.5, 0)), 7.8, noise=0.04)))
+    assert found["axis"][:2] == pytest.approx((7.8, 30), abs=2) and found["outer"][0] == pytest.approx(2.5, abs=1.5)
+
+
+def test_a_tower_that_stands_upright_has_no_lean():
+    for seed in range(6):
+        rng = np.random.default_rng(seed)
+        rough = lambda x, y: wall(np.hypot(x, y) + rng.normal(0, 0.02, x.shape), 0, 2.0, 6)  # noqa: B023, E731
+        found = recon_batter.measured(recon_batter.Remains(*relief(rough)))
+        assert "axis" not in found and found["outer"][0] == pytest.approx(6, abs=1)
 
 
 def test_faces_that_lean_differently_in_a_survey():
@@ -344,6 +376,12 @@ def test_no_batter_where_there_is_none_to_tell():
         return np.minimum(1.5, np.maximum(0, (4 - np.hypot(x, y)) / np.maximum(0.02, broken[a])))
 
     assert recon_batter.measured(recon_batter.Remains(*relief(height)))["outer"] == "rough"
+
+
+def test_faces_that_have_nothing_below_them(monkeypatch):
+    remains = recon_batter.Remains(*mesh(recon_shapes.prism(ROUND, 0.0, 2.0)))
+    monkeypatch.setattr(recon_batter, "_behind", lambda face, *more: np.full(len(face.places), np.nan))
+    assert recon_batter.measured(remains) == {"outer": "rough"}
 
 
 def test_an_uneven_top_has_no_holes():
