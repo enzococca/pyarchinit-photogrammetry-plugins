@@ -25,7 +25,8 @@ OURS = "ppg_look_light"  # on the sun, its light and the world that are made her
 
 NEAR, PART, TOP = 0.05, 0.2, 0.4  # a proxy is shown by a model so near, in metres, for this part of what can be seen of it, or of its top; a
 # thin one so near as a third of its thickness
-AGREE = 0.7  # how alike the way the surfaces look must be, as a cosine: those of a cut that narrows going down are some degrees off
+AGREE = 0.5  # how alike the way the surfaces look must be, as a cosine: those of a cut that narrows going down are some degrees off, those of
+# rough masonry many
 BESIDE = 0.01  # metres: what is nearest to a point and further than this along the surface is beside it
 POINTS = 400  # where that is looked at, on a proxy
 _SHOWN: dict = {}  # what was found, for a shape in its place and a model

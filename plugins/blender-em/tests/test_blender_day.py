@@ -183,6 +183,25 @@ def test_a_wall_shown_by_one_face_that_leans_is_hidden(dig, degrees):
     assert dig.run("out = bpy.data.objects['P0'].hide_get()") is True
 
 
+@pytest.mark.parametrize("rough", ["noise", "stones"])
+def test_a_rough_wall_shown_by_one_face_is_hidden(dig, rough):
+    """A mesh of 1.5 cm with a centimetre of noise, or stones standing 5 cm proud every 20 cm: its normals go every way about the face."""
+    step = 0.015
+    u, z = np.meshgrid(np.arange(0, 4 + step / 2, step), np.arange(0, 1.6 + step / 2, step))
+    if rough == "noise":
+        y = np.random.default_rng(2).normal(0, 0.01, u.shape)
+    else:
+        y = -0.05 * np.abs(np.sin(np.pi * u / 0.2) * np.sin(np.pi * z / 0.2)) ** 0.25  # stones standing out of the mortar, on the face of the proxy
+    v = np.column_stack([u.ravel(), y.ravel(), z.ravel()])
+    nu, nz = u.shape[1], u.shape[0]
+    k = (np.arange(nz - 1)[:, None] * nu + np.arange(nu - 1)[None]).ravel()
+    f = np.column_stack([k, k + 1, k + nu + 1, k + nu]).tolist()
+    box = prism(np.array([[0, 0], [4, 0], [4, 0.7], [0, 0.7]], float), 0.0, 1.6)
+    dig.run(PLACED, cut=[v.tolist(), f], shapes=[[box[0].tolist(), box[1]]], at=(dig.at + [40, 0, 0]).tolist())
+    dig.show(True)
+    assert dig.run("out = bpy.data.objects['P0'].hide_get()") is True
+
+
 @pytest.mark.parametrize("thick", [0.03, 0.04])
 def test_a_thin_floor_that_was_dug_is_seen(dig, thick):
     """The model has what was under it, three centimetres lower; one that is still there is shown by the model."""
