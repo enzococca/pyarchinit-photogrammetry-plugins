@@ -1316,6 +1316,9 @@ class _Judge:
             args["parent"] = parent = self.one(parent, "parent")
             if parent in names or parent in self.below(names):
                 raise Refused(t("«{0}» non può dipendere da sé stesso", "'{0}' cannot hang from itself").format(parent))
+            # however the parent is turned, which is not known here: where the server keeps its place from the parent, it would tilt
+            self.kept([*names, *self.below(names)], "non si fa dipendere da un altro oggetto, che girato lo inclinerebbe",
+                      "it is not made to hang from another object, which would tilt it once turned")
         for name in names:
             self.objects[name]["parent"] = parent or None
         self.changed(names)  # where it is counts from another place now

@@ -69,10 +69,8 @@ def test_nor_in_the_build_that_raises_it(session, blender):
 def test_nor_through_what_it_hangs_from(session, blender):
     """An empty it is parented to is not tilted either."""
     raised(session, blender)
-    run(session, "build", tool="batch", arguments={"steps": [
-        {"op": "object", "args": {"action": "create", "kind": "empty", "name": "Perno"}},
-        {"op": "object", "args": {"action": "parent", "objects": ["Rialzo"], "parent": "Perno"}}]}, epoch="Fase II")
-    blender.objects["Rialzo"]["parent"] = "Perno"
+    run(session, "build", tool="object", arguments={"action": "create", "kind": "empty", "name": "Perno"}, epoch="Fase II")
+    blender.objects["Rialzo"]["parent"] = "Perno"  # as the user did in Blender
     for arguments in ({"action": "transform", "objects": ["Perno"], "rotation": [0, 7.5, 0]}, {"action": "drape", "objects": ["Perno"], "surface": ["Rilievo"], "align_normal": True}):
         error = refused(session, blender, "object", arguments)
         assert "soltanto l'utente" in error and "«Rialzo»" in error
@@ -176,3 +174,23 @@ def test_no_copies_of_a_solid_with_a_button_are_scattered(session, blender):
     blender.objects["Muro"]["props"]["ppg_call"] = json.dumps({"tool": "solid", "arguments": {"name": "Muro", "outline": "US12", "z": [0.8, 3.0]}})
     error = refused(session, blender, "object", {"action": "scatter", "objects": ["Muro"], "surface": ["Rilievo"], "count": 3})
     assert "non se ne spargono copie" in error and "duplicalo" in error
+
+
+def test_it_is_not_hung_from_anything(session, blender):
+    """A parent that is turned would tilt it, where the server keeps its place from the parent: not from one made tilted in the same
+    batch, nor from one that is there, nor through what it hangs from already. Others may hang from it, and it may be set free."""
+    raised(session, blender)
+    for kind in ("empty", "cube"):
+        error = refused(session, blender, "batch", {"steps": [
+            {"op": "object", "args": {"action": "create", "kind": kind, "name": "Storto", "rotation": [0, 7.5, 0]}},
+            {"op": "object", "args": {"action": "parent", "objects": ["Rialzo"], "parent": "Storto"}}]})
+        assert "Passo 2" in error and "soltanto l'utente" in error and "«Segui l'asse dei resti»" in error and "«Rialzo»" in error, error
+    run(session, "build", tool="batch", arguments={"steps": [{"op": "object", "args": {"action": "create", "kind": "empty", "name": n, "rotation": [0, 7.5, 0]}}
+                                                             for n in ("Storto", "Perno")]}, epoch="Fase II")
+    assert "soltanto l'utente" in refused(session, blender, "object", {"action": "parent", "objects": ["Rial*"], "parent": "Storto"})
+    blender.objects["Rialzo"]["parent"] = "Perno"  # as the user did in Blender
+    error = refused(session, blender, "object", {"action": "parent", "objects": ["Perno"], "parent": "Storto"})
+    assert "soltanto l'utente" in error and "«Rialzo»" in error
+    assert "ppg_call" in blender.objects["Rialzo"]["props"]
+    run(session, "build", tool="object", arguments={"action": "parent", "objects": ["Storto"], "parent": "Rialzo"}, epoch="Fase II")
+    run(session, "build", tool="object", arguments={"action": "parent", "objects": ["Rialzo"], "parent": ""}, epoch="Fase II")
