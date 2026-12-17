@@ -261,6 +261,31 @@ def sent(session, blender, call):
     return steps(blender)
 
 
+def test_a_curve_in_the_wrong_field_is_shown_the_right_one(session, blender):
+    curve = {"centre": [4, 7], "inner": 2, "outer": 2.5, "from": 250, "to": 390}
+    assert "«ring»" in session.run("build", {"tool": "solid", "arguments": {"name": "A", "outline": curve, "z": [0, 1]}})["error"]
+
+
+def test_text_that_is_not_json_is_said_so(session, blender):
+    for arguments in ('{"steps": [{"op": "solid"}}]}', "steps"):
+        assert "JSON" in session.run("build", {"tool": "batch", "arguments": arguments})["error"]
+    assert "true" in session.run("build", {"tool": "batch", "arguments": {"steps": []}, "context": "forse"})["error"]
+
+
+def test_the_answer_of_a_solid_is_of_its_mesh(session, blender):
+    plain = blender._batch
+
+    def batch(a):
+        answer = plain(a)
+        for s, r in zip(a["steps"], answer["data"]["results"]) if a.get("atomic") else ():
+            r["text"] = s["args"].get("op") or s["op"]
+        return answer
+
+    blender._batch = batch
+    said = run(session, "build", tool="solid", arguments={"name": "A", "outline": "US12", "z": [0, 1]})
+    assert [s["text"] for s in said["steps"]] == ["set_geometry"]
+
+
 def test_slips_that_have_one_meaning(session, blender):
     cube = {"action": "create", "kind": "cube", "name": "Muro"}
     made = sent(session, blender, {"tool": "batch", "arguments": {"epoch": "Fase II", "steps": [{"op": "object", "args": cube}]}})

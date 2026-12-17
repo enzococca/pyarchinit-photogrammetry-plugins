@@ -241,7 +241,7 @@ def read_scene(ask: Callable[[str, dict], dict], mentioned: Iterable[str] = ()) 
 
 # -- values ----------------------------------------------------------------------------------------
 
-def _said(check: Callable, it: str, en: str) -> Callable:
+def said(check: Callable, it: str, en: str) -> Callable:
     """``check`` with what it wants in words, for who gave it something else."""
     check.wants = (it, en)
     return check
@@ -254,11 +254,11 @@ def wants(check) -> str:
 def _number(low: float = -1e6, high: float = 1e6) -> Callable:
     def check(v) -> bool:
         return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and low <= v <= high
-    return _said(check, f"un numero da {low:g} a {high:g}", f"a number from {low:g} to {high:g}")
+    return said(check, f"un numero da {low:g} a {high:g}", f"a number from {low:g} to {high:g}")
 
 
 def _int(low: int, high: int) -> Callable:
-    return _said(lambda v: isinstance(v, int) and not isinstance(v, bool) and low <= v <= high,
+    return said(lambda v: isinstance(v, int) and not isinstance(v, bool) and low <= v <= high,
                  f"un intero da {low} a {high}", f"an integer from {low} to {high}")
 
 
@@ -269,7 +269,7 @@ def _bool(v) -> bool:
 def _list(check: Callable, low: int = 0, high: int = 1000) -> Callable:
     it, en = getattr(check, "wants", ("valori", "values"))
     many = f"{low}" if low == high else f"{low}-{high}"
-    return _said(lambda v: isinstance(v, (list, tuple)) and low <= len(v) <= high and all(check(x) for x in v),
+    return said(lambda v: isinstance(v, (list, tuple)) and low <= len(v) <= high and all(check(x) for x in v),
                  f"un elenco ({many}) di: {it}", f"a list ({many}) of: {en}")
 
 
@@ -278,7 +278,7 @@ def _text(v, size: int = 200) -> bool:
 
 
 def _one(*values: str) -> Callable:
-    check = _said(lambda v: isinstance(v, str) and v in values, "uno tra " + ", ".join(values), "one of " + ", ".join(values))
+    check = said(lambda v: isinstance(v, str) and v in values, "uno tra " + ", ".join(values), "one of " + ", ".join(values))
     check.values = values
     return check
 
@@ -288,15 +288,15 @@ def _enum(v) -> bool:
     return isinstance(v, str) and re.fullmatch(r"[A-Z][A-Z0-9_]*", v) is not None
 
 
-_said(_bool, "true o false", "true or false")
-_said(_text, "un testo breve su una riga", "a short text on one line")
-_said(_enum, "un valore di Blender, in maiuscolo", "a value of Blender, in capitals")
+said(_bool, "true o false", "true or false")
+said(_text, "un testo breve su una riga", "a short text on one line")
+said(_enum, "un valore di Blender, in maiuscolo", "a value of Blender, in capitals")
 
 
 NUM, POS, UNIT = _number(), _number(0), _number(0, 1)
-VEC3, VEC2 = _said(_list(NUM, 3, 3), "[x, y, z]", "[x, y, z]"), _said(_list(NUM, 2, 2), "[a, b]", "[a, b]")
-COLOR = _said(_list(UNIT, 3, 4), "[r, g, b] o [r, g, b, a] da 0 a 1", "[r, g, b] or [r, g, b, a] from 0 to 1")
-NAMES = _said(_list(lambda v: _text(v) and bool(v.strip()), 1, 1000), "un elenco di nomi", "a list of names")
+VEC3, VEC2 = said(_list(NUM, 3, 3), "[x, y, z]", "[x, y, z]"), said(_list(NUM, 2, 2), "[a, b]", "[a, b]")
+COLOR = said(_list(UNIT, 3, 4), "[r, g, b] o [r, g, b, a] da 0 a 1", "[r, g, b] or [r, g, b, a] from 0 to 1")
+NAMES = said(_list(lambda v: _text(v) and bool(v.strip()), 1, 1000), "un elenco di nomi", "a list of names")
 _ANY = object()  # checked by the code of the action
 
 # the options of the add operators that are only numbers and flags
@@ -426,10 +426,10 @@ OBJECT = {
     "delete": {"objects": NAMES, "include_children": _bool},
     "parent": {"objects": NAMES, "parent": _ANY},
     "join": {"objects": NAMES},
-    "apply": {"objects": NAMES, "options": _said(lambda v: isinstance(v, dict) and all(k in _PLACE and _bool(x) for k, x in v.items()),
+    "apply": {"objects": NAMES, "options": said(lambda v: isinstance(v, dict) and all(k in _PLACE and _bool(x) for k, x in v.items()),
                                                  "un oggetto con location, rotation, scale: true o false",
                                                  "an object with location, rotation, scale: true or false")},
-    "origin": {"objects": NAMES, "origin": _said(lambda v: VEC3(v) or _one("geometry", "bottom", "center_of_mass")(v),
+    "origin": {"objects": NAMES, "origin": said(lambda v: VEC3(v) or _one("geometry", "bottom", "center_of_mass")(v),
                                                 "[x, y, z] o uno tra geometry, bottom, center_of_mass",
                                                 "[x, y, z] or one of geometry, bottom, center_of_mass")},
     "collection": {"objects": NAMES, "collection": _ANY, "parent": _ANY, "mode": _MODE,
@@ -454,7 +454,7 @@ MODIFIER = {
 }
 _SELECT = {"domain": _one("face", "edge", "vert"), "indices": _list(_int(0, 10**8), 0, 20000), "material": _text,
            "bounds": _list(VEC3, 2, 2), "space": _one("world", "local")}
-_PART = {"select": _said(lambda v: isinstance(v, dict) and all(k in _SELECT and _SELECT[k](x) for k, x in v.items()),
+_PART = {"select": said(lambda v: isinstance(v, dict) and all(k in _SELECT and _SELECT[k](x) for k, x in v.items()),
                          "un oggetto con domain (face, edge o vert) e indices, o material, o bounds [[x, y, z], [x, y, z]] con space",
                          "an object with domain (face, edge or vert) and indices, or material, or bounds [[x, y, z], [x, y, z]] with space")}
 _NORMALS = {"preserve_normals": _bool}
@@ -476,13 +476,13 @@ MESH_EDIT = {op: {"objects": NAMES, **more} for op, more in {
     "bevel": {"distance": POS, "segments": _int(1, 64), "profile": UNIT, **_PART},
     "set_face_material": {"material": _ANY, **_PART}, "set_sharp": {"angle": POS, "mode": _one("clear"), **_PART},
 }.items()}
-_FLAT = _said(lambda v: VEC2(v) or VEC3(v), "[x, y]", "[x, y]")
-_OUTLINE = _said(lambda v: _text(v) or _list(_FLAT, 3, 5000)(v), "il nome del proxy di un'unità o un elenco di [x, y]",
-                 "the name of the proxy of a unit or a list of [x, y]")
+_FLAT = said(lambda v: VEC2(v) or VEC3(v), "[x, y]", "[x, y]")
+_OUTLINE = said(lambda v: _text(v) or _list(_FLAT, 3, 5000)(v), "il nome del proxy di un'unità o un elenco di [x, y]; un cerchio o un suo tratto va in «ring», un arco in «arch»",
+                 "the name of the proxy of a unit or a list of [x, y]; a circle or a stretch of one goes in 'ring', an arch in 'arch'")
 _TURN = {"inner": _number(0.001), "outer": _number(0.001), "from": NUM, "to": NUM}
 _CURVES = {"ring": {"centre": _FLAT, **_TURN}, "arch": {"centre": VEC3, "along": _FLAT, "depth": _number(0.001), **_TURN}}
 # the shapes of the plugin, made of an object and its mesh: what takes the model many tries to list corner by corner
-SHAPES = {"solid": {"name": _ANY, "outline": _OUTLINE, "ring": _ANY, "arch": _ANY, "z": _said(_list(NUM, 2, 2), "[base, sommità]", "[bottom, top]")},
+SHAPES = {"solid": {"name": _ANY, "outline": _OUTLINE, "ring": _ANY, "arch": _ANY, "z": said(_list(NUM, 2, 2), "[base, sommità]", "[bottom, top]")},
           "surface": {"name": _ANY, "outline": _OUTLINE, "offset": NUM, "over": NAMES, "spacing": _number(0.01, 10)}}
 _SURFACE = {"base_color": COLOR, "metallic": UNIT, "roughness": UNIT, "emission": COLOR, "emission_strength": _number(0, 1000),
             "alpha": UNIT, "transmission": UNIT, "ior": _number(0, 10)}
@@ -778,10 +778,11 @@ class _Judge:
             made = getattr(self, "shape_" + tool)(copy.deepcopy(fields(arguments, SHAPES[tool], tool)))
         else:
             made = [(tool, copy.deepcopy(arguments))]
-        for left, (op, args) in zip(range(len(made) - 1, -1, -1), made):
+        told = max(k for k, (_, args) in enumerate(made) if not (len(made) > 1 and args.get("op") == "shade_auto"))  # whose answer is the one of the step
+        for k, (op, args) in enumerate(made):
             self.after = []
             args = getattr(self, "do_" + op)(args)
-            self.plan.steps += [{"op": op, "args": args, **({} if left else {"step": number})}, *self.after]
+            self.plan.steps += [{"op": op, "args": args, **({"step": number} if k == told else {})}, *self.after]
 
     # -- shapes --------------------------------------------------------------------------------
 
@@ -1262,4 +1263,4 @@ def guard(server_tool: str, arguments: dict, scene: dict) -> str | None:
 
 
 __all__ = ["RECON", "CONTEXT", "LINK", "LOOK", "MEASURE", "MODIFIERS", "Plan", "Refused", "absent", "fields", "guard",
-           "inspected", "judge", "marked", "matches", "meant", "read_scene", "reserved", "tidy"]
+           "inspected", "judge", "marked", "matches", "meant", "read_scene", "reserved", "said", "tidy"]

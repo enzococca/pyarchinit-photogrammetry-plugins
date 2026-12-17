@@ -35,7 +35,7 @@ from .inbox import world_of
 from .mcp_client import _without_folders
 from .recon import TYPES, Ledger, live, propose
 from .recon_guard import (CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, OBJECT, RECON, Refused, absent,
-                          fields, guard, inspected, judge, marked, matches, meant, read_scene, reserved, tidy)
+                          fields, guard, inspected, judge, marked, matches, meant, read_scene, reserved, said, tidy)
 from .recon_originals import MARKS, of_another, originals, refuse_unsure
 from .texts import t
 
@@ -676,8 +676,10 @@ class LiveSession:
 
     def _build(self, arguments: dict) -> dict:
         arguments = self._meant(arguments)
-        fields(arguments, {"tool": lambda v: isinstance(v, str), "arguments": lambda v: isinstance(v, dict),
-                           "epoch": lambda v: isinstance(v, str), "context": lambda v: isinstance(v, bool)}, "build")
+        words = said(lambda v: isinstance(v, str), "un testo", "a text")
+        fields(arguments, {"tool": words, "arguments": said(lambda v: isinstance(v, dict), "un oggetto JSON (il testo dato non è un JSON valido)",
+                                                            "a JSON object (the text given is not valid JSON)"),
+                           "epoch": words, "context": said(lambda v: isinstance(v, bool), "true o false", "true or false")}, "build")
         if not {"tool", "arguments"} <= {*arguments}:
             raise Refused(t("build: servono «tool» e «arguments»", "build: 'tool' and 'arguments' are needed"))
         epoch, context = arguments.get("epoch") or None, arguments.get("context", False)
