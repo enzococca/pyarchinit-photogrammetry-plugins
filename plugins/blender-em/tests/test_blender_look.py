@@ -474,3 +474,6 @@ for l in o.data.loops:
         dig.run(RENDER, show=[name], wide=3.2, turn=0, at=[0, y, 1], engine="BLENDER_EEVEE", size=[800, 450, 100], path=str(out))
         lab.append(cv2.cvtColor(cv2.imread(str(out))[..., :3].astype(np.float32) / 255, cv2.COLOR_BGR2LAB).reshape(-1, 3).mean(0))
     assert 5 < np.linalg.norm(lab[0] - lab[1]) < 20, lab
+    (l1, a1, b1), (l0, a0, b0) = lab
+    turned = (np.degrees(np.arctan2(b1, a1) - np.arctan2(b0, a0)) + 180) % 360 - 180
+    assert abs(turned) < 5 and np.hypot(a1, b1) < np.hypot(a0, b0) and l1 > l0, (turned, lab)  # paler, less saturated, of the same hue

@@ -10,8 +10,8 @@ each hypothesis is made of - a tile of the preserved masonry, with its scale, or
   its own, ``ppg_look_*``: no UV map, no normal and no vertex changes, so that the mesh that goes back to the program is the same.
   What changes the shape has it worked out again at the next look of the live link. Where there are none (a curve, a text) the
   picture is projected from three sides.
-* Every look is tinted towards the colour of its hypothesis, and only a change of look is a step of undo: undone with Ctrl+Z, it
-  stays undone until the program asks for another.
+* The materials of the palette are tinted towards the colour of their hypothesis; the masonry keeps the hue of the remains.
+* Only a change of look is a step of undo: undone with Ctrl+Z, it stays undone until the program asks for another.
 
 Only bpy, numpy and the Python of Blender.
 """
@@ -25,7 +25,7 @@ import bpy
 import look_map
 import numpy as np
 
-VERSION = 5  # of the materials and of the maps: another one makes them again
+VERSION = 6  # of the materials and of the maps: another one makes them again
 PREFIX = "PPG aspetto "
 LOOK = "ppg_look"  # on a material: it is one of these, and which
 MAP, SEAM, NORMAL, WIDE = "ppg_look_map", "ppg_look_seam", "ppg_look_normal", "ppg_look_wide"  # attributes of the corners
@@ -218,9 +218,9 @@ def _masonry(n: _Nodes, look: dict, base: str, muted: bool) -> None:
     height = n.between(there, lay(relief, moved, True), height)
     worn = n.noise(n.either(there, position, flat), 0.5, 4.0)
     colour = n.mix(1.0, colour, n.ramp(worn, (0.3, (0.82, 0.81, 0.80)), (0.7, (1.0, 1.0, 1.0))), "MULTIPLY")
-    # a tone paler than the photographs of the remains, as a restorer does: what is added is told from what was found, whatever the tint
+    # a tone paler than the photographs of the remains, as a restorer does: what is added is told from what was found
     colour = n.node("ShaderNodeHueSaturation", {"Saturation": PALE[0], "Value": PALE[1], "Color": colour}).outputs[0]
-    _finish(n, colour, height, 0.025, 0.7, 0.92, muted, shine=0.15)
+    _finish(n, colour, height, 0.025, 0.7, 0.92, muted, tint=False, shine=0.15)  # the hue stays that of the remains
 
 
 # -- the palette -------------------------------------------------------------------------------------------------------------------
