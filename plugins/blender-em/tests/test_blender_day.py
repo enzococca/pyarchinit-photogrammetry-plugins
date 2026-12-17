@@ -159,6 +159,25 @@ def test_a_thin_floor_that_was_dug_is_seen(dig, thick):
     assert dig.run("out = [bpy.data.objects[f'P{k}'].hide_get() for k in range(2)]") == [False, True]
 
 
+@pytest.mark.parametrize("what", ["its outer face", "its outer face, the proxy upright", "its top alone"])
+def test_a_tower_the_model_shows_in_part_is_hidden(dig, what):
+    """Oval, its wall leaning in: of its inside the model has nothing."""
+    ring = circle(1.0)
+    at = lambda r, z: np.column_stack([ring * (r, 0.7 * r), np.full(len(ring), z)])  # noqa: E731
+    k, j, n = np.arange(48), (np.arange(48) + 1) % 48, 48
+    lean = 0.02 if "upright" in what else 0.15
+    rows = [at(4 + lean * (1 - z), z) for z in np.linspace(0, 2, 41)]
+    v = np.vstack(rows) if "top" not in what else np.vstack([at(3.85, 2.0), at(3.0, 2.0)])
+    v += np.random.default_rng(0).normal(0, 0.004, v.shape)
+    f = np.vstack([np.column_stack([a * n + k, a * n + j, a * n + n + j, a * n + n + k]) for a in range(len(v) // n - 1)]).tolist()
+    low, high = (4.0, 4.0) if "upright" in what else (4.15, 3.85)
+    solid = [at(low, 0), at(high, 2), at(low - 1, 0), at(high - 0.85, 2)]
+    around = [[a * n + k, a * n + j, b * n + j, b * n + k] for a, b in ((0, 1), (1, 3), (3, 2), (2, 0))]
+    dig.run(PLACED, cut=[v.tolist(), f], shapes=[[np.vstack(solid).tolist(), np.vstack([np.column_stack(q) for q in around]).tolist()]], at=(dig.at + [40, 0, 0]).tolist())
+    dig.show(True)
+    assert dig.run("out = bpy.data.objects['P0'].hide_get()") is True
+
+
 def test_a_proxy_turned_inside_out_or_mirrored_is_the_same(dig):
     dig.run("""for k in ('2', '13'):
     d = proxy(k).data; d.flip_normals()
