@@ -91,7 +91,7 @@ def _light(shading):
     return world, image
 
 
-def _rendered(window, space, wide: int, high: int, path: str) -> np.ndarray:
+def _rendered(window, space, wide: int, high: int, path: str, waited) -> np.ndarray | None:
     """The view as its engine renders it. The render is of a scene of its own, with the same objects: the settings, the camera and the last render
     of the user's are not touched; which objects are rendered is, and is put back."""
     scene, layer, shading = window.scene, window.view_layer, space.shading
@@ -120,6 +120,8 @@ def _rendered(window, space, wide: int, high: int, path: str) -> np.ndarray:
             c.use_preview_adaptive_sampling = c.use_adaptive_sampling = True
         with bpy.context.temp_override(window=window):
             bpy.ops.render.render(scene=mine.name, layer=layer.name)
+        if not waited():
+            return None
         out = path + ".png"
         bpy.data.images["Render Result"].save_render(out, scene=mine)
         image = bpy.data.images.load(out)
@@ -137,8 +139,9 @@ def _rendered(window, space, wide: int, high: int, path: str) -> np.ndarray:
     return (x.reshape(high, wide, 4) * 255 + 0.5).astype(np.uint8)
 
 
-def picture(size: int, path: str) -> dict:
-    """The view into ``path`` (.npy: rows from below, RGBA), ``size`` pixels along its longer side; and what is in it."""
+def picture(size: int, path: str, waited=lambda: True) -> dict:
+    """The view into ``path`` (.npy: rows from below, RGBA), ``size`` pixels along its longer side; and what is in it. Nothing is written when it
+    is no longer ``waited`` for: the folder too is gone."""
     import gpu
 
     there = None if bpy.app.background else _largest()
@@ -149,7 +152,9 @@ def picture(size: int, path: str) -> dict:
     by = size / max(region.width, region.height)
     wide, high = max(1, round(region.width * by)), max(1, round(region.height * by))
     if space.shading.type == "RENDERED" and scene.render.engine not in DRAWN:
-        np.save(path, _rendered(window, space, wide, high, path))
+        image = _rendered(window, space, wide, high, path, waited)
+        if image is not None and waited():
+            np.save(path, image)
         return {"objects": seen(scene, layer, space)}
     was = space.overlay.show_overlays, space.show_gizmo
     canvas = None
@@ -160,7 +165,8 @@ def picture(size: int, path: str) -> dict:
         with canvas.bind():
             read = gpu.state.active_framebuffer_get().read_color(0, 0, wide, high, 4, 0, "UBYTE")
         read.dimensions = wide * high * 4
-        np.save(path, np.array(read, np.uint8).reshape(high, wide, 4))
+        if waited():
+            np.save(path, np.array(read, np.uint8).reshape(high, wide, 4))
     finally:
         space.overlay.show_overlays, space.show_gizmo = was
         if canvas is not None:

@@ -2,7 +2,8 @@
 
 Beside the manifest, in ``ppg_ask``: a question ``<id>.json``, the answer ``<id>.out``, with a picture ``<id>.npy`` beside it. The
 live link (``blender_live.py``) looks there every second, after it put on what the manifest says. Nothing stays: whatever happens the
-files of a question, and the folder, are gone when it ends, and a question nobody waits for any more is not answered.
+files of a question, and the folder, are gone when it ends. ``<id>.wait`` is there as long as the answer is waited for: without it Blender
+writes nothing, and what it wrote in that very moment goes with the next question.
 """
 from __future__ import annotations
 
@@ -29,9 +30,11 @@ def ask(folders: Folders, what: dict, check: Callable[[], None] | None = None, s
     ``seconds``: for Blender to take the question, which it removes when it does."""
     seconds = SECONDS if seconds is None else seconds
     folder, name = folders.base / FOLDER, uuid.uuid4().hex
-    question, answer, picture, part = (folder / f"{name}{end}" for end in (".json", ".out", ".npy", ".part"))
+    question, answer, picture, part, waiting = (folder / f"{name}{end}" for end in (".json", ".out", ".npy", ".part", ".wait"))
     try:
+        _sweep(folder)
         folder.mkdir(exist_ok=True)
+        waiting.touch()
         part.write_text(json.dumps({**what, "until": time.time() + seconds}), encoding="utf-8")
         part.replace(question)
         end, taken = time.monotonic() + seconds, False
@@ -53,11 +56,21 @@ def ask(folders: Folders, what: dict, check: Callable[[], None] | None = None, s
     except OSError as exc:
         raise Refused(t("La cartella del progetto EM non si può usare: {0}", "The folder of the EM project cannot be used: {0}").format(exc.strerror or exc)) from exc
     finally:
-        for f in (question, answer, picture, part):
+        for f in (waiting, question, answer, picture, part):  # first the one that says to Blender not to write the others
             with suppress(OSError):
                 f.unlink(missing_ok=True)
         with suppress(OSError):  # somebody else's question is there
             os.rmdir(folder)
+
+
+def _sweep(folder) -> None:
+    """Without the answers of questions nobody waits for: given up as Blender wrote, or asked by a program that was closed."""
+    with suppress(OSError):
+        files, old = [*folder.iterdir()], time.time() - SECONDS - BEGUN
+        there = {f.stem for f in files if f.suffix == ".wait" and f.stat().st_mtime > old}
+        for f in files:
+            if f.name.split(".")[0] not in there:
+                f.unlink(missing_ok=True)
 
 
 def _why(error: str) -> str:

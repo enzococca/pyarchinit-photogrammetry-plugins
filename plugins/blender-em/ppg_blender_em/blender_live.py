@@ -607,6 +607,11 @@ def _asked() -> list[str]:
         return []
 
 
+def _waited(stem: str) -> bool:
+    """Whether the program still waits for the answer: it takes ``<id>.wait`` away when it gives up."""
+    return os.path.exists(stem + ".wait")
+
+
 def _answer(question: str) -> None:
     """One of them: what it asks for is ready when the manifest written before it has been followed."""
     stem = question[:-len(".json")]
@@ -621,11 +626,13 @@ def _answer(question: str) -> None:
         elif asked.get("what") == "look":
             said = {"on": bool((STATE["put"] or {}).get("on")), "kept": STATE["said"]}
         elif asked.get("what") == "picture" and VIEW is not None:
-            said = VIEW.picture(int(asked["size"]), stem + ".npy")
+            said = VIEW.picture(int(asked["size"]), stem + ".npy", lambda: _waited(stem))
         else:
             said = {"error": f"{asked.get('what')}?"}
     except Exception as exc:  # noqa: BLE001 - who asked says it
         said = {"error": f"{type(exc).__name__}: {exc}"}
+    if not _waited(stem):
+        return
     with open(stem + ".part", "w", encoding="utf-8") as f:
         json.dump(said, f)
     os.replace(stem + ".part", stem + ".out")

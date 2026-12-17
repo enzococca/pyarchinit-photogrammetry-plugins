@@ -267,6 +267,19 @@ def test_a_blender_that_does_not_answer_is_not_waited_for(dig):
     assert not (dig.folders.base / recon_ask.FOLDER).exists()
 
 
+def test_what_nobody_waits_for_is_removed_by_the_next_question(dig):
+    """An answer that came after the program had given up, or was closed; not the question of another window, still waited for."""
+    folder = dig.folders.base / recon_ask.FOLDER
+    folder.mkdir()
+    for name in ("old.npy", "old.out", "old.npy.png", "closed.wait", "closed.npy", "other.wait", "other.json"):
+        (folder / name).write_bytes(b"x" * 100)
+    long_ago = time.time() - recon_ask.SECONDS - recon_ask.BEGUN - 60
+    os.utime(folder / "closed.wait", (long_ago, long_ago))
+    with pytest.raises(Refused):
+        recon_ask.ask(dig.folders, {"what": "look"}, seconds=0.1)
+    assert sorted(f.name for f in folder.iterdir()) == ["other.json", "other.wait"]
+
+
 # -- in Blender --------------------------------------------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -388,6 +401,28 @@ bpy.data.images["Render Result"].save_render(path, scene=sc); i = bpy.data.image
     assert last[0] == [40, 30] and studio.run(render, make=False, path=str(studio.tmp / "last.png")) == last  # the user's last render
     assert size == other and a.mean() > .02
     assert (a & b).sum() / (a | b).sum() > .95  # the same shapes in the same place
+
+
+@pytest.mark.blender
+@pytest.mark.parametrize("studio", [True], indirect=True)
+@pytest.mark.parametrize("shading", ["MATERIAL", "RENDERED"])
+def test_a_picture_given_up_leaves_nothing_in_the_project(studio, shading):
+    """Blender draws on when the program gives up: it writes nothing that nobody will take."""
+    studio.run("make('Muro', (4, .6, 2.5), (0, 0, 1.25))\n" + AIM)
+    studio.run(SHADE, engine="CYCLES", seen="PERSP", lights=True, shading=shading)
+    studio.run("live['VIEW'].SAMPLES = 8\nwas = live['VIEW'].picture\ndef slow(*a, **k):\n    import time; time.sleep(1); return was(*a, **k)\nlive['VIEW'].picture = slow")
+    folder = studio.folders.base / recon_ask.FOLDER
+
+    def check():
+        if not [*folder.glob("*.json")]:  # taken
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        recon_ask.ask(studio.folders, {"what": "picture", "size": 1600}, check)
+    studio.run("pass")  # it has finished
+    time.sleep(1.5)
+    studio.run("pass")
+    assert not folder.exists(), [(f.name, f.stat().st_size) for f in folder.iterdir()]
 
 
 @pytest.mark.blender
