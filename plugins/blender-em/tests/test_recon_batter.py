@@ -545,20 +545,23 @@ def test_a_batter_that_changes_as_much_as_it_is_has_no_number():
     assert recon_batter.measured(recon_batter.Remains(v, f))["outer"] == "uneven"
 
 
-def gone(batter, axis, seed, ramp, gap=120.0, high=3.0, at=270.0, towards=30.0):
-    """A round tower that leans ``axis`` degrees, seen from above, its wall gone to the ground over ``gap`` degrees about ``at``: the
-    ends of the gap go down over ``ramp`` metres of wall."""
-    remains, rng = recon_batter.Remains(*leaned(recon_shapes.prism(ROUND, 0.0, high, (batter, 0)), axis, towards)), np.random.default_rng(seed)
+def gone(batter, axis, seed, ramp, gap=120.0, high=3.0, at=270.0, towards=30.0, plan=ROUND, half=8.0, uneven=0.0):
+    """A tower that leans ``axis`` degrees, seen from above, its wall gone to the ground over ``gap`` degrees about ``at``: the
+    ends of the gap go down over ``ramp`` metres of wall. Its top is lower by up to ``uneven`` metres, here and there."""
+    remains, rng = recon_batter.Remains(*leaned(recon_shapes.prism(plan, 0.0, high, (batter, 0)), axis, towards)), np.random.default_rng(seed)
+    reach = shapely.union_all([remains.at(z) for z in (remains.low, remains.high)]).convex_hull.buffer(0.1)
 
     def height(x, y):
         x2, y2 = (k + rng.normal(0, 0.01, k.shape) for k in (x, y))
-        out = np.zeros(x.shape)
+        out, near = np.zeros(x.shape), shapely.contains_xy(reach, x, y)
         for z in np.linspace(remains.low, remains.high, 120):
-            out[shapely.contains_xy(remains.at(z), x2, y2)] = z
-        off = np.radians(np.abs((np.degrees(np.arctan2(y, x)) - at + 180) % 360 - 180) - gap / 2) * np.hypot(x, y)
-        return np.clip(np.minimum(out, high * np.clip(off / ramp, 0, 1) + rng.normal(0, 0.03, x.shape)), 0, None)
+            out[near] = np.where(shapely.contains_xy(remains.at(z), x2[near], y2[near]), z, out[near])
+        turn = np.degrees(np.arctan2(y, x))
+        off = np.radians(np.abs((turn - at + 180) % 360 - 180) - gap / 2) * np.hypot(x, y)
+        top = high - uneven * (0.5 + 0.5 * np.sin(np.radians(2 * turn + 40)))
+        return np.clip(np.minimum(np.minimum(out, top), high * np.clip(off / ramp, 0, 1) + rng.normal(0, 0.03, x.shape)), 0, None)
 
-    return recon_batter.Remains(*relief(height, half=8.0))
+    return recon_batter.Remains(*relief(height, half=half))
 
 
 @pytest.mark.parametrize("batter", [0.0, 5.0])
@@ -574,6 +577,39 @@ def test_a_ring_open_by_a_third_tells_no_one_lean(batter, seed):
             for side, want in (("outer", batter), ("inner", 0.0)):
                 if isinstance(found.get(side), tuple) and not isinstance(found[side], recon_batter.Apart):
                     assert not axis and found[side][0] == pytest.approx(want, abs=1.0), where
+
+
+BROAD = oval(11, 9.75, 400).difference(oval(10, 8.75, 400))  # 22 x 19.5 m with a wall of 1 m: no circle fits it
+
+
+@pytest.mark.parametrize("batter", [0.0, 5.0])
+@pytest.mark.parametrize("seed", [1, 2])
+def test_an_oval_ring_open_by_a_third_tells_no_one_lean(batter, seed):
+    """The same of a tower that is no circle: the gap is found by what is left of the round, not by a circle."""
+    for axis in (0.0, 7.8):
+        for at, towards in ((0.0, 0.0), (90.0, -45.0), (200.0, 150.0), (315.0, -45.0)):  # it leans to the east, the south-east, the north-west
+            remains = gone(batter, axis, seed, 3.0, at=at, towards=towards, plan=BROAD, half=13.0, high=3.7, uneven=0.7)
+            assert all(recon_shapes.circle(p) is None for p in shapely.get_parts(remains.plan(remains.top)[0]) if not p.interiors)
+            found = recon_batter.measured(remains, recon_shapes.circle)
+            where = (axis, at, towards, found)
+            assert "axis" not in found or found["axis"].least is not None and found["axis"].least - 1 <= axis <= found["axis"].degrees + 1, where
+            for side, want in (("outer", batter), ("inner", 0.0)):
+                if isinstance(found.get(side), tuple) and not isinstance(found[side], recon_batter.Apart):
+                    assert not axis and found[side][0] == pytest.approx(want, abs=1.0), where
+
+
+@pytest.mark.parametrize("batter, at", [(5.0, 0.0), (5.0, 200.0), (0.0, 200.0)])
+def test_a_small_gap_of_an_oval_ring_does_not_spoil_what_is_told(batter, at):
+    """With a sixth of the round gone the lean is still told, and right: the inner face is the one that looks to the middle, and the sloping
+    ends of the gap are no faces. Without a circle all the faces were outer ones: 10.0 or 4.3 degrees for 7.8, a batter of 3.5 for 5."""
+    remains = gone(batter, 7.8, 1, 3.0, gap=60.0, at=at, towards=0.0, plan=BROAD, half=13.0, high=3.7, uneven=0.7)
+    found = recon_batter.measured(remains, recon_shapes.circle)
+    axis = found.get("axis")
+    assert axis is None or (axis.least or axis.degrees) - 1 <= 7.8 <= axis.degrees + 1 and abs(axis.towards - 90) < 10, found
+    for side, want in (("outer", batter), ("inner", 0.0)):
+        if isinstance(found.get(side), tuple) and not isinstance(found[side], recon_batter.Apart):
+            assert axis and found[side][0] == pytest.approx(want, abs=1.0), found
+    assert axis and not axis.least and isinstance(found["outer"], tuple)  # here it is told, and with the batter: 7.2 to 7.8, 5.2 to 5.4
 
 
 def test_a_range_of_a_lean_twice_its_least_is_not_told():

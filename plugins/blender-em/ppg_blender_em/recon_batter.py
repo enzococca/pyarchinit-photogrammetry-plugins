@@ -24,6 +24,7 @@ UPRIGHT = 0.02  # metres at every metre: what a survey from above gives of a fac
 CUT, STILL = 0.9, 0.001  # of the edge of a plan, and metres: where so much of it does not move from level to level, the sides are those of a cut
 DIFFER, BEYOND = 2.0, 20.0  # degrees between two faces: less is the same batter, more is a face that has come away
 OPEN = 0.25  # of a ring: where more is gone, what is left does not tell a lean from a batter
+CURVED, SIDES = 0.7, 4  # a wall is curved when its four straightest sides, within 15 degrees each, are less than this of its faces
 
 
 # -- a solid that leans ----------------------------------------------------------------------------
@@ -273,8 +274,42 @@ class Faces(NamedTuple):
         return Faces(*(k[which] for k in self))
 
 
+class _Bent(NamedTuple):
+    """What is left of a ring that no circle fits, as an oval tower with a gap: it goes round ``centre`` from ``start`` over ``span``
+    degrees, anticlockwise from x, and its wall is about ``thick``."""
+
+    centre: np.ndarray
+    start: float
+    span: float
+    thick: float
+
+
+def _bent(part: Polygon, edge: np.ndarray, looks: np.ndarray) -> _Bent | None:
+    """``part``, which has no room, when it is a curved wall that goes round a centre outside it: ``edge`` and ``looks`` are its faces. The
+    centre is that of the circle nearest to them, which what is gone of an oval does not move much; the centre of the hull goes towards
+    what is left, and from there a gap looks smaller. Not walls of straight sides, as an L or a U: their ends are faces as the others."""
+    rows = np.column_stack([2 * edge, np.ones(len(edge))])
+    centre = np.linalg.lstsq(rows, (edge**2).sum(1), rcond=None)[0][:2]
+    if not np.isfinite(centre).all() or part.buffer(part.area / part.length).contains(shapely.Point(centre)):
+        return None
+    turns = np.sort(np.degrees(np.arctan2(*(edge - centre).T[::-1])) % 360)
+    gaps = np.diff(np.append(turns, turns[0] + 360))
+    widest = int(gaps.argmax())
+    if gaps[widest] < 10:
+        return None
+    ways, left = np.histogram(np.degrees(np.arctan2(*looks.T[::-1])) % 360, 72, (0, 360))[0].astype(float), 0.0
+    for _ in range(SIDES):
+        k = int(ways.argmax())
+        near = np.arange(k - 3, k + 4) % len(ways)
+        left, ways[near] = left + ways[near].sum(), 0
+    if left >= CURVED * len(looks):
+        return None
+    return _Bent(centre, float(turns[(widest + 1) % len(turns)]), 360 - float(gaps[widest]), 2 * part.area / part.length)
+
+
 def _faces(plan, circle=None) -> Faces:
-    """The faces of ``plan``. ``circle(stretch)`` gives the circle of a curved wall, or None."""
+    """The faces of ``plan``. ``circle(stretch)`` gives the circle of a curved wall, or None: then what is left of a ring is found
+    by how far it goes round (see :func:`_bent`)."""
     parts = [Polygon(p.exterior, [r for r in p.interiors if Polygon(r).area > STONE]) for p in shapely.get_parts(shapely.orient_polygons(plan))]
     parts = [p for p in parts if p.area > STONE] or parts  # the bits of a rough top are no walls, nor the gaps of its stones rooms
     step = max(0.02, sum(p.length for p in parts) / 900)
@@ -296,6 +331,11 @@ def _faces(plan, circle=None) -> Faces:
                     off = (np.degrees(np.arctan2(*away.T[::-1])) - found["from_deg"]) % 360
                     near = np.radians(np.clip(np.minimum(off, span - off), 0, None)) * found["outer_radius"]
                     ends, opening = ends | (near < found["outer_radius"] - found["inner_radius"]), np.full(len(at), 1 - span / 360)
+            elif circle and not found and not part.interiors and len(at) > 8 and (bent := _bent(part, edge, looks)):
+                away = edge - bent.centre  # the same without a circle: the inner face is the one that looks to the middle
+                off = (np.degrees(np.arctan2(*away.T[::-1])) - bent.start) % 360
+                near = np.radians(np.clip(np.minimum(off, bent.span - off), 0, None)) * np.hypot(*away.T)
+                inner, ends, opening = (looks * away).sum(1) < 0, near < bent.thick, np.full(len(at), 1 - bent.span / 360)
             out.append(Faces(edge, looks, np.full(len(at), k > 0), inner, ends, opening))
     return Faces(*map(np.concatenate, zip(*out)))
 
