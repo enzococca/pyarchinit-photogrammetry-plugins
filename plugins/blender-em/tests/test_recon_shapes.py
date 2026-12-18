@@ -440,7 +440,7 @@ def test_a_recess_is_not_taken_away_unasked(session, blender):
     answer = run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US12", "z": [1.5, 4.5]}, epoch="Fase II")
     assert solid(built(blender)).volume == pytest.approx(3 * found.area, rel=2e-3)
     note = answer["notes"][0]
-    for text in ("«Rialzo»", "com'è nei resti", "fino a 31 cm", "lato nord", "dal capo ovest", "rientranza", "l'utente", "decide", "regular=true"):
+    for text in ("«Rialzo»", "com'è nei resti", "fino a 31 cm", "lato nord", "dal capo ovest", "rientranza", "l'utente", "pulsante «Regolarizza la pianta»", "non sei tu"):
         assert text in note, text
     mark = json.loads(marks(blender)[0])
     assert not mark["made"] and mark["greatest_m"] == pytest.approx(0.31, abs=0.005) and mark["place"]["side"] == "n" and 3 <= mark["place"]["along"] <= 4
@@ -449,29 +449,23 @@ def test_a_recess_is_not_taken_away_unasked(session, blender):
     assert said["regular"] == [mark] == Ledger(blender.folders).all()[-1].regular
 
 
-def test_the_model_does_not_ask_for_it_by_itself(session, blender):
-    """Told of the recess, the model tells the user: it is for the next request, or for one that says it."""
+def test_the_model_does_not_ask_for_it(session, blender):
+    """Told of the recess, the model tells the user, who has the button of the card: whatever is asked, regular=true is refused."""
     recess(blender)
     call = {"name": "Rialzo", "outline": "US12", "z": [1.5, 4.5]}
     run(session, "build", tool="solid", arguments=call, epoch="Fase II")
-    for arguments in ({"tool": "solid", "arguments": {**call, "name": "Altro", "regular": True}},
-                      {"tool": "batch", "arguments": {"steps": [{"op": "solid", "args": {**call, "name": "Altro", "regular": True}}]}}):
-        error = session.run("build", arguments)["error"]
-        assert "l'utente" in error and "regular" in error and "US12" in error
-    session.request = "Alza il muro, con la pianta regolare anche se la nicchia si perde"
-    run(session, "build", tool="solid", arguments={**call, "name": "Detto", "regular": True}, epoch="Fase II")
-    session.request = ""
-    session.new_turn()
-    note = run(session, "build", tool="solid", arguments={**call, "name": "Deciso", "regular": True}, epoch="Fase II")["notes"][0]
-    assert "regolarizzata" in note and "rientranza" in note and "lato nord" in note and len(built(blender)[0]) == 8
-    mark = json.loads(marks(blender)[-1])
-    assert mark["made"] and mark["greatest_m"] > 0.3 and mark["place"]["side"] == "n"
-
-
-def test_asked_from_the_start_it_is_made(session, blender):
-    recess(blender)
-    run(session, "build", tool="solid", arguments={"name": "Rialzo", "outline": "US12", "z": [1.5, 4.5], "regular": True}, epoch="Fase II")
+    for request in ("", "Alza il muro, con la pianta regolare anche se la nicchia si perde", "Sì, rendila regolare"):
+        session.new_turn()
+        session.request = request
+        for arguments in ({"tool": "solid", "arguments": {**call, "name": "Altro", "regular": True}},
+                          {"tool": "batch", "arguments": {"steps": [{"op": "solid", "args": {**call, "name": "Altro", "regular": True}}]}}):
+            error = session.run("build", arguments)["error"]
+            assert "soltanto l'utente" in error and "regular" in error and "US12" in error and "pulsante" in error
+    blender.sent.clear()
+    session.rebuild(["Rialzo"], "regular")
     assert len(built(blender)[0]) == 8
+    mark = json.loads(marks(blender)[-1])
+    assert mark["made"] and mark["greatest_m"] > 0.3 and mark["place"]["side"] == "n" and mark["by"] == "user"
 
 
 def test_many_solids_on_a_plan_that_stays_take_no_longer(session, blender, monkeypatch):

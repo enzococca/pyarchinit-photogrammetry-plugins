@@ -107,6 +107,14 @@ def prism(plan, low: float, high: float, batter=(0.0, 0.0), since: float | None 
     return verts, faces
 
 
+def sheared(shape: Shape, way, since: float) -> Shape:
+    """``shape`` on an axis that goes aside by ``way`` (x, y) at every metre above the height ``since``, where it stays: level by level it
+    is the same, and its volume too."""
+    v = np.array(shape[0], float)
+    v[:, :2] += (v[:, 2:] - since) * np.asarray(way, float)
+    return v.tolist(), shape[1]
+
+
 def _band(inner: float, outer: float, start: float, end: float) -> tuple[np.ndarray, np.ndarray, bool]:
     """The corners (u, v) of the two edges of a ring about the origin, and whether it goes all round."""
     whole = end - start >= 360 - ROUND
@@ -317,6 +325,12 @@ def _told(polygon: Polygon, most: int, at: float | None) -> dict:
             **({"holes_left_out": len(short) - 1 - PIECES} if len(short) - 1 > PIECES else {}), **({"circle": {**({} if at is None else {"at_z": round(at, 3)}), **found}} if found else {})}
 
 
+def lower(count: int) -> str:
+    """What is said of the posts, or of the stretches of wall, that end below the plan."""
+    return t("un tratto dei resti, più basso, non è nella pianta", "a stretch of the remains, lower, is not in the plan") if count == 1 else \
+        t("{0} tratti dei resti, più bassi, non sono nella pianta", "{0} stretches of the remains, lower, are not in the plan").format(count)
+
+
 def standing(vertices, faces, z: float | None = None):
     """The plan for a solid that starts at ``z`` on top of the remains, the height it is of, and the remains; of what does not stand
     - a layer, a heap - the plan seen from above, and no height. ``z`` None: that of the top."""
@@ -326,10 +340,24 @@ def standing(vertices, faces, z: float | None = None):
     return (*remains.plan(remains.top if z is None else z), remains)
 
 
+def untold(why: str) -> str:
+    """What is said where :func:`.recon_batter.measured` gives a word in place of a batter."""
+    return {"low": t("non misurabile: i resti sono troppo bassi", "not measurable: the remains are too low"),
+            "rough": t("non misurabile: le facce sono troppo irregolari", "not measurable: the faces are too uneven"),
+            "uneven": t("non misurabile: cambia da un tratto all'altro quanto la scarpa stessa", "not measurable: it changes from stretch to stretch as much as the batter itself"),
+            "cells": t("non misurabile: dalla sommità al piede le facce rientrano meno di due maglie del rilievo, e possono essere verticali",
+                       "not measurable: from top to foot the faces go aside by less than two cells of the survey, and may be upright"),
+            "cut": t("non misurabile: i lati di questo proxy sono verticali perché è stato tagliato su un contorno: scarpa e pendenza non si leggono da qui, le dà l'utente; "
+                     "se non le dice alza diritto, e diglielo",
+                     "not measurable: the sides of this proxy are upright because it was cut on an outline: batter and lean cannot be read from here, they are for the user to give; "
+                     "when they do not, raise it upright and tell them"),
+            "either": t("non misurabile: dal rilievo non si distingue la pendenza dalla scarpa", "not measurable: the survey does not tell the lean from the batter")}[why]
+
+
 def plan(vertices, faces, z: float | None = None) -> dict | None:
     """What the model is told of the remains of a unit: their heights, the outline and the holes - of each of their ``parts`` when
     they are in several - at the height ``z`` or, without it, at the top of what is whole (``outline_z``; a layer is seen from
-    above, and has none), the circle of a curved wall, and the batter of the faces."""
+    above, and has none), the circle of a curved wall, the batter of the faces, and how the whole leans (``axis``)."""
     polygon, at, remains = standing(vertices, faces)
     if z is not None:
         polygon, at = remains.at(z), float(z)
@@ -338,12 +366,16 @@ def plan(vertices, faces, z: float | None = None) -> dict | None:
     polygon = MultiPolygon(sorted(parts, key=lambda p: -p.area)) if len(parts := shapely.get_parts(polygon)) > 1 else polygon
     parts = shapely.get_parts(polygon)
     out = {"z": _round([remains.low, remains.high]), **({} if at is None else {"outline_z": round(at, 3)}), "area_m2": round(polygon.area, 3)}
+    if count := 0 if at is None else remains.lower(polygon, at):
+        out["lower"] = lower(count)
     if remains.top is not None:
         out["batter"] = {}
-        for side, found in recon_batter.measured(remains, circle).items():
+        measured = recon_batter.measured(remains, circle)
+        if axis := measured.pop("axis", None):
+            out["axis"] = {"lean_deg": [round(axis.least, 1), round(axis.degrees, 1)] if axis.least else round(axis.degrees, 1), "towards_deg": round(axis.towards, 1) % 360}
+        for side, found in measured.items():
             if isinstance(found, str):
-                out["batter"][f"{side}_deg"] = t("non misurabile: ", "not measurable: ") + (
-                    t("i resti sono troppo bassi", "the remains are too low") if found == "low" else t("le facce sono troppo irregolari", "the faces are too uneven"))
+                out["batter"][f"{side}_deg"] = untold(found)
             elif isinstance(found, recon_batter.Apart):
                 out["batter"][f"{side}_deg"] = t("non una sola: le facce sono inclinate in modo diverso, da {0:g} a {1:g} gradi verso l'interno, e una sola batter non le "
                                                  "descrive: dillo all'utente", "not one: the faces lean differently, from {0:g} to {1:g} degrees inwards, and one batter does "
@@ -356,4 +388,4 @@ def plan(vertices, faces, z: float | None = None) -> dict | None:
             **({"parts_left_out": len(parts) - PIECES} if len(parts) > PIECES else {})}
 
 
-__all__ = ["arch", "cell", "circle", "corners", "footprint", "older", "plan", "prism", "ring", "rises", "sheet", "simple", "standing", "thick", "tidy"]
+__all__ = ["arch", "cell", "circle", "corners", "footprint", "lower", "older", "plan", "prism", "ring", "rises", "sheared", "sheet", "simple", "standing", "thick", "tidy", "untold"]

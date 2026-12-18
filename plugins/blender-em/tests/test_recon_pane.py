@@ -15,7 +15,7 @@ from samples import emjson
 from test_plugin import _wait, window  # noqa: F401 - the fixture
 from test_recon_back import CONTEXT, RECON, SHIFT
 
-from ppg_blender_em import BlenderEmPlugin, blender, inbox, recon, recon_link, server
+from ppg_blender_em import BlenderEmPlugin, blender, inbox, recon, recon_guard, recon_link, server
 from ppg_blender_em import emjson as em
 from ppg_blender_em.recon import Ledger
 from ppg_blender_em.recon_guard import Refused
@@ -455,8 +455,11 @@ def test_retouch_does_not_hold_the_window(pane, monkeypatch):
 
 def test_a_proposal_says_everything_on_its_card(pane):
     pane.opened()
+    plan = {"made": True, "greatest_m": 0.0512, "mean_m": 0.0134}
+    pane.blender.add("Muro", "Età romana", ppg_regular=json.dumps(plan))  # as the build left it: the card says of a solid what Blender does
+    pane.blender.shapes["Muro"] = box()
     key = pane.propose("Muro", name="Merlatura", measures={"height_m": 3, "box_footprint_m2": 2, "approximate": "Muro"},
-                       method="Altezza per confronto con il muro est", regular=[{"made": True, "greatest_m": 0.0512, "mean_m": 0.0134}])
+                       method="Altezza per confronto con il muro est", regular=[plan])
     shown = said(pane.card(key))
     for text in ("Merlatura", "1.USVs1", "Completa: 1.USM2", "Altezza circa 3 m", "ingombro circa 2 m²", "volume non misurato",
                  "Altezza per confronto con il muro est", "Alza il muro", "Età romana",
@@ -472,8 +475,7 @@ def test_a_proposal_says_everything_on_its_card(pane):
 
 
 def test_a_card_says_where_a_plan_is_not_regular(pane):
-    """Left as it is, or made regular because it was asked: where a recess, or a projection, is or was."""
-    pane.opened()
+    """Left as it is, or made regular because it was asked: where a recess, or a projection, is or was. Without Blender, as the ledger has it."""
     place = {"side": "n", "along": 3.4, "end": "w", "ring": "", "part": ""}
     key = pane.propose("Muro", name="Muro", regular=[
         {"made": False, "greatest_m": 0.305, "place": place}, {"made": True, "greatest_m": 0.24, "mean_m": 0.02, "place": {**place, "side": "ne", "end": "", "ring": "e", "part": "s"}}])
@@ -482,6 +484,115 @@ def test_a_card_says_where_a_plan_is_not_regular(pane):
                  "Pianta regolarizzata, scarto massimo 24 cm, medio 2 cm dai resti: può aver chiuso una rientranza o una sporgenza sulla curva del vano a est nel tratto a sud, a nord-est, "
                  "3,4 m da est in senso antiorario"):
         assert text in shown, text
+
+
+def test_a_card_says_how_the_axis_stands(pane):
+    """Upright on remains that lean, as they do, or as it was asked; a mark that cannot be read is no proposal of ours. Without Blender, as the ledger has it."""
+    mark = {"degrees": 7.46, "towards": 88.0, "since": 2.0}
+    key = pane.propose("Muro", name="Torre", axis=[{"follows": False, **mark}, {"follows": True, **mark}, {"follows": None, **mark, "towards": 182}, {"follows": False, **mark, "least": 4.1}])
+    shown = said(pane.card(key))
+    for text in ("Alzato diritto: i resti pendono di circa 7 gradi verso est", "Segue l'inclinazione dei resti, che pendono di circa 7 gradi verso est",
+                 "Inclinato di circa 7 gradi verso sud", "azimut 88°", "i resti pendono fra 4 e 7 gradi verso est"):
+        assert text in shown, text
+    for wrong in ({**mark}, {"follows": 1, **mark}, {"follows": True, **mark, "degrees": "7"}, "x"):
+        assert not recon_guard.an_axis(wrong)
+
+
+def test_the_buttons_of_what_only_the_user_chooses(pane):
+    """One for remains that lean by a number of degrees, one for a plan left as it is; none for a range, nor for what was done. Off without Blender."""
+    mark = {"degrees": 7.46, "towards": 44.0, "since": 2.0}
+    plan = {"made": False, "greatest_m": 0.33, "place": {"side": "ne", "end": "", "ring": "", "part": "", "along": 2.0}}
+    call = json.dumps({"tool": "solid", "arguments": {"name": "Muro", "outline": "US12", "z": [0, 3]}})
+    pane.blender.add("Muro", "Età romana", ppg_axis=json.dumps({"follows": False, **mark}), ppg_regular=json.dumps(plan), ppg_call=call)
+    pane.blender.shapes["Muro"] = box()
+    key = pane.propose("Muro", name="Torre", axis=[{"follows": False, **mark}], regular=[plan])
+    card = pane.card(key)
+    assert [b.text() for b in card.b_choices.values()] == ["Segui l'asse dei resti (7,5° verso NE)", "Regolarizza la pianta (sposta fino a 33 cm a NE)"]
+    assert not any(b.isEnabled() for b in card.b_choices.values())
+    pane.opened()
+    assert all(b.isEnabled() for b in pane.card(key).b_choices.values())
+    ranged, chosen, even = {"follows": False, **mark, "least": 4.1}, {"follows": True, **mark, "by": "user"}, {"made": True, "greatest_m": 0.33, "mean_m": 0.05, "by": "user"}
+    pane.blender.add("Merlo", "Età romana", ppg_axis=json.dumps(ranged), ppg_regular=json.dumps(even), ppg_call=call)
+    pane.blender.add("Merlo 2", "Età romana", ppg_axis=json.dumps(chosen))
+    pane.blender.shapes["Merlo"] = pane.blender.shapes["Merlo 2"] = box()
+    other = pane.propose("Merlo", "Merlo 2", name="Merlo", axis=[ranged, chosen], regular=[even])
+    assert not pane.card(other).b_choices and said(pane.card(other)).count("(scelta dell'utente)") == 2
+
+
+def test_no_button_for_a_solid_that_no_longer_bears_its_call(pane):
+    """One made before the buttons, or changed since: the button could only answer that no solid can be made again. What is said of it stays."""
+    pane.opened()
+    mark = {"follows": False, "degrees": 7.46, "towards": 44.0, "since": 2.0}
+    plan = {"made": False, "greatest_m": 0.33, "place": {"side": "ne", "end": "", "ring": "", "part": "", "along": 2.0}}
+    pane.blender.add("Torre", "Età romana", ppg_axis=json.dumps(mark), ppg_regular=json.dumps(plan))
+    pane.blender.shapes["Torre"] = box()
+    key = pane.propose("Torre", name="Torre", axis=[mark], regular=[plan])
+    card = pane.card(key)
+    assert not card.b_choices and "Alzato diritto: i resti pendono di circa 7 gradi verso nord-est" in said(card) and "Pianta lasciata com'è nei resti" in said(card)
+    pane.blender.objects["Torre"]["props"]["ppg_call"] = json.dumps({"tool": "solid", "arguments": {"name": "Torre", "outline": "US12", "z": [0, 3]}})
+    pane.section.look()
+    pane.settle()
+    assert [*pane.card(key).b_choices] == ["lean", "regular"] and all(b.isEnabled() for b in pane.card(key).b_choices.values())
+
+
+def test_a_card_says_of_its_solids_what_blender_does(pane):
+    """Also when one of its objects never had a mark, as a roof beside a tower; and nothing, once a change took the marks away."""
+    pane.opened()
+    mark = {"follows": False, "degrees": 7.46, "towards": 44.0, "since": 2.0}
+    chosen = {**mark, "follows": True, "by": "user"}
+    plan = {"made": True, "greatest_m": 0.08, "mean_m": 0.02}
+    pane.blender.add("Torre", "Età romana", ppg_axis=json.dumps(chosen), ppg_regular=json.dumps(plan))
+    pane.blender.shapes["Torre"] = box()
+    key = pane.propose("Torre", "Tetto", name="Torre", axis=[chosen], regular=[plan])
+    assert "scelta dell'utente" in said(pane.card(key)) and "Pianta regolarizzata" in said(pane.card(key))
+    pane.blender.objects["Torre"]["props"]["ppg_axis"] = json.dumps(mark)  # an undo in Blender
+    pane.section.look()
+    pane.settle()
+    assert pane.proposal(key).axis == [mark] and "Alzato diritto" in said(pane.card(key)) and "scelta dell'utente" not in said(pane.card(key))
+    del pane.blender.objects["Torre"]["props"]["ppg_regular"]  # moved by the assistant: the plan is no longer where the mark said
+    pane.section.look()
+    pane.settle()
+    assert pane.proposal(key).regular == [] and "Pianta regolarizzata" not in said(pane.card(key)) and "Alzato diritto" in said(pane.card(key))
+    del pane.blender.objects["Torre"]["props"]["ppg_axis"]
+    pane.section.look()
+    pane.settle()
+    assert pane.proposal(key).axis == [] and "Alzato diritto" not in said(pane.card(key))
+
+
+def test_the_button_makes_it_follow_the_remains(pane):
+    """The solid is made again in its place, as the remains lean; the ledger keeps that the user chose it, and the card says so. One undo
+    in Blender takes it back, and the card with it."""
+    import numpy as np
+    from test_recon_batter import OVAL, TAN, leaned
+    from test_recon_lean import middle
+    from test_recon_shapes import built
+
+    from ppg_blender_em import recon_shapes, scene
+
+    pane.opened()
+    folders = pane.plugin.folders(pane.chunk)
+    v, f = leaned(recon_shapes.prism(OVAL, 0.0, 2.0, (5, 0)), 7.5, 0.0)
+    scene.write_proxy_glb(folders.proxies / "US12.glb", "US12", v, f, (0, 0, 0))
+    pane.blender.objects["US12"]["props"]["ppg_file"] = (folders.proxies / "US12.glb").relative_to(folders.base).as_posix()
+    pane.blender.shapes["US12"] = v, f, np.eye(4)
+    session = pane.steps.link.session
+    answer = session.run("build", {"tool": "solid", "arguments": {"name": "Rialzo", "outline": "US12", "z": [2.0, 5.0], "batter": 5}, "epoch": "Età romana"})
+    assert any("pulsante «Segui l'asse dei resti»" in n for n in answer["notes"])
+    marked = json.loads(pane.blender.objects["Rialzo"]["props"]["ppg_axis"])
+    key = pane.propose("Rialzo", name="Torre", axis=[marked])
+    pane.blender.sent.clear()
+    pane.card(key).b_choices["lean"].click()
+    pane.settle()
+    points, _ = built(pane.blender)
+    assert middle(points, 5)[0] - middle(points, 2)[0] == pytest.approx(3 * TAN(7.5), abs=0.04)
+    chosen, = pane.proposal(key).axis
+    assert chosen["follows"] is True and chosen["by"] == "user" and json.loads(Path(folders.base / "recon.json").read_text(encoding="utf-8"))["proposals"][-1]["axis"] == [chosen]
+    card = pane.card(key)
+    assert not card.b_choices and "Segue l'inclinazione dei resti, che pendono di circa 8 gradi verso est (azimut 90°) (scelta dell'utente)" in said(card)
+    pane.blender.call("undo", {"steps": 1})
+    pane.section.look()
+    pane.settle()
+    assert pane.proposal(key).axis == [marked] and "lean" in pane.card(key).b_choices and "scelta dell'utente" not in said(pane.card(key))
 
 
 def test_numbers_are_written_as_in_the_language(pane, monkeypatch):

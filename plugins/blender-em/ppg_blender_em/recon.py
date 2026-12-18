@@ -41,7 +41,7 @@ from .build import LATER, _name
 from .build import SAME_TIME as SAME  # equals, bonded_to
 from .emjson import (FIRST_EPOCH, OVERLAY, EmJsonError, Epoch, Matrix, Unit, check_overlay, graph_sections, load, overlay_path,
                      read_or_set_aside)
-from .recon_guard import CONTEXT, Refused, a_regularity
+from .recon_guard import CONTEXT, Refused, a_regularity, an_axis
 from .recon_private import model_name, plain_name, plain_words
 from .scene import Folders
 from .texts import number, t
@@ -120,6 +120,7 @@ class Proposal:
     doubts: list[str] = field(default_factory=list)  # of its shape, found when it was proposed: always among the warnings
     regular: list[dict] = field(default_factory=list)  # the uneven plans of the remains, made regular or left: see recon_guard.regularity
     look: str = ""  # what it is shown made of in the Realistico look (:mod:`.recon_aspect`); "": as it comes
+    axis: list[dict] = field(default_factory=list)  # of remains that lean, followed or not: see recon_guard.leaning_axis
 
     @property
     def to_choose(self) -> list[str]:
@@ -184,7 +185,7 @@ def _proposal(row) -> Proposal:
     def named(value) -> bool:
         return isinstance(value, dict) and all(isinstance(value.get(k), str) for k in ("id", "name"))
 
-    if not isinstance(p.regular, list) or not all(map(a_regularity, p.regular)):
+    if not all(isinstance(x, list) for x in (p.regular, p.axis)) or not all(map(a_regularity, p.regular)) or not all(map(an_axis, p.axis)):
         raise TypeError("a field of an unexpected type")
     if not texts([p.id, p.name, p.node_type, p.state, p.node_id, p.unit, p.site, p.graph_id, p.overlay, p.request, p.method, p.provider,
                   p.model, p.created, p.replaced_by, p.look]) or not all(map(texts, (p.objects, p.collections, p.warnings, p.doubts, p.left))) or \
@@ -629,7 +630,7 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
                      measures.get("volume_m3"), measures.get("height_m"), measures.get("box_footprint_m2"), method=given.get("method", ""),
                      later=bool(kept.get("later") if given.get("later") is None else given["later"]),
                      collections=list(given.get("collections") or []), approximate=bool(measures.get("approximate")),
-                     unit=old[0].unit if old else "", doubts=list(given.get("doubts") or []), regular=list(given.get("regular") or []),
+                     unit=old[0].unit if old else "", doubts=list(given.get("doubts") or []), regular=list(given.get("regular") or []), axis=list(given.get("axis") or []),
                      look=look or given.get("look") or next((x.look for x in old if x.look), ""))
         _check(p)
         p.left = [n for n in dict.fromkeys(n for x in old for n in (*x.left, *x.objects)) if n not in mine and n not in deleted and
@@ -711,6 +712,25 @@ def choose(proposal: Proposal, matrix: Matrix, folders: Folders, *, epoch: str |
     return p
 
 
+def reshaped(proposal: Proposal, folders: Folders, made: dict) -> Proposal:
+    """The solids of a proposal still to decide made again in Blender, as the user chose with a button of its card, or as they are back
+    after an undo there: how they were made (``regular``, ``axis``, whose marks say when the user chose) and, when they are given, their
+    ``measures`` (see :meth:`.recon_tools.LiveSession.rebuild`), written into the ledger."""
+    ledger = Ledger(folders)
+    with _LOCK:
+        p = ledger.get(proposal.id)
+        if p is not None:
+            ledger.standing(p)
+        if p is None or p.state != PROPOSED:
+            raise ReconError(t("La proposta «{0}» non è più da decidere", "The proposal '{0}' is no longer to be decided").format(proposal.name))
+        p.regular, p.axis = list(made.get("regular") or []), list(made.get("axis") or [])
+        if measures := made.get("measures"):
+            p.volume, p.height, p.footprint = measures.get("volume_m3"), measures.get("height_m"), measures.get("box_footprint_m2")
+            p.approximate = bool(measures.get("approximate"))
+        ledger.save(p)
+    return p
+
+
 def discard(proposal: Proposal, folders: Folders) -> list[str]:
     """A proposal the user does not want. Returns its objects, which may go from Blender; none when it was discarded
     already, or superseded: those are of the proposal that took its place, or of the user. An accepted one is withdrawn."""
@@ -756,7 +776,7 @@ def _document(p: Proposal, epoch: Epoch, units: dict[str, str]) -> dict:
                   "completes": [units.get(u["id"], u["name"]) for u in p.completes], "rests_on": [units.get(u["id"], u["name"]) for u in p.rests_on],
                   "objects": p.objects, "volume_m3": p.volume, "height_m": p.height, "box_footprint_m2": p.footprint,
                   "approximate": p.approximate or None,
-                  "regular_plan": p.regular or None}
+                  "regular_plan": p.regular or None, "axis": p.axis or None}
     data = {"request": p.request, "provider": p.provider, "model": model_name(p.model), "date": p.created, "acquired": p.created[:10],
             "content_nature": "2d_object", "parameters": {k: v for k, v in parameters.items() if v is not None}}
     who = " ".join(x for x in (p.provider, model_name(p.model)) if x)
@@ -930,5 +950,5 @@ def withdraw(node_id: str, folders: Folders, matrix: Matrix | None = None) -> Un
     return remains
 
 
-__all__ = ["Proposal", "Ledger", "ReconError", "AmbiguousArea", "TYPES", "live", "propose", "choose", "discard", "places", "next_name", "accept", "form_written",
+__all__ = ["Proposal", "Ledger", "ReconError", "AmbiguousArea", "TYPES", "live", "propose", "choose", "reshaped", "discard", "places", "next_name", "accept", "form_written",
            "withdraw", "overlay_path"]

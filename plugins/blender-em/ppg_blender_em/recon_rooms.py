@@ -28,9 +28,16 @@ _COVERS = re.compile(r"\b(tett[oi]|tettoi[ae]|copertur[ae]|solaio|solai|solette?
                      r"(?:floors?|flooring)(?! (?:walls?|towers?)\b))\b", re.IGNORECASE)
 
 
+# before one of them: the thing is another, which is under it, goes up to it, or has none
+_OF = re.compile(r"\b(?:sotto|sopra|fino|sino|senza|oltre|contro|accanto|vicino|presso|attorno|intorno|lungo|dietro|verso|per|"
+                 r"under|below|beneath|above|over|to|until|without|beside|around|against|near|for)\s+"
+                 r"(?:(?:il|lo|la|i|gli|le|l|a|al|allo|alla|ai|agli|alle|all|the|an)\s+)*(?:\w+\s+)?$", re.IGNORECASE)
+
+
 def covers(name: str, words: int = 100) -> bool:
-    """Whether the ``name``, in its first ``words``, says that the thing is to cover or to fill."""
-    return bool(_COVERS.search(" ".join(re.split(r"[\W_]+", name)[:words])))
+    """Whether the ``name``, in its first ``words``, says that the thing is to cover or to fill, and not only that there is one that does."""
+    text = " ".join(re.split(r"[\W_]+", name)[:words])
+    return any(not _OF.search(text[:found.start()]) for found in _COVERS.finditer(text))
 
 
 def rooms(plan) -> list[Polygon]:

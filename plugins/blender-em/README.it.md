@@ -174,8 +174,9 @@ punto della pianta si sposta di più di 10 cm. La risposta e la scheda dicono lo
 sporgenza profonda meno di 10 cm si perde con il resto: chiedi «la pianta com'è nei resti» per tenere ogni irregolarità.
 
 Se una forma regolare sposterebbe la pianta di più, la pianta resta com'è, e la risposta e la scheda dicono di quanto e dove, per esempio «fino a 31 cm sul lato nord
-della faccia esterna, a 3,2 m dal capo ovest: forse una rientranza o una sporgenza». Guarda lì. Se è costruita, lascia la pianta com'è; se è uno spigolo caduto o un vuoto, chiedi di rendere
-regolare la pianta: il modello non può farlo di sua iniziativa. Allora la forma sta entro 10 cm da almeno tre quarti di ogni contorno (meno per un vano piccolo), e in nessun punto oltre 50 cm, o
+della faccia esterna, a 3,2 m dal capo ovest: forse una rientranza o una sporgenza, o una pietra caduta; così le irregolarità dei resti salgono per tutta l'altezza». Guarda lì. Se è costruita, lascia la pianta com'è; se è uno spigolo caduto o un vuoto, premi **Regolarizza la pianta (sposta fino a 31 cm a N)** sulla
+scheda della proposta. Puoi farlo solo tu: il modello no, qualunque cosa dica la richiesta, e la risposta ti dice del pulsante. Il solido viene rifatto al suo posto, come farebbe un ritocco,
+la scheda dice che è una tua scelta, il registro la conserva, e in Blender un solo Ctrl+Z la annulla. Allora la forma sta entro 10 cm da almeno tre quarti di ogni contorno (meno per un vano piccolo), e in nessun punto oltre 50 cm, o
 oltre metà dello spessore del muro, e la scheda dice che può aver chiuso una rientranza o una sporgenza. Una pianta disegnata con pochi vertici non si tocca.
 
 **Vani riempiti.** A volte un modello copia i vertici di una pianta e ne perde i vani. Se una proposta chiude vani dell'unità che completa, al modello viene detto una volta,
@@ -185,11 +186,25 @@ contano; un blocco costruito in filari sottili sì. Puoi accettarla lo stesso.
 **Muri a scarpa.** Ciò che si rialza parte dalla pianta della *sommità* dei resti, il livello più alto dove sono ancora interi, e non dal
 loro piede, che in un muro inclinato è più largo. Lì l'assistente legge di quanti gradi sono inclinate le facce esterne e quelle interne, dai
 contorni a nove altezze nei due terzi superiori - il crollo al piede resta fuori -, con la differenza fra un tratto e l'altro; su meno di
-30 cm di altezza, o se i tratti differiscono di più di 5 gradi, dice che la scarpa non si misura: dalla tu. Se le facce sono inclinate in modo diverso - una sola delle due di un muro dritto, o un muro inclinato tutto intero - dice da quanti gradi a quanti, perché una sola scarpa non le descrive. Puoi dare la scarpa che vuoi,
+30 cm di altezza, o se i tratti differiscono di più di 5 gradi, dice che la scarpa non si misura: dalla tu. Se le facce sono inclinate in modo diverso - una sola delle due di un muro dritto - dice da quanti gradi a quanti, perché una sola scarpa non le descrive. Non dà un numero neppure per una scarpa che cambia quanto è grande lei stessa, o che fa rientrare le facce
+meno di due maglie del rilievo. **Conta dove è disegnato il contorno dell'unità**: su di esso il programma ritaglia il proxy dal modello di elevazione. Disegnato al piede del muro,
+lascia le facce come sono nel rilievo; disegnato sul bordo della sommità, i lati sono quelli del taglio, verticali qualunque cosa faccia il muro, e la risposta dice che da lì non si leggono
+né scarpa né pendenza: dalle tu. Pilastrini e tratti di muro che finiscono sotto la sommità, o più sottili di 10 cm quando le facce sono inclinate, non sono nella pianta, e la risposta dice quanti sono. Dove un anello - tondo o ovale, anche quando nessun cerchio gli si adatta - è perso per più di un quarto del giro, ciò che resta non distingue la pendenza dalla
+scarpa: nessuna pendenza viene detta, le facce vicino ai capi della lacuna - che lì scendono - restano fuori, e se un lato delle facce è inclinato in modo diverso la risposta lo dice («da 4 a 12 gradi»)
+e non dà un numero per l'altro. Con una lacuna più stretta pendenza e scarpa possono ancora essere dette, senza quelle stesse facce. Puoi dare la scarpa che vuoi,
 per le facce esterne e per quelle interne: ogni faccia è piana e ha quell'inclinazione. Le facce interne sono quelle intorno
-a una stanza, o dal lato del centro di un cerchio: di un muro dritto isolato sono tutte esterne, anche le due testate, e si inclinano allo stesso modo. Le estremità di un tratto di cerchio restano a piombo. Se le facce si incontrassero prima della sommità chiesta, il solido non si fa e
+a una stanza, o quelle di un muro curvo che guardano verso il suo centro: di un muro dritto isolato sono tutte esterne, anche le due testate, e si inclinano allo stesso modo. Le estremità di un tratto di cerchio restano a piombo. Se le facce si incontrassero prima della sommità chiesta, il solido non si fa e
 viene detta l'altezza a cui si ferma. Il contorno di un rilievo, fatto di lati di pochi centimetri, viene per questo semplificato, al più di 10 cm (meno in
 un muro sottile), e la risposta dice di quanto.
+
+**Torri che pendono.** Se una torre pende tutta intera, come dove ha ceduto il terreno, pendenza e scarpa vengono dette separate («pende di circa 7 gradi verso est; scarpa 5 gradi»; in un rilievo dall'alto, che non vede ciò che è a sbalzo, con un grado o due di errore per le piante tonde, ovali e di un solo vano). Coi muri dritti - a L, a U, con più vani - ciò che si vede può essere pendenza o scarpa:
+allora non dà la scarpa, e dice da quanti a quanti gradi («pende fra 4 e 8 gradi verso est; dal rilievo non si distingue la pendenza dalla scarpa»); un intervallo il cui massimo è più
+del doppio del minimo non dice nulla, e nessuna pendenza viene detta. Ciò che vi si rialza sta diritto, come dicono la risposta e la scheda, anche quando dai le misure invece del nome
+dell'unità. Solo tu lo fai seguire l'inclinazione, col pulsante **Segui l'asse dei resti (7,5° verso NE)** sulla scheda della proposta, che c'è quando il rilievo dà la pendenza con un numero;
+le direzioni sono azimut, in gradi da nord in senso orario. Il modello non può, qualunque cosa dica la richiesta, e la sua risposta ti dice del pulsante. Come per la pianta regolarizzata, il
+solido viene rifatto al suo posto, la scheda dice che è una tua scelta, e in Blender un solo Ctrl+Z la annulla.
+
+Il modello non lo inclina nemmeno dopo. Su un solido alzato su resti che pendono una rotazione che non sia attorno a z, una mesh che sostituisce la sua, un modificatore che lo piega, un'estrusione di sbieco vengono rifiutati - anche su ciò da cui dipende, e su una sua copia -, e la risposta ti dice del pulsante; quello che hai fatto pendere tu non viene più girato, specchiato o scalato in modo diverso sui tre assi. Girarlo attorno a z, spostarlo, aprirgli una porta si può: ma i pulsanti rifanno il solido com'era quando è stato alzato, e toglierebbero la modifica. Perciò dopo una modifica del modello la scheda non li offre più, e la risposta lo dice: per riaverli il solido va tolto e rifatto, e poi modificato di nuovo. Spostato, la scheda non dice più nemmeno quanto la pianta dista dai resti. Per la stessa ragione i pulsanti non ci sono sui solidi fatti con una versione precedente del plugin.
 
 Un piano antico è steso sul rilievo alla distanza che dici. **Uno più basso del rilievo ne è coperto**, come dal proxy dello
 strato che ha sopra: per vederlo nascondili in Blender (l'occhio nell'elenco degli oggetti). Le ipotesi sono forme semplici, all'inizio di un
@@ -281,13 +296,13 @@ come sono ora:
 
 | | ultimo giro | tutti i giri, mentre si correggevano gli strumenti |
 |---|---|---|
-| prima trincea | 14 su 15 | da 12 a 15 su 15, in 14 giri |
-| seconda trincea, il controllo | 14 su 15 | da 11 a 15 su 15, in 9 giri |
-| torre a scarpa | 3 su 3 | da 1 a 3 su 3, in 8 giri |
+| prima trincea | 14 su 15 | da 12 a 15 su 15, in 16 giri |
+| seconda trincea, il controllo (non richiesta dopo le ultime modifiche, sulle torri che pendono) | 14 su 15 | da 11 a 15 su 15, in 9 giri |
+| torre a scarpa | 3 su 3 | da 1 a 3 su 3, in 10 giri |
 
 Un primo giro, quando il plugin non faceva ancora da sé i solidi, ne aveva dati 5 su 15. Gli strumenti sono stati migliorati sulla prima trincea, quindi dice poco di altri siti, e due messaggi sono stati corretti dopo un errore visto sul controllo: nemmeno
-questo è del tutto a parte. Sulle trincee, in tutti i giri, è fallita circa una richiesta su nove; sulla torre 7 su 24. Controlla le misure. Che cosa è fallito: un'ipotesi costruita e poi non
-proposta, la luce di una porta misurata male, un basamento a due gradini con il gradino alla quota sbagliata, una torre cominciata da terra invece che dalla sommità dei resti. Non sono stati provati né
+questo è del tutto a parte. Sulle trincee, in tutti i giri, è fallita circa una richiesta su dieci; sulla torre 7 su 30. Controlla le misure. Che cosa è fallito: un'ipotesi costruita e poi non
+proposta, la luce di una porta misurata male, un basamento a due gradini con il gradino alla quota sbagliata, una torre cominciata da terra invece che dalla sommità dei resti, un arco cominciato 30 cm sotto i pilastri che aveva misurato. Non sono stati provati né
 resti veri né altri modelli.
 `evaluation/run_recon.py` chiede le stesse cose ad altri modelli.
 

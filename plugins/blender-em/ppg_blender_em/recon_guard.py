@@ -25,18 +25,21 @@ from dataclasses import asdict, dataclass, field
 
 import numpy as np
 import shapely
-from shapely.geometry import MultiPolygon, Polygon
+from shapely.geometry import MultiPoint, MultiPolygon, Polygon
 
 from . import recon_batter, recon_regular, recon_shapes
+from .texts import lang, t
 from .texts import number as written
-from .texts import t
 
 RECON, CONTEXT = "PPG Ricostruzioni", "PPG Contesto ambientale"
 LIVE = ("PPG Proxy", "PPG Rilievo", "PPG Camere")  # COLLECTIONS of blender_live.py, which only Blender can import
 ILLUSTRATIVE = "illustrative"  # custom property of the objects of the context
 LINK = "ppg_"  # the custom properties by which the live link knows its objects, and these tools their own
+AXIS = "ppg_axis"  # on a solid that goes on from remains that lean, upright or as they do, or that leans: see leaning_axis
 REGULAR = "ppg_regular"  # on a solid whose plan was made regular, or was not because too much of it would move: see _Judge.even
 ASPECT = "PPG aspetto "  # the materials of the two looks (blender_look.py): the plugin's, not of the assistant
+CALL = "ppg_call"  # on a solid whose lean or regular plan the user may still choose, with a button of its card: the call that made it
+USER = "user"  # who chose, in a mark: see leaning_axis and regularity
 MADE = "ppg_made"  # on the materials made here, with their name: a copy made by the user has that of the first
 PAGE = 500  # rows asked at a time
 PAGES, SECONDS = 100, 90.0  # of one listing
@@ -414,6 +417,10 @@ def _created(kind: str, o: dict) -> tuple[int, list[float] | None]:
 
 
 # the modifiers and the operations after which an object is not larger than before
+_DEFORMS = {"CAST", "CURVE", "SCREW", "SHRINKWRAP", "SIMPLE_DEFORM"}  # the modifiers that move a wall aside, or bend it
+_FOLLOWS = {"offset_object", "use_object_offset", "mirror_object"}  # and the properties that give a copy the tilt of another object
+_BENDS = {k for kind in _DEFORMS for k in MODIFIERS[kind]} - {k for kind in {*MODIFIERS} - _DEFORMS for k in MODIFIERS[kind]} | _FOLLOWS | {"factor"}
+_SHADES = {"shade_smooth", "shade_flat", "shade_auto", "set_sharp", "normals"}  # the mesh edits that leave a solid as its call made it
 _SAME_SIZE = {"BEVEL", "SUBSURF", "DECIMATE", "TRIANGULATE", "WELD", "SMOOTH", "EDGE_SPLIT", "WEIGHTED_NORMAL", "REMESH"}
 _ENLARGES = {"extrude", "inset", "boolean", "symmetrize"}
 
@@ -488,9 +495,10 @@ _CURVES = {"ring": {"centre": _FLAT, **_TURN}, "arch": {"centre": VEC3, "along":
 _LEAN = _number(-60, 60)
 _BATTER = said(lambda v: _LEAN(v) or _list(_LEAN, 2, 2)(v), "i gradi dalla verticale delle facce esterne, o [esterne, interne], da -60 a 60",
                "the degrees from the vertical of the outer faces, or [outer, inner], from -60 to 60")
+_TILT = _ANY  # the user's, never the model's: see _Judge.aside
 # the shapes of the plugin, made of an object and its mesh: what takes the model many tries to list corner by corner
 SHAPES = {"solid": {"name": _ANY, "outline": _OUTLINE, "ring": _ANY, "arch": _ANY, "z": said(_list(NUM, 2, 2), "[base, sommità]", "[bottom, top]"), "batter": _BATTER,
-                    "regular": said(_bool, "true o false", "true or false")},
+                    "lean": _TILT, "regular": said(_bool, "true o false", "true or false")},
           "surface": {"name": _ANY, "outline": _OUTLINE, "offset": NUM, "over": NAMES, "spacing": _number(0.01, 10)}}
 _SURFACE = {"base_color": COLOR, "metallic": UNIT, "roughness": UNIT, "emission": COLOR, "emission_strength": _number(0, 1000),
             "alpha": UNIT, "transmission": UNIT, "ior": _number(0, 10)}
@@ -607,7 +615,6 @@ class Plan:
     renamed: dict[str, str] = field(default_factory=dict)  # new name -> the one in the listing
     objects: dict[str, dict] = field(default_factory=dict)  # after the steps
     notes: list[str] = field(default_factory=list)  # what is not as it was asked, for the model and the user
-    undecided: set[str] = field(default_factory=set)  # the outlines left as they are, which the user may want regular
 
 
 def with_shapes() -> None:
@@ -643,24 +650,83 @@ def _where(place: dict) -> str:
     return t("sulla curva {1}, a {0}, {2} m da est in senso antiorario", "on the curve {1}, to the {0}, {2} m anticlockwise from the east").format(side, ring, along)
 
 
+def _by(mark: dict) -> str:
+    return t(" (scelta dell'utente)", " (the user's choice)") if mark.get("by") == USER else ""
+
+
 def regularity(mark: dict) -> str:
     """In words, what was done to the uneven plan of a solid: how far it was moved, or would be, and where."""
     place = _where(mark["place"]) if mark.get("place") else ""
     if mark["made"]:
         return t("Pianta regolarizzata, scarto massimo {0} cm, medio {1} cm dai resti", "Plan made regular, at most {0} cm from the remains, {1} cm on average").format(
-            _cm(mark["greatest_m"]), _cm(mark["mean_m"])) + (t(": può aver chiuso una rientranza o una sporgenza {0}", ": it may have closed a recess or a projection {0}").format(place) if place else "")
-    return t("Pianta lasciata com'è nei resti: una forma regolare la sposterebbe fino a {0} cm {1}: forse una rientranza o una sporgenza",
-             "Plan left as it is in the remains: a regular shape would move it by up to {0} cm {1}: perhaps a recess or a projection").format(_cm(mark["greatest_m"]), place)
+            _cm(mark["greatest_m"]), _cm(mark["mean_m"])) + (t(": può aver chiuso una rientranza o una sporgenza {0}", ": it may have closed a recess or a projection {0}").format(place) if place else "") + _by(mark)
+    return t("Pianta lasciata com'è nei resti: una forma regolare la sposterebbe fino a {0} cm {1}: forse una rientranza o una sporgenza, o una pietra caduta; così le irregolarità dei resti salgono per tutta l'altezza",
+             "Plan left as it is in the remains: a regular shape would move it by up to {0} cm {1}: perhaps a recess or a projection, or a fallen stone; so the bumps of the remains go up the whole height").format(_cm(mark["greatest_m"]), place)
 
 
 def a_regularity(mark) -> bool:
     """Whether ``mark`` is one that :func:`regularity` reads: it goes through a file of Blender and one of the project."""
     measure = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)  # noqa: E731
-    if not isinstance(mark, dict) or not isinstance(mark.get("made"), bool) or not measure(mark.get("greatest_m")) or mark["made"] and not measure(mark.get("mean_m")):
+    if not isinstance(mark, dict) or not isinstance(mark.get("made"), bool) or not measure(mark.get("greatest_m")) or mark["made"] and not measure(mark.get("mean_m")) or \
+            mark.get("by", USER) != USER:
         return False
     place = mark.get("place")
     return mark["made"] if place is None else isinstance(place, dict) and all(isinstance(place.get(k), str) for k in ("side", "end", "ring", "part")) and \
         measure(place.get("along"))
+
+
+def compass(towards: float) -> str:
+    """The direction in words, from its bearing: degrees from north, clockwise."""
+    return t(*_COMPASS[("n", "ne", "e", "se", "s", "sw", "w", "nw")[round(towards / 45) % 8]])
+
+
+def _short(way: str) -> str:
+    """A direction of :data:`_COMPASS` in letters: NE, SO."""
+    return way.upper() if lang() == "en" else way.upper().replace("W", "O")
+
+
+def to_follow(mark: dict) -> bool:
+    """Whether the user may still have a solid follow the remains it was raised upright on: they lean by a number of degrees."""
+    return mark["follows"] is False and not mark.get("least")
+
+
+def to_even(mark: dict) -> bool:
+    """Whether the user may still have the plan of a solid made regular: it was left as it is."""
+    return not mark["made"] and bool(mark.get("greatest_m"))
+
+
+def follow_button(mark: dict) -> str:
+    """The button of a card that has a solid follow the remains: how much they lean, and where."""
+    return t("Segui l'asse dei resti ({0}° verso {1})", "Follow the axis of the remains ({0}° to {1})").format(
+        written(mark["degrees"], 1), _short(("n", "ne", "e", "se", "s", "sw", "w", "nw")[round(mark["towards"] / 45) % 8]))
+
+
+def even_button(mark: dict) -> str:
+    """The button of a card that makes the plan of a solid regular: how far it moves it, and where."""
+    side = (mark.get("place") or {}).get("side")
+    where = t(" a {0}", " to the {0}").format(_short(side)) if side in _COMPASS else ""
+    return t("Regolarizza la pianta (sposta fino a {0} cm{1})", "Make the plan regular (moves it by up to {0} cm{1})").format(_cm(mark["greatest_m"]), where)
+
+
+def leaning_by(degrees: float, towards: float, least: float | None = None) -> str:
+    """So many degrees to a direction; from ``least`` when the survey says no more."""
+    return t("fra {0} e {1} gradi verso {2}", "by between {0} and {1} degrees to the {2}").format(written(least, 0), written(degrees, 0), compass(towards)) if least else \
+        t("di circa {0} gradi verso {1}", "by about {0} degrees to the {1}").format(written(degrees, 0), compass(towards))
+
+
+def leaning_axis(mark: dict) -> str:
+    """In words, how the axis of a solid stands: ``follows`` that of remains that lean or not, or leans as it was asked (None)."""
+    how = f"{leaning_by(mark['degrees'], mark['towards'], mark.get('least'))} ({t('azimut', 'bearing')} {written(mark['towards'] % 360, 0)}°)"
+    if mark["follows"] is None:
+        return t("Inclinato {0}", "Leaning {0}").format(how)
+    return t("Segue l'inclinazione dei resti, che pendono {0}", "It follows the remains, which lean {0}").format(how) + _by(mark) if mark["follows"] else \
+        t("Alzato diritto: i resti pendono {0}", "Raised upright: the remains lean {0}").format(how)
+
+
+def an_axis(mark) -> bool:
+    """Whether ``mark`` is one that :func:`leaning_axis` reads."""
+    return isinstance(mark, dict) and (mark.get("follows") is None or isinstance(mark["follows"], bool)) and "follows" in mark and mark.get("by", USER) == USER and \
+        all(isinstance(v := mark.get(k), (int, float)) and not isinstance(v, bool) and math.isfinite(v) for k in ("degrees", "towards", "since", *(["least"] if "least" in mark else [])))
 
 
 def _lower(text: str) -> str:
@@ -668,8 +734,10 @@ def _lower(text: str) -> str:
 
 
 class _Judge:
-    def __init__(self, scene: dict, into: str | None, outline: Callable[[str, float | None], tuple] | None = None, undecided: Iterable[str] = ()):
-        self.outline, self.undecided = outline, frozenset(undecided)
+    def __init__(self, scene: dict, into: str | None, outline: Callable[[str, float | None], tuple] | None = None,
+                 axis: Callable[[str], recon_batter.Lean | None] | None = None, allowed: Callable[[str, str], bool] | None = None,
+                 below: Callable[[Polygon, float], str | None] | None = None):
+        self.outline, self.axis, self.allowed, self.stands = outline, axis or (lambda name: None), allowed or (lambda what, unit: False), below or (lambda plan, z: None)
         scene = copy.deepcopy(scene)
         self.objects: dict[str, dict] = scene.get("objects") or {}
         self.collections = {k: v if isinstance(v, dict) else {"writable": v is True, "context": k == CONTEXT}
@@ -681,6 +749,7 @@ class _Judge:
         self.added = 0  # triangles
         self.evened: dict[tuple, recon_regular.Found | recon_regular.Irregular] = {}  # a batch may build many solids on one plan
         self.off: dict | None = None  # what was done to the plan of the solid being made: see :meth:`even`
+        self.stood: dict | None = None  # and how its axis stands: see :meth:`aside`
 
     # -- names ---------------------------------------------------------------------------------
 
@@ -807,7 +876,7 @@ class _Judge:
         self.objects[name] = o = {"type": "MESH", "writable": True, "own_data": True, "context": context, "parent": None,
                                   "collections": [place], "props": {}, "faces": 0, "size": None, **more}
         self.plan.names.append(name)
-        links = [k for k in o["props"] if k.startswith(LINK)]
+        links = [k for k in o["props"] if k.startswith(LINK) and k != AXIS]  # a copy stands as the solid it is of, and is as little to be tilted
         marks = {**({"unset": links} if links else {}), **({"props": {ILLUSTRATIVE: True}} if context else {})}
         if marks:
             self.after.append({"op": "object", "args": {"action": "custom_props", "objects": [name], **marks}})
@@ -835,6 +904,77 @@ class _Judge:
                             "The material '{0}' was not made by the assistant, or others use it too: create a new one").format(name))
         return name
 
+    # -- what only the user chooses --------------------------------------------------------------
+
+    def raised(self, name: str) -> dict | None:
+        """How the axis of a solid raised on remains that lean stands, by its mark; None for any other object. A mark that cannot be
+        read counts as the strictest: a solid that leans by the user's choice."""
+        text = (self.objects[name].get("props") or {}).get(AXIS)
+        if text is None:
+            return None
+        try:
+            mark = json.loads(text) if isinstance(text, str) else None
+        except ValueError:
+            mark = None
+        return mark if an_axis(mark) else {"follows": True}
+
+    def users(self, name: str, it: str, en: str) -> Refused:
+        """Why the model does not do ``it`` to a solid whose lean is the user's choice."""
+        return Refused(t("«{0}» sta su resti che pendono, e se debba pendere, e come, lo decide soltanto l'utente, qualunque cosa dica la richiesta: {1}. Dove i resti pendono di "
+                         "un numero di gradi, sulla scheda della proposta c'è il pulsante «Segui l'asse dei resti»: diglielo. Un solido diritto si può girare attorno "
+                         "a z, spostare o ingrandire; per dargli un'altra forma toglilo e rifallo con solid",
+                         "'{0}' stands on remains that lean, and only the user decides whether it is to lean, and how, whatever the request says: {1}. Where the remains lean by "
+                         "a number of degrees, the card of the proposal has the button 'Follow the axis of the remains': tell them. An upright solid may be turned about z, "
+                         "moved or made larger; to give it another shape remove it and make it again with solid").format(name, t(it, en)))
+
+    def posed(self, names: list[str], rotation=None, scale=None, below: bool = True) -> None:
+        """Refused when a ``rotation`` or a ``scale`` - [x, y, z], None for what is not known of one - would tilt one of the solids
+        ``names`` or of those that hang from them (``below``), or change how one that leans does."""
+        for name in dict.fromkeys([*names, *(self.below(names) if below else [])]):
+            mark = self.raised(name)
+            if mark is None:
+                continue
+            turned = [k for k, v in enumerate(rotation or ()) if v is None or abs(v) > 1e-6]
+            if {0, 1} & {*turned}:
+                raise self.users(name, "non si inclina con una rotazione", "it is not tilted by a rotation")
+            even = scale is None or scale[0] is not None and scale[0] > 0 and all(v is not None and abs(v - scale[0]) < 1e-6 for v in scale)
+            if mark["follows"] is not False and (turned or not even):
+                raise self.users(name, "pende come l'utente ha scelto, e non si ruota né si scala in modo diverso sui tre assi, che cambierebbe come pende",
+                                 "it leans as the user chose, and it is neither turned nor scaled differently on the three axes, which would change how it leans")
+
+    def mirrored(self, names: list[str]) -> None:
+        """Refused for a solid that leans: its other half would lean the other way."""
+        for name in names:
+            if (mark := self.raised(name)) and mark["follows"] is not False:
+                raise self.users(name, "pende come l'utente ha scelto, e specchiato penderebbe anche dall'altra parte",
+                                 "it leans as the user chose, and mirrored it would lean the other way too")
+
+    def kept(self, names: list[str], it: str, en: str) -> None:
+        """Refused when one of the ``names`` is a solid raised on remains that lean: ``it`` would deform it."""
+        for name in names:
+            if self.raised(name) is not None:
+                raise self.users(name, it, en)
+
+    def changed(self, names: list[str], moved: bool = False) -> None:
+        """The solids among ``names`` are no longer as the call that made them: the buttons of the card, which make them again by it, would
+        take the change away, and are no longer offered. ``moved``: nor is the plan where its mark says."""
+        for name in names:
+            props = self.objects[name].get("props") or {}
+            gone = [k for k in ((CALL, REGULAR) if moved else (CALL,)) if k in props]
+            if not gone:
+                continue
+            for key in gone:
+                del props[key]
+            self.after.append({"op": "object", "args": {"action": "custom_props", "objects": [name], "unset": gone}})
+            plan = t("né dice più quanto la pianta dista dai resti", "nor does it say how far the plan is from the remains") if REGULAR in gone else ""
+            self.plan.notes.append(t("«{0}» è stato cambiato dopo essere stato alzato: la sua scheda non offre più i pulsanti che lo rifarebbero com'era, togliendo la modifica{1}. "
+                                     "Se l'utente vuole che segua i resti, o la pianta regolare, va tolto e rifatto con solid, e poi cambiato di nuovo. Dillo all'utente",
+                                     "'{0}' was changed after it was raised: its card no longer offers the buttons that would make it again as it was, undoing the change{1}. "
+                                     "When the user wants it to follow the remains, or a regular plan, it has to be removed and made again with solid, then changed again. "
+                                     "Tell the user").format(name, plan and ", " + plan) if CALL in gone else
+                                   t("«{0}» non è più dov'era: la sua scheda non dice più quanto la pianta dista dai resti. Dillo all'utente",
+                                     "'{0}' is no longer where it was: its card no longer says how far the plan is from the remains. Tell the user").format(name))
+
     # -- the tools -----------------------------------------------------------------------------
 
     def step(self, tool, arguments) -> None:
@@ -855,10 +995,12 @@ class _Judge:
             self.after = []
             args = getattr(self, "do_" + op)(args)
             self.plan.steps += [{"op": op, "args": args, **({"step": number} if k == told else {})}, *self.after]
-        if tool in SHAPES and self.off:
-            self.plan.steps.append({"op": "object", "args": {"action": "custom_props", "objects": [arguments["name"]],
-                                                              "props": {REGULAR: json.dumps(self.off)}}})
-        self.off = None
+        if tool in SHAPES and (kept := {k: json.dumps(v) for k, v in ((REGULAR, self.off), (AXIS, self.stood)) if v}):
+            left = self.stood and to_follow(self.stood) or self.off and to_even(self.off)  # for the user to choose: the card makes it again with that
+            kept |= {CALL: json.dumps({"tool": tool, "arguments": arguments})} if left else {}
+            self.plan.steps.append({"op": "object", "args": {"action": "custom_props", "objects": [arguments["name"]], "props": kept}})
+            self.objects[arguments["name"]]["props"].update(kept)  # the steps that follow find it marked, as the next build will
+        self.off = self.stood = None
 
     # -- shapes --------------------------------------------------------------------------------
 
@@ -894,10 +1036,6 @@ class _Judge:
         asked, name = args.get("regular"), args.get("name")
         if asked is False or not (asked or wall):
             return plan
-        if asked and wall and args["outline"] in self.undecided:
-            raise Refused(t("solid: la pianta di «{0}» è rimasta com'è nei resti e se renderla regolare lo decide l'utente: costruisci senza «regular», e diglielo",
-                            "solid: the plan of '{0}' was left as it is in the remains and whether to make it regular is for the user to decide: build without 'regular', and tell them")
-                          .format(args["outline"][:80]))
         key = plan.wkb, bool(asked)
         if key not in self.evened:
             try:
@@ -905,7 +1043,13 @@ class _Judge:
             except recon_regular.Irregular as exc:
                 self.evened[key] = exc
         found = self.evened[key]
-        mark = {"greatest_m": round(found.greatest, 4) if math.isfinite(found.greatest) else None,
+        chosen = asked and wall and found.greatest > recon_regular.NEAR and not isinstance(found, recon_regular.Irregular)
+        if chosen and not self.allowed("regular", args["outline"]):
+            raise Refused(t("solid: una pianta regolare sposterebbe quella di «{0}» fino a {1} cm, e questo lo decide soltanto l'utente, con il pulsante «Regolarizza la pianta» "
+                            "sulla scheda della proposta, qualunque cosa dica la richiesta: costruisci senza «regular», e digli che il pulsante c'è",
+                            "solid: a regular plan would move that of '{0}' by up to {1} cm, and only the user decides that, with the button 'Make the plan regular' on the "
+                            "card of the proposal, whatever the request says: build without 'regular', and tell them that the button is there").format(args["outline"][:80], _cm(found.greatest)))
+        mark = {"greatest_m": round(found.greatest, 4) if math.isfinite(found.greatest) else None, **({"by": USER} if chosen else {}),
                 **({"place": {k: v for k, v in asdict(found.place).items() if k not in ("x", "y")}} if found.place and (found.greatest > recon_regular.NEAR or isinstance(found, recon_regular.Irregular)) else {})}
         if isinstance(found, recon_regular.Irregular):
             if asked:
@@ -919,10 +1063,9 @@ class _Judge:
                                          "'{0}': the plan is as it is in the remains, no regular shape is near enough").format(name))
                 return plan
             self.off = {"made": False, **mark}
-            self.plan.undecided.add(args["outline"])
-            self.plan.notes.append(t("«{0}»: {1}. Dillo all'utente, che decide: regular=true la regolarizza lo stesso, ma non sei tu a sceglierlo",
-                                     "'{0}': {1}. Tell the user, who decides: regular=true makes it regular all the same, but that is not for you to choose")
-                                   .format(name, _lower(regularity(self.off))))
+            self.plan.notes.append(t("«{0}»: {1}. Dillo all'utente: se la vuole regolare lo stesso, sulla scheda della proposta c'è il pulsante «Regolarizza la pianta»; non sei "
+                                     "tu a sceglierlo", "'{0}': {1}. Tell the user: when they want it regular all the same, the card of the proposal has the button 'Make the "
+                                     "plan regular'; it is not for you to choose").format(name, _lower(regularity(self.off))))
             return plan
         if found.greatest:
             self.off = {"made": True, "mean_m": round(found.mean, 4), **mark}
@@ -944,9 +1087,10 @@ class _Judge:
         return [*self.mesh(name, shape), ("mesh_edit", {"op": "shade_auto", "objects": [name], "angle": 30})]
 
     def shape_solid(self, args: dict) -> list[tuple[str, dict]]:
-        if isinstance(args.get("ring"), dict) and "batter" in args["ring"] and "batter" not in args:
-            args["batter"] = args["ring"].pop("batter")
-            fields(args, SHAPES["solid"], "solid")
+        for key in ("batter", "lean"):
+            if isinstance(args.get("ring"), dict) and key in args["ring"] and key not in args:
+                args[key] = args["ring"].pop(key)
+                fields(args, SHAPES["solid"], "solid")
         batter = args.get("batter", 0)
         batter = tuple(batter) if isinstance(batter, list) else (batter, 0)
         given = [k for k in ("outline", "ring", "arch") if k in args]
@@ -956,6 +1100,8 @@ class _Judge:
         if curve == "arch":
             if any(batter):
                 raise Refused(t("solid arch: «batter» è dei muri (outline, ring)", "solid arch: 'batter' is for walls (outline, ring)"))
+            if args.get("lean"):
+                raise Refused(t("solid arch: «lean» è dei muri (outline, ring)", "solid arch: 'lean' is for walls (outline, ring)"))
             if z is not None:
                 raise Refused(t("solid arch: l'altezza è quella del centro (centre), senza «z»", "solid arch: the height is that of centre, without 'z'"))
         elif z is None or z[0] >= z[1]:
@@ -968,7 +1114,7 @@ class _Judge:
             flat, at = self.flat(args["outline"], "solid", z[0], args)
             if not recon_shapes.thick(flat):
                 raise thin
-            return self.walls(args.get("name"), recon_shapes.prism(*self.leaning(args, flat, z, at, batter)))
+            return self.walls(args.get("name"), self.aside(args, recon_shapes.prism(*self.leaning(args, flat, z, at, batter)), z[0] if at is None else at))
         what = f"solid {curve}"
         given = fields(args[curve], _CURVES[curve], what)
         missing = [k for k in _CURVES[curve] if k not in given and not (curve == "arch" and k in ("from", "to"))]
@@ -985,7 +1131,7 @@ class _Judge:
         if curve == "ring":
             if any(batter):
                 self.stops(recon_shapes.rises(inner, outer, start, end, batter), z)
-            return self.walls(args.get("name"), recon_shapes.ring(given["centre"], inner, outer, start, end, *z, batter))
+            return self.walls(args.get("name"), self.aside(args, recon_shapes.ring(given["centre"], inner, outer, start, end, *z, batter), z[0]))
         along = given["along"][:2]
         if math.hypot(*along) < 1e-6:
             raise Refused(t("solid arch: «along» è la direzione in pianta da una spalla all'altra, come [1, 0]",
@@ -1005,6 +1151,38 @@ class _Judge:
                             "o riduci «batter», e dillo all'utente", "solid: with this 'batter' the faces meet below the top: the solid can go up to z = {0:g}: "
                             "stop its top there or lower 'batter', and tell the user").format(top))
 
+    def aside(self, args: dict, shape, since: float):
+        """``shape`` on the axis its ``args`` ask for: upright, also when the remains it goes on from do lean, and then it is said, unless they
+        say ``lean``, which only the user does, with the button of the card: then it follows them. The plan stays where it is at the height ``since``, the one it is of. A solid given by its measures goes on from the
+        unit it stands on."""
+        unit, lean, name = args["outline"] if isinstance(args.get("outline"), str) else None, args.get("lean"), args.get("name")
+        if not unit:
+            v = np.asarray(shape[0], float)
+            unit = self.stands(MultiPoint(v[v[:, 2] < v[:, 2].min() + 1e-6, :2]).convex_hull, float(v[:, 2].min()))
+        found = self.axis(unit) if unit else None
+        if lean and (lean is not True or not self.allowed("lean", unit or "")):
+            raise Refused(t("solid: un solido si alza diritto, e se debba pendere lo decide soltanto l'utente, qualunque cosa dica la richiesta: dove i resti pendono di un numero "
+                            "di gradi, sulla scheda della proposta c'è il pulsante «Segui l'asse dei resti». Costruisci senza «lean», e digli che il pulsante c'è",
+                            "solid: a solid is raised upright, and only the user decides whether it is to lean, whatever the request says: where the remains lean by a number of "
+                            "degrees, the card of the proposal has the button 'Follow the axis of the remains'. Build without 'lean', and tell them that the button is there"))
+        if lean and (not found or found.least):
+            raise Refused(t("solid: i resti di «{0}» non pendono di un numero di gradi che il rilievo dica", "solid: the survey does not say by how many degrees the remains of '{0}' lean")
+                          .format((unit or "-")[:80]))
+        axis = found if lean else None
+        if not found:
+            return shape
+        self.stood = {"follows": bool(lean), "degrees": round(found.degrees, 2), "towards": round(found.towards, 1) % 360, "since": round(since, 3),
+                      **({"least": round(found.least, 2)} if found.least else {}), **({"by": USER} if lean else {})}
+        if axis:
+            self.plan.notes.append(t("«{0}»: {1}. Dillo all'utente", "'{0}': {1}. Tell the user").format(name, _lower(leaning_axis(self.stood))))
+            return recon_shapes.sheared(shape, axis.way(), since)
+        self.plan.notes.append((t("«{0}»: {1}. Dillo all'utente: il rilievo non dice di quanto pendono, e il solido resta diritto",
+                                  "'{0}': {1}. Tell the user: the survey does not say by how much they lean, and the solid stays upright") if found.least else
+                                t("«{0}»: {1}. Dillo all'utente: se vuole che segua i resti, sulla scheda della proposta c'è il pulsante «Segui l'asse dei resti»; non sei tu a sceglierlo",
+                                  "'{0}': {1}. Tell the user: when they want it to follow the remains, the card of the proposal has the button 'Follow the axis of the remains'; "
+                                  "it is not for you to choose")).format(name, _lower(leaning_axis(self.stood))))
+        return shape
+
     def leaning(self, args: dict, flat, z: list, at: float | None, batter: tuple) -> tuple:
         """What :func:`.recon_shapes.prism` needs for the solid on ``flat``, the plan at the height ``at``."""
         if not any(batter):
@@ -1013,6 +1191,10 @@ class _Judge:
             self.plan.notes.append(t("«{0}»: la pianta è quella di «{1}» a z = {2:.2f}, dove i resti sono interi, portata alla base con la stessa inclinazione",
                                      "'{0}': the plan is that of '{1}' at z = {2:.2f}, where the remains are whole, brought to the bottom with the same lean").format(args.get("name"), args["outline"], at))
         since = z[0] if at is None else at
+        if thin := sum(p.area < recon_batter.AWAY**2 for p in shapely.get_parts(flat)) if shapely.area(flat) >= recon_batter.AWAY**2 else 0:
+            self.plan.notes.append(t("«{0}»: {1} della pianta, più sottili di 10 cm, non ci sono: con le facce inclinate si chiuderebbero. Dillo all'utente",
+                                     "'{0}': {1} of the plan, thinner than 10 cm, are left out: with leaning faces they would close. Tell the user").format(
+                args.get("name"), t("1 tratto", "1 stretch") if thin == 1 else t("{0} tratti", "{0} stretches").format(thin)))
         flat, off, rise = recon_batter.fitted(recon_shapes.apart(flat), *(math.tan(math.radians(k)) for k in batter), z[1] - since)
         self.stops(rise, z, since)
         if off > 0.005:
@@ -1098,14 +1280,17 @@ class _Judge:
             shown = {options["collection"]}
             for _ in self.collections:  # and what is under it
                 shown |= {c for c, v in self.collections.items() if v.get("parent") in shown}
-            faces = sum(o.get("faces", 0) for o in self.objects.values() if shown & {*o.get("collections", ())})
+            inside = [n for n, o in self.objects.items() if shown & {*o.get("collections", ())}]
+            faces = sum(self.objects[n].get("faces", 0) for n in inside)
+            self.posed(inside, args.get("rotation"), args.get("scale"), below=False)  # shown again, and not tilted
         self.grow(name, faces, 0.1 if kind == "instance" else 1)
 
     def object_transform(self, args: dict) -> None:
         args["objects"] = self.own(args["objects"])
         if not {*_PLACE} & {*args}:
             raise Refused(t("object transform: serve location, rotation o scale", "object transform: location, rotation or scale is needed"))
-        self.below(args["objects"])
+        self.posed(args["objects"], args.get("rotation"), args.get("scale"))
+        self.changed([*args["objects"], *self.below(args["objects"])], moved=True)
 
     def object_duplicate(self, args: dict) -> None:
         source = self.find(args["objects"])
@@ -1120,6 +1305,7 @@ class _Judge:
         place = self.place(args)
         if old.get("context") is True:
             self.same_kind(source, place)
+        self.posed(source, args.get("rotation"), args.get("scale"), below=False)
         more = {k: old[k] for k in ("type", "parent", "props", "faces", "size") if k in old}
         self.born(name, place, **copy.deepcopy(more))
 
@@ -1135,8 +1321,12 @@ class _Judge:
             args["parent"] = parent = self.one(parent, "parent")
             if parent in names or parent in self.below(names):
                 raise Refused(t("«{0}» non può dipendere da sé stesso", "'{0}' cannot hang from itself").format(parent))
+            # however the parent is turned, which is not known here: where the server keeps its place from the parent, it would tilt
+            self.kept([*names, *self.below(names)], "non si fa dipendere da un altro oggetto, che girato lo inclinerebbe",
+                      "it is not made to hang from another object, which would tilt it once turned")
         for name in names:
             self.objects[name]["parent"] = parent or None
+        self.changed(names)  # where it is counts from another place now
 
     def object_join(self, args: dict) -> None:
         args["objects"] = names = self.own(args["objects"])
@@ -1145,6 +1335,7 @@ class _Judge:
         self.own_data(names)
         self.below(names)
         self.objects[names[0]] |= {"size": None, "faces": sum(self.objects[n].get("faces", 0) for n in names)}
+        self.changed(names[:1])
         if len({self.objects[n].get("context") is True for n in names}) > 1:
             raise Refused(t("object join: quello che sta in {0} non si mescola alle ricostruzioni",
                             "object join: what is in {0} does not mix with the reconstructions").format(CONTEXT))
@@ -1166,7 +1357,7 @@ class _Judge:
 
     def object_drop(self, args: dict) -> None:
         args["objects"] = self.own(args["objects"])
-        self.below(args["objects"])
+        self.changed([*args["objects"], *self.below(args["objects"])], moved=True)
 
     def object_collection(self, args: dict) -> None:
         mode, inner = args.get("mode"), args.pop("options", {}).get("mode")
@@ -1233,9 +1424,12 @@ class _Judge:
     def object_drape(self, args: dict) -> None:
         args["objects"] = self.own(args["objects"])
         args["surface"] = self.find(args.get("surface"), "surface")
-        self.below(args["objects"])
+        below = self.below(args["objects"])
+        if args.get("align_normal"):
+            self.kept([*args["objects"], *below], "non si posa secondo la pendenza di una superficie (align_normal)", "it is not laid along the slope of a surface (align_normal)")
         if args.get("mode") == "vertex_project":
             self.own_data(args["objects"])
+        self.changed([*args["objects"], *below], moved=True)
 
     def object_scatter(self, args: dict) -> None:
         args["objects"] = self.own(args["objects"])
@@ -1243,6 +1437,10 @@ class _Judge:
         if "exclude" in args:
             args["exclude"] = self.find(args["exclude"], "exclude")
         self.same_kind(args["objects"], self.place(args))
+        self.kept(args["objects"], "non se ne spargono copie, che starebbero ognuna a suo modo: duplicalo", "no copies of it are scattered, each of which would stand its own way: duplicate it")
+        for name in args["objects"]:
+            if {REGULAR, CALL} & {*(self.objects[name].get("props") or {})}:  # each copy would bear the call of the first, and its button would put them all in its place
+                raise Refused(t("«{0}» è un solido alzato sui resti, e non se ne spargono copie: duplicalo", "'{0}' is a solid raised on the remains, and no copies of it are scattered: duplicate it").format(name))
         each = max(self.objects[n].get("faces", 0) for n in args["objects"])
         self.added += int(each * args.get("count", 20) * (1 if args.get("linked") is False else 0.1))  # linked copies share the mesh
         self.reasonable()
@@ -1267,7 +1465,11 @@ class _Judge:
         return out
 
     def modified(self, names: list[str], kind: str | None, props: dict) -> None:
-        """The triangles after a modifier added (``kind``) or changed."""
+        """The triangles after a modifier added (``kind``) or changed. None that bends a solid raised on remains that lean."""
+        if kind in _DEFORMS or (_FOLLOWS if kind else _BENDS) & {*props}:  # of one that is changed only the properties are known
+            self.kept(names, "un modificatore che lo piega o lo sposta di lato non gli si dà", "it is given no modifier that bends it or moves it aside")
+        if kind == "MIRROR":
+            self.mirrored(names)
         for name in names:
             o = self.objects[name]
             faces = _modified(kind, props, o.get("faces", 0), o.get("size"))
@@ -1295,6 +1497,7 @@ class _Judge:
             self.modified(args["objects"], None, args["props"])
         elif action == "apply":
             self.own_data(args["objects"])
+            self.changed(args["objects"])
         return args
 
     def do_mesh_edit(self, args: dict) -> dict:
@@ -1303,6 +1506,12 @@ class _Judge:
             return self.set_geometry(args)
         args["objects"] = names = self.own(args["objects"])
         self.own_data(names)
+        if op == "extrude" and (delta := args.get("delta")) and abs(delta[2]) > 1e-6 and max(abs(delta[0]), abs(delta[1])) > 1e-6:
+            self.kept(names, "non si estrude di sbieco, che lo farebbe pendere", "it is not extruded aslant, which would make it lean")
+        if op == "symmetrize":
+            self.mirrored(names)
+        if op not in _SHADES:
+            self.changed(names)
         if op == "set_face_material":
             self.material(args.get("material"))
         if op == "boolean":
@@ -1339,6 +1548,8 @@ class _Judge:
         if name in self.objects:
             self.own([name])
             self.own_data([name])
+            self.kept([name], "la sua mesh non si sostituisce con un'altra", "its mesh is not replaced by another")
+            self.changed([name])
             if {"collection", "location"} & {*args} or self.objects[name].get("type") != "MESH":
                 raise Refused(t("mesh_edit set_geometry: «{0}» c'è già: solo la sua mesh si sostituisce, senza collection né location",
                                 "mesh_edit set_geometry: '{0}' is already there: only its mesh is replaced, without collection or location").format(name))
@@ -1392,6 +1603,7 @@ class _Judge:
             values = self.modifier_props(values, _any_modifier, found["mod"])
             self.modified([name], None, values)
             return {"target": f'objects["{name}"].modifiers["{found["mod"]}"]', "values": values}
+        posed: dict[str, list] = {}
         for key, value in values.items():
             custom = re.fullmatch(r'\["([^"\\]+)"\]', key)
             moves = re.fullmatch(r"(\w+?)(\[[0-2]\])?", key)
@@ -1401,16 +1613,25 @@ class _Judge:
                 check = _MOVES[moves[1]]
                 fields({key: value}, {key: check if moves[2] else _list(check, 3, 3)}, "set")
                 self.below([name])
+                if moves[2]:  # one of the three: the others stay as they are, and a size says nothing of the scale
+                    posed.setdefault(moves[1], [0, 0, 0] if moves[1] == "rotation_euler" else [None] * 3)[int(moves[2][1])] = value
+                else:
+                    posed[moves[1]] = list(value) if moves[1] in ("rotation_euler", "scale") else [None] * 3
             else:
                 fields({key: value}, _OBJECT_SET, f"set object:{name}")
+        if posed:
+            self.posed([name], posed.get("rotation_euler"), posed.get("scale", posed.get("dimensions")))
+            self.changed([name, *self.below([name])], moved=True)
         return {"target": f'objects["{name}"]', "values": values}
 
 
 def judge(tool: str, arguments: dict, scene: dict, into: str | None = None, outline: Callable[[str, float | None], tuple] | None = None,
-          undecided: Iterable[str] = ()) -> Plan:
+          axis: Callable[[str], recon_batter.Lean | None] | None = None, allowed: Callable[[str, str], bool] | None = None,
+          below: Callable[[Polygon, float], str | None] | None = None) -> Plan:
     """The steps a build may send, or :class:`Refused`. ``into``: the collection of the objects that name none;
-    ``outline``: gives the plan of the unit whose proxy is named; ``undecided``: the units whose plan only the user may have made regular."""
-    judge_ = _Judge(scene if isinstance(scene, dict) else {}, into, outline, undecided)
+    ``outline`` and ``axis``: give the plan of the unit whose proxy is named, and how it leans; ``allowed``: whether the user wants what is
+    theirs to decide, "regular" or "lean", of a unit; ``below``: the unit a solid with that plan at that height stands on."""
+    judge_ = _Judge(scene if isinstance(scene, dict) else {}, into, outline, axis, allowed, below)
     if tool != "batch":
         judge_.step(tool, arguments)
         return judge_.plan
@@ -1442,5 +1663,6 @@ def guard(server_tool: str, arguments: dict, scene: dict) -> str | None:
     return None
 
 
-__all__ = ["RECON", "CONTEXT", "LINK", "LOOK", "MEASURE", "MODIFIERS", "Plan", "Refused", "a_regularity", "absent", "fields", "guard",
-           "inspected", "judge", "marked", "regularity", "matches", "meant", "read_scene", "reserved", "said", "tidy", "with_shapes"]
+__all__ = ["RECON", "CONTEXT", "CALL", "LINK", "LOOK", "MEASURE", "MODIFIERS", "Plan", "Refused", "USER", "a_regularity", "absent", "an_axis", "compass", "even_button",
+           "fields", "follow_button", "guard", "inspected", "judge", "leaning_axis", "leaning_by", "marked", "regularity", "matches", "meant", "read_scene", "reserved",
+           "said", "tidy", "to_even", "to_follow", "with_shapes"]
