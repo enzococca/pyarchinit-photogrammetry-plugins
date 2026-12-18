@@ -595,6 +595,44 @@ def test_the_button_makes_it_follow_the_remains(pane):
     assert pane.proposal(key).axis == [marked] and "lean" in pane.card(key).b_choices and "scelta dell'utente" not in said(pane.card(key))
 
 
+@pytest.mark.parametrize("by", ["look", "deliver"])
+def test_an_accepted_card_says_of_its_solids_what_blender_does(pane, by):
+    """Accepted with a lean the user chose, then the solid is no longer that one - made again by hand under its name, its mark gone: the card
+    stops saying it when Blender is looked at, and *Aggiorna da Blender* takes it out of the ledger and of the document in the overlay."""
+    import numpy as np
+    from test_recon_batter import OVAL, leaned
+
+    from ppg_blender_em import recon_shapes, scene
+
+    pane.opened()
+    folders = pane.plugin.folders(pane.chunk)
+    v, f = leaned(recon_shapes.prism(OVAL, 0.0, 2.0, (5, 0)), 7.5, 0.0)
+    scene.write_proxy_glb(folders.proxies / "US12.glb", "US12", v, f, (0, 0, 0))
+    pane.blender.objects["US12"]["props"]["ppg_file"] = (folders.proxies / "US12.glb").relative_to(folders.base).as_posix()
+    pane.blender.shapes["US12"] = v, f, np.eye(4)
+    pane.steps.link.session.run("build", {"tool": "solid", "arguments": {"name": "Rialzo", "outline": "US12", "z": [2.0, 5.0], "batter": 5}, "epoch": "Età romana"})
+    key = pane.propose("Rialzo", name="Torre", axis=[json.loads(pane.blender.objects["Rialzo"]["props"]["ppg_axis"])])
+    pane.card(key).b_choices["lean"].click()
+    pane.settle()
+    pane.card(key).b_accept.click()
+    pane.settle()
+
+    def paper() -> dict:
+        doc = json.loads((folders.base / pane.proposal(key).overlay).read_text(encoding="utf-8"))
+        return next(n["data"]["parameters"] for g in doc["graphs"].values() for n in g["nodes"] if "parameters" in (n.get("data") or {}))
+
+    assert pane.proposal(key).state == "accepted" and "(scelta dell'utente)" in said(pane.card(key)) and paper()["axis"][0]["by"] == "user"
+    del pane.blender.objects["Rialzo"]["props"]["ppg_axis"]
+    if by == "look":
+        pane.section.look()
+        pane.settle()
+    else:
+        pane.steps.deliver(key)
+        assert "axis" not in paper() and paper()["objects"] == ["Rialzo"]
+        pane.section.refresh()
+    assert pane.proposal(key).axis == [] and "Segue l'inclinazione" not in said(pane.card(key)) and "scelta dell'utente" not in said(pane.card(key))
+
+
 def test_numbers_are_written_as_in_the_language(pane, monkeypatch):
     from ppg_blender_em import texts
 

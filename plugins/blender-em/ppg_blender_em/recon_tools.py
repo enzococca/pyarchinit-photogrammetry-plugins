@@ -371,6 +371,14 @@ class LiveSession:
         with self._held(patient=True):
             return self._measures(names)
 
+    def shaped(self, objects: list[str], proposal: str = "") -> dict:
+        """How the ``objects`` of a reconstruction were made, by the marks they bear now (:func:`shapes`): nothing for those that have
+        them no more. ``proposal``: the accepted one they are of, to find those renamed in Blender. It waits for the assistant to finish."""
+        with self._held(patient=True):
+            scene = self._listing()
+            called = self._now_called(objects, proposal, scene)
+            return shapes({n: scene["objects"][called.get(n, n)]["props"] for n in objects if called.get(n, n) in scene["objects"]})
+
     def _delete(self, names: list[str], label: str) -> None:
         """One step of undo, or nothing. Whatever was built before it is no longer undone by the model."""
         if names:

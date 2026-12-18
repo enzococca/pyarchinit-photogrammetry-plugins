@@ -32,7 +32,8 @@ import numpy as np
 from .build import _key, _name
 from .emjson import Epoch, Matrix, Unit
 from .inbox import inbox, measure, world_of
-from .recon import _LOCK, ACCEPTED, SAME_TIME, Ledger, Proposal, ReconError, _find
+from .recon import _LOCK, ACCEPTED, SAME_TIME, Ledger, Proposal, ReconError, _find, remade
+from .recon_guard import Refused
 from .recon_private import plain_name, plain_words
 from .scene import _UNSAFE, Folders, _replace, read_manifest
 from .texts import t
@@ -81,14 +82,21 @@ def deliver(proposal: Proposal, session, check=None) -> Path:
     finally:
         for f in (part, said):
             f.unlink(missing_ok=True)
-    if measured:
-        try:
+    try:
+        made = session.shaped(p.objects, proposal=p.id)  # as they are now: a card does not go on saying how they were raised before
+    except Refused as exc:
+        made = None
+        log.warning("%s: how its solids are made was not read: %s", p.unit, exc)
+    try:
+        if made is not None:
+            remade(p, session.folders, made, measured)
+        elif measured:
             with _LOCK:
                 now = Ledger(session.folders).get(p.id)
                 if now is not None:
                     Ledger(session.folders).save(replace(now, **measured))
-        except ReconError as exc:  # the proxy is in the inbox, which measures it again
-            log.warning("%s: the measures were not written: %s", p.unit, exc)
+    except ReconError as exc:  # the proxy is in the inbox, which measures it again
+        log.warning("%s: the measures were not written: %s", p.unit, exc)
     return target
 
 

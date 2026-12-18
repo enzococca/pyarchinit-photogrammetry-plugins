@@ -217,15 +217,19 @@ class Steps:
                     self._drop(LEFT, p.id)
 
     def _shaped(self, session) -> None:
-        """The ledger as the solids of the pending proposals are in Blender: an undo there takes back what the user chose on a card."""
+        """The ledger as the solids of the proposals are in Blender: an undo there takes back what the user chose on a card. Of the accepted
+        ones only what the card says of how they were raised: their measures and their document are those of what was last sent."""
         found = self._seen[1].get("shaped") or {}
         for p in Ledger(session.folders).all():
-            if p.state != PROPOSED or not p.objects or not {*p.objects} <= {*self._seen[1]["there"]}:
+            if p.state not in (PROPOSED, ACCEPTED) or not p.objects or not {*p.objects} <= {*self._seen[1]["there"]}:
                 continue
             made = shapes({n: found[n] for n in p.objects if n in found})  # none, when a change took away what was said of them
             if made.get("regular", []) != p.regular or made.get("axis", []) != p.axis:
                 try:
-                    recon.reshaped(p, session.folders, {**made, "measures": session.measures(p.objects)})
+                    if p.state == ACCEPTED:
+                        recon.remade(p, session.folders, made, paper=False)
+                    else:
+                        recon.reshaped(p, session.folders, {**made, "measures": session.measures(p.objects)})
                 except Refused as exc:
                     log.debug("%s not brought up to date: %s", p.name, exc)
 

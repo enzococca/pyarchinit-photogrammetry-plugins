@@ -731,6 +731,36 @@ def reshaped(proposal: Proposal, folders: Folders, made: dict) -> Proposal:
     return p
 
 
+def remade(proposal: Proposal, folders: Folders, made: dict, measured: dict | None = None, paper: bool = True) -> Proposal | None:
+    """An accepted proposal as its solids are in Blender now: how they were made (``regular``, ``axis``: none, when they bear the marks no
+    more) and, when given, the fields ``measured`` on what was exported, in one save. ``paper``: also in its document in the overlay, which
+    otherwise goes on saying how they were raised. None when it is no longer in the ledger."""
+    ledger = Ledger(folders)
+    with _LOCK:
+        p = ledger.get(proposal.id)
+        if p is None:
+            return None
+        new = replace(p, **(measured or {}), regular=list(made.get("regular") or []), axis=list(made.get("axis") or [])) if p.state == ACCEPTED else \
+            replace(p, **(measured or {}))
+        if new != p:
+            ledger.save(new)
+        if paper and p.state == ACCEPTED and p.overlay and (new.regular, new.axis) != (p.regular, p.axis):
+            path = Path(folders.base) / p.overlay
+            doc = _read(path, check_overlay)
+            papers = {e["target"] for e in _rows(doc, "edges") if e.get("edge_type") == DOCUMENTED and e.get("source") == p.node_id}
+            changed = False
+            for node in _rows(doc, "nodes"):
+                parameters = (node.get("data") or {}).get("parameters")
+                if node.get("id") in papers and isinstance(parameters, dict):
+                    said = {k: v for k, v in parameters.items() if k not in ("regular_plan", "axis")} | \
+                        {k: v for k, v in (("regular_plan", new.regular), ("axis", new.axis)) if v}
+                    changed = changed or said != parameters
+                    node["data"]["parameters"] = said
+            if changed:
+                _write(path, doc)
+    return new
+
+
 def discard(proposal: Proposal, folders: Folders) -> list[str]:
     """A proposal the user does not want. Returns its objects, which may go from Blender; none when it was discarded
     already, or superseded: those are of the proposal that took its place, or of the user. An accepted one is withdrawn."""
