@@ -84,7 +84,7 @@ class FakeBlender:
                 "US12": thing("PPG Proxy", materials=["Mat proxy"], ppg_file="proxy/US12.glb", ppg_sha1="ab",
                               ppg_kind="proxy", ppg_node_id="n12", ppg_us="12", ppg_volume_m3=1.5),
                 "US13": thing("PPG Proxy", materials=["Mat proxy"], ppg_file="proxy/US13.glb", ppg_kind="proxy",
-                              ppg_shift=[486298.0, 2577982.0, 197.0]),
+                              ppg_shift=[512340.0, 4183760.0, 197.0]),
                 "Rilievo": thing("PPG Rilievo", materials=["Mat rilievo"], ppg_file="survey.glb", ppg_kind="survey"),
                 "IMG_1": thing("PPG Camere", kind="CAMERA"),
                 "Cubo utente": thing("Collection"),

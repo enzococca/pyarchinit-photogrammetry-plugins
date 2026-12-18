@@ -301,15 +301,15 @@ def test_no_private_text_in_the_overlay(em, folders):
     from types import SimpleNamespace
 
     doc = SimpleNamespace(meta={"sito": "Tell Segreto"}, chunks=[], path=None)
-    said = ("Chiedi a Tell Segreto: alza il muro a (486298.25, 2577982.5), quota 197,4 m s.l.m., 23°17'42.1\" N, 57.123456, "
-            "EPSG:32640, scrivi a mario@esempio.it")
-    answer = recon.propose(given(method="Altezza 3,20 m come a E 486.298,25 di Tell Segreto"), emjson.load(em), folders, request=said,
+    said = ("Chiedi a Tell Segreto: alza il muro a (512340.25, 4183760.5), quota 197,4 m s.l.m., 37°48'06.1\" N, 15.123456, "
+            "EPSG:32633, scrivi a mario@esempio.it")
+    answer = recon.propose(given(method="Altezza 3,20 m come a E 512.340,25 di Tell Segreto"), emjson.load(em), folders, request=said,
                            provider="local", model="/Users/qualcuno/modelli/qwen-35b.gguf")
     p = Ledger(folders).get(answer["id"])
     assert p.request == said and p.model == "qwen-35b.gguf"
     node = accept(p, emjson.load(em), folders, document=doc)
     text = overlay_path(em).read_text(encoding="utf-8")
-    for private in ("Segreto", "486298", "2577982", "486.298", "32640", "mario@", "qualcuno", "modelli"):
+    for private in ("Segreto", "512340", "4183760", "512.340", "32633", "mario@", "qualcuno", "modelli"):
         assert private not in text, private
     matrix = emjson.load(em)
     data = matrix.documents[node]["data"]
@@ -325,10 +325,10 @@ def test_no_private_text_in_the_overlay(em, folders):
     "muro lungo 4,50 N-S", "486.320 mc", "125.500 m", "US 100234", "120.000 mattoni", "100000 a.C.", "1:100000", "12° 30' a N", "azimut 45° 30'", "1.6180",
     "muro lungo 4,50 E-W", "US 100234, 100235 e 100236", "US 100234 E 100235", "reperti 100234, 100235", "inv. 100234 N", "N 120000 mattoni", "E 100000 a.C.",
     "da 100000 a 120000 a.C.", "tra 100000 e 120000 anni fa", "1:100000 e 1:200000", "pianta 486.320 x 125.500 m", "125.500 m, 486.320 m", "N. 100234",
-    "120000, 130000 mattoni", "E 120.500 m", "41.9 N", "12,48° E", "57.123456", "lat 41.9", "quota 197,4 m s.l.m.", "1012 m a.s.l.", "2577982", "486298.25",
-    "23°17'42.1\" N", "direzione N 45° 30' E", "20241217 1250", "tel. 1234567890", "rapporto 1.6180 e 2", "0.6250, 0.3125, 0.1250", "lungo 1234567 mm", "tra 125000 e 130000 kg", "1.US100234 e 1.US100235",
-    "lati 12.1250, 3.2505", "rapporti 1.6180 2.7183", "41.9028, 12.4964", "41.90281, 12.4963", "punti 486298, 2577982", "points 486298 2577982", "€ 120000, 130000",
-    "budget 120000, 130000", "budget: 120000.50 130000.50", "budget di 486298 2577982", "120000 130000 euro", "120000,50 130000,50 €", "$ 120000 130000", "EUR 120000.50; 130000.50",
+    "120000, 130000 mattoni", "E 120.500 m", "41.9 N", "12,48° E", "15.123456", "lat 41.9", "quota 197,4 m s.l.m.", "1012 m a.s.l.", "4183760", "512340.25",
+    "37°48'06.1\" N", "direzione N 45° 30' E", "20241217 1250", "tel. 1234567890", "rapporto 1.6180 e 2", "0.6250, 0.3125, 0.1250", "lungo 1234567 mm", "tra 125000 e 130000 kg", "1.US100234 e 1.US100235",
+    "lati 12.1250, 3.2505", "rapporti 1.6180 2.7183", "41.9028, 12.4964", "41.90281, 12.4963", "punti 512340, 4183760", "points 512340 4183760", "€ 120000, 130000",
+    "budget 120000, 130000", "budget: 120000.50 130000.50", "budget di 512340 4183760", "120000 130000 euro", "120000,50 130000,50 €", "$ 120000 130000", "EUR 120000.50; 130000.50",
     "120000 e 130000 dollari"])
 def test_the_text_of_the_excavation_stays_whole(text):
     from ppg_blender_em.recon_private import plain_name, plain_words
@@ -337,12 +337,12 @@ def test_the_text_of_the_excavation_stays_whole(text):
 
 
 @pytest.mark.parametrize("private", [
-    "486298.25, 2577982.5", "486298 2577982", "486298,2577982", "486.298,25 2.577.982,50", "486 298 2 577 982", "E 486298 N 2577982", "486298.25 E, 2577982.5 N",
-    "486298E 2577982N", "486298 mE 2577982 mN", "X=486298 Y=2577982", "x: 486298, y: 2577982", "Est 486298 Nord 2577982", "est 486298 e nord 2577982",
-    "Easting: 486298, Northing: 2577982", "2577982 486298", "1786298.25; 4641234.5", "486298.25 m, 2577982.5 m", "486298 2577982, 486300 2577985",
-    "E 486298", "486298 E", "N 2577982.5", "2577982 m N", "Y=2577982", "easting 486298", "northing: 2577982.5", "Nord 2.577.982", "Est 486298,25",
+    "512340.25, 4183760.5", "512340 4183760", "512340,4183760", "512.340,25 4.183.760,50", "512 340 4 183 760", "E 512340 N 4183760", "512340.25 E, 4183760.5 N",
+    "512340E 4183760N", "512340 mE 4183760 mN", "X=512340 Y=4183760", "x: 512340, y: 4183760", "Est 512340 Nord 4183760", "est 512340 e nord 4183760",
+    "Easting: 512340, Northing: 4183760", "4183760 512340", "1786298.25; 4641234.5", "512340.25 m, 4183760.5 m", "512340 4183760, 512342 4183763",
+    "E 512340", "512340 E", "N 4183760.5", "4183760 m N", "Y=4183760", "easting 512340", "northing: 4183760.5", "Nord 4.183.760", "Est 512340,25",
     "41.90281, 12.49637", "41,90281 12,49637", "41.9028° 12.4964°", "41.9028 N, 12.4964 E", "N 41.9028 E 12.4964", "lat 41.9028, lon 12.4964", "41.90281° N, 12.49637° E", "N 41.90281 E 12.49637", "lat 41.90281 lon 12.49637", "latitudine: 41.90281, longitudine: 12.49637",
-    "-33.85678 151.21529", "23°17'42.1\" N 57°30'10\" E", "23° 17' 42\" N, 57° 30' 10\" E", "23°17'42.1''N, 57°30'10''E", "N 41°54'10\" E 12°29'00\"", "486298.25;2577982.5"])
+    "-33.85678 151.21529", "37°48'06.1\" N 15°08'24\" E", "37° 48' 06\" N, 15° 08' 24\" E", "37°48'06.1''N, 15°08'24''E", "N 41°54'10\" E 12°29'00\"", "512340.25;4183760.5"])
 def test_a_position_does_not_travel(private):
     from ppg_blender_em.recon_private import plain_name, plain_words
 
@@ -386,7 +386,7 @@ def test_a_project_called_after_the_site_is_still_hidden(em, folders, tmp_path):
 
 
 def test_a_name_loses_folders_addresses_and_positions_only(em, folders):
-    p = proposed(em, folders, name="Muro /Users/qualcuno/torre a 486298.25 2577982.5 (mario@esempio.it)")
+    p = proposed(em, folders, name="Muro /Users/qualcuno/torre a 512340.25 4183760.5 (mario@esempio.it)")
     node = accept(p, emjson.load(em), folders)
     name = emjson.load(em).unit(node).data["d_interpretativa"]
     assert name == "Muro torre a"

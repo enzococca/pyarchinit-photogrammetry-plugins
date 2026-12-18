@@ -20,12 +20,12 @@ RECON, CONTEXT = "PPG Ricostruzioni", "PPG Contesto ambientale"
 
 def matrix(**more):
     nodes = [{"id": "ge", "node_type": "geo_position", "name": "geo",
-              "data": {"shift_x": 486298, "shift_y": 2577982, "shift_z": 197, "epsg": 32640}},
+              "data": {"shift_x": 512340, "shift_y": 4183760, "shift_z": 197, "epsg": 32633}},
              {"id": "e1", "node_type": "EpochNode", "name": "Fase I", "data": {"start_time": -100, "end_time": 100}},
              {"id": "e2", "node_type": "EpochNode", "name": "Fase II", "data": {"start_time": 100, "end_time": 300}}]
     for us, kind in (("12", "US"), ("13", "US"), ("14", "USM")):
         nodes.append({"id": f"n{us}", "node_type": "US", "name": f"1.{kind}{us}",
-                      "data": {"us": us, "area": "1", "unita_tipo": kind, "sito": "Khutm"}})
+                      "data": {"us": us, "area": "1", "unita_tipo": kind, "sito": "Colle Finto"}})
     edges = [{"id": f"f{n}", "edge_type": "has_first_epoch", "source": f"n{n}", "target": e}
              for n, e in ((12, "e1"), (13, "e2"), (14, "e1"))]
     edges.append({"id": "r1", "edge_type": "overlies", "source": "n13", "target": "n12"})
@@ -786,7 +786,7 @@ def test_scene_lists_units_with_epoch_and_relations_and_no_shift(blender, built)
     assert answer["selected_units"] == ["1.US12"]
     assert [e["name"] for e in answer["epochs"]] == ["Fase I", "Fase II"]
     said = json.dumps(answer)
-    for secret in ("shift", "486298", "2577982", "32640", "ppg_file", "ppg_sha1", "Khutm", "/Users"):
+    for secret in ("shift", "512340", "4183760", "32633", "ppg_file", "ppg_sha1", "Colle Finto", "/Users"):
         assert secret not in said
 
 
@@ -827,8 +827,8 @@ def test_the_measures_reach_the_model_cut_short(blender, session):
 
 
 def test_where_the_scene_lies_does_not_reach_the_model(blender, session):
-    blender.answers["measure"] = {"text": "ok", "data": {"size": [1, 2, 3], "ppg_shift": [486298, 2577982, 197],
-                                                             "geo_position": [486298, 2577982], "in": {"crs": "EPSG:32640"}}}
+    blender.answers["measure"] = {"text": "ok", "data": {"size": [1, 2, 3], "ppg_shift": [512340, 4183760, 197],
+                                                             "geo_position": [512340, 4183760], "in": {"crs": "EPSG:32633"}}}
     assert session.run("measure", {}) == {"text": "ok", "data": {"size": [1, 2, 3], "in": {}}}
 
 
