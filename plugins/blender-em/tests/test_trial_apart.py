@@ -1,5 +1,5 @@
-"""Two ways of telling a hypothesis from the remains, on trial (``recon_aspect.APART``): as pale as the remains are seen to be and a step more
-("a"), and a thin dark line where it meets them ("b"). With "", the one that is on, nothing of it is done.
+"""Two ways of telling a hypothesis from the remains in *Realistico* (``recon_aspect.APART``), both on by default: as pale as the remains
+are seen to be and a step more ("a"), and a thin dark line where it meets them ("b"). With "" nothing of it is done.
 
     PPG_TEST_BLENDER=/path/to/blender pytest -q tests/test_trial_apart.py
 """
@@ -28,8 +28,8 @@ def materials(dig) -> dict:  # noqa: F811
     return next(iter(scene.read_manifest(dig.folders.base)["looks"]["materials"].values()))
 
 
-def test_it_is_off():
-    assert recon_aspect.APART == ""
+def test_both_are_on_by_default():
+    assert recon_aspect.APART == "ab"
 
 
 # -- how light the remains are ------------------------------------------------------------------------------------------------------
@@ -62,7 +62,8 @@ up = lambda z: int(260 - (z - 1.25) * 200)  # noqa: E731 - the row of a height
 
 @pytest.mark.parametrize("apart", ["", "a", "b", "ab"])
 def test_what_the_manifest_says(dig, monkeypatch, apart):  # noqa: F811
-    dig.show(True)  # the tile is there already when the trial is put on
+    monkeypatch.setattr(recon_aspect, "APART", "")
+    dig.show(True)  # the tile is there already when the way is chosen
     monkeypatch.setattr(recon_aspect, "APART", apart)
     times, was = [], recon_look.lightness
     monkeypatch.setattr(recon_look, "lightness", lambda *a: times.append(1) or was(*a))
@@ -96,6 +97,7 @@ def test_it_is_a_step_paler_than_the_remains_as_they_are_seen(dig, monkeypatch):
 
 def test_a_line_where_it_meets_the_remains(dig, monkeypatch):  # noqa: F811
     """Two or three centimetres, darker, all along the joint and nowhere else; no geometry, and gone when the model goes."""
+    monkeypatch.setattr(recon_aspect, "APART", "")  # without it first
     dig.show(True)
     plain = shot(dig, "plain").mean(2)
     shape = dig.run("out = live['mesh_signature'](bpy.data.objects['Muro'])")
@@ -131,6 +133,7 @@ def test_the_lightness_can_be_given_up(tmp_path, monkeypatch):
     folders, unit_, known = scene.project_folders(emjson=em), emjson.load(em).units[0], {}
     from pyarchinit_photogrammetry.core.progress import Cancelled, as_progress
 
+    monkeypatch.setattr(recon_aspect, "APART", "")  # the tile only
     recon_aspect._tile(chunk, folders, unit_, known, as_progress(None))
     monkeypatch.setattr(recon_aspect, "APART", "a")
     stopped = as_progress(None)

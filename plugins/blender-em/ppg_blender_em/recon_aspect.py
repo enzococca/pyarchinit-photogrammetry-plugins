@@ -30,9 +30,10 @@ log = logging.getLogger(__name__)
 HYPOTHESIS, REALISTIC = "hypothesis", "realistic"
 PALETTE = {"plaster": ("Intonaco", "Plaster"), "earth": ("Terra cruda", "Mud brick"), "wood": ("Legno", "Wood"),
            "palm": ("Foglie di palma", "Palm leaves"), "ground": ("Terreno", "Ground"), "water": ("Acqua", "Water")}
-# On trial, how a hypothesis is told from the remains, until the owner chooses: "" as it is, by the paleness of blender_look.PALE; "a" as light as the
-# masonry of the unit is seen to be on the model, sun and shade, and a step more; "b" a thin dark line where it meets the remains; "ab" both.
-APART = ""
+# How a hypothesis is told from the remains in *Realistico*, by default both: "a" as light as the masonry of the unit is seen to be on the
+# model, sun and shade, and a step more; "b" a thin dark line where it meets the remains. Set to "a" or "b" for one only, or to "" for neither
+# (then only the paleness of blender_look.PALE tells it).
+APART = "ab"
 STEP, PALER = 10.0, 0.75  # of "a": how much lighter than the remains, in L*, and how much of their saturation
 WORN = 0.907  # what the wear of the material takes from its light (blender_look._masonry)
 UNIT = "unit:"  # before the id of the unit whose masonry it is

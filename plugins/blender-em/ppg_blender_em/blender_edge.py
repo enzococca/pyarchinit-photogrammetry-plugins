@@ -1,4 +1,5 @@
-"""On trial (``recon_aspect.APART``): the thin line of detachment where a hypothesis meets the remains, as a restorer leaves one.
+"""The thin line of detachment where a hypothesis meets the remains, as a restorer leaves one: part of the *Realistico* look by default
+(``recon_aspect.APART`` without "b" leaves it off).
 
 It is drawn by the material. Where the surface of a hypothesis goes through that of the photographic model is worked out here, and how far
 from there each place beside it is goes into one picture, ``PPG stacco``; attributes of the mesh, ``ppg_look_edge`` and ``ppg_look_edge_in``, say

@@ -238,8 +238,10 @@ US, l'IFC, il sito web e la vista 3D del programma restano quelli dell'ipotesi.
   usabile, altrimenti dall'intonaco (dal terreno per una superficie); l'assistente può proporne un altro, ma la tua scelta vale di più e
   resta quando accetti, ritocchi o ritiri l'ipotesi.
 * *Dettaglio basso* vuol dire che le fotografie mostrano poco da vicino; *campione piccolo*, sotto i 3 m circa, che la ripetizione può vedersi.
-* **La muratura ricostruita è un po' più chiara di quella dei resti**, della stessa tinta: è voluto, come in un
-  restauro, perché ciò che è aggiunto si distingua da ciò che è stato trovato.
+* **La muratura ricostruita è un po' più chiara di quella dei resti**, della stessa tinta, e **una sottile linea scura di stacco**,
+  di due o tre centimetri, corre dove li incontra: è voluto, come in un restauro, perché ciò che è aggiunto si distingua da ciò che è
+  stato trovato. La chiarezza è misurata sui resti come li mostra il modello, al sole e in ombra, e va un gradino oltre; la linea la
+  disegna il materiale e non cambia la forma (un'ipotesi che sta davanti ai resti senza toccarli la ha lungo il bordo inferiore).
 * **I proxy delle unità che il modello fotografico mostra si nascondono da soli**, perché lo coprirebbero con il loro colore; non se il modello
   manca o è nascosto, e mai le ipotesi accettate. Si vedono invece i proxy di ciò che è stato scavato, come il riempimento di una fossa o di una buca di
   palo, la fossa di fondazione, un pavimento rimosso anche di 3 cm: il modello ne ha solo il taglio o quello che c'era sotto. Se ne rimostri uno nascosto

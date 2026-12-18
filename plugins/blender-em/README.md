@@ -240,8 +240,10 @@ form, the IFC, the web site and the 3D view of the program stay those of the hyp
   masonry that can be used, else from plaster (from ground for a surface); the assistant may propose another, but your choice counts more and stays
   when you accept, retouch or withdraw the hypothesis.
 * *Little detail* means that the photographs show little from nearby; *small sample*, under about 3 m, that it may be seen to repeat.
-* **The reconstructed masonry is a little paler than that of the remains**, of the same hue: it is meant so, as in a
-  restoration, for what is added to be told from what was found.
+* **The reconstructed masonry is a little paler than that of the remains**, of the same hue, and **a thin dark line of detachment**,
+  two or three centimetres, runs where it meets them: it is meant so, as in a restoration, for what is added to be told from what was
+  found. The paleness is measured on the remains as the model shows them, sun and shade, and is a step lighter; the line is drawn by the
+  material and does not change the shape (a hypothesis that stands before the remains without touching them has it along its lower rim).
 * **The proxies of the units that the photographic model shows hide by themselves**, for they would cover it with their colour; not when the model
   is missing or hidden, and never the accepted hypotheses. The proxies of what was dug away are seen instead, such as the fill of a pit or of a post-hole,
   a foundation trench, a floor that was removed, even of 3 cm: the model has only its cut, or what was under it. A hidden one you show again with its eye

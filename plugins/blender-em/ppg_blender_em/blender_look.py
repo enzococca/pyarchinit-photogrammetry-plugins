@@ -38,7 +38,7 @@ ASPECT = "ppg_aspect"  # on the scene: what was put on last
 REALISTIC = "realistic"
 STRENGTH = 0.12  # of the tint
 PALE = (0.85, 1.4)  # the masonry of a hypothesis: how much of its saturation, how much lighter
-LINE = 0.025  # metres: the line of detachment (on trial, recon_aspect.APART)
+LINE = 0.025  # metres: the line of detachment (on by default, recon_aspect.APART)
 LIT = 0.15  # how light, at least, what takes all of it
 MASONRY = "masonry"
 
