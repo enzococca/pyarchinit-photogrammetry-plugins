@@ -412,3 +412,37 @@ def test_the_zip_of_windows_is_unpacked_with_the_same_checks(tmp_path):
         with pytest.raises(RuntimeError, match="archivio"):
             server.unpack(archive, tmp_path / "refused")
     assert not (tmp_path / "outside").exists() and not _left(tmp_path / "refused")
+
+
+def test_the_extension_goes_into_blender_only_when_the_server_is_in_its_place(release, tmp_path, monkeypatch):
+    """A server that cannot take its folder is not installed, as the message says: and then Blender has no extension of it either."""
+    from pathlib import Path
+
+    release()
+    data, rename = tmp_path / "data", Path.rename
+
+    def full(self, target):
+        if Path(target).parent == data / "bin":
+            raise OSError(28, "No space left on device")
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", full)
+    with pytest.raises(RuntimeError, match="non è stato installato"):
+        server.install(data, "/one")
+    assert server.binary(data) is None and not list((data / "bin").iterdir())
+    assert not (tmp_path / "log").exists()  # the server was never asked to install its extension
+
+
+def test_no_secret_of_the_program_goes_to_blender_or_to_the_server(monkeypatch):
+    """Blender runs scripts of whoever made the file, and the server is somebody else's program: the keys the program was started
+    with - of the models, of a database, of the web - stay with it."""
+    from ppg_blender_em import blender
+
+    kept = {"PATH": "/usr/bin", "HOME": "/home/x", "LANG": "it_IT.UTF-8", "BLENDER_USER_SCRIPTS": "/s", "DISPLAY": ":0", "XDG_RUNTIME_DIR": "/run/x", "TMPDIR": "/tmp/x"}
+    secret = {"ANTHROPIC_API_KEY": "k", "OPENAI_API_KEY": "k", "HF_TOKEN": "t", "github_token": "t", "AWS_SECRET_ACCESS_KEY": "s", "PGPASSWORD": "p",
+              "Database_Password": "p", "R2_ACCESS_KEY_ID": "k", "CLOUDFLARE_API_TOKEN": "t", "MY_SECRET": "s"}
+    assert blender.environment({**kept, **secret}) == kept
+    for name, value in {**kept, **secret, "BMCP_CONNECT": "elsewhere:1"}.items():
+        monkeypatch.setenv(name, value)
+    env = server.environment()
+    assert not {*secret, "BMCP_CONNECT"} & {*env} and kept.items() <= env.items()

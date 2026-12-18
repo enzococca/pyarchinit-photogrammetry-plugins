@@ -82,7 +82,8 @@ def command(binary: str | Path, pid: int) -> list[str]:
 
 
 def environment() -> dict:
-    """The environment of the server, which starts Blender in it: the one Blender gets from the plugin,
+    """The environment of the server, which starts Blender in it: the one Blender gets from the plugin (no key, token,
+    secret or password of the program in it),
     without the settings of rust-blender-mcp the user may have for other programs (``BMCP_CONNECT``
     would send the calls to another Blender)."""
     return {k: v for k, v in _blender.environment().items() if not k.startswith("BMCP_")}
@@ -91,9 +92,10 @@ def environment() -> dict:
 def install(data_dir: str | Path, blender: str, progress=None) -> Path:
     """The server under ``data_dir`` and its extension in ``blender`` (the executable); returns the server.
 
-    It is downloaded only when it is not there yet. It is unpacked and run in a working folder, which
-    takes its place in ``data_dir/bin`` once everything went well: a failure raises ``RuntimeError`` and
-    leaves nothing. Blender must not be running with the extension loaded: the server refuses then."""
+    It is downloaded only when it is not there yet. It is unpacked in a working folder, which takes its place
+    in ``data_dir/bin``; only then is its extension installed in Blender, from there. A failure raises
+    ``RuntimeError`` and leaves nothing in ``data_dir``, and no extension in Blender unless it is Blender that
+    failed half way. Blender must not be running with the extension loaded: the server refuses then."""
     progress = progress or (lambda *a: None)
     name = archive()
     if name is None:
@@ -114,10 +116,14 @@ def install(data_dir: str | Path, blender: str, progress=None) -> Path:
             if exe is None:
                 raise RuntimeError(t("L'archivio {0} non contiene il server e il suo modulo per Blender",
                                      "The archive {0} does not hold the server and its module for Blender").format(name))
-            _into_blender(exe, blender, progress)
             if target.exists():  # what is left of an installation that is not whole
                 shutil.rmtree(target)
             folder.rename(target)
+            try:  # last: a server that did not take its place has no extension in Blender
+                _into_blender(target / exe.name, blender, progress)
+            except BaseException:
+                shutil.rmtree(target, ignore_errors=True)
+                raise
             exe = target / exe.name
         except (OSError, http.client.HTTPException, tarfile.TarError, zipfile.BadZipFile, EOFError) as exc:
             raise RuntimeError(t("rust-blender-mcp non è stato installato: {0}", "rust-blender-mcp was not installed: {0}")
