@@ -60,7 +60,7 @@
       "min_app": "2.4.0",
       "requires": [],
       "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/blender-em-v0.4.0/ppg_blender_em-0.4.0-py3-none-any.whl",
-      "sha256": "aa526ee594451ac7cf06194b1117e08f478b8d273ea4f371ef9518c317a324c5"
+      "sha256": "2d32a22c0512d9075f0c08d1b7aba1dfb5bcfb215a50eec0a783fc1d686b5846"
     },
     {
       "name": "conservation",
