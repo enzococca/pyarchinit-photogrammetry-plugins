@@ -1669,3 +1669,111 @@ def test_the_model_is_told_how_to_change_and_propose():
     assert not {"remove", "show", "export"} & {*text}
 
 
+
+
+# -- the look for the web site -----------------------------------------------------------------------------------------------------
+
+def _delivered(pane):
+    """``Muro`` accepted from the pane, its geometry in the chunk."""
+    pane.opened()
+    key = pane.propose("Muro")
+    pane.card(key).b_accept.click()
+    pane.settle()
+    assert "USVs1" in pane.proxies()
+    return key
+
+
+def test_the_card_has_aspetto_per_il_sito_with_realistico_on(pane, monkeypatch):
+    from ppg_blender_em import recon_aspect
+
+    key = _delivered(pane)
+    button = pane.card(key).b_site
+    assert button.text() == "Aspetto per il sito" and not button.isEnabled() and "Realistico" in button.toolTip()
+    recon_aspect.set_aspect(pane.plugin.folders(pane.chunk), recon_aspect.REALISTIC)
+    pane.section.refresh()
+    button = pane.card(key).b_site
+    assert button.isEnabled() and "texture e una pianta" in button.toolTip()
+    asked = []
+    monkeypatch.setattr(pane.steps, "bake_looks", lambda keys, check=None, now=None: asked.append(keys) or {"baked": ["1.USVs1"], "refused": {}})
+    taken = []
+    monkeypatch.setattr(pane.plugin, "take_from_blender", lambda **k: taken.append(k))
+    button.click()
+    pane.settle()
+    assert asked == [[key]] and taken and taken[-1]["quiet"] is True and taken[-1]["project"] is not None
+
+
+def test_aspetto_per_il_sito_waits_for_the_geometry(pane):
+    from ppg_blender_em import recon_aspect
+
+    pane.opened()
+    key = pane.propose("Muro")
+    pane.blender.hidden = {"Muro"}
+    recon_aspect.set_aspect(pane.plugin.folders(pane.chunk), recon_aspect.REALISTIC)
+    pane.card(key).b_accept.click()
+    pane.settle()
+    button = pane.card(key).b_site
+    assert "geometry" in pane.card(key).row.due and not button.isEnabled() and "chunk" in button.toolTip()
+
+
+def test_the_pane_wide_button_bakes_all_then_takes(pane, monkeypatch):
+    from ppg_blender_em import recon_aspect
+
+    key = _delivered(pane)
+    section = pane.section
+    assert section.b_looks.text() == "Aspetti per il sito" and not section.b_looks.isEnabled()
+    recon_aspect.set_aspect(pane.plugin.folders(pane.chunk), recon_aspect.REALISTIC)
+    section.refresh()
+    assert section.b_looks.isEnabled()
+    asked, taken = [], []
+    monkeypatch.setattr(pane.steps, "bake_looks", lambda keys, check=None, now=None: asked.append(keys) or
+                        {"baked": [], "refused": {"1.USVs1": "cambiato in Blender"}})
+    monkeypatch.setattr(pane.plugin, "take_from_blender", lambda **k: taken.append(k))
+    section.b_looks.click()
+    pane.settle()
+    assert asked == [None] and taken and taken[-1]["quiet"] is True
+    assert pane.messages[-1][0] == "warning" and "1.USVs1" in pane.messages[-1][1] and "cambiato in Blender" in pane.messages[-1][1]
+    assert key in section.cards
+
+
+def test_a_bake_that_failed_when_sent_is_said(pane, monkeypatch):
+    from ppg_blender_em import recon_aspect, recon_back, site_look
+
+    monkeypatch.setattr(recon_back, "LOOK_FAILED", {})
+
+    def refused(folders, proposal, *args, **kwargs):
+        raise Refused("nessun materiale PPG aspetto")
+
+    monkeypatch.setattr(site_look, "ask_bake", refused)
+    pane.opened()
+    key = pane.propose("Muro")
+    recon_aspect.set_aspect(pane.plugin.folders(pane.chunk), recon_aspect.REALISTIC)
+    pane.card(key).b_accept.click()
+    pane.settle()
+    assert "USVs1" in pane.proxies()  # the geometry came all the same
+    assert any(kind == "warning" and "nessun materiale PPG aspetto" in text for kind, text in pane.messages)
+
+
+def test_the_take_says_the_looks():
+    from ppg_blender_em import BlenderEmPlugin
+
+    assert "Aspetto per il sito: 1.USVs1" in BlenderEmPlugin._take_text({"looks": ["1.USVs1"]})
+
+
+def test_a_look_alone_is_taken(pane):
+    """Baked by *Aspetti per il sito*, no geometry with it: it is taken all the same, and said."""
+    from looks import look_glb, png_rgba
+
+    from ppg_blender_em import site_look
+
+    key = _delivered(pane)
+    folders = pane.plugin.folders(pane.chunk)
+    glb, png = folders.base / "a.glb.part", folders.base / "a.png.part"
+    glb.write_bytes(look_glb())
+    png.write_bytes(png_rgba(256, 64))
+    p = pane.proposal(key)
+    site_look.write_inbox(folders, "1.USVs1", glb, png, {"proposal": key, "node_id": p.node_id, "name": p.unit, "origin": [1.0, 2.0, 3.0],
+                                                         "plan_bounds": [0.0, 0.0, 2.0, 1.0], "epoch": "Età romana"})
+    report = pane.plugin.take_from_blender(quiet=True)
+    assert report["looks"] == ["USVs1"] and pane.proxies()["USVs1"]["look"]["epoch"] == "Età romana"
+    pane.section.refresh()
+    assert pane.card(key).row.baked and "aspetto per il sito" in said(pane.card(key))

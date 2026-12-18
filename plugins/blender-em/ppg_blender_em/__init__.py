@@ -777,9 +777,10 @@ class BlenderEmPlugin(Plugin):
         self.refresh_pane()
 
     def take_from_blender(self, quiet: bool = False, project=None) -> dict | None:
-        """The proxies sent from Blender (*Invia al programma*) into the chunk, with their measures. ``project``: the one
+        """The proxies sent from Blender (*Invia al programma*) into the chunk, with their measures, and the looks for the web site baked
+        there beside their proxies (:mod:`.site_look`). ``project``: the one
         (:class:`.recon_steps.Project`) they are of, when another may be open by now: then nothing is shown."""
-        from . import inbox
+        from . import inbox, site_look
 
         chunk = project.chunk if project is not None else self._chunk()
         folders = project.folders if project is not None else self.folders(chunk) if chunk is not None else None
@@ -788,14 +789,14 @@ class BlenderEmPlugin(Plugin):
                 self._message("warning", t("Il chunk non ha un progetto EM: esportalo prima.",
                                            "The chunk has no EM project: export it first."))
             return None
-        if not inbox.pending(folders):
+        if not inbox.pending(folders) and not site_look.pending_looks(folders):
             if not quiet:
                 self._message("info", t("Nessun proxy mandato da Blender (in Blender: pannello PPG, Invia al programma).",
                                         "No proxy sent from Blender (in Blender: PPG panel, Invia al programma)."))
             return None
         document = project.document if project is not None else self.context.app.document
         report = inbox.take(chunk, folders, self.matrix(chunk), chunks=list(document.chunks))
-        if report["taken"]:
+        if report["taken"] or report.get("looks"):
             self._proxies_changed(chunk)
         text = self._take_text(report)
         if project is not None and not self.pane.recon.open_on(project):
@@ -826,6 +827,8 @@ class BlenderEmPlugin(Plugin):
         if report.get("republish"):
             lines.append(t("Da ripubblicare in PyArchInit: {0}", "To publish again in PyArchInit: {0}").format(
                 ", ".join(report["republish"])))
+        if report.get("looks"):
+            lines.append(t("Aspetto per il sito: {0}", "Look for the web site: {0}").format(", ".join(report["looks"])))
         for name, reason in (report.get("errors") or {}).items():
             lines.append(t("{0} non letto: {1}", "{0} not read: {1}").format(name, reason))
         return "\n".join(lines)

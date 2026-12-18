@@ -29,6 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import recon_aspect, site_look
 from .build import _key, _name
 from .emjson import Epoch, Matrix, Unit
 from .inbox import inbox, measure, world_of
@@ -51,12 +52,37 @@ def _accepted(proposal: Proposal, folders: Folders) -> Proposal:
 
 # -- into the chunk --------------------------------------------------------------------------------
 
-def deliver(proposal: Proposal, session, check=None) -> Path:
+LOOK_FAILED: dict[str, str] = {}  # why the look of an accepted proposal was not baked when it was last sent, by its id
+
+
+def epoch_name(p: Proposal, matrix: Matrix | None) -> str | None:
+    """The name of the epoch of the unit of ``p`` in the matrix, as the look for the web site says it; that of the proposal
+    when the matrix does not have the unit yet."""
+    unit = None
+    if matrix is not None:
+        unit = matrix.unit(p.node_id) or matrix.unit(matrix.aliases.get(p.node_id) or "")
+    if unit is not None:
+        return unit.epoch.name if unit.epoch is not None else None
+    return (p.epoch or {}).get("name") or None
+
+
+def _drop_look(folders: Folders, stem: str) -> None:
+    """A look of ``stem`` waiting in the inbox, of a geometry of before: the description first, so it is never taken half."""
+    for f in reversed(site_look.inbox_paths(folders, stem)):
+        with contextlib.suppress(OSError):
+            f.unlink(missing_ok=True)
+
+
+def deliver(proposal: Proposal, session, check=None, look: bool | None = None) -> Path:
     """The objects of an accepted reconstruction, as they are now in the Blender of ``session`` (:class:`.recon_tools.
     LiveSession`), into the inbox of the EM project: one glTF with its description, called as the unit. Returns the glTF;
     :func:`.inbox.take` brings it into the chunk. The measures of the proposal become those of the
     file. Raises :class:`.recon_guard.Refused`, and then nothing was written. It
-    waits for Blender: not to be called in the thread of the interface; ``check()``, called while it waits, raises to give up."""
+    waits for Blender: not to be called in the thread of the interface; ``check()``, called while it waits, raises to give up.
+
+    ``look``: whether Blender bakes its look for the web site too (:func:`.site_look.ask_bake`), beside the geometry; None:
+    when *Realistico* is on. A bake that is refused does not stop the geometry: the reason is kept in :data:`LOOK_FAILED`
+    until a bake works. A look of before still waiting in the inbox is taken away."""
     p = _accepted(proposal, session.folders)
     folder = inbox(session.folders)
     stem = _UNSAFE.sub("_", p.unit)
@@ -98,6 +124,23 @@ def deliver(proposal: Proposal, session, check=None) -> Path:
                     Ledger(session.folders).save(replace(now, **measured))
     except ReconError as exc:  # the proxy is in the inbox, which measures it again
         log.warning("%s: the measures were not written: %s", p.unit, exc)
+    _drop_look(session.folders, stem)
+    if look is None:
+        try:
+            look = recon_aspect.aspect(session.folders) == recon_aspect.REALISTIC
+        except Refused:
+            look = False
+    if not look:
+        LOOK_FAILED.pop(p.id, None)
+        return target
+    objects = list(getattr(session, "exported", None) or p.objects)  # renamed in Blender, as the export found them
+    try:
+        site_look.ask_bake(session.folders, p, objects, stem, shift, epoch_name(p, getattr(session, "matrix", None)), check)
+    except Refused as exc:
+        log.warning("%s: the look for the web site was not baked: %s", p.unit, exc)
+        LOOK_FAILED[p.id] = str(exc)
+    else:
+        LOOK_FAILED.pop(p.id, None)
     return target
 
 

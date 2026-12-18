@@ -752,15 +752,15 @@ def reshaped(proposal: Proposal, folders: Folders, made: dict) -> Proposal:
 
 def remade(proposal: Proposal, folders: Folders, made: dict, measured: dict | None = None, paper: bool = True) -> Proposal | None:
     """An accepted proposal as its solids are in Blender now: how they were made (``regular``, ``axis``: none, when they bear the marks no
-    more) and, when given, the fields ``measured`` on what was exported, in one save. ``paper``: also in its document in the overlay, which
+    more), when given how they are (``built``, the one a look baked later is compared with) and the fields ``measured`` on what was exported, in one save. ``paper``: also in its document in the overlay, which
     otherwise goes on saying how they were raised. None when it is no longer in the ledger."""
     ledger = Ledger(folders)
     with _LOCK:
         p = ledger.get(proposal.id)
         if p is None:
             return None
-        new = replace(p, **(measured or {}), regular=list(made.get("regular") or []), axis=list(made.get("axis") or [])) if p.state == ACCEPTED else \
-            replace(p, **(measured or {}))
+        new = replace(p, **(measured or {}), regular=list(made.get("regular") or []), axis=list(made.get("axis") or []),
+                      built=dict(made["built"]) if "built" in made else p.built) if p.state == ACCEPTED else replace(p, **(measured or {}))
         if new != p:
             ledger.save(new)
         if paper and p.state == ACCEPTED and p.overlay:  # whatever the ledger said: a look at Blender may have brought it up to date already

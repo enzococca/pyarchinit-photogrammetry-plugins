@@ -21,11 +21,12 @@ from . import recon, recon_aspect, recon_picture, site_look
 from .inbox import holders, inbox, pending
 from .recon import ACCEPTED, DISCARDED, PROPOSED, Ledger, Proposal, live
 from .recon_ask import ask
-from .recon_back import database, deliver, form_there, to_pyarchinit
+from .recon_back import database, deliver, epoch_name, form_there, to_pyarchinit
 from .recon_guard import Refused, even_button, follow_button, leaning_axis, regularity, to_even, to_follow
 from .recon_link import READY, Link
 from .recon_originals import of_another, originals, unsure_text
 from .recon_tools import assistant_tools, retouched, retouched_text, shapes
+from .scene import _UNSAFE, read_manifest
 from .texts import number, t
 
 log = logging.getLogger(__name__)
@@ -70,7 +71,7 @@ class Row:
     connected is another one), "" when nobody looked. The choices are
     ``(value, label)``, the value chosen beside them, None when there is none yet. With *Realistico* on, ``looks`` are the materials it
     may have (:func:`.recon_aspect.choices`), None as long as the photographs are being looked at, ``look`` the one it has by its name and key, and ``plain`` why Blender shows
-    it without."""
+    it without. ``baked``: whether the proxy of an accepted one has its look for the web site (:mod:`.site_look`)."""
 
     id: str
     title: str
@@ -98,6 +99,7 @@ class Row:
     plain: str = ""
     choices: list[tuple[str, str]] = field(default_factory=list)
     withheld: str = ""
+    baked: bool = False
 
 
 def kinds() -> list[tuple[str, str]]:
@@ -299,6 +301,7 @@ class Steps:
         if accepted:
             row.form, row.written = dict(p.form), self._written(p)
             row.where = getattr(held[0][0], "label", "") if held else ""
+            row.baked = isinstance(entry.get("look"), dict)
             row.due = [*([] if entry else ["geometry"]), *(["form"] if p.id in self._due() else [])]
             return row
         row.kinds = kinds()
@@ -429,9 +432,56 @@ class Steps:
         return ""
 
     def deliver(self, key: str, check=None, now: Project | None = None) -> None:
-        """The objects of an accepted reconstruction, as they are now in Blender, into the inbox. It waits for Blender."""
+        """The objects of an accepted reconstruction, as they are now in Blender, into the inbox; with *Realistico* on its look for
+        the web site too (:func:`.recon_back.deliver`). It waits for Blender."""
         now = self._now(now)
         deliver(self.proposal(key, now), self.session(now), check)
+
+    def bake_looks(self, keys: list[str] | None, check=None, now: Project | None = None) -> dict:
+        """The looks for the web site of the accepted hypotheses ``keys`` - all those of the site when None - baked by Blender into
+        the inbox, from where :func:`.inbox.take` brings each beside its proxy. Only of one whose proxy is in a chunk, with *Realistico*
+        on, and whose solids are as they were sent: a look is of the geometry in the chunk. Returns ``baked``, the units, and
+        ``refused``, why the others were not, by unit. It waits for Blender."""
+        now = self._now(now)
+        chosen = [p for p in Ledger(now.folders).all() if p.state == ACCEPTED and self._here(p, now.matrix) and (keys is None or p.id in keys)]
+        baked, refused = [], {}
+        if not chosen:
+            return {"baked": baked, "refused": refused}
+        if recon_aspect.aspect(now.folders) != recon_aspect.REALISTIC:
+            off = t("Accendi «Realistico» per prepararlo", "Turn on 'Realistic' to prepare it")
+            return {"baked": baked, "refused": {p.unit: off for p in chosen}}
+        session = self.session(now)
+        shift = (read_manifest(now.folders.base) or {}).get("shift")
+        if not (isinstance(shift, list) and len(shift) == 3):
+            raise Refused(t("La scena di Blender non è collegata al progetto EM: aggiornala dal pannello PPG, poi riprova",
+                            "The Blender scene is not linked to the EM project: update it from the PPG panel, then try again"))
+        seen = session.state()
+        standing = {p.id: p.objects for p in Ledger(now.folders).all() if live(p)}
+        for p in chosen:
+            if not self._entries(p, now):
+                refused[p.unit] = t("la sua geometria non è nel chunk: premi prima «Riprova»", "its geometry is not in the chunk: press 'Retry' first")
+                continue
+            called, unsure = originals(p.objects, p.id, {n: seen["marks"].get(n, {}) for n in seen["there"]},
+                                       {k: v for k, v in standing.items() if k != p.id})
+            gone = [n for n in p.objects if n not in called and n not in unsure]
+            if unsure or gone:  # a look of a part of it
+                refused[p.unit] = unsure_text(*next(iter(unsure.items()))) if unsure else \
+                    t("Non più in Blender: {0}", "No longer in Blender: {0}").format(", ".join(gone))
+                continue
+            edited = retouched(called.values(), {called[k]: v for k, v in p.built.items() if k in called}, seen.get("built") or {})
+            if edited:
+                refused[p.unit] = t("{0} è stato cambiato in Blender dopo che è stato mandato nel chunk: premi prima «Aggiorna da Blender», perché "
+                                    "l'aspetto sia di quella forma", "{0} was changed in Blender after it was sent to the chunk: press 'Update from "
+                                    "Blender' first, so that the look is of that shape").format(", ".join(f"«{n}»" for n in edited))
+                continue
+            stem = _UNSAFE.sub("_", p.unit)
+            try:
+                site_look.ask_bake(now.folders, p, [called[n] for n in p.objects if n in called], stem, shift, epoch_name(p, now.matrix), check)
+            except Refused as exc:
+                refused[p.unit] = str(exc)
+                continue
+            baked.append(p.unit)
+        return {"baked": baked, "refused": refused}
 
     # -- the looks ------------------------------------------------------------------------------
 

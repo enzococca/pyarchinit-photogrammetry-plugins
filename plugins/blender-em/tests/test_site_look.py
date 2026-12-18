@@ -11,6 +11,7 @@ import pytest
 import walls
 from looks import look_glb, png_rgba
 from test_recon import accepted, site
+from test_recon_back import SHIFT, work  # noqa: F401 - the fixture
 
 from ppg_blender_em import emjson, inbox, scene, site_look
 from ppg_blender_em.recon import Ledger
@@ -285,3 +286,175 @@ def test_a_bake_that_fails_says_why(dig):
         site_look.ask_bake(dig.folders, proposal, ["Muro"], "Muro", walls.ORIGIN.tolist(), None)
     thread.join(5)
     assert not site_look.pending_looks(dig.folders)
+
+
+# -- the bake when an accepted hypothesis is sent, and *Aspetto per il sito* ------------------------------------------------------
+
+@pytest.fixture
+def sent(work, monkeypatch):  # noqa: F811
+    """The chunk of :mod:`test_recon_back` with *Realistico* on, ``Muro`` accepted, and the manifest of the Blender scene."""
+    from ppg_blender_em import emjson as em
+    from ppg_blender_em import recon_aspect, recon_ask, recon_back
+
+    monkeypatch.setattr(recon_ask, "SECONDS", 2.0)
+    monkeypatch.setattr(recon_back, "LOOK_FAILED", {})
+    recon_aspect.set_aspect(work.folders, recon_aspect.REALISTIC)
+    (work.folders.base / scene.MANIFEST).write_text(json.dumps({"format": scene.FORMAT, "shift": list(SHIFT)}), encoding="utf-8")
+    work.p = work.accepted("Muro")
+    work.session.matrix = em.load(work.path)  # as the steps give it, with the unit accepted
+    work.epoch = em.load(work.path).unit(work.p.node_id).epoch.name
+    work.asked = []
+    return work
+
+
+def _bakes(dug, answer=None):
+    """Blender that bakes, by files, and remembers the objects asked."""
+    from test_recon_picture import answering
+
+    def what(asked, path):
+        dug.asked.append(asked["objects"])
+        return (answer or _baked)(asked, path)
+
+    return answering(dug.folders, what)
+
+
+def _looks_in_inbox(folders) -> list[str]:
+    folder = inbox.inbox(folders)
+    return sorted(p.name for p in folder.iterdir() if site_look.is_look_file(p)) if folder.exists() else []
+
+
+def _steps(dug):
+    from ppg_blender_em import emjson as em
+    from ppg_blender_em.recon_link import READY, Link
+    from ppg_blender_em.recon_steps import Project, Steps
+
+    link = Link(lambda: dug.chunk.data_dir / "link")
+    link.state, link.session = READY, dug.session
+    return Steps(lambda: Project(dug.chunk, dug.folders, em.load(dug.path), read=lambda c: em.load(dug.path)), link, {})
+
+
+def test_deliver_with_realistic_on_sends_the_look(sent):
+    from ppg_blender_em import recon_back
+
+    thread = _bakes(sent)
+    target = recon_back.deliver(sent.p, sent.session)
+    thread.join(5)
+    assert target.name == "1.USVs1.glb" and sent.asked == [["Muro"]]
+    assert _looks_in_inbox(sent.folders) == ["1.USVs1.look.glb", "1.USVs1.look.json", "1.USVs1.look.png"]
+    report = sent.take()
+    entry = sent.proxies()["USVs1"]
+    assert report["taken"] == ["USVs1"] and report["looks"] == ["USVs1"] and not report["errors"]
+    assert entry["look"]["model"] == "looks/USVs1.glb" and entry["look"]["epoch"] == sent.epoch == "Età romana"
+    assert entry["look"]["origin"] == [SHIFT[0] + 2, SHIFT[1], SHIFT[2] + 1]
+    assert sent.p.id not in recon_back.LOOK_FAILED and not list(inbox.inbox(sent.folders).iterdir())
+
+
+def test_deliver_with_hypothesis_on_sends_no_look(sent):
+    from ppg_blender_em import recon_aspect, recon_back
+
+    thread = _bakes(sent)
+    recon_back.deliver(sent.p, sent.session)
+    thread.join(5)
+    sent.take()
+    assert "look" in sent.proxies()["USVs1"]
+    recon_aspect.set_aspect(sent.folders, recon_aspect.HYPOTHESIS)
+    stale = site_look.inbox_paths(sent.folders, "1.USVs1")  # a look of before, never taken
+    for f in stale:
+        f.write_bytes(b"{}")
+    recon_back.deliver(sent.p, sent.session)
+    assert _looks_in_inbox(sent.folders) == [] and sent.asked == [["Muro"]]
+    report = sent.take()
+    entry = sent.proxies()["USVs1"]
+    assert report["replaced"] == ["USVs1"] and report["looks"] == [] and "look" not in entry
+    assert not (sent.chunk.data_dir / "proxies/looks/USVs1.glb").exists()
+    # asked by the caller, whatever is on
+    thread = _bakes(sent)
+    recon_back.deliver(sent.p, sent.session, look=True)
+    thread.join(5)
+    assert len(_looks_in_inbox(sent.folders)) == 3
+
+
+def test_a_failed_bake_does_not_stop_the_geometry(sent):
+    from ppg_blender_em import recon_back
+
+    thread = _bakes(sent, lambda asked, path: {"error": "x"})
+    target = recon_back.deliver(sent.p, sent.session)
+    thread.join(5)
+    assert target.is_file() and _looks_in_inbox(sent.folders) == []
+    assert "x" in recon_back.LOOK_FAILED[sent.p.id]
+    report = sent.take()
+    assert report["taken"] == ["USVs1"] and report["looks"] == [] and "look" not in sent.proxies()["USVs1"]
+    thread = _bakes(sent)  # it works the next time: the reason goes
+    recon_back.deliver(sent.p, sent.session)
+    thread.join(5)
+    assert sent.p.id not in recon_back.LOOK_FAILED and len(_looks_in_inbox(sent.folders)) == 3
+
+
+def test_a_cancelled_bake_leaves_nothing(sent):
+    from ppg_blender_em import recon_ask, recon_back
+    from pyarchinit_photogrammetry.core.progress import Cancelled
+
+    def check():
+        if (sent.folders.base / recon_ask.FOLDER).exists():  # Blender is being asked for the look
+            raise Cancelled()
+
+    with pytest.raises(Cancelled):
+        recon_back.deliver(sent.p, sent.session, check)
+    folder = inbox.inbox(sent.folders)
+    assert sorted(p.name for p in folder.iterdir()) == ["1.USVs1.glb", "1.USVs1.json"]  # the geometry is there all the same
+    assert not (sent.folders.base / recon_ask.FOLDER).exists() and not list(sent.folders.base.rglob("*.part*"))
+
+
+def test_bake_looks_does_what_is_in_the_chunk(sent):
+    from ppg_blender_em import recon_back
+
+    recon_back.deliver(sent.p, sent.session, look=False)
+    sent.take()
+    other = sent.accepted("Torre", measures={"height_m": 3, "box_footprint_m2": 2, "volume_m3": 6})  # accepted, its geometry never sent
+    steps = _steps(sent)
+    thread = _bakes(sent)
+    done = steps.bake_looks(None)
+    thread.join(5)
+    assert done["baked"] == [sent.p.unit] and list(done["refused"]) == [other.unit] and "chunk" in done["refused"][other.unit]
+    assert sent.asked == [["Muro"]]
+    report = sent.take()
+    assert report["looks"] == ["USVs1"] and sent.proxies()["USVs1"]["look"]["epoch"] == sent.epoch
+    assert {r.id: r.baked for r in steps.rows() if r.accepted} == {sent.p.id: True, other.id: False}
+    # one asked by its key; with Ipotesi on none is baked, and it is said why
+    from ppg_blender_em import recon_aspect
+
+    recon_aspect.set_aspect(sent.folders, recon_aspect.HYPOTHESIS)
+    done = steps.bake_looks([sent.p.id])
+    assert done["baked"] == [] and "Realistico" in done["refused"][sent.p.unit] and sent.asked == [["Muro"]]
+
+
+def test_a_retouched_one_is_not_baked_alone(sent):
+    """Changed in Blender after it was sent: the look would not be of the proxy in the chunk. Sent again, it is."""
+    import numpy as np
+    from test_recon_batter import OVAL, leaned
+
+    from ppg_blender_em import recon_back, recon_shapes
+
+    folders, blender, session = sent.folders, sent.blender, sent.session
+    v, f = leaned(recon_shapes.prism(OVAL, 0.0, 2.0, (5, 0)), 7.5, 0.0)
+    scene.write_proxy_glb(folders.proxies / "US12.glb", "US12", v, f, (0, 0, 0))
+    blender.objects["US12"]["props"]["ppg_file"] = (folders.proxies / "US12.glb").relative_to(folders.base).as_posix()
+    blender.shapes["US12"] = v, f, np.eye(4)
+    session.run("build", {"tool": "solid", "arguments": {"name": "Rialzo", "outline": "US12", "z": [2.0, 5.0], "batter": 5}, "epoch": "Età romana"})
+    built = session.state()["built"]
+    assert built  # a solid a button could make again: a retouch by hand shows
+    p = sent.accepted("Rialzo", name="Torre", built=built)
+    session.matrix = emjson.load(sent.path)
+    recon_back.deliver(p, session, look=False)
+    sent.take()
+    steps = _steps(sent)
+    blender.objects["Rialzo"].update({"tris": 40})  # edited by hand in Blender
+    done = steps.bake_looks([p.id])
+    assert done["baked"] == [] and "Aggiorna da Blender" in done["refused"][p.unit] and "Rialzo" in done["refused"][p.unit]
+    assert not sent.asked
+    recon_back.deliver(p, session, look=False)  # Aggiorna da Blender
+    sent.take()
+    thread = _bakes(sent)
+    done = steps.bake_looks([p.id])
+    thread.join(5)
+    assert done == {"baked": [p.unit], "refused": {}} and sent.asked == [["Rialzo"]]

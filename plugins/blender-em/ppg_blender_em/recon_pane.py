@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFileDialo
 from pyarchinit_photogrammetry.core.progress import Cancelled
 from pyarchinit_photogrammetry.gui.flow_layout import FlowLayout
 
-from . import blender, recon_aspect, recon_picture, server
+from . import blender, recon_aspect, recon_back, recon_picture, server
 from .checks import Check
 from .emjson import stamp
 from .recon import Ledger
@@ -146,7 +146,7 @@ class Card(QFrame):
         super().__init__()
         self.setObjectName("card")
         self.row = row
-        self.b_accept = self.b_retouch = self.b_discard = self.b_deliver = self.b_withdraw = None
+        self.b_accept = self.b_retouch = self.b_discard = self.b_deliver = self.b_withdraw = self.b_site = None
         self.b_choices: dict[str, QPushButton] = {}  # what only the user decides of the solids: "lean", "regular"
         self.c_type = self.c_epoch = self.c_area = self.c_later = None
         self.c_form = self.c_look = None
@@ -257,10 +257,26 @@ class Card(QFrame):
         self.b_retouch = self._retouch(row)
         self.b_withdraw = _button(t("Ritira", "Withdraw"), t("Toglie l'unità dalla matrice e il suo proxy dal chunk",
                                                              "Takes the unit out of the matrix and its proxy out of the chunk"))
+        self.b_site = self._site(row, section)
         self.b_deliver.clicked.connect(lambda: section.deliver(row))
         self.b_retouch.clicked.connect(lambda: section.retouch(row.id))
         self.b_withdraw.clicked.connect(lambda: section.withdraw(row))
-        lay.addWidget(_bar(self.b_deliver, self.b_retouch, self.b_withdraw))
+        self.b_site.clicked.connect(lambda: section.bake_looks([row.id]))
+        if row.baked:
+            lay.addWidget(_label(t("Ha il suo aspetto per il sito web", "It has its look for the web site")))
+        lay.addWidget(_bar(self.b_deliver, self.b_retouch, self.b_withdraw, self.b_site))
+
+    @staticmethod
+    def _site(row: Row, section: ReconSection) -> QPushButton:
+        """*Aspetto per il sito*: with *Realistico* on, its geometry in a chunk and Blender connected; its tooltip says why it is off."""
+        why = t("Accendi «Realistico» per prepararlo", "Turn on 'Realistic' to prepare it") if not section.steps.realistic else \
+            t("Prima la sua geometria deve essere nel chunk: premi «Riprova»", "Its geometry has to be in the chunk first: press 'Retry'") \
+            if "geometry" in row.due else "" if section.steps.linked else t("Serve Blender collegato", "Blender has to be connected")
+        button = _button(t("Aspetto per il sito", "Look for the web site"), why or t(
+            "Prepara come appare in Blender, per il sito web del rilievo: una texture e una pianta, accanto al suo proxy",
+            "Prepares how it looks in Blender for the web site of the survey: a texture and a plan, beside its proxy"))
+        button.setEnabled(not why)
+        return button
 
     def _form(self, lay: QVBoxLayout, row: Row, section: ReconSection) -> None:
         """What is known of the form, and whether it is wanted, or wanted again: one that is there is never written over."""
@@ -395,7 +411,9 @@ class ReconSection(QWidget):
         self.b_picture.setMenu(menu)
         self.l_aspect = _label(t("Per cambiare aspetto e salvare un'immagine serve Blender collegato.",
                                  "To change the look and to save a picture Blender has to be connected."))
-        inner.addWidget(_bar(_label(t("Aspetto:", "Look:")), self.b_hypothesis, self.b_realistic, self.b_picture))
+        self.b_looks = _button(t("Aspetti per il sito", "Looks for the web site"), "")
+        self.b_looks.clicked.connect(lambda: self.bake_looks(None))
+        inner.addWidget(_bar(_label(t("Aspetto:", "Look:")), self.b_hypothesis, self.b_realistic, self.b_picture, self.b_looks))
         inner.addWidget(self.l_aspect)
         self.l_around = _label(t(
             "In Blender i proxy delle unità che il modello fotografico mostra sono nascosti; quelli delle unità scavate, che il modello non ha più, si "
@@ -612,6 +630,10 @@ class ReconSection(QWidget):
         (self.b_realistic if on else self.b_hypothesis).setChecked(True)
         for b in (self.b_hypothesis, self.b_realistic, self.b_picture):
             b.setEnabled(linked and not self.working)
+        self.b_looks.setEnabled(on and linked and not self.working)
+        self.b_looks.setToolTip(t("Prepara l'aspetto per il sito web di ogni ipotesi accettata che è nel chunk: una texture e una pianta, accanto al suo proxy",
+                                  "Prepares the look for the web site of each accepted hypothesis that is in the chunk: a texture and a plan, beside its proxy")
+                                if on else t("Accendi «Realistico» per prepararli", "Turn on 'Realistic' to prepare them"))
         self.l_aspect.setVisible(not linked)
         self.l_around.setVisible(on and linked)
 
@@ -823,13 +845,34 @@ class ReconSection(QWidget):
             (self.forms.add if on else self.forms.discard)(row.id)
 
     def _delivered(self, key: str, why: str, now: Project) -> None:
-        """The objects are in the inbox: into the chunk; then the form, when it was asked for, whether or not they came."""
+        """The objects are in the inbox: into the chunk; then the form, when it was asked for, whether or not they came. A look for the
+        web site that was not baked with them is said."""
         self.forms.discard(key)
         if why:
             self._say("warning", why, now)
         else:
             self.plugin.take_from_blender(quiet=True, project=now)
+            if failed := recon_back.LOOK_FAILED.get(key):
+                self._say("warning", t("La geometria è nel chunk, ma l'aspetto per il sito non è stato preparato: {0}",
+                                       "The geometry is in the chunk, but the look for the web site was not prepared: {0}").format(failed), now)
         self._form(key, now)
+
+    def bake_looks(self, keys: list[str] | None) -> None:
+        """*Aspetto per il sito* of a card, or *Aspetti per il sito* for all (``keys`` None): Blender bakes them into the inbox, then they
+        are taken beside their proxies; why one was not is said."""
+        now = self.steps.project()
+        if now is None:
+            return
+
+        def done(result: dict) -> None:
+            self.plugin.take_from_blender(quiet=True, project=now)
+            if result["refused"]:
+                self._say("warning", t("Aspetto per il sito non preparato:", "Look for the web site not prepared:") + "\n" +
+                          "\n".join(f"- {unit}: {why}" for unit, why in result["refused"].items()), now)
+            elif not result["baked"]:
+                self._say("info", t("Nessuna ipotesi accettata da preparare.", "No accepted hypothesis to prepare."), now)
+
+        self._run(t("Aspetto per il sito", "Look for the web site"), lambda p: self.steps.bake_looks(keys, p.check, now), done, now)
 
     def _form(self, key: str, now: Project) -> None:
         if key not in self.steps._due() or not self.open_on(now):  # it stays due, on its card

@@ -242,6 +242,7 @@ class LiveSession:
         self._assistant = False  # it is the assistant that holds the session
         self._check: Callable[[], None] | None = None  # raises when the user gives up what is being done
         self._brief = False
+        self.exported: list[str] | None = None  # the objects the last export wrote, by the names they have now in Blender
         self._tools = {"scene": self._scene, "measure": self._measure, "look": self._look, "build": self._build,
                        "undo": self._undo, "recon_propose": self._propose}
 
@@ -373,11 +374,14 @@ class LiveSession:
 
     def shaped(self, objects: list[str], proposal: str = "") -> dict:
         """How the ``objects`` of a reconstruction were made, by the marks they bear now (:func:`shapes`): nothing for those that have
-        them no more. ``proposal``: the accepted one they are of, to find those renamed in Blender. It waits for the assistant to finish."""
+        them no more; and ``built``, by their names in the proposal, how those a button could make again are now (:func:`as_built`).
+        ``proposal``: the accepted one they are of, to find those renamed in Blender. It waits for the assistant to finish."""
         with self._held(patient=True):
             scene = self._listing()
             called = self._now_called(objects, proposal, scene)
-            return shapes({n: scene["objects"][called.get(n, n)]["props"] for n in objects if called.get(n, n) in scene["objects"]})
+            there = {n: called.get(n, n) for n in objects if called.get(n, n) in scene["objects"]}
+            built = as_built({n: scene["objects"][now] for n, now in there.items()})
+            return {**shapes({n: scene["objects"][now]["props"] for n, now in there.items()}), "built": built}
 
     def _delete(self, names: list[str], label: str) -> None:
         """One step of undo, or nothing. Whatever was built before it is no longer undone by the model."""
@@ -476,6 +480,7 @@ class LiveSession:
         is not there, is not of PPG Ricostruzioni, is of the context, is hidden or has no faces, when something else came
         along, and when a shape in the file is not the one in Blender."""
         with self._held(check):
+            self.exported = None
             scene = self._listing()
             called = self._now_called(objects, proposal, scene)
             objects = [called.get(n, n) for n in objects]
@@ -520,6 +525,7 @@ class LiveSession:
                     raise Refused(t("«{0}» nel file non avrebbe la forma che ha in Blender: applica la scala a lui e agli oggetti da cui dipende "
                                     "(Ctrl+A > Scala), poi riprova", "'{0}' would not have in the file the shape it has in Blender: apply the scale "
                                     "to it and to its parents (Ctrl+A > Scale), then try again").format(name))
+            self.exported = objects
             return shift
 
     @staticmethod
