@@ -23,7 +23,7 @@ here by itself.
   ``blender_look.py``, beside this file, makes the materials and puts them on; ``blender_day.py`` hides the proxies of what the model
   shows meanwhile, and lights a scene that has no light.
 * What the program asks through ``ppg_ask``, beside the manifest, is answered: whether the look is on, the picture of the view
-  (``blender_view.py``).
+  (``blender_view.py``), the *Realistico* look of a hypothesis baked for the web site of the program (``blender_bake.py``).
 * The cameras of the manifest go into ``PPG Camere``, with their pose, focal length, principal point
   and the undistorted photo behind each: looking through one, the proxies lie on the photo.
 
@@ -630,6 +630,9 @@ def _answer(question: str) -> None:
             said = {"on": bool((STATE["put"] or {}).get("on")), "kept": STATE["said"]}
         elif asked.get("what") == "picture" and VIEW is not None:
             said = VIEW.picture(int(asked["size"]), stem + ".npy", lambda: _waited(stem))
+        elif asked.get("what") == "bake" and BAKE is not None:
+            said = BAKE.bake([str(n) for n in asked["objects"]], str(asked["glb"]), str(asked["png"]),
+                             int(asked.get("faces") or 19000), int(asked.get("side") or 1024))
         else:
             said = {"error": f"{asked.get('what')}?"}
     except Exception as exc:  # noqa: BLE001 - who asked says it
@@ -705,6 +708,7 @@ def start(path: str) -> None:
 LOOKS = _beside("look_map", "blender_edge", "blender_look")
 AROUND = _beside("blender_day")
 VIEW = _beside("blender_view")
+BAKE = _beside("blender_bake")
 
 
 # ---------------------------------------------------------------------- the panel (3D view, N)

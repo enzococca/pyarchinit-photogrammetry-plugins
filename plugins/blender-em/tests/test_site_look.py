@@ -218,3 +218,70 @@ def test_a_name_that_climbs_is_not_followed(dig):
     assert not (dig.chunk.data_dir.parent / "looks").exists()
     assert not [p for p in dig.tmp.rglob("x.*")]
     assert not (dig.chunk.data_dir / "proxies/looks").exists()
+
+
+# -- the bake asked of Blender -----------------------------------------------------------------------------------------------------
+
+def test_from_answer_adds_the_shift():
+    assert site_look.from_answer({"origin": [2, 0, 1], "plan_bounds": [0, 0, 4, 1]}, [300000, 4500000, 100]) == \
+        ([300002.0, 4500000.0, 101.0], [300000.0, 4500000.0, 300004.0, 4500001.0])
+    assert site_look.from_answer({"origin": [2, 0, 1], "plan_bounds": [0, 0, 4, 1]}, None) == ([2.0, 0.0, 1.0], [0.0, 0.0, 4.0, 1.0])
+
+
+def _baked(asked, path):
+    """Blender that bakes: the two files where it is told, and what it made."""
+    from looks import look_glb, png_rgba
+
+    assert asked["what"] == "bake" and asked["faces"] == site_look.FACES and asked["side"] == site_look.SIDE
+    Path(asked["glb"]).write_bytes(look_glb())
+    Path(asked["png"]).write_bytes(png_rgba(512, 128))
+    return {"origin": [2.0, 0.0, 1.0], "plan_bounds": [0.4, -0.1, 3.6, 0.7], "faces": 12, "side": 1024}
+
+
+def test_ask_bake_writes_the_inbox(dig):
+    from test_recon_picture import answering
+
+    proposal = Ledger(dig.folders).get(dig.key)
+    thread = answering(dig.folders, _baked)
+    site_look.ask_bake(dig.folders, proposal, ["Muro"], "Muro", walls.ORIGIN.tolist(), "Fase II")
+    thread.join(5)
+    glb, png, desc = site_look.inbox_paths(dig.folders, "Muro")
+    assert sorted(p.name for p in inbox.inbox(dig.folders).iterdir()) == sorted(p.name for p in (glb, png, desc))
+    info = json.loads(desc.read_text(encoding="utf-8"))
+    assert info["proposal"] == dig.key and info["node_id"] == dig.node and info["name"] == proposal.unit
+    assert info["origin"] == (walls.ORIGIN + (2, 0, 1)).tolist() and info["epoch"] == "Fase II" and info["sent"]
+    assert info["plan_bounds"] == pytest.approx([300000.4, 4499999.9, 300003.6, 4500000.7])
+    report = inbox.take(dig.chunk, dig.folders, dig.matrix)
+    assert report["looks"] == ["USVs1"] and _entry(dig.chunk)["look"]["origin"] == info["origin"]
+
+
+def test_a_refused_bake_leaves_nothing(dig):
+    from test_recon_picture import answering
+
+    from ppg_blender_em.recon_guard import Refused
+
+    def plain(asked, path):
+        Path(asked["glb"]).write_bytes(b"half")  # what a Blender that stopped half way left
+        return {"error": "plain"}
+
+    proposal = Ledger(dig.folders).get(dig.key)
+    thread = answering(dig.folders, plain)
+    with pytest.raises(Refused, match="aspetto realistico|realistic look") as said:
+        site_look.ask_bake(dig.folders, proposal, ["Muro"], "Muro", walls.ORIGIN.tolist(), "Fase II")
+    thread.join(5)
+    assert proposal.unit in str(said.value)
+    folder = inbox.inbox(dig.folders)
+    assert not (folder.exists() and list(folder.iterdir()))
+
+
+def test_a_bake_that_fails_says_why(dig):
+    from test_recon_picture import answering
+
+    from ppg_blender_em.recon_guard import Refused
+
+    proposal = Ledger(dig.folders).get(dig.key)
+    thread = answering(dig.folders, lambda asked, path: {"error": "missing:Muro"})
+    with pytest.raises(Refused, match="missing:Muro"):
+        site_look.ask_bake(dig.folders, proposal, ["Muro"], "Muro", walls.ORIGIN.tolist(), None)
+    thread.join(5)
+    assert not site_look.pending_looks(dig.folders)

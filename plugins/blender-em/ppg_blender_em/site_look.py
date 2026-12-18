@@ -22,9 +22,13 @@ import json
 import logging
 import math
 import shutil
+from collections.abc import Callable
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
+from . import recon_ask
 from .inbox import _file, holders, inbox
+from .recon_guard import Refused
 from .scene import Folders, _replace
 from .texts import t
 
@@ -57,6 +61,59 @@ def write_inbox(folders: Folders, stem: str, glb: Path, png: Path, info: dict) -
     part = desc.with_name(desc.name + ".part")
     part.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
     _replace(part, desc)
+
+
+def from_answer(said: dict, shift) -> tuple[list[float], list[float]]:
+    """``origin`` and ``plan_bounds`` of what Blender said, in world coordinates: those of Blender plus ``shift`` (the bounds in x
+    and y only)."""
+    s = [float(v) for v in (shift if shift is not None else (0, 0, 0))]
+    origin = [float(v) + s[k] for k, v in enumerate(said["origin"])]
+    b = [float(v) for v in said["plan_bounds"]]
+    return origin, [b[0] + s[0], b[1] + s[1], b[2] + s[0], b[3] + s[1]]
+
+
+def ask_bake(folders: Folders, proposal, objects: list[str], stem: str, shift, epoch: str | None,
+             check: Callable[[], None] | None = None) -> None:
+    """The look of the hypothesis ``proposal``, made of the Blender ``objects``, baked by Blender into the inbox as ``stem``:
+    Blender writes the two files as ``.part`` beside their names, then the description goes with them (:func:`write_inbox`).
+    ``shift``: of the manifest; ``epoch``: the name of the epoch of its unit in the matrix. Raises :class:`Refused` with a text
+    for the user; nothing of it is left when it fails."""
+    glb, png, _desc = inbox_paths(folders, stem)
+    parts = glb.with_name(glb.name + ".part"), png.with_name(png.name + ".part")
+    unit = getattr(proposal, "unit", "") or getattr(proposal, "name", "")
+    try:
+        try:
+            parts[0].parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise Refused(t("La cartella del progetto EM non si può usare: {0}", "The folder of the EM project cannot be used: {0}").format(exc.strerror or exc)) from exc
+        for f in parts:
+            f.unlink(missing_ok=True)
+        what = {"what": "bake", "objects": list(objects), "glb": str(parts[0]), "png": str(parts[1]), "faces": FACES, "side": SIDE}
+        try:
+            said = recon_ask.ask(folders, what, check)
+        except Refused as exc:
+            if str(exc) == recon_ask._why("plain"):
+                raise Refused(t("«{0}» in Blender non ha l'aspetto realistico: accendi «Realistico» e riprova",
+                                "'{0}' does not have the realistic look in Blender: turn on 'Realistic' and try again").format(unit)) from None
+            raise
+        try:
+            origin, bounds = from_answer(said, shift)
+        except (KeyError, TypeError, ValueError, IndexError) as exc:
+            raise Refused(recon_ask._why(f"{type(exc).__name__}: {exc}")) from exc
+        if not all(f.is_file() for f in parts):
+            raise Refused(recon_ask._why(t("i file dell'aspetto non sono stati scritti", "the files of the look were not written")))
+        info = {"proposal": proposal.id, "node_id": proposal.node_id, "name": unit, "origin": origin, "plan_bounds": bounds,
+                "epoch": epoch, "sent": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        try:
+            write_inbox(folders, stem, parts[0], parts[1], info)
+        except OSError as exc:
+            raise Refused(t("La cartella del progetto EM non si può usare: {0}", "The folder of the EM project cannot be used: {0}").format(exc.strerror or exc)) from exc
+    finally:
+        for f in parts:
+            try:
+                f.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def pending_looks(folders: Folders) -> list[Path]:
@@ -220,4 +277,4 @@ def drop(chunk, entry: dict) -> None:
             log.warning("the look %s was not deleted: %s", path.name, exc)
 
 
-__all__ = ["VERSION", "FOLDER", "MARK", "FACES", "SIDE", "inbox_paths", "is_look_file", "write_inbox", "pending_looks", "take", "drop"]
+__all__ = ["VERSION", "FOLDER", "MARK", "FACES", "SIDE", "inbox_paths", "is_look_file", "write_inbox", "from_answer", "ask_bake", "pending_looks", "take", "drop"]
