@@ -744,3 +744,11 @@ def test_whether_a_form_is_there(tmp_path):
     assert recon_back.form_there({p.node_id}, "Scavo", dig.pa) is False
     dig.sql("DROP TABLE us_table")
     assert recon_back.form_there({p.node_id}, "Scavo", dig.pa) is None  # not known
+
+
+def test_a_session_that_only_exports_still_delivers(work):
+    """Who stands in for the live session with ``export`` alone (the tests on a real Blender do): the file arrives, and what the ledger
+    says of how the solids were raised stays as it was."""
+    p = work.accepted("Muro")
+    sent = deliver(p, SimpleNamespace(folders=work.folders, export=work.session.export))
+    assert sent.exists() and Ledger(work.folders).get(p.id).state == "accepted"

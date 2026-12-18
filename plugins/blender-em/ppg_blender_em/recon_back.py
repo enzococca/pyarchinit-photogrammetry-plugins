@@ -82,10 +82,11 @@ def deliver(proposal: Proposal, session, check=None) -> Path:
     finally:
         for f in (part, said):
             f.unlink(missing_ok=True)
+    made = None
     try:
-        made = session.shaped(p.objects, proposal=p.id)  # as they are now: a card does not go on saying how they were raised before
+        if hasattr(session, "shaped"):  # as they are now: a card does not go on saying how they were raised before
+            made = session.shaped(p.objects, proposal=p.id)
     except Refused as exc:
-        made = None
         log.warning("%s: how its solids are made was not read: %s", p.unit, exc)
     try:
         if made is not None:
