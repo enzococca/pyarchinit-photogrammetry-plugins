@@ -1264,3 +1264,23 @@ def test_a_choice_that_no_longer_fits_is_dropped_and_said(tmp_path):
     back = recon.propose(given(objects=old.objects, epoch=None), emjson.load(em), folders)
     assert back["epoch"] is None and back["to_choose"] == ["epoch"] and len(back["warnings"]) == 2
     assert "Medioevo" in str(back["warnings"]) and "area 7" in str(back["warnings"])
+
+
+def test_a_mark_that_is_not_read_leaves_the_proposal(em, folders, caplog):
+    """How a solid was raised, written by another version or by hand in the file: what is not understood of it is not said, and logged; the
+    proposal, with its request and its objects, is not lost for that."""
+    good = {"follows": False, "degrees": 7.5, "towards": 44.0, "since": 2.0}
+    even = {"made": True, "greatest_m": 0.05, "mean_m": 0.01}
+    p = proposed(em, folders, axis=[good], regular=[even])
+    path = Ledger(folders).path
+    for axis, regular, left in (([good, {"follows": "forse"}], [even, {"made": 1}], ([good], [even])), ("upright", None, ([], [])), ([7], {"made": True}, ([], []))):
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc["proposals"][0] |= {"axis": axis, "regular": regular}
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            found = Ledger(folders).get(p.id)
+        assert found is not None and (found.axis, found.regular) == left and found.objects == p.objects and found.request == p.request
+        assert "axis" in caplog.text and "regular" in caplog.text and p.id in caplog.text
+    accept(found, emjson.load(em), folders)  # and it goes on
+    assert Ledger(folders).get(p.id).state == "accepted"

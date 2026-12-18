@@ -186,8 +186,12 @@ def _proposal(row) -> Proposal:
     def named(value) -> bool:
         return isinstance(value, dict) and all(isinstance(value.get(k), str) for k in ("id", "name"))
 
-    if not all(isinstance(x, list) for x in (p.regular, p.axis)) or not all(map(a_regularity, p.regular)) or not all(map(an_axis, p.axis)):
-        raise TypeError("a field of an unexpected type")
+    for key, right in (("regular", a_regularity), ("axis", an_axis)):  # how its solids were raised: what is not understood is not said
+        marks = getattr(p, key)
+        kept = [m for m in marks if right(m)] if isinstance(marks, list) else []
+        if kept != marks:
+            log.warning("proposal %s: what its '%s' says is not understood, and is left out", p.id if isinstance(p.id, str) else "?", key)
+            setattr(p, key, kept)
     if not isinstance(p.built, dict) or not all(isinstance(k, str) and isinstance(v, list) and len(v) == 2 for k, v in p.built.items()):
         p.built = {}  # nothing to tell a retouch by: the buttons are offered as before
     if not texts([p.id, p.name, p.node_type, p.state, p.node_id, p.unit, p.site, p.graph_id, p.overlay, p.request, p.method, p.provider,
