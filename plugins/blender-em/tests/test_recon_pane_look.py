@@ -13,7 +13,7 @@ from test_recon_back import CONTEXT
 from test_recon_pane import pane, pick, said  # noqa: F401 - the fixture
 from test_recon_picture import answering, picture, seen
 
-from ppg_blender_em import recon_aspect, recon_ask, recon_link, recon_look, scene
+from ppg_blender_em import recon_aspect, recon_ask, recon_link, recon_look, recon_shapes, scene
 from ppg_blender_em.recon import Ledger
 from pyarchinit_photogrammetry.core.progress import Cancelled, Progress
 
@@ -406,3 +406,36 @@ def test_a_project_without_looks_costs_nothing(dig, monkeypatch):
     dig.section.tick()
     dig.settle()
     assert Ledger(dig.folders).all() and not dig.tiled
+
+
+def test_a_solid_made_again_by_a_button_keeps_its_material(dig):
+    """What only the user decides of the shape, and the material, on one card: the buttons and what is said of the photographs are both
+    there, and the material chosen stays when the solid is made again as the remains lean (Blender lays it on the new shape by itself:
+    ``blender_live.put_look``)."""
+    import json
+
+    import numpy as np
+    from test_recon_lean import OVAL, leaned
+
+    dig.opened()
+    v, f = leaned(recon_shapes.prism(OVAL, 0.0, 2.0, (5, 0)), 7.5, 0.0)
+    scene.write_proxy_glb(dig.folders.proxies / "US12.glb", "US12", v, f, (0, 0, 0))
+    dig.blender.objects["US12"]["props"]["ppg_file"] = (dig.folders.proxies / "US12.glb").relative_to(dig.folders.base).as_posix()
+    dig.blender.shapes["US12"] = v, f, np.eye(4)
+    dig.steps.link.session.run("build", {"tool": "solid", "arguments": {"name": "Rialzo", "outline": "US12", "z": [2.0, 5.0], "batter": 5}, "epoch": "Età romana"})
+    marked = json.loads(dig.blender.objects["Rialzo"]["props"]["ppg_axis"])
+    key = dig.propose("Rialzo", name="Torre", axis=[marked], completes=[{"id": dig.ids_of["2"], "name": "1.USM2"}])
+    realistic(dig)
+    card = dig.card(key)
+    assert [*card.b_choices] == ["lean"] and card.c_look.currentText() == "Come 1.USM2"
+    assert "Alzato diritto: i resti pendono" in said(card) and "Dettaglio basso: 7 mm per pixel" in said(card)
+    pick(card.c_look, "Terra cruda")
+    dig.settle()
+    assert [*dig.card(key).b_choices] == ["lean"] and dig.proposal(key).axis == [marked]
+    dig.card(key).b_choices["lean"].click()
+    dig.settle()
+    assert _wait(dig.qapp, lambda: not dig.section.dressing)
+    dig.qapp.processEvents()
+    p, card = dig.proposal(key), dig.card(key)
+    assert p.axis[0]["follows"] is True and p.axis[0]["by"] == "user" and p.look == "earth" and dig.looks()["proposals"][0]["look"] == "earth"
+    assert not card.b_choices and card.c_look.currentText() == "Terra cruda" and "(scelta dell'utente)" in said(card)
