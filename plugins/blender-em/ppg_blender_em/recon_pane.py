@@ -188,11 +188,11 @@ class Card(QFrame):
         lay.addWidget(self.c_later)
         self._form(lay, row, section)
         for what, text in row.choices:
-            self.b_choices[what] = button = _button(text, t("Rifà in Blender i suoi solidi così: lo decidi tu, non l'assistente, e la scheda dirà che è una tua scelta. "
+            self.b_choices[what] = button = _button(text, row.withheld or t("Rifà in Blender i suoi solidi così: lo decidi tu, non l'assistente, e la scheda dirà che è una tua scelta. "
                                                             "In Blender un solo Ctrl+Z la annulla", "Makes its solids again so in Blender: you decide it, not the assistant, "
                                                             "and the card will say that it is your choice. In Blender one Ctrl+Z undoes it") if row.retouch else
                                                     t("Serve Blender collegato, con i suoi oggetti", "Blender has to be connected, with its objects in it"))
-            button.setEnabled(row.retouch)
+            button.setEnabled(row.retouch and not row.withheld)
             button.clicked.connect(lambda _=False, what=what: section.follow(row.id, what))
         if self.b_choices:
             lay.addWidget(_bar(*self.b_choices.values()))

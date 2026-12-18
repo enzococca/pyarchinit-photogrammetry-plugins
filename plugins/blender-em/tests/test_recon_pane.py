@@ -595,6 +595,47 @@ def test_the_button_makes_it_follow_the_remains(pane):
     assert pane.proposal(key).axis == [marked] and "lean" in pane.card(key).b_choices and "scelta dell'utente" not in said(pane.card(key))
 
 
+def test_a_solid_retouched_by_hand_is_not_made_again_by_the_button(pane):
+    """The button would give it the shape of its call again, and the retouch would be lost without a word: it is off, and says why; pressed on
+    a card that is not up to date, nothing is made. With the retouch undone in Blender it works again."""
+    import numpy as np
+    from test_recon_batter import OVAL, leaned
+
+    from ppg_blender_em import recon_shapes, scene
+    from ppg_blender_em.recon_guard import Refused
+
+    pane.opened()
+    folders = pane.plugin.folders(pane.chunk)
+    v, f = leaned(recon_shapes.prism(OVAL, 0.0, 2.0, (5, 0)), 7.5, 0.0)
+    scene.write_proxy_glb(folders.proxies / "US12.glb", "US12", v, f, (0, 0, 0))
+    pane.blender.objects["US12"]["props"]["ppg_file"] = (folders.proxies / "US12.glb").relative_to(folders.base).as_posix()
+    pane.blender.shapes["US12"] = v, f, np.eye(4)
+    session = pane.steps.link.session
+    session.run("build", {"tool": "solid", "arguments": {"name": "Rialzo", "outline": "US12", "z": [2.0, 5.0], "batter": 5}, "epoch": "Età romana"})
+    built = session.state()["built"]
+    assert built == {"Rialzo": [12, [2.0, 1.0, 3.0]]}  # as the fake lists it: its triangles and its size
+    key = pane.propose("Rialzo", name="Torre", axis=[json.loads(pane.blender.objects["Rialzo"]["props"]["ppg_axis"])], built=built)
+    assert pane.card(key).b_choices["lean"].isEnabled()
+    for change in ({"tris": 40}, {"dims": [2, 1, 3.4]}):
+        before = {k: pane.blender.objects["Rialzo"][k] for k in change}
+        pane.blender.objects["Rialzo"].update(change)  # edited by hand in Blender: more faces, or taller
+        pane.section.look()
+        pane.settle()
+        button = pane.card(key).b_choices["lean"]
+        assert not button.isEnabled() and "ritoccato a mano" in button.toolTip() and "«Rialzo»" in button.toolTip()
+        pane.blender.sent.clear()
+        with pytest.raises(Refused, match="ritoccato a mano"):
+            pane.steps.follow(key, "lean")
+        assert not pane.blender.sent and pane.proposal(key).axis[0]["follows"] is False
+        pane.blender.objects["Rialzo"].update(before)
+        pane.section.look()
+        pane.settle()
+        assert pane.card(key).b_choices["lean"].isEnabled()
+    pane.card(key).b_choices["lean"].click()
+    pane.settle()
+    assert pane.proposal(key).axis[0]["by"] == "user" and pane.proposal(key).built == {}  # no call on it any more: nothing to compare
+
+
 @pytest.mark.parametrize("by", ["look", "deliver"])
 def test_an_accepted_card_says_of_its_solids_what_blender_does(pane, by):
     """Accepted with a lean the user chose, then the solid is no longer that one - made again by hand under its name, its mark gone: the card

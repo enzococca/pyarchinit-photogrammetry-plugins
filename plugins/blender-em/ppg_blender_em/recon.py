@@ -121,6 +121,7 @@ class Proposal:
     regular: list[dict] = field(default_factory=list)  # the uneven plans of the remains, made regular or left: see recon_guard.regularity
     look: str = ""  # what it is shown made of in the Realistico look (:mod:`.recon_aspect`); "": as it comes
     axis: list[dict] = field(default_factory=list)  # of remains that lean, followed or not: see recon_guard.leaning_axis
+    built: dict = field(default_factory=dict)  # of its solids that a button can make again, [triangles, [x, y, z] of its size] when last made: a retouch by hand shows
 
     @property
     def to_choose(self) -> list[str]:
@@ -187,6 +188,8 @@ def _proposal(row) -> Proposal:
 
     if not all(isinstance(x, list) for x in (p.regular, p.axis)) or not all(map(a_regularity, p.regular)) or not all(map(an_axis, p.axis)):
         raise TypeError("a field of an unexpected type")
+    if not isinstance(p.built, dict) or not all(isinstance(k, str) and isinstance(v, list) and len(v) == 2 for k, v in p.built.items()):
+        p.built = {}  # nothing to tell a retouch by: the buttons are offered as before
     if not texts([p.id, p.name, p.node_type, p.state, p.node_id, p.unit, p.site, p.graph_id, p.overlay, p.request, p.method, p.provider,
                   p.model, p.created, p.replaced_by, p.look]) or not all(map(texts, (p.objects, p.collections, p.warnings, p.doubts, p.left))) or \
             not all(isinstance(x, list) and all(map(named, x)) for x in (p.completes, p.rests_on)) or \
@@ -631,6 +634,7 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
                      later=bool(kept.get("later") if given.get("later") is None else given["later"]),
                      collections=list(given.get("collections") or []), approximate=bool(measures.get("approximate")),
                      unit=old[0].unit if old else "", doubts=list(given.get("doubts") or []), regular=list(given.get("regular") or []), axis=list(given.get("axis") or []),
+                     built=dict(given.get("built") or {}),
                      look=look or given.get("look") or next((x.look for x in old if x.look), ""))
         _check(p)
         p.left = [n for n in dict.fromkeys(n for x in old for n in (*x.left, *x.objects)) if n not in mine and n not in deleted and
@@ -724,6 +728,8 @@ def reshaped(proposal: Proposal, folders: Folders, made: dict) -> Proposal:
         if p is None or p.state != PROPOSED:
             raise ReconError(t("La proposta «{0}» non è più da decidere", "The proposal '{0}' is no longer to be decided").format(proposal.name))
         p.regular, p.axis = list(made.get("regular") or []), list(made.get("axis") or [])
+        if "built" in made:
+            p.built = dict(made["built"])
         if measures := made.get("measures"):
             p.volume, p.height, p.footprint = measures.get("volume_m3"), measures.get("height_m"), measures.get("box_footprint_m2")
             p.approximate = bool(measures.get("approximate"))

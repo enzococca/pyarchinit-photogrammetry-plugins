@@ -295,3 +295,19 @@ def test_a_button_makes_the_user_s_only_what_the_user_chose(session, blender, mo
     made, _ = chose(session, blender, "lean")
     assert asked == [{"lean", "regular"} if by_user else {"lean"}]
     assert made["axis"][0]["by"] == "user" and made["regular"][0]["made"] is True
+
+
+def test_a_proposal_keeps_how_its_solids_were_when_proposed(session, blender):
+    """Their triangles and their size, of those a button can make again: what a retouch by hand is told by."""
+    from ppg_blender_em.recon import Ledger
+
+    tower(blender)
+    run(session, "build", tool="solid", arguments={"name": "Rialzo", **LEAN}, epoch="Fase II")
+    run(session, "build", tool="object", arguments={"action": "create", "kind": "cube", "name": "Trave"}, epoch="Fase II")
+    asked = dict(name="Torre", type="USVs", method="in continuità", completes=["US12"], objects=["Rialzo", "Trave"])
+    session.run("recon_propose", asked)  # it fills the room of the plan: said once
+    run(session, "recon_propose", **asked)
+    p, = Ledger(blender.folders).all()
+    assert p.built == {"Rialzo": [12, [2.0, 1.0, 3.0]]}
+    made, _ = chose(session, blender, "lean")
+    assert made["built"] == {} and "ppg_call" not in blender.objects["Rialzo"]["props"]

@@ -24,7 +24,7 @@ import struct
 import threading
 import time
 import uuid
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -348,7 +348,7 @@ class LiveSession:
         """What the pane shows of the scene: the objects that are in PPG Ricostruzioni (``there``) and which of them are not
         seen in the view (``unseen``), those that illustrate the environment (``context``), and whether these are ``hidden``;
         ``marks``, what the live link wrote on the originals, by object; ``shaped``, how the solids were made (see :func:`shapes`); ``choices``, what the user may still
-        choose of each solid with a button of its card ("lean", "regular": see :meth:`rebuild`); ``copies``, the nodes of the proxies of the program that are there. The
+        choose of each solid with a button of its card ("lean", "regular": see :meth:`rebuild`); ``built``, the triangles and the size of those (:func:`as_built`); ``copies``, the nodes of the proxies of the program that are there. The
         materials of objects of the environment that are gone are dropped. It waits for the assistant to finish."""
         with self._held(patient=True):
             scene = self._listing()
@@ -363,7 +363,7 @@ class LiveSession:
             copies = {str(o["props"][LINK + "node_id"]) for o in scene["objects"].values()
                       if o["props"].get(LINK + "kind") == "proxy" and o["props"].get(LINK + "node_id")}
             choices = {n: [*found] for n in built if (found := _choices(scene["objects"][n]))}
-            return {"marks": marks, "shaped": shaped, "choices": choices, "copies": sorted(copies), "there": there, "unseen": [n for n in there if scene["objects"][n]["hidden"]],
+            return {"marks": marks, "shaped": shaped, "choices": choices, "built": as_built({n: scene["objects"][n] for n in built}), "copies": sorted(copies), "there": there, "unseen": [n for n in there if scene["objects"][n]["hidden"]],
                     "context": context, "hidden": re.search(r"^ *hide_viewport: True$", text, re.M) is not None}
 
     def measures(self, names: list[str]) -> dict:
@@ -430,12 +430,13 @@ class LiveSession:
             # the server has no tool that moves the view of the user; nothing of the scene or of the user is in the script
             self._ask("exec", {"code": "bpy.ops.view3d.view_selected()", "read_only": True, "timeout_s": 5})
 
-    def rebuild(self, objects: list[str], what: str, check: Callable[[], None] | None = None) -> dict:
+    def rebuild(self, objects: list[str], what: str, check: Callable[[], None] | None = None, built: dict | None = None) -> dict:
         """The solids among the ``objects`` of a proposal made again as the user chose with a button of its card: ``what`` is "lean", to
         follow the remains they were raised upright on, or "regular", for the plan that was left as it is. Each keeps its name, its
         collection and its material, and takes the shape that the call that made it gives with that, as a retouch would: one step of undo
-        in Blender. Returns those made again (``rebuilt``), the ``measures`` of all the objects and how their solids were made (``regular``,
-        ``axis``). Not offered to the model."""
+        in Blender. Returns those made again (``rebuilt``), the ``measures`` of all the objects, how their solids were made (``regular``,
+        ``axis``) and how those that can still be made again are now (``built``). ``built``: how they were when last made, by
+        :func:`as_built`; one that is no longer so was retouched by hand, which this would take away: refused. Not offered to the model."""
         with self._held(check):
             _, revision = self._mark()
             scene = self._listing()
@@ -446,6 +447,8 @@ class LiveSession:
                 call = _choices(o).get(what) if o else None
                 if not call:
                     continue
+                if retouched([name], built or {}, as_built({name: o})):
+                    raise Refused(retouched_text([name]))
                 arguments = {**call["arguments"], "name": name, what: True}
                 others = {**scene, "objects": {n: v for n, v in found.items() if n != name}}  # its name is taken again
                 # the call may say regular=true by the model, within what it may do: only what the marks say the user chose is theirs
@@ -463,7 +466,8 @@ class LiveSession:
             self._ask("batch", call)
             there = [n for n in dict.fromkeys(objects) if n in found]
             after = self._listing()["objects"]
-            return {"rebuilt": again, "measures": self._measures(there), **shapes({n: after[n]["props"] for n in there if n in after})}
+            return {"rebuilt": again, "measures": self._measures(there), **shapes({n: after[n]["props"] for n in there if n in after}),
+                    "built": as_built({n: after[n] for n in there if n in after})}
 
     def export(self, objects: list[str], path: Path, check: Callable[[], None] | None = None, proposal: str = "") -> list[float]:
         """The ``objects`` of a reconstruction, and nothing else, into the glTF file ``path``. Returns the shift of the
@@ -1001,6 +1005,7 @@ class LiveSession:
                     "completes": completes, "rests_on": rests_on, "method": arguments["method"].strip(), "objects": names,
                     "measures": self._measures(names), **({"look": look} if look else {})}
         proposal |= shapes({n: known[n]["props"] for n in names})
+        proposal["built"] = as_built({n: known[n] for n in names})
         taken = self.propose({**proposal, "doubts": [*filled.values()], "deleted": sorted(self._deleted - {*known}), "built_in": ref(built), "collections": sorted({c for n in names for c in known[n]["collections"]})})
         if "error" in taken:
             return {"error": taken["error"]}
@@ -1170,6 +1175,24 @@ def _choices(o: dict) -> dict[str, dict]:
         return {}
     axis, plan = _mark_of(props.get(AXIS), an_axis), _mark_of(props.get(REGULAR), a_regularity)
     return {**({"lean": call} if axis and to_follow(axis) else {}), **({"regular": call} if plan and to_even(plan) else {})}
+
+
+def as_built(objects: dict[str, dict]) -> dict[str, list]:
+    """Of the ``objects`` of a scene that a button of a card can make again, by name: the triangles and the size Blender lists. Kept with the
+    proposal when they are made, they tell a retouch by hand, which bears no mark."""
+    return {n: [o.get("faces"), [round(v, 4) for v in o["size"]] if o.get("size") else None] for n, o in objects.items() if _choices(o)}
+
+
+def retouched(names: Iterable[str], before: dict, now: dict) -> list[str]:
+    """Those of the ``names`` that are no longer as they were when last made (:func:`as_built`): edited by hand since. None of those
+    nothing was kept of."""
+    return [n for n in names if n in before and n in now and before[n] != now[n]]
+
+
+def retouched_text(names: list[str]) -> str:
+    return t("{0} è stato ritoccato a mano in Blender dopo essere stato alzato: il pulsante lo rifarebbe com'era, e il ritocco andrebbe perso. Annulla il ritocco in Blender, "
+             "oppure chiedi all'assistente di rifarlo come vuoi", "{0} was retouched by hand in Blender after it was raised: the button would make it again as it was, and the "
+             "retouch would be lost. Undo the retouch in Blender, or ask the assistant to make it again as you want").format(", ".join(f"«{n}»" for n in names))
 
 
 def shapes(props: dict[str, dict]) -> dict[str, list[dict]]:

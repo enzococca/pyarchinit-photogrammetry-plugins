@@ -25,7 +25,7 @@ from .recon_back import database, deliver, form_there, to_pyarchinit
 from .recon_guard import Refused, even_button, follow_button, leaning_axis, regularity, to_even, to_follow
 from .recon_link import READY, Link
 from .recon_originals import of_another, originals, unsure_text
-from .recon_tools import assistant_tools, shapes
+from .recon_tools import assistant_tools, retouched, retouched_text, shapes
 from .texts import number, t
 
 log = logging.getLogger(__name__)
@@ -65,7 +65,7 @@ class Row:
     """A proposal as it is shown. ``lines``: what it is, one thing a line; ``text``: how it was made; ``missing``: what stops
     *Accetta*, in words, ``refused`` why the matrix does, ``where`` the chunk the proxy of an accepted one is in, ``retouch``
     whether something of it can be selected in Blender, ``unsure`` whether an original is not known for sure; ``choices``: what only the user
-    decides of how its solids are made, and was not done - "lean", "regular" -, with the text of the button that does it; ``due``: what an accepted one still lacks (``geometry``, ``form``); ``form``: its form
+    decides of how its solids are made, and was not done - "lean", "regular" -, with the text of the button that does it, and ``withheld`` why the buttons are off (a retouch by hand they would take away); ``due``: what an accepted one still lacks (``geometry``, ``form``); ``form``: its form
     in PyArchInit, when it was written, and ``written`` what is known of it now: ``there``, ``gone``, ``elsewhere`` (the database
     connected is another one), "" when nobody looked. The choices are
     ``(value, label)``, the value chosen beside them, None when there is none yet. With *Realistico* on, ``looks`` are the materials it
@@ -97,6 +97,7 @@ class Row:
     look: tuple[str, str] | None = None
     plain: str = ""
     choices: list[tuple[str, str]] = field(default_factory=list)
+    withheld: str = ""
 
 
 def kinds() -> list[tuple[str, str]]:
@@ -229,7 +230,8 @@ class Steps:
                     if p.state == ACCEPTED:
                         recon.remade(p, session.folders, made, paper=False)
                     else:
-                        recon.reshaped(p, session.folders, {**made, "measures": session.measures(p.objects)})
+                        now = self._seen[1].get("built") or {}
+                        recon.reshaped(p, session.folders, {**made, "measures": session.measures(p.objects), "built": {n: now[n] for n in p.objects if n in now}})
                 except Refused as exc:
                     log.debug("%s not brought up to date: %s", p.name, exc)
 
@@ -304,6 +306,8 @@ class Steps:
         offered = None if seen is None else {what for n in called.values() for what in seen.get("choices", {}).get(n, ())}
         row.choices = [(what, text) for what, text in (*(("lean", follow_button(m)) for m in p.axis if to_follow(m)), *(("regular", even_button(m)) for m in p.regular if to_even(m)))
                        if offered is None or what in offered]
+        if seen is not None and (edited := retouched(called.values(), {called[k]: v for k, v in p.built.items() if k in called}, seen.get("built") or {})):
+            row.withheld = retouched_text(edited)
         row.refused = self._refused.get(p.id, "")
         row.missing = [{"epoch": t("l'epoca", "the epoch"), "area": t("l'area", "the area")}[k] for k in p.to_choose]
         if gone or unsure:
@@ -521,7 +525,7 @@ class Steps:
         p = self.proposal(key, now)
         if p.state != PROPOSED:
             raise Refused(t("La proposta «{0}» non è più da decidere", "The proposal '{0}' is no longer to be decided").format(p.name))
-        made = self.session(now).rebuild(p.objects, what, check)
+        made = self.session(now).rebuild(p.objects, what, check, built=p.built)
         recon.reshaped(p, now.folders, made)
         self.recompute(now)
 
