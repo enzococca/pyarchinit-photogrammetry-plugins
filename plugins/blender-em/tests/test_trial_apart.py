@@ -142,6 +142,27 @@ def test_the_lightness_can_be_given_up(tmp_path, monkeypatch):
         recon_aspect._tile(chunk, folders, unit_, known, stopped)
 
 
+@pytest.mark.parametrize("written", [b"not a picture", b""])
+def test_a_tile_that_is_no_picture_is_left_to_blender(tmp_path, monkeypatch, written):
+    """How light it is cannot be read from it: the material is told as without "a", and Blender says the tile is no picture."""
+    from test_recon import site
+
+    from pyarchinit_photogrammetry.core.progress import as_progress
+
+    from ppg_blender_em import emjson
+
+    em = site(tmp_path, units=(("1", "USM", "2"),))
+    chunk = walls.flat(tmp_path, walls.masonry(4, 2, 0.005), 4, 2)
+    chunk.meta["proxies"][0]["sito"] = "Prova"
+    folders, unit_, known = scene.project_folders(emjson=em), emjson.load(em).units[0], {}
+    monkeypatch.setattr(recon_aspect, "APART", "a")
+    good = recon_aspect._tile(chunk, folders, unit_, known, as_progress(None))
+    assert "pale" in good
+    (folders.base / good["file"]).write_bytes(written)
+    said = recon_aspect._tile(chunk, folders, unit_, known, as_progress(None))
+    assert "pale" not in said and said["file"] == good["file"]
+
+
 # a long strip of ground and walls on it, all in the material of "Muro"; what is worked out is counted
 LINES = """
 E = live["LOOKS"].blender_edge

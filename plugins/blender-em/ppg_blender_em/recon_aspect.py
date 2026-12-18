@@ -222,8 +222,12 @@ def _apart(chunk, unit, path, known: dict, check) -> dict:
         if "light" not in known[unit.id]:
             known[unit.id] = {**known[unit.id], "light": recon_look.lightness(chunk, unit, check)}
         light = known[unit.id]["light"]
-        if light is not None:
-            tile = float(np.median(recon_look.luminance(cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_COLOR)[::4, ::4, ::-1])))
+        data = np.fromfile(str(path), np.uint8) if light is not None else None
+        picture = cv2.imdecode(data, cv2.IMREAD_COLOR) if data is not None and data.size else None
+        if picture is None and light is not None:  # told as without "a": Blender says the tile is no picture
+            log.warning("%s: %s", path.name, t("non è un'immagine", "is no picture"))
+        if picture is not None:
+            tile = float(np.median(recon_look.luminance(picture[::4, ::4, ::-1])))
             out["pale"] = [PALER, round(((min(95.0, light + STEP) + 16) / 116) ** 3 / max(tile, 1e-3) / WORN, 3)]
     return out
 
