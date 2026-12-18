@@ -55,7 +55,7 @@ jobs:
   plugins:
     name: tests of ${{ matrix.plugin }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: ${{ matrix.plugin == 'plugins/blender-em' && 120 || 45 }}  # blender-em: ~1800 tests with the real-Blender ones
     strategy:
       fail-fast: false
       matrix:
