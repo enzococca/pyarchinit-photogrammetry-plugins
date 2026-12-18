@@ -685,17 +685,34 @@ def read(scene) -> dict:
     return doc if isinstance(doc, dict) else {"on": False, "looks": {}}
 
 
-def views(realistic: bool, changed: list) -> None:
-    """The 3D views show materials when the look is put on, those that showed solid shapes; and go back to that after."""
+VIEWS = "ppg_views"  # on a screen: its 3D views that were switched to materials here, by their place among its areas
+
+
+def views(realistic: bool) -> None:
+    """The 3D views show materials when the look is put on, those that showed solid shapes; and go back to that after. Which ones is
+    written on their screen, and saved with the file: opened again with the look on, *Ipotesi* still puts them back."""
     for window in getattr(bpy.context.window_manager, "windows", []):
-        for k, area in enumerate(window.screen.areas):
+        screen = window.screen
+        try:
+            mine = {int(k) for k in screen.get(VIEWS) or ()}
+        except (TypeError, ValueError):
+            mine = set()
+        before = set(mine)
+        for k, area in enumerate(screen.areas):
             if area.type != "VIEW_3D":
                 continue
-            shading, key = area.spaces.active.shading, (window.screen.name, k)
+            shading = area.spaces.active.shading
             if realistic and shading.type == "SOLID":
                 shading.type = "MATERIAL"
-                changed.append(key)
-            elif not realistic and key in changed:
+                mine.add(k)
+            elif not realistic and k in mine:
                 if shading.type == "MATERIAL":
                     shading.type = "SOLID"
-                changed.remove(key)
+                mine.discard(k)
+        if not realistic:
+            mine.clear()  # of areas that are gone, too
+        if mine != before or (not mine and VIEWS in screen):
+            if mine:
+                screen[VIEWS] = sorted(mine)
+            else:
+                del screen[VIEWS]

@@ -449,6 +449,24 @@ def test_the_views_show_materials_and_go_back(dig):
     assert dig.run(kind) == before
 
 
+def test_the_views_of_a_file_saved_with_the_look_on_go_back(dig):
+    """Saved in *Realistico* and opened again: which views were switched is on their screen, so *Ipotesi* puts them back to solid."""
+    dig.run("make('Muro')")
+    dig.propose("Muro")
+    kind = "out = [a.spaces.active.shading.type for w in bpy.context.window_manager.windows for a in w.screen.areas if a.type == 'VIEW_3D']"
+    before = dig.run(kind)
+    dig.show(True)
+    dig.run("bpy.ops.wm.save_as_mainfile(filepath=path)", path=str(dig.tmp / "viste.blend"))
+    dig.studio.close()
+    again = Studio(EXE, dig.folders.base / scene.MANIFEST, dig.tmp, blend=dig.tmp / "viste.blend")
+    try:
+        assert before and set(again.user(kind)) == {"MATERIAL"}
+        dig.show(False)
+        assert again.user(kind) == before
+    finally:
+        again.close()
+
+
 @pytest.mark.parametrize("color", ["#C9733C", "#8C6A4F", "#4F7FBF"])
 def test_what_is_reconstructed_is_told_from_the_remains(dig, color):
     """Also when the colour of the hypothesis is that of the stone: the same wall with the photograph and as a hypothesis, in the

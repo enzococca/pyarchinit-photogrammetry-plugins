@@ -52,7 +52,7 @@ ASK = "ppg_ask"  # beside the manifest: what the program asks, and the answers
 INTERVAL = 1.0  # seconds between two looks at the manifest
 STATE = {"manifest": "", "mtime": None, "revision": None, "live": True, "log": [], "detached": [],
          "counts": {}, "error": "", "hypotheses": [], "standing": [],
-         "looks": {}, "put": None, "put_on": None, "said": [], "views": []}  # the looks of the manifest, the one put on last, what was said of them
+         "looks": {}, "put": None, "put_on": None, "said": []}  # the looks of the manifest, the one put on last, what was said of them
 
 
 def log(text: str) -> None:
@@ -358,7 +358,7 @@ def put_look(scene) -> str:
         scene[LOOKS.ASPECT] = json.dumps(want, sort_keys=True)
     if LOOKS.same(there, want):
         return ""
-    LOOKS.views(want["on"], STATE["views"])
+    LOOKS.views(want["on"])
     name = "Realistico" if want["on"] else "Ipotesi"
     log(f"look: {name}")
     return f"PPG: {name}"
@@ -381,7 +381,7 @@ def _look_around(scene, on: bool, say) -> None:
 
 def _opened(*_args) -> None:
     """Another file is open: its looks are not those put on here."""
-    STATE.update(put=None, said=[], views=[])
+    STATE.update(put=None, said=[])
 
 
 def _safe(name: str) -> str:
