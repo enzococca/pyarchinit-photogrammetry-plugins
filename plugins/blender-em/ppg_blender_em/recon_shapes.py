@@ -98,10 +98,24 @@ def _parted(parts: list) -> list:
     out = []
     for k, part in enumerate(parts):
         if k in near:
-            out += [p for p in shapely.get_parts(part.difference(shapely.union_all(near[k]).buffer(MIN, quad_segs=2))) if p.area > SPECK]
+            cut = [p for p in shapely.get_parts(part.difference(shapely.union_all(near[k]).buffer(MIN, quad_segs=2))) if p.area > SPECK]
+            out += [*shapely.get_parts(tidy(MultiPolygon(cut)))] if cut else []
         else:
             out.append(part)
     return out
+
+
+def _pinched(part: Polygon) -> bool:
+    """Whether a corner of ``part`` is at a side that does not end there, but for a hair - at another corner, or along a side: a
+    stretch that touches itself, which shapely may still take as valid, and Blender's boolean welds there as it welds two
+    stretches that touch."""
+    rings = [shapely.get_coordinates(r)[:-1] for r in (part.exterior, *part.interiors)]
+    corners, ring = np.concatenate(rings), np.repeat(np.arange(len(rings)), [len(r) for r in rings])
+    step, size = np.concatenate([np.arange(len(r)) for r in rings]), np.array([len(r) for r in rings])[ring]
+    sides = shapely.linestrings(np.stack([corners, np.concatenate([np.roll(r, -1, 0) for r in rings])], 1))
+    a, b = shapely.STRtree(sides).query(shapely.points(corners), predicate="dwithin", distance=MIN / 10)  # corner a, side b
+    own = (ring[a] == ring[b]) & ((step[b] == step[a]) | ((step[b] + 1) % size[b] == step[a]))
+    return bool((~own).any())
 
 
 def apart(plan):
@@ -110,7 +124,7 @@ def apart(plan):
     out, todo = [], _parted([*shapely.get_parts(plan)])
     while todo:
         part = todo.pop(0)
-        if part.interiors and not shapely.MultiLineString([part.exterior, *part.interiors]).is_simple:
+        if part.interiors and not shapely.MultiLineString([part.exterior, *part.interiors]).is_simple or _pinched(part):
             todo = [*shapely.get_parts(part.buffer(-1e-4, join_style="mitre")), *todo]
         else:
             out.append(part)

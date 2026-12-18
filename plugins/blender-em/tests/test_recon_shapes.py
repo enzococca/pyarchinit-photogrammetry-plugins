@@ -891,6 +891,8 @@ TOUCHING = {
     "at a corner": MultiPolygon([rectangle(0, 0, 2, 1), rectangle(2, 1, 4, 2)]),
     "a room and a wall at its corner": MultiPolygon([ROOM, rectangle(6, 5, 7, 8)]),
     "three at one corner": MultiPolygon([rectangle(0, 0, 1, 1), rectangle(1, 1, 2, 2), Polygon([(1, 1), (2, 0.5), (2, 1)])]),
+    "one stretch pinched at a corner": MultiPolygon([Polygon([(0, 0), (1, 0), (1, 1), (2, 1), (2, 2), (1, 2), (1 - 1e-7, 1 + 1e-7), (0, 1)])]),
+    "one stretch pinched at a side": MultiPolygon([Polygon([(0, 0), (3, 0), (3, 1), (2, 1), (1.5, 1e-7), (1, 1), (0, 1)])]),
 }
 
 
@@ -902,9 +904,10 @@ def test_stretches_that_touch_share_no_corner(what):
     v, f = recon_shapes.prism(plan, 0.0, 2.0)
     mesh = solid((v, f))
     bodies = mesh.split(only_watertight=False)
-    assert len(bodies) == len(plan.geoms) and all(b.is_watertight for b in bodies)
-    corners = np.unique(np.round(np.asarray(v), 6), axis=0)
-    assert len(corners) == len(v)  # no two corners at one place
+    assert len(bodies) >= len(plan.geoms) and all(b.is_watertight for b in bodies)
+    from scipy.spatial import cKDTree
+
+    assert not cKDTree(np.asarray(v)).query_pairs(1e-5)  # no two corners at one place
     assert mesh.volume == pytest.approx(2 * plan.area, rel=1e-3)
 
 
