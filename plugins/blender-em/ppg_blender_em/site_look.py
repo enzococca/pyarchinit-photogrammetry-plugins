@@ -196,12 +196,22 @@ def _remove(*files: Path) -> None:
         f.unlink(missing_ok=True)
 
 
-def take(chunks: list, folders: Folders, report: dict, fresh: set[int]) -> None:
+def _ids(node: str, matrix) -> set[str]:
+    """Every id the unit of a look is known by: the one it was sent with (that of the overlay), its alias in the em.json and
+    the id of the unit of the matrix found by it (also by its uuid) - :func:`.inbox.take` writes the last on the entry. Not
+    by its name: a look is of one node."""
+    if matrix is None:
+        return {node}
+    unit = matrix.unit(node)
+    return {node, matrix.aliases.get(node), unit.id if unit is not None else None} - {None, ""}
+
+
+def take(chunks: list, folders: Folders, report: dict, fresh: set[int], matrix=None) -> None:
     """The looks waiting in the inbox beside the proxies of their units in ``chunks``: the files to
     ``proxies/looks/<stem>.glb|.png`` of the chunk that has the entry, ``entry["look"]`` written, its name in
-    ``report["looks"]`` and ``id(entry)`` in ``fresh``. What cannot be taken is said in ``report["errors"]``: a look whose
-    proxy is not there yet, or whose description is malformed, waits; that of a unit that is not virtual is removed. Never
-    raises."""
+    ``report["looks"]`` and ``id(entry)`` in ``fresh``; the entry is found by every id its unit has in ``matrix`` (:func:`_ids`).
+    What cannot be taken is said in ``report["errors"]``: a look whose proxy is not there yet, or whose description is
+    malformed, waits; that of a unit that is not virtual is removed. Never raises."""
     report.setdefault("looks", [])
     report.setdefault("errors", {})
     for desc in pending_looks(folders):
@@ -213,7 +223,7 @@ def take(chunks: list, folders: Folders, report: dict, fresh: set[int]) -> None:
             report["errors"][glb.name] = t("aspetto non leggibile: {0}", "look not readable: {0}").format(exc)
             continue
         try:
-            found = holders(chunks, {look["node_id"]})
+            found = holders(chunks, _ids(look["node_id"], matrix))
             if not found:
                 report["errors"][glb.name] = t("l'aspetto aspetta il proxy della sua unità nel chunk",
                                                "the look waits for the proxy of its unit in the chunk")

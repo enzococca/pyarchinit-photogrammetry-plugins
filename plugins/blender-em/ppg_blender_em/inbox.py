@@ -471,7 +471,7 @@ def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None, c
         c.meta["proxies"] = entries
     fresh: set[int] = set()
     every = [active, *(c for c in chunks if c is not active)]
-    site_look.take(every + [c for c, _ in lists.values() if all(c is not d for d in every)], folders, report, fresh)
+    site_look.take(every + [c for c, _ in lists.values() if all(c is not d for d in every)], folders, report, fresh, matrix)
     for c, entry in again:
         if id(entry) not in fresh and any(e is entry for e in c.meta["proxies"]):
             site_look.drop(c, entry)

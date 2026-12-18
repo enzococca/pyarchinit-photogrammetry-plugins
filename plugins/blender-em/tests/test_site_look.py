@@ -130,6 +130,30 @@ def test_geometry_and_look_in_one_take_keep_the_look(dig):
     assert not list(inbox.inbox(dig.folders).iterdir())
 
 
+def test_a_look_is_taken_by_the_alias_of_its_unit(dig):
+    """The US form written and the em.json rebuilt: the entry has the id of the em.json, the look the one of the overlay."""
+    _entry(dig.chunk)["node_id"] = "em-7"
+    dig.matrix.aliases = {dig.node: "em-7"}
+    send_look(dig)
+    report = inbox.take(dig.chunk, dig.folders, dig.matrix)
+    entry = _entry(dig.chunk)
+    assert report["looks"] == ["USVs1"] and not report["errors"]
+    assert entry["look"]["model"] == "looks/USVs1.glb" and (dig.chunk.data_dir / "proxies/looks/USVs1.glb").is_file()
+    assert not list(inbox.inbox(dig.folders).iterdir())
+
+
+def test_a_look_is_taken_by_the_unit_found_in_the_matrix(dig):
+    """The unit of the matrix found by the id the look carries (as its uuid), whose own id is on the entry."""
+    unit = dig.matrix.unit(dig.node)
+    _entry(dig.chunk)["node_id"] = "em-8"
+    dig.matrix.units = [SimpleNamespace(id="em-8", node_uuid=dig.node, name=unit.name) if u is unit else u
+                        for u in dig.matrix.units]
+    send_look(dig)
+    report = inbox.take(dig.chunk, dig.folders, dig.matrix)
+    assert report["looks"] == ["USVs1"] and not report["errors"]
+    assert _entry(dig.chunk)["look"]["model"] == "looks/USVs1.glb"
+
+
 def test_a_look_without_its_files_is_not_taken(dig):
     _glb, _png, desc = send_look(dig, png=False)
     report = inbox.take(dig.chunk, dig.folders, dig.matrix)
