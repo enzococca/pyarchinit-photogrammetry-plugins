@@ -299,15 +299,15 @@ Limits of the realistic look:
 * What the program updates in Blender clears its redo (Ctrl+Shift+Z), not its undo.
 * Closing the program closes the link, never Blender.
 
-**How well a model does.** On 17 December 2026 Qwen4-35B-A3B, on the PCSS service, was asked in Italian ten reconstructions on two synthetic
+**How well a model does.** On 17 and 18 December 2026 Qwen4-35B-A3B, on the PCSS service, was asked in Italian ten reconstructions on two synthetic
 trenches and one on a battered round tower, three times each, and what it built was measured (heights within 5 cm, plan within 10 %). With the tools as they
 are now:
 
 | | last round | all the rounds, while the tools were being mended |
 |---|---|---|
-| first trench | 14 of 15 | 12 to 15 of 15, in 16 rounds |
-| second trench, the control (not asked again after the last changes, on towers that lean) | 14 of 15 | 11 to 15 of 15, in 9 rounds |
-| battered tower | 3 of 3 | 1 to 3 of 3, in 10 rounds |
+| first trench | 15 of 15 | 12 to 15 of 15, in 17 rounds |
+| second trench, the control | 14 of 15 | 11 to 15 of 15, in 10 rounds |
+| battered tower | 3 of 3 | 1 to 3 of 3, in 11 rounds |
 
 A first round, before the plugin made the solids itself, had given 5 of 15. The tools were improved on the first trench, so it says little of other sites, and two messages were mended after a failure seen on the control: it is not
 wholly apart either. On the trenches about one request in ten failed over all the rounds; on the tower 7 of 30. Check the measures. What failed: a hypothesis built and then not

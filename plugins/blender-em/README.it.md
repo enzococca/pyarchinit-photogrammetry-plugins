@@ -298,15 +298,15 @@ Limiti dell'aspetto realistico:
 * Ciò che il programma aggiorna in Blender azzera il suo *ripeti* (Ctrl+Shift+Z), non il suo *annulla*.
 * Chiudere il programma chiude il collegamento, mai Blender.
 
-**Quanto riesce un modello.** Il 17 dicembre 2026 a Qwen4-35B-A3B, sul servizio PCSS, sono state chieste in italiano dieci ricostruzioni su due
+**Quanto riesce un modello.** Il 17 e 18 dicembre 2026 a Qwen4-35B-A3B, sul servizio PCSS, sono state chieste in italiano dieci ricostruzioni su due
 trincee sintetiche e una su una torre circolare a scarpa, tre volte ciascuna, misurando ciò che costruiva (altezze entro 5 cm, pianta entro il 10 %). Con gli strumenti
 come sono ora:
 
 | | ultimo giro | tutti i giri, mentre si correggevano gli strumenti |
 |---|---|---|
-| prima trincea | 14 su 15 | da 12 a 15 su 15, in 16 giri |
-| seconda trincea, il controllo (non richiesta dopo le ultime modifiche, sulle torri che pendono) | 14 su 15 | da 11 a 15 su 15, in 9 giri |
-| torre a scarpa | 3 su 3 | da 1 a 3 su 3, in 10 giri |
+| prima trincea | 15 su 15 | da 12 a 15 su 15, in 17 giri |
+| seconda trincea, il controllo | 14 su 15 | da 11 a 15 su 15, in 10 giri |
+| torre a scarpa | 3 su 3 | da 1 a 3 su 3, in 11 giri |
 
 Un primo giro, quando il plugin non faceva ancora da sé i solidi, ne aveva dati 5 su 15. Gli strumenti sono stati migliorati sulla prima trincea, quindi dice poco di altri siti, e due messaggi sono stati corretti dopo un errore visto sul controllo: nemmeno
 questo è del tutto a parte. Sulle trincee, in tutti i giri, è fallita circa una richiesta su dieci; sulla torre 7 su 30. Controlla le misure. Che cosa è fallito: un'ipotesi costruita e poi non
