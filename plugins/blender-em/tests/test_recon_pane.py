@@ -1669,8 +1669,6 @@ def test_the_model_is_told_how_to_change_and_propose():
     assert not {"remove", "show", "export"} & {*text}
 
 
-
-
 # -- the look for the web site -----------------------------------------------------------------------------------------------------
 
 def _delivered(pane):

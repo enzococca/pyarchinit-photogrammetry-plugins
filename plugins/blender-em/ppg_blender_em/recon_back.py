@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
+from pyarchinit_photogrammetry.core.progress import Cancelled
 
 from . import recon_aspect, site_look
 from .build import _key, _name
@@ -81,8 +82,8 @@ def deliver(proposal: Proposal, session, check=None, look: bool | None = None) -
     waits for Blender: not to be called in the thread of the interface; ``check()``, called while it waits, raises to give up.
 
     ``look``: whether Blender bakes its look for the web site too (:func:`.site_look.ask_bake`), beside the geometry; None:
-    when *Realistico* is on. A bake that is refused does not stop the geometry: the reason is kept in :data:`LOOK_FAILED`
-    until a bake works. A look of before still waiting in the inbox is taken away."""
+    when *Realistico* is on. A bake that is refused, fails or is cancelled does not stop the geometry: the reason is kept in
+    :data:`LOOK_FAILED` until a bake works. A look of before still waiting in the inbox is taken away."""
     p = _accepted(proposal, session.folders)
     folder = inbox(session.folders)
     stem = _UNSAFE.sub("_", p.unit)
@@ -136,9 +137,16 @@ def deliver(proposal: Proposal, session, check=None, look: bool | None = None) -
     objects = list(getattr(session, "exported", None) or p.objects)  # renamed in Blender, as the export found them
     try:
         site_look.ask_bake(session.folders, p, objects, stem, shift, epoch_name(p, getattr(session, "matrix", None)), check)
-    except Refused as exc:
-        log.warning("%s: the look for the web site was not baked: %s", p.unit, exc)
-        LOOK_FAILED[p.id] = str(exc)
+    except Exception as exc:  # noqa: BLE001 - a bake that fails, or is given up, never fails the delivery of the geometry
+        if isinstance(exc, Cancelled):
+            why = t("annullato", "cancelled")
+        elif isinstance(exc, Refused):
+            why = str(exc)
+        else:
+            log.exception("%s: the bake of the look failed", p.unit)
+            why = t("errore imprevisto ({0}): i particolari sono nel registro", "unexpected error ({0}): the details are in the log").format(type(exc).__name__)
+        log.warning("%s: the look for the web site was not baked: %s", p.unit, why)
+        LOOK_FAILED[p.id] = why
     else:
         LOOK_FAILED.pop(p.id, None)
     return target

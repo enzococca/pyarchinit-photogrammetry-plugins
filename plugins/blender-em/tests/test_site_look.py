@@ -398,11 +398,27 @@ def test_a_cancelled_bake_leaves_nothing(sent):
         if (sent.folders.base / recon_ask.FOLDER).exists():  # Blender is being asked for the look
             raise Cancelled()
 
-    with pytest.raises(Cancelled):
-        recon_back.deliver(sent.p, sent.session, check)
+    target = recon_back.deliver(sent.p, sent.session, check)  # the geometry is delivered all the same
     folder = inbox.inbox(sent.folders)
-    assert sorted(p.name for p in folder.iterdir()) == ["1.USVs1.glb", "1.USVs1.json"]  # the geometry is there all the same
+    assert target.is_file() and sorted(p.name for p in folder.iterdir()) == ["1.USVs1.glb", "1.USVs1.json"]
     assert not (sent.folders.base / recon_ask.FOLDER).exists() and not list(sent.folders.base.rglob("*.part*"))
+    assert "annullat" in recon_back.LOOK_FAILED[sent.p.id]
+
+
+def test_a_bake_that_breaks_does_not_stop_the_geometry(sent, monkeypatch):
+    """Not a refusal of Blender: an answer that cannot be read, or any other error. The geometry is delivered, the reason kept."""
+    from ppg_blender_em import recon_ask, recon_back
+
+    def broken(folders, what, check=None, seconds=None):
+        Path(what["glb"]).write_bytes(b"half")  # what a Blender that broke half way left
+        raise ValueError("the answer is not JSON")
+
+    monkeypatch.setattr(recon_ask, "ask", broken)
+    target = recon_back.deliver(sent.p, sent.session)
+    folder = inbox.inbox(sent.folders)
+    assert target.is_file() and sorted(p.name for p in folder.iterdir()) == ["1.USVs1.glb", "1.USVs1.json"]
+    assert not list(sent.folders.base.rglob("*.part*")) and "ValueError" in recon_back.LOOK_FAILED[sent.p.id]
+    assert sent.take()["taken"] == ["USVs1"]
 
 
 def test_bake_looks_does_what_is_in_the_chunk(sent):
