@@ -2,7 +2,6 @@
 before it or beside it -, its best face, at its scale on a high tower too; and files that do not read."""
 from __future__ import annotations
 
-import cv2
 import numpy as np
 import pytest
 import walls
