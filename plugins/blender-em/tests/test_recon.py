@@ -1284,3 +1284,13 @@ def test_a_mark_that_is_not_read_leaves_the_proposal(em, folders, caplog):
         assert "axis" in caplog.text and "regular" in caplog.text and p.id in caplog.text
     accept(found, emjson.load(em), folders)  # and it goes on
     assert Ledger(folders).get(p.id).state == "accepted"
+
+
+def test_resting_on_two_units_one_after_the_other(em, folders):
+    """Beams on a ring and on the inner walls that abut it: of the time of the walls, and so after the ring, as the matrix says
+    already; the relation with the ring is not written twice, and the warning says so - no cycle is meant."""
+    add(em, ("overlies", "n14", "n12"), ("has_first_epoch", "n14", "e1"), n14="1.US14")
+    p = proposed(em, folders, completes=[], rests_on=[US12, {"id": "n14", "name": "1.US14"}], type="USVs")
+    assert len(p.warnings) == 1 and "ciclo" not in p.warnings[0]
+    assert "1.US12" in p.warnings[0] and "1.US14" in p.warnings[0] and "posteriore" in p.warnings[0]
+    assert links(em, accept(p, emjson.load(em), folders)) == {("has_same_time", "n14"), ("has_first_epoch", "e1")}

@@ -552,7 +552,16 @@ def _relations(p: Proposal, matrix: Matrix) -> tuple[dict[str, str], list[str]]:
     while found := next(((x, other) for x, kind in reversed(links.items()) if kind == SAME_TIME
                          for other in links if other != x and (x, True) in reach[other]), None):
         del links[found[0]]  # a wall and its footing completed together: of the time of the upper one
-        left_out(*found)
+        x, other = found
+        if any(y == other for y, _ in reach[x]):  # the matrix has them each before the other: a cycle of its own
+            left_out(x, other)
+        else:  # nothing is lost: of the time of the later one, the hypothesis comes after the earlier one through it
+            p.warnings.append(t("Nella matrice {0} viene prima di {1}: l'ipotesi, contemporanea a {1}, è quindi posteriore a {0}, e la matrice lo dice già "
+                                "attraverso {1}; il rapporto con {0} non si scrive una seconda volta (non è un errore: un'ipotesi non può essere "
+                                "contemporanea a due unità che la matrice mette una dopo l'altra)",
+                                "In the matrix {0} comes before {1}: the hypothesis, of the time of {1}, is so after {0}, and the matrix says it already "
+                                "through {1}; the relation with {0} is not written a second time (no error: a hypothesis cannot be of the time of two "
+                                "units that the matrix puts one after the other)").format(matrix.unit(x).name, matrix.unit(other).name))
     p.warnings = list(dict.fromkeys(p.warnings))
     return links, after
 
