@@ -446,3 +446,44 @@ def test_no_secret_of_the_program_goes_to_blender_or_to_the_server(monkeypatch):
         monkeypatch.setenv(name, value)
     env = server.environment()
     assert not {*secret, "BMCP_CONNECT"} & {*env} and kept.items() <= env.items()
+
+
+QUIET = """#!{python}
+import sys
+if sys.argv[-1] == "install":
+    print("Installing into " + sys.argv[2] + " ...")
+    sys.exit("Error: Blender could not install the extension: ")
+print("[ ok ] Blender: " + sys.argv[2])
+print("[{mark}] extension: {state}")
+"""
+
+
+@pytest.mark.parametrize("state", ["installed", "not installed; run: rust-blender-mcp install", "installed but disabled: enable it"])
+def test_a_blender_that_ends_without_saying_why_is_asked_whether_it_did_it(tmp_path, monkeypatch, state):
+    """Blender may install and enable the extension and then end badly, saying nothing: the server reports a failure with no reason.
+    What is there is asked: done, it is done; else the message says what was found."""
+    studio.isolate(tmp_path / "alone", monkeypatch.setenv)
+    if os.name == "nt":
+        pytest.skip("the fake server is a script")
+    fake = tmp_path / "rust-blender-mcp"
+    fake.write_text(QUIET.format(python=sys.executable, mark="ok" if state == "installed" else "FAIL", state=state))
+    fake.chmod(0o755)
+    if state == "installed":
+        server._into_blender(fake, "/one", lambda *a: None)
+        return
+    with pytest.raises(RuntimeError) as said:
+        server._into_blender(fake, "/one", lambda *a: None)
+    assert "senza dire perché" in str(said.value) and state.split(";")[0].split(":")[0] in str(said.value)
+
+
+def test_a_reason_is_not_asked_again(tmp_path, monkeypatch):
+    """Blender open with the bridge, for one: the extension there may be of another version, so that it is there tells nothing."""
+    studio.isolate(tmp_path / "alone", monkeypatch.setenv)
+    if os.name == "nt":
+        pytest.skip("the fake server is a script")
+    fake = tmp_path / "rust-blender-mcp"
+    fake.write_text(QUIET.format(python=sys.executable, mark="ok", state="installed")
+                    .replace("Error: Blender could not install the extension: ", "Blender is running with the bridge loaded (pid 7). Close it first"))
+    fake.chmod(0o755)
+    with pytest.raises(RuntimeError, match="bridge loaded"):
+        server._into_blender(fake, "/one", lambda *a: None)

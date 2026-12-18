@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import logging
 import platform
 import shutil
 import stat
@@ -24,6 +25,7 @@ from pathlib import Path, PureWindowsPath
 from . import blender as _blender
 from .texts import t
 
+log = logging.getLogger(__name__)
 VERSION = "0.5.7"
 RELEASE = f"https://github.com/EL4CTEO/rust-blender-mcp/releases/download/v{VERSION}"
 SHA256 = {  # of the release's SHA256SUMS
@@ -222,8 +224,26 @@ def _into_blender(exe: Path, blender: str, progress) -> None:
                 return
             out.seek(0)
             failure = out.read().decode("utf-8", "replace").strip()
+            if failure.endswith(":"):  # the server says what Blender wrote, and it wrote nothing: what is there is asked
+                found = _extension_found(exe, blender)
+                if found == "installed":
+                    log.warning("rust-blender-mcp install: %s - the extension is installed all the same", failure)
+                    return
+                failure += " " + t("Blender si è chiuso senza dire perché.", "Blender ended without saying why.")
+                if found:
+                    failure += " " + t("Il controllo trova l'estensione: {0}", "The check finds the extension: {0}").format(found)
     raise RuntimeError(t("L'estensione non è stata installata in Blender: {0}",
                          "The extension was not installed in Blender: {0}").format(failure))
+
+
+def _extension_found(exe: Path, blender: str) -> str | None:
+    """What ``doctor`` says of the extension in ``blender`` (``installed``, ``not installed; ...``); None when it cannot tell.
+    Blender may install and enable it and then end badly, without a word: the server then reports a failure with no reason."""
+    try:
+        said = doctor(exe, blender)
+    except RuntimeError:
+        return None
+    return next((line.split("extension:", 1)[1].strip() for line in said.splitlines() if line.lstrip().startswith("[") and "] extension:" in line), None)
 
 
 __all__ = ["VERSION", "HOME", "supported", "megabytes", "binary", "install", "doctor", "command", "environment"]
