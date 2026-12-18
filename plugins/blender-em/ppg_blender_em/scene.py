@@ -24,10 +24,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import os
 import re
 import tempfile
+import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,11 +38,15 @@ import numpy as np
 
 from .emjson import Matrix, match
 
+log = logging.getLogger(__name__)
+
 MANIFEST = "ppg_scene.json"
 FORMAT = "ppg-blender-em"
 FORMAT_VERSION = 1
 # the colours of the proxies when the matrix gives no epoch colour (as the IFC export of the program)
 PALETTE = ["#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6"]
+SURVEY_VERSION = "survey 2"  # of the file of the model: another one has it written again
+WRITING = threading.RLock()  # the manifest has two writers, the export and the looks (recon_aspect.update): one at a time reads the looks and writes
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 
@@ -167,6 +173,12 @@ def write_proxy_glb(path: Path, name: str, vertices, faces, shift, color: str | 
     return path
 
 
+def _picture(geom):
+    """The picture of a textured mesh, None without one."""
+    material = getattr(geom.visual, "material", None)
+    return next((x for k in ("baseColorTexture", "image") if (x := getattr(material, k, None)) is not None), None)
+
+
 def write_survey_glb(chunk, path: Path, name: str, shift, extras: dict | None = None) -> Path:
     """The model of ``chunk`` as a glTF binary with its colours or its texture, shifted. The program
     writes the GLB (``chunk.export_model``) around the centre of the model; here its node takes the
@@ -186,6 +198,9 @@ def write_survey_glb(chunk, path: Path, name: str, shift, extras: dict | None = 
             geom = loaded.geometry[geom_name]
             if getattr(geom.visual, "kind", None) == "vertex":
                 geom.visual.vertex_colors = linear_colours(geom.visual.vertex_colors)
+            elif (image := _picture(geom)) is not None:  # as it comes it would be a metal, at 0.4 of its light: nearly black in Blender
+                geom.visual.material = trimesh.visual.material.PBRMaterial(name=label, baseColorTexture=image, metallicFactor=0.0,
+                                                                           roughnessFactor=0.9)
             out.add_geometry(geom, node_name=label, geom_name=label, transform=move @ transform)
         out.metadata = {"ppg": dict(extras or {})}
         data = out.export(file_type="glb")
@@ -256,7 +271,8 @@ def export_project(chunk, folders: Folders, matrix: Matrix | None = None, survey
     ``written``, ``kept`` (unchanged), ``foreign`` (a file of the same name another program wrote or
     changed: left alone), ``removed`` (written here before, gone from the chunk), ``not_in_matrix``,
     ``ambiguous`` (``{proxy: candidates}``), ``unnamed`` (a unit name that cannot be a file name),
-    ``cameras`` (``{"written", "kept", "missing", "removed"}``), ``manifest``, ``shift``."""
+    ``cameras`` (``{"written", "kept", "missing", "removed"}``), ``looks`` (the hypotheses that could not take the
+    *Realistico* look and why, :mod:`.recon_aspect`), ``manifest``, ``shift``."""
     import trimesh
 
     progress = progress or (lambda *a: None)
@@ -289,6 +305,7 @@ def export_project(chunk, folders: Folders, matrix: Matrix | None = None, survey
         objects.append({**record, "sha1": sha1(path), "stat": _stat(path)})
 
     matches = match([e for e, _f in proxies], matrix, node_uuids)
+    originals = _originals(folders, matrix)
     for k, ((entry, f), m) in enumerate(zip(proxies, matches)):
         progress(0.05 + 0.6 * k / max(len(proxies), 1), m.name)
         name = safe_name(m.name)
@@ -310,10 +327,12 @@ def export_project(chunk, folders: Folders, matrix: Matrix | None = None, survey
                   "epoch": unit.epoch.name if unit is not None and unit.epoch is not None else None,
                   "graph_id": unit.graph_id if unit is not None else None, "how": m.how,
                   "source": _source(f) + [name, color, shift]}
+        if entry.get("virtual"):  # the live link keeps one copy: the objects it was built of, as long as they are there
+            record |= {"virtual": True, "objects": []} | originals.get(entry.get("node_id") or record["node_id"], {})
 
         def write(path, f=f, name=name, color=color, record=record):
             mesh = trimesh.load(str(f), process=False, force="mesh")
-            extras = {k2: v for k2, v in record.items() if k2 not in ("source", "file")}
+            extras = {k2: v for k2, v in record.items() if k2 not in ("source", "file", "objects", "proposal")}
             write_proxy_glb(path, name, mesh.vertices, mesh.faces, shift, color,
                             {**extras, "crs": chunk.crs, "shift": shift})
 
@@ -325,7 +344,7 @@ def export_project(chunk, folders: Folders, matrix: Matrix | None = None, survey
         rel = (folders.survey / label / f"{label}.glb").relative_to(folders.base).as_posix()
         textured = chunk.product_path("model_textured")
         record = {"name": name, "kind": "survey", "file": rel,
-                  "source": _source(_model_path(chunk)) + _source(textured) + [name, shift]}
+                  "source": _source(_model_path(chunk)) + _source(textured) + [name, shift, SURVEY_VERSION]}
         place(rel, record, lambda path: write_survey_glb(chunk, path, name, shift,
                                                          {"chunk": chunk.label, "crs": chunk.crs, "shift": shift}))
     kept_files = {o["file"] for o in objects}
@@ -370,20 +389,52 @@ def export_project(chunk, folders: Folders, matrix: Matrix | None = None, survey
     }
     if camera_records is not None:
         manifest["cameras"], manifest["resolution"] = camera_records, resolution
-    unchanged = ("revision", "written")
-    if old and {k: v for k, v in old.items() if k not in unchanged} == \
-            {k: v for k, v in manifest.items() if k not in unchanged}:
-        # nothing changed: the manifest stays as it was, and the live script has nothing to reload
-        report["manifest"], report["revision"] = path, int(old.get("revision") or 0)
-        return report
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding="utf-8")
-    _replace(tmp, path)
+    with WRITING:
+        looks, report["looks"] = _looks(chunk, folders, matrix, shift, lambda f, m: progress(0.95, m))
+        if looks:
+            manifest["looks"] = looks
+        old = read_manifest(folders.base) or {}  # its looks may be others by now, with a revision of their own
+        manifest["revision"] = int(old.get("revision") or 0) + 1
+        unchanged = ("revision", "written")
+        if old and {k: v for k, v in old.items() if k not in unchanged} == \
+                {k: v for k, v in manifest.items() if k not in unchanged}:
+            # nothing changed: the manifest stays as it was, and the live script has nothing to reload
+            report["manifest"], report["revision"] = path, int(old.get("revision") or 0)
+            return report
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding="utf-8")
+        _replace(tmp, path)
     report["manifest"] = path
     report["revision"] = manifest["revision"]
     progress(1.0, "manifest")
     return report
+
+
+def _originals(folders: Folders, matrix: Matrix | None) -> dict[str, dict]:
+    """The ``proposal`` and the ``objects`` in Blender of each accepted reconstruction of the project, by the id of its unit."""
+    from .recon import ACCEPTED, Ledger
+    from .recon_guard import Refused
+
+    try:
+        out = {p.node_id: {"objects": list(p.objects), "proposal": p.id} for p in Ledger(folders).all() if p.state == ACCEPTED}
+    except Refused as exc:
+        log.warning("the reconstructions are not named in the manifest: %s", exc)
+        return {}
+    here = matrix.aliases if matrix is not None else {}  # the unit may have come back from PyArchInit with an id of its own
+    return out | {here[k]: v for k, v in out.items() if k in here}
+
+
+def _looks(chunk, folders: Folders, matrix: Matrix | None, shift, progress) -> tuple[dict, dict]:
+    """How the reconstructions are shown, for the live link (:func:`.recon_aspect.section`)."""
+    from .recon_aspect import section
+    from .recon_guard import Refused
+
+    try:
+        return section(chunk, folders, matrix, shift, progress)
+    except Refused as exc:
+        log.warning("the looks of the reconstructions are not in the manifest: %s", exc)
+        return {}, {}
 
 
 def drawn_unit(chunk, unit):

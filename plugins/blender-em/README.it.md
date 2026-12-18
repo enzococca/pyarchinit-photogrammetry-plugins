@@ -2,25 +2,27 @@
 
 *[English](README.md)*
 
-**[Guida d'uso](https://enzococca.github.io/pyarchinit-photogrammetry/it/plugins/blender-em/)**: che cosa deve contenere il progetto, l'em.json, il progetto EM, Blender dal vivo, le camere con le foto, il ritorno da Blender, la sincronizzazione con EMtools.
+**[Guida d'uso](https://enzococca.github.io/pyarchinit-photogrammetry/it/plugins/blender-em/)**: che cosa deve contenere il progetto, l'em.json, il progetto EM, Blender dal vivo, le camere con le foto, il ritorno da Blender, la sincronizzazione con EMtools, le ricostruzioni su richiesta.
 
 Plugin di [pyarchinit-photogrammetry](https://github.com/enzococca/pyarchinit-photogrammetry)
-(2.1.0 o successiva; la 0.1.3 funziona dalla 1.3.4): i **proxy 3D delle unità stratigrafiche**, il **rilievo fotogrammetrico** e le **camere
+(2.1.0 o successiva, 2.4.0 per le ricostruzioni su richiesta; la 0.1.3 funziona dalla 1.3.4): i **proxy 3D delle unità stratigrafiche**, il **rilievo fotogrammetrico** e le **camere
 allineate con le loro foto** in [Blender](https://www.blender.org) e nell'Extended Matrix di
 [EMtools](https://github.com/zalmoxes-laran/EM-blender-tools), aggiornati mentre il lavoro va avanti,
 come il collegamento con QGIS tiene aggiornati i disegni; e ciò che si modella in Blender di nuovo nel
-programma, come proxy delle unità con il loro volume.
+programma, come proxy delle unità con il loro volume. Dalla 0.4.0 l'assistente del programma vi costruisce anche, su richiesta,
+**ipotesi ricostruttive**, che accetti come unità virtuali della matrice o scarti.
 
 | | Che cosa | Come |
 |---|---|---|
 | **La matrice** | l'em.json del sito, scritto da PyArchInit (*Extended Matrix → Esporta sito in em.json…*, o *Esporta progetto EM per EMStudio…* con tutto l'albero `EM/`), EMStudio o EMtools 1.6; oppure creato dal plugin dal database PyArchInit collegato (*Crea l'em.json da PyArchInit...*, dalla 0.3.0) | un em.json collegato è letto, mai modificato: le unità, i loro rapporti, le epoche e i colori, lo spostamento del progetto |
-| **L'abbinamento** | ogni proxy del chunk (*Strumenti > Proxy 3D delle US*) con la sua unità | con il `node_uuid` della scheda US (un database PyArchInit collegato), altrimenti con area, tipo e numero, altrimenti con il nome; le ambiguità sono dette, non indovinate |
+| **L'abbinamento** | ogni proxy del chunk (*Strumenti > Archeologia > Proxy 3D delle US*) con la sua unità | con il `node_uuid` della scheda US (un database PyArchInit collegato), altrimenti con area, tipo e numero, altrimenti con il nome; le ambiguità sono dette, non indovinate |
 | **Il progetto EM** | `EM/proxies/<unità>.glb`, `RB/<chunk>/<chunk>.glb`, `ppg_scene.json` | l'albero standard di s3dgraphy e di EMtools 1.6; ogni proxy con il nome del suo nodo (`1.US12`), il nome con cui EMtools abbina un oggetto proxy |
 | **Blender, dal vivo** | Blender aperto sul progetto EM con uno script del plugin | gli oggetti del manifest importati e seguiti: un proxy ricostruito è sostituito entro un secondo, tenendo il suo oggetto e il materiale che EMtools gli ha dato |
 | **EMtools, dal vivo** | la selezione condivisa con EMtools 1.6 | il programma si collega al WebSocket della sincronizzazione di EMtools (porta 8788, wire 2, come EMStudio): un proxy scelto in Blender seleziona la sua unità nel pannello, un'unità scelta nel pannello seleziona e inquadra il suo proxy in Blender |
 | **Camere e foto** | le camere allineate del chunk in Blender, ciascuna con dietro la sua foto | ogni foto raddrizzata con la calibrazione del suo sensore (anche i fisheye, con pycolmap) e rimpicciolita in `RB/<chunk>/foto`; la camera con la sua posa, la focale e il punto principale: guardando attraverso la camera, rilievo e proxy stanno sulla foto |
 | **Da Blender** | gli oggetti modellati in Blender e mandati con *Invia al programma* (pannello PPG) | nel chunk come proxy delle loro unità (dall'id del nodo o dal nome), un PLY in doppia precisione con volume (i buchi piccoli chiusi prima), area in pianta e quote; un proxy con lo stesso nome è sostituito, e l'oggetto resta in Blender come proxy del programma |
 | **Proxy in Blender** | il comando `create_proxy_for_unit` di EMtools 1.6 | per le unità scelte che non hanno proxy, EMtools crea un parallelepipedo legato al nodo, grande quanto l'unità disegnata nel chunk e con il tetto sul DEM (un'unità disegnata su un prospetto o una sezione, programma 1.10.0: centrato sulla superficie del prospetto, dalla 0.1.3), da modellare e rimandare; serve *Accept commands from EMStudio* in EMtools |
+| **Le ricostruzioni** | l'assistente costruisce in Blender ciò che chiedi e lo propone come unità virtuale (USVs, USVn, VSF) | con [rust-blender-mcp](https://github.com/EL4CTEO/rust-blender-mcp), installato su richiesta; accettata, va in `<sito>.recon.em.json` e nel chunk come proxy ([sotto](#ricostruzioni-su-richiesta)) |
 
 ## Il progetto EM
 
@@ -30,6 +32,8 @@ programma, come proxy delle unità con il loro volume.
 <progetto>/RB/<chunk>/<chunk>.glb   il rilievo (reality-based), con i suoi colori o la texture
 <progetto>/RB/<chunk>/foto/         le foto raddrizzate delle camere
 <progetto>/ppg_scene.json           il manifest che lo script in Blender segue
+<progetto>/EM/<sito>.recon.em.json  le unità virtuali accettate, aggiunte alla matrice quando è letta
+<progetto>/recon.json               le ricostruzioni proposte, accettate e scartate
 <progetto>/ppg_inbox/               ciò che Blender rimanda, finché il programma non lo prende
 ```
 
@@ -117,6 +121,208 @@ proxy non usa un uuid di due schede). I cicli dell'ordine nel tempo (US 1 copre 
 corregge l'archeologo, in PyArchInit. Un file che c'è già non è mai sovrascritto senza chiedere (la riga di
 comando vuole `--force`).
 
+## Ricostruzioni su richiesta
+
+L'assistente del programma può costruire in Blender, su richiesta, la parte perduta di una struttura: legge la matrice e misura i
+resti, costruisce l'ipotesi accanto a essi e la propone come **unità virtuale** dell'Extended Matrix. Decidi tu: solo ciò che
+accetti entra nella matrice e nel chunk. Servono pyarchinit-photogrammetry 2.4.0 o successivo, Blender 4.2 o successivo, un em.json
+collegato al chunk e *rust-blender-mcp*, un programma libero che collega l'assistente a Blender. Il resto del plugin funziona senza.
+
+### Installazione
+
+Nel pannello, sotto *Ricostruzioni*, **Installa rust-blender-mcp...** dice che cosa sta per fare e chiede prima di farlo:
+
+* scarica la versione 0.5.7 di [rust-blender-mcp](https://github.com/EL4CTEO/rust-blender-mcp) (6-7 MB, licenza Apache-2.0) dalla
+  sua release su GitHub, ne controlla lo SHA-256 e la tiene nella cartella dei dati del plugin, `bin/rust-blender-mcp-0.5.7`;
+* installa e attiva nel tuo Blender l'estensione **Blender MCP (Rust)**, che da allora parte con Blender. L'installatore di
+  rust-blender-mcp tiene anche una copia di sé in una sua cartella del tuo account.
+
+Blender deve essere chiuso. *Controlla l'installazione* mostra che cosa trova rust-blender-mcp. Per toglierlo: in Blender, *Modifica >
+Preferenze > Estensioni*, rimuovi *Blender MCP (Rust)*; poi cancella la cartella del plugin qui sopra. **Windows su ARM**:
+rust-blender-mcp non c'è per quel sistema; lì le ricostruzioni fatte su un altro computer si possono rivedere e accettare, non costruire.
+
+### Come si chiede
+
+1. *Apri in Blender*: l'assistente costruisce solo nel Blender aperto dal programma. Uno rimasto aperto da una sessione precedente
+   non viene riconosciuto: salva e chiudilo prima.
+2. Se vuoi, seleziona un'unità in Blender, poi chiedi nel pannello *Assistente*. Di' l'altezza, la forma e l'epoca, quando le conosci:
+    * «Rialza il muro USM 12 fino a 2,40 m dalla sua base, con la pianta che ha. È di età romana.»
+    * «Chiudi l'apertura tra USM 4 e USM 5 con un arco a tutto sesto spesso 30 cm, impostato sulla loro sommità.»
+    * «Completa la struttura circolare di cui resta USM 8: stesso centro, spessore e altezza.»
+    * «Ricostruisci il piano di calpestio antico nell'area di US 20: il terreno del rilievo 30 cm più in basso.»
+    * «Ricostruisci la torre in due fasi: alta 4 m nella prima, rialzata a 6 m nella seconda.»
+    * «Rialza la torre circolare USM 9 fino a 7 m dalla base, con la stessa scarpa che hanno i resti.»
+    * «Rialza i muri della stanza USM 14 fino a 3 m, con le facce esterne inclinate di 5 gradi verso l'interno e quelle interne a piombo.»
+    * «Rialza la torre ovale USM 101 fino a 6 m: faccia esterna un'ellisse di semiassi 7,5 e 5 m, quello lungo a 60 gradi, muro spesso 0,8 m.»
+    * «Costruisci il recinto lungo USM 102 con la sommità 1,5 m sopra il terreno del rilievo.»
+    * «Mettici intorno delle palme e un canale, per ambientare la scena.»
+3. Ogni ipotesi compare nel pannello come una scheda: tipo, epoca, che cosa completa o su che cosa poggia, dimensioni, volume, su che
+   cosa si basa e che cosa è supposto. Correggi il tipo, l'epoca, l'area, o di' che è un'aggiunta posteriore.
+4. **Accetta**: diventa un'unità della matrice (USVs, USVn o VSF, con il primo numero libero) e la sua geometria un proxy del chunk.
+   Con un database PyArchInit collegato si può scrivere anche la sua scheda US: una scheda che c'è già non viene mai cambiata.
+   **Ritocca in Blender** seleziona i suoi oggetti perché tu ci lavori; **Aggiorna da Blender** porta nel chunk la nuova forma.
+   **Scarta** toglie i suoi oggetti da Blender, e lì un Ctrl+Z li rimette. **Ritira** toglie un'ipotesi accettata dalla matrice e
+   dal chunk.
+
+Chiedere di nuovo di un'ipotesi non ancora accettata («falla più alta») la sostituisce, e tiene ciò che avevi scelto.
+
+Muri, torri, tratti di cerchio, muri ovali e archi li fa il plugin con le misure che dà il modello, sulla pianta dei resti: sono solidi chiusi, con il
+loro volume. Le stanze dentro i muri restano vuote e, se i resti sono in più tratti, si alzano tutti; i tratti che si toccano sono tenuti a un
+millimetro o due l'uno dall'altro dove si toccano, perché un taglio fatto poi in Blender (una porta, un corridoio) lasci il solido chiuso.
+Un muro ovale si dà con il centro, i due semiassi esterni, l'azimut di quello lungo e lo spessore, uguale tutto intorno. La sommità di un muro
+è in piano se la richiesta non dice altro: può salire da un punto a un altro (i muri laterali di una rampa), stare su un piano per tre punti, o
+seguire l'altezza del rilievo, di un proxy o di un terreno fatto prima, tanti metri più su (un recinto 2 m sopra il terreno); non insieme a una
+scarpa. Quando un taglio lascia aperto un solido la risposta lo dice subito, con l'altro modo di tagliare da provare.
+
+**Piante regolari.** Il contorno che un rilievo dà di un muro è irregolare, e alzato com'è disegnerebbe scanalature per tutta l'altezza. I muri sono
+regolari: la pianta presa da un'unità diventa, contorno per contorno, lati dritti con spigoli vivi, un cerchio o un'ellisse, o una curva liscia se nessuno di
+questi va bene e il contorno non ha lati dritti, ogni vano con la sua forma; i lati quasi paralleli o quasi in squadra lo diventano. Senza che tu lo chieda si fa solo se nessun
+punto della pianta si sposta di più di 10 cm. La risposta e la scheda dicono lo scarto massimo e quello medio dai resti. Una rientranza o una
+sporgenza profonda meno di 10 cm si perde con il resto: chiedi «la pianta com'è nei resti» per tenere ogni irregolarità.
+
+Se una forma regolare sposterebbe la pianta di più, la pianta resta com'è, e la risposta e la scheda dicono di quanto e dove, per esempio «fino a 31 cm sul lato nord
+della faccia esterna, a 3,2 m dal capo ovest: forse una rientranza o una sporgenza, o una pietra caduta; così le irregolarità dei resti salgono per tutta l'altezza». Guarda lì. Se è costruita, lascia la pianta com'è; se è uno spigolo caduto o un vuoto, premi **Regolarizza la pianta (sposta fino a 31 cm a N)** sulla
+scheda della proposta. Puoi farlo solo tu: il modello no, qualunque cosa dica la richiesta, e la risposta ti dice del pulsante. Il solido viene rifatto al suo posto, come farebbe un ritocco,
+la scheda dice che è una tua scelta, il registro la conserva, e in Blender un solo Ctrl+Z la annulla. Allora la forma sta entro 10 cm da almeno tre quarti di ogni contorno (meno per un vano piccolo), e in nessun punto oltre 50 cm, o
+oltre metà dello spessore del muro, e la scheda dice che può aver chiuso una rientranza o una sporgenza. Una pianta disegnata con pochi vertici non si tocca.
+
+**Vani riempiti.** A volte un modello copia i vertici di una pianta e ne perde i vani. Se una proposta chiude vani dell'unità che completa, al modello viene detto una volta,
+e se la ripete la scheda dice «Riempie 2 vani della pianta di 1.USM2». Solai, tetti e volte, per il nome o per la forma, non si
+contano; un blocco costruito in filari sottili sì. Puoi accettarla lo stesso.
+
+**Muri a scarpa.** Ciò che si rialza parte dalla pianta della *sommità* dei resti, il livello più alto dove sono ancora interi, e non dal
+loro piede, che in un muro inclinato è più largo. Lì l'assistente legge di quanti gradi sono inclinate le facce esterne e quelle interne, dai
+contorni a nove altezze nei due terzi superiori - il crollo al piede resta fuori -, con la differenza fra un tratto e l'altro; su meno di
+30 cm di altezza, o se i tratti differiscono di più di 5 gradi, dice che la scarpa non si misura: dalla tu. Se le facce sono inclinate in modo diverso - una sola delle due di un muro dritto - dice da quanti gradi a quanti, perché una sola scarpa non le descrive. Non dà un numero neppure per una scarpa che cambia quanto è grande lei stessa, o che fa rientrare le facce
+meno di due maglie del rilievo. **Conta dove è disegnato il contorno dell'unità**: su di esso il programma ritaglia il proxy dal modello di elevazione. Disegnato al piede del muro,
+lascia le facce come sono nel rilievo; disegnato sul bordo della sommità, i lati sono quelli del taglio, verticali qualunque cosa faccia il muro, e la risposta dice che da lì non si leggono
+né scarpa né pendenza: dalle tu. Pilastrini e tratti di muro che finiscono sotto la sommità, o più sottili di 10 cm quando le facce sono inclinate, non sono nella pianta, e la risposta dice quanti sono. Dove un anello - tondo o ovale, anche quando nessun cerchio gli si adatta - è perso per più di un quarto del giro, ciò che resta non distingue la pendenza dalla
+scarpa: nessuna pendenza viene detta, le facce vicino ai capi della lacuna - che lì scendono - restano fuori, e se un lato delle facce è inclinato in modo diverso la risposta lo dice («da 4 a 12 gradi»)
+e non dà un numero per l'altro. Con una lacuna più stretta pendenza e scarpa possono ancora essere dette, senza quelle stesse facce. Puoi dare la scarpa che vuoi,
+per le facce esterne e per quelle interne: ogni faccia è piana e ha quell'inclinazione. Le facce interne sono quelle intorno
+a una stanza, o quelle di un muro curvo che guardano verso il suo centro: di un muro dritto isolato sono tutte esterne, anche le due testate, e si inclinano allo stesso modo. Le estremità di un tratto di cerchio restano a piombo. Se le facce si incontrassero prima della sommità chiesta, il solido non si fa e
+viene detta l'altezza a cui si ferma. Il contorno di un rilievo, fatto di lati di pochi centimetri, viene per questo semplificato, al più di 10 cm (meno in
+un muro sottile), e la risposta dice di quanto.
+
+**Torri che pendono.** Se una torre pende tutta intera, come dove ha ceduto il terreno, pendenza e scarpa vengono dette separate («pende di circa 7 gradi verso est; scarpa 5 gradi»; in un rilievo dall'alto, che non vede ciò che è a sbalzo, con un grado o due di errore per le piante tonde, ovali e di un solo vano). Coi muri dritti - a L, a U, con più vani - ciò che si vede può essere pendenza o scarpa:
+allora non dà la scarpa, e dice da quanti a quanti gradi («pende fra 4 e 8 gradi verso est; dal rilievo non si distingue la pendenza dalla scarpa»); un intervallo il cui massimo è più
+del doppio del minimo non dice nulla, e nessuna pendenza viene detta. Ciò che vi si rialza sta diritto, come dicono la risposta e la scheda, anche quando dai le misure invece del nome
+dell'unità. Solo tu lo fai seguire l'inclinazione, col pulsante **Segui l'asse dei resti (7,5° verso NE)** sulla scheda della proposta, che c'è quando il rilievo dà la pendenza con un numero;
+le direzioni sono azimut, in gradi da nord in senso orario. Il modello non può, qualunque cosa dica la richiesta, e la sua risposta ti dice del pulsante. Come per la pianta regolarizzata, il
+solido viene rifatto al suo posto, la scheda dice che è una tua scelta, e in Blender un solo Ctrl+Z la annulla.
+
+Il modello non lo inclina nemmeno dopo. Su un solido alzato su resti che pendono una rotazione che non sia attorno a z, una mesh che sostituisce la sua, un modificatore che lo piega, un'estrusione di sbieco vengono rifiutati - anche su ciò da cui dipende, e su una sua copia -, e la risposta ti dice del pulsante; quello che hai fatto pendere tu non viene più girato, specchiato o scalato in modo diverso sui tre assi. Girarlo attorno a z, spostarlo, aprirgli una porta si può: ma i pulsanti rifanno il solido com'era quando è stato alzato, e toglierebbero la modifica. Perciò dopo una modifica del modello la scheda non li offre più, e la risposta lo dice: per riaverli il solido va tolto e rifatto, e poi modificato di nuovo. Spostato, la scheda non dice più nemmeno quanto la pianta dista dai resti. Per la stessa ragione i pulsanti non ci sono sui solidi fatti con una versione precedente del plugin. Nemmeno un'istanza di una collezione lo mostra una seconda volta, perché girata lo mostrerebbe inclinato: il modello non crea l'istanza di una collezione che contiene un solido alzato su resti che pendono, né mette un tale solido in una collezione che un'istanza già mostra (le istanze fatte dal modello sono riconosciute da un loro contrassegno; quelle che fai tu a mano in Blender no), e lo duplica.
+
+Anche un ritocco fatto da te a mano andrebbe perso con i pulsanti. Per questo di ogni solido la proposta ricorda il numero di triangoli e le dimensioni di quando è stato alzato: se in Blender non sono più quelli, i pulsanti restano spenti e dicono perché; annullato il ritocco tornano attivi. Lo stesso accade se l'assistente toglie un solido e lo rifà con lo stesso nome, in un'altra forma: i pulsanti dicono che è stato cambiato dopo che è stato fatto, e una nuova proposta dell'assistente li rimette a posto. Un ritocco che non cambia né gli uni né le altre - il solido solo spostato, o girato - non è riconosciuto, e il pulsante lo rimette dov'era.
+
+Una ricostruzione accettata dice come sono fatti i suoi solidi adesso: se dopo l'accettazione un solido non porta più ciò che lo diceva alzato diritto, o inclinato per tua scelta, o con la pianta regolarizzata - perché è stato rifatto, o cambiato dal modello -, la scheda smette di dirlo quando Blender viene riletto, e **Aggiorna da Blender** lo toglie anche dal documento dell'ipotesi nella matrice. Un ritocco a mano che lascia il solido com'è per Blender non cambia ciò che la scheda dice.
+
+Un piano antico è steso sul rilievo alla distanza che dici. **Uno più basso del rilievo ne è coperto**, come dal proxy dello
+strato che ha sopra: per vederlo nascondili in Blender (l'occhio nell'elenco degli oggetti). Le ipotesi sono forme semplici, all'inizio di un
+solo colore: mostrano ciò che si suppone, non l'aspetto che aveva. Vedi *Ipotesi o realistico* qui sotto.
+
+### Ipotesi e contesto illustrativo
+
+Ciò che è proposto come unità è un'**ipotesi**: va nella collezione `PPG Ricostruzioni` di Blender, una collezione per
+epoca, e nella vista 3D del programma è in trasparenza. Piante, acqua, campi, persone vanno in `PPG Contesto ambientale`: sono
+**illustrativi**, aiutano a leggere la scena e non sono mai proposti, né scritti nella matrice, nel chunk o in PyArchInit. Dal pannello si
+possono nascondere o svuotare.
+
+Le unità virtuali sono scritte in un file loro, `<sito>.recon.em.json`, accanto all'em.json del sito, che non viene toccato: PyArchInit
+ed EMtools possono riscriverlo senza perderle. Un'unità dello stesso tempo di quella che completa ha nella matrice il rapporto
+`has_same_time`; la scheda US lo dice a parole e non come *Si lega a* o *Uguale a*, che affermano un legame fisico.
+
+### Ipotesi o realistico
+
+*Aspetto*, nel pannello, vale per tutta la scena. **Ipotesi**, quello di partenza, dà a ogni ricostruzione il colore della sua
+epoca. **Realistico** la mostra con la **muratura dei resti**: dalle fotografie del modello, sul tratto migliore dell'unità che completa, il
+plugin ricava un campione che si ripete senza giunture e lo mette sull'ipotesi in scala, con i filari in piano e alla quota di quelli
+veri. La prima volta servono una decina di secondi per unità su un modello di un milione di facce; si può annullare. Cambia solo come Blender mostra le ricostruzioni: la matrice, i volumi, la scheda
+US, l'IFC e la vista 3D del programma restano quelli dell'ipotesi; il sito web mostra l'aspetto solo delle ipotesi
+il cui aspetto è stato preparato per lui ([Sul sito web](#gli-aspetti-delle-ipotesi)).
+
+* **Materiale**, sulla scheda, con *Realistico* acceso: *Come 1.USM2* per ogni unità completata o su cui poggia, poi intonaco, terra cruda, legno, foglie di
+  palma, terreno, acqua. La muratura di un'unità su cui soltanto poggia - una scala o una rampa che non completa nulla - non si prende da sola:
+  la scegli tu, o la chiede la richiesta. Un'unità senza fotografie adatte è in elenco ma non si può scegliere, e sotto c'è il motivo. Il plugin parte dalla prima muratura
+  usabile, altrimenti dall'intonaco (dal terreno per una superficie); l'assistente può proporne un altro, ma la tua scelta vale di più e
+  resta quando accetti, ritocchi o ritiri l'ipotesi.
+* *Dettaglio basso* vuol dire che le fotografie mostrano poco da vicino; *campione piccolo*, sotto i 3 m circa, che la ripetizione può vedersi.
+* **La muratura ricostruita è un po' più chiara di quella dei resti**, della stessa tinta, e **una sottile linea scura di stacco**,
+  di due o tre centimetri, corre dove li incontra: è voluto, come in un restauro, perché ciò che è aggiunto si distingua da ciò che è
+  stato trovato. La chiarezza è misurata sui resti come li mostra il modello, al sole e in ombra, e va un gradino oltre; la linea la
+  disegna il materiale e non cambia la forma (un'ipotesi che sta davanti ai resti senza toccarli la ha lungo il bordo inferiore).
+* **I proxy delle unità che il modello fotografico mostra si nascondono da soli**, perché lo coprirebbero con il loro colore; non se il modello
+  manca o è nascosto, e mai le ipotesi accettate. Si vedono invece i proxy di ciò che è stato scavato, come il riempimento di una fossa o di una buca di
+  palo, la fossa di fondazione, un pavimento rimosso anche di 3 cm: il modello ne ha solo il taglio o quello che c'era sotto. Se ne rimostri uno nascosto
+  con il suo occhio resta visibile. Tornando a *Ipotesi* ognuno è come l'avevi lasciato.
+* **Luce del giorno**: se la scena non ha luci tue e ha il mondo iniziale di Blender, nelle viste *Rendered* ci sono un sole morbido da sud-ovest, alto 45
+  gradi, e un cielo (*PPG Sole*, *PPG Cielo*), uguali per i resti e per le ipotesi. La lampada che Blender mette in ogni scena nuova, se è
+  com'era, intanto è spenta. *Ipotesi* toglie sole e cielo, con i cambiamenti che ci hai fatto, e rimette il tuo mondo e la lampada: per un cielo che
+  resti crea un mondo nuovo. Con luci o un mondo tuoi il plugin non tocca niente.
+* Piante, acqua e terreno del contesto hanno il loro materiale nel riquadro *Ambiente*, in tutti e due gli aspetti; con *Ipotesi* è smorzato. Quello che
+  scegli tu, *Nessuno* compreso, l'assistente non lo cambia, nemmeno se rifà l'oggetto; un oggetto tolto da Blender perde il suo.
+* **Salva immagine...** salva la vista 3D di Blender in PNG, 1600 o 3200 pixel sul lato lungo. Nell'angolo c'è scritto *Ricostruzione
+  ipotetica*, con le unità, quante altre forme non proposte si vedono, l'aspetto e la data; le stesse parole sono nei dati del file. Non ci sono coordinate, cartelle, nomi di
+  persone o la tua richiesta. Non sostituisce un file senza chiedere. Una vista *Rendered* con Cycles viene renderizzata apposta, da dove guardi e con quello
+  che vedi: in quel mentre, al massimo un minuto o poco più, Blender non risponde. Le impostazioni e l'ultimo render del tuo file restano com'erano.
+
+Limiti dell'aspetto realistico:
+
+* Il contorno resta quello della forma costruita: spigoli dritti, senza pietre sporgenti.
+* Su un muro tondo o ovale che si restringe verso l'alto la muratura è stesa a fasce di circa un metro, ciascuna con le pietre della
+  larghezza giusta a metà altezza: in una torre di 4 m di raggio, alta 10 m, con la scarpa del 10 %, una pietra è larga o stretta circa
+  del 2 % al più rispetto al vero (stesa tutta insieme arriverebbe al 14 %); sono valori calcolati, non misurati su un'immagine.
+* Oltre 60.000 facce, o su una forma fatta di migliaia di pezzi staccati, la muratura è proiettata da tre lati: i filari non girano attorno al muro.
+* Mentre sposti o modifichi un oggetto la muratura si muove con lui; i filari tornano alla loro quota quando si ferma.
+* Un Ctrl+Z in Blender può riportare la scena all'aspetto di prima: il pannello continua a dire *Realistico*. Premi *Ipotesi* e poi *Realistico* per rimetterlo.
+
+### Riservatezza
+
+* **Al modello** vanno la tua richiesta e ciò che legge per rispondere: nomi, tipi, epoche, descrizioni (i primi 200 caratteri) e
+  rapporti delle unità, nomi e misure degli oggetti in Blender, con le coordinate nel sistema traslato del progetto. Con un modello su
+  questo computer non esce niente.
+* **Non** vanno la traslazione, quindi nemmeno dov'è il sito, né i percorsi dei tuoi file, le foto, le texture o un'immagine della
+  scena: l'assistente la guarda a parole. Le regole di riservatezza dell'assistente valgono come per ogni altra domanda.
+* Il modello non può eseguire Python in Blender, né leggere o scrivere file. Scrive solo nelle due collezioni qui sopra: i proxy, il
+  rilievo, le camere e tutto il resto del file per lui sono in sola lettura.
+* Blender e rust-blender-mcp partono senza le variabili d'ambiente che il programma ha ricevuto in confidenza: quelle che nel nome hanno
+  KEY, TOKEN, SECRET o PASSWORD (le chiavi dei modelli, di un database, del web). Un file .blend esegue gli script di chi l'ha fatto.
+* **Che cosa resta nel progetto.** La tua richiesta, parola per parola, è conservata solo in `recon.json`, nella cartella del progetto
+  EM. In `<sito>.recon.em.json`, che viaggia con l'em.json, la richiesta e il metodo sono scritti dopo le stesse regole: senza le persone e
+  i luoghi che il programma conosce, le cartelle, gli indirizzi e le posizioni; di un modello tenuto in una cartella c'è solo il nome. La
+  richiesta non è scritta né nella descrizione dell'unità né nella scheda US.
+* Da quei testi è tolto ciò che è chiaramente una posizione (due coordinate cartografiche o geografiche insieme, un numero di 6-7
+  cifre accanto a E o N), perché il testo di scavo resti intero. Un modo insolito di scriverla può passare: leggi il file prima di
+  pubblicarlo.
+
+### Limiti
+
+* Una ricostruzione vale ciò su cui si basa: prima di accettarla controlla le misure sulla scheda e la forma in Blender. Le misure
+  *approssimate* sono quelle della scatola che racchiude un oggetto.
+* I modelli sono molto diversi tra loro, e la stessa richiesta può riuscire diversamente due volte: riescono meglio le richieste
+  brevi, con i numeri.
+* Per una richiesta: al massimo 40 giri di strumenti, 100 passi in una costruzione (circa 45 se sono muri, torri e archi)
+  e circa due milioni di facce aggiunte.
+* Un oggetto con una scala obliqua (figlio ruotato di un oggetto stirato) non si può esportare com'è: applica prima la scala.
+* Ciò che il programma aggiorna in Blender azzera il suo *ripeti* (Ctrl+Shift+Z), non il suo *annulla*.
+* Chiudere il programma chiude il collegamento, mai Blender.
+
+**Quanto riesce un modello.** Il 17 e 18 dicembre 2026 a Qwen4-35B-A3B, sul servizio PCSS, sono state chieste in italiano dieci ricostruzioni su due
+trincee sintetiche e una su una torre circolare a scarpa, tre volte ciascuna, misurando ciò che costruiva (altezze entro 5 cm, pianta entro il 10 %). Con gli strumenti
+come sono ora:
+
+| | ultimo giro | tutti i giri, mentre si correggevano gli strumenti |
+|---|---|---|
+| prima trincea | 15 su 15 | da 12 a 15 su 15, in 17 giri |
+| seconda trincea, il controllo | 14 su 15 | da 11 a 15 su 15, in 10 giri |
+| torre a scarpa | 3 su 3 | da 1 a 3 su 3, in 11 giri |
+
+Un primo giro, quando il plugin non faceva ancora da sé i solidi, ne aveva dati 5 su 15. Gli strumenti sono stati migliorati sulla prima trincea, quindi dice poco di altri siti, e due messaggi sono stati corretti dopo un errore visto sul controllo: nemmeno
+questo è del tutto a parte. Sulle trincee, in tutti i giri, è fallita circa una richiesta su dieci; sulla torre 7 su 30. Controlla le misure. Che cosa è fallito: un'ipotesi costruita e poi non
+proposta, la luce di una porta misurata male, un basamento a due gradini con il gradino alla quota sbagliata, una torre cominciata da terra invece che dalla sommità dei resti, un arco cominciato 30 cm sotto i pilastri che aveva misurato. Non sono stati provati né
+resti veri né altri modelli.
+`evaluation/run_recon.py` chiede le stesse cose ad altri modelli.
+
 ## Sul sito web
 
 Con il programma 2.1.0 o successivo, il sito web del rilievo (`ppg web build`, il pannello *Pubblica sul
@@ -129,6 +335,39 @@ sito vanno solo i nomi delle epoche, i loro colori e tipo, numero e area delle u
 Blender (`ppg_scene.json`, i percorsi del progetto EM, il sistema di riferimento o lo shift dell'em.json).
 Un chunk senza em.json collegato (o con uno illeggibile) si pubblica come prima; quello che EMtools manda
 dal vivo non viene usato. Con un programma più vecchio il plugin funziona come la 0.1.3.
+
+### Gli aspetti delle ipotesi
+
+La versione 0.4.0 richiede pyarchinit-photogrammetry 2.4.0, il cui sito web può mostrare un'ipotesi accettata com'è in
+Blender al posto del suo volume trasparente. Con *Realistico* acceso, **Aggiorna da Blender**, e l'invio di un'ipotesi
+accettata al chunk, preparano anche il suo aspetto per il sito web; **Aspetto per il sito**, sulla scheda di un'ipotesi
+già nel chunk, lo rifà, e **Aspetti per il sito**, accanto ad *Aspetto:*, lo fa per ogni ipotesi accettata del chunk.
+Serve Blender collegato; una scheda dice *Ha il suo aspetto per il sito web* quando ce l'ha.
+
+Che cosa fa Blender degli oggetti dell'ipotesi:
+
+* **una texture** di al massimo 1024 pixel per lato, JPEG, del **colore di base** dei materiali di *Realistico* - la
+  chiarezza e la linea di stacco comprese, non il rilievo delle pietre;
+* **la forma alleggerita** ad al massimo 20.000 facce (il plugin punta a 19.000), un binario glTF con la texture dentro;
+* **un'immagine della pianta**, l'ipotesi vista dall'alto, trasparente attorno, con i limiti che copre.
+
+Sono scritti in `proxies/looks/` del chunk, accanto al proxy, come `<proxy>.glb` e `<proxy>.png`, e nominati nella voce
+del proxy (`"look"`), dove il programma li trova. L'aspetto è rifatto ogni volta che la forma è mandata di nuovo con
+*Realistico* acceso, e tolto quando è mandata con *Ipotesi*, o l'ipotesi è ritirata: un aspetto è sempre della geometria
+che è nel chunk. Non porta **nomi** di persone, unità o oggetti, **cartelle** né **coordinate** del sito: le sue posizioni
+sono relative a un punto di metri interi scritto accanto, nella voce del proxy, e tutto ciò che Blender crea per lui si
+chiama `look`. L'aspetto non è mai nel PLY, nelle misure, nella matrice, nella scheda US o nell'IFC. Una cottura che
+fallisce o è annullata non ferma mai la geometria: va nel chunk, e il pannello dice perché l'aspetto non è stato
+preparato.
+
+Limiti:
+
+* Un'ipotesi ritoccata in Blender dopo l'invio richiede prima *Aggiorna da Blender*: il suo aspetto è rifiutato finché la
+  forma nel chunk non è quella di Blender.
+* Le ipotesi mandate con una versione precedente non hanno aspetto finché non premi *Aspetti per il sito*.
+* Qualche secondo di Blender per ogni ipotesi (Cycles), mentre Blender non risponde.
+* Solo il colore di base: **niente rilievo** (le pietre sono dipinte, non sporgenti) e **niente trasparenza**.
+* L'assistente non può preparare un aspetto: il pulsante lo premi tu.
 
 ## Uso
 
@@ -162,11 +401,16 @@ networkx, che il programma impacchettato non ha), lo script dal vivo gira nel Py
 pip install -e .
 pytest -q tests
 PPG_TEST_BLENDER=/percorso/di/blender pytest -q tests/test_blender_live.py   # o un Python con bpy
+PPG_TEST_BLENDER=... PPG_TEST_BMCP=/percorso/di/rust-blender-mcp pytest -q tests/test_recon_blender.py   # apre finestre di Blender
 ```
 
 I test con Blender (o con il modulo `bpy`) fanno il giro completo: esportazione, importazione nella
 scena, un proxy modellato e mandato, preso dal programma e adottato da Blender senza duplicarlo; le
 camere registrate sulle foto raddrizzate. La sincronizzazione gira contro un host che parla il
 protocollo di EMtools, con il `cmd_id` controllato sul valore che dà EMtools 1.6.
+
+`tests/test_recon_blender.py` prova le ricostruzioni in un Blender vero con una cartella utente sua; senza `PPG_TEST_BMCP` solo ciò che
+chiede soltanto Blender. `evaluation/run_recon.py` chiede a un modello cinque ricostruzioni su una trincea sintetica (`--control`: su una seconda; `--battered`: una su una torre a scarpa) e ne valuta la
+geometria (altezza, pianta, aperture): vedi le sue prime righe.
 
 Licenza: GPL-2.0-or-later, come il programma in cui il plugin gira. Autore: Enzo Cocca.

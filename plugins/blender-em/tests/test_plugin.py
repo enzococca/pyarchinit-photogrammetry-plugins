@@ -44,6 +44,11 @@ def test_rows_and_report(tmp_path):
     doc = project(tmp_path, model=False)
     em_path = tmp_path / "EM" / "Scavo.em.json"
     emjson(em_path, units=[("1", "US", "1"), ("1", "USM", "2"), ("1", "US", "4")])
+    doc.chunk.meta["proxies"][0]["approximate"] = True
+    about = {r["name"]: r for r in rows_for(doc.chunk, em.load(em_path))}
+    assert about["1.US1"]["proxy"].startswith("circa ") and "circa" in about["1.US1"]["info"] and "circa" not in str(about["1.USM2"])
+    assert "circa" in rows_for(doc.chunk, None)[0]["proxy"]
+    del doc.chunk.meta["proxies"][0]["approximate"]
     rows = rows_for(doc.chunk, em.load(em_path))
     assert [(r["name"], r["epoch"], bool(r["proxy"]), r["node_id"] is not None) for r in rows] == [
         ("1.US1", "Tardoantico", True, True), ("1.USM2", "Età romana", True, True), ("1.US4", "Età romana", False, True),
@@ -51,6 +56,15 @@ def test_rows_and_report(tmp_path):
     assert rows[3]["proxy"].endswith("non nella matrice") and "m³" in rows[0]["proxy"]
     text = report_text({"written": ["1.US1"], "not_in_matrix": ["US3"], "shift": [300000.0, 4500000.0, 99.0]})
     assert "Scritti 1: 1.US1" in text and "Non nella matrice 1" in text and "300000, 4500000, 99" in text
+
+
+def test_hypotheses_are_said_in_the_rows(tmp_path):
+    doc = project(tmp_path, model=False)
+    em_path = tmp_path / "EM" / "Scavo.em.json"
+    emjson(em_path, units=[("1", "US", "1"), ("1", "USVs", "1")])
+    doc.chunk.meta["proxies"][1].update(name="USVs9", tipo="USVs", us="9", virtual=True)
+    said = {r["name"]: r["tipo"] for r in rows_for(doc.chunk, em.load(em_path))}
+    assert said == {"1.US1": "US", "1.USVs1": "USVs (ipotesi)", "USVs9": "USVs (ipotesi)", "US3": "US"}
 
 
 def test_the_command_line(tmp_path, capsys):
@@ -70,6 +84,27 @@ def test_the_command_line(tmp_path, capsys):
     assert plugin.command("export", str(doc.path), "--out", str(tmp_path / "Altro")) == 0
     manifest = scene.read_manifest(tmp_path / "Altro")
     assert [o["name"] for o in manifest["objects"]] == ["US1", "USM2", "US3", "Rilievo Chunk 1"]
+
+
+def test_a_take_that_brings_only_a_look_is_saved(tmp_path, capsys, monkeypatch):
+    """The command line saves the project when the take moved a look into the chunk, even with no geometry."""
+    import pyarchinit_photogrammetry as ppg
+
+    from ppg_blender_em import inbox
+
+    doc = project(tmp_path)
+    em_path = tmp_path / "Scavo" / "EM" / "Scavo.em.json"
+    emjson(em_path)
+
+    def take(chunk, folders, matrix=None, progress=None, chunks=()):
+        chunk.meta["proxies"] = [{"name": "USVs1", "virtual": True, "look": {"version": 1}}]
+        return {"taken": [], "replaced": [], "open": [], "approximate": [], "unchecked": [], "errors": {}, "republish": [],
+                "looks": ["USVs1"]}
+
+    monkeypatch.setattr(inbox, "take", take)
+    assert BlenderEmPlugin().command("take", str(doc.path), "--emjson", str(em_path)) == 0
+    assert "USVs1" in capsys.readouterr().out
+    assert ppg.Document.open(doc.path).chunk.meta["proxies"] == [{"name": "USVs1", "virtual": True, "look": {"version": 1}}]
 
 
 @pytest.fixture
@@ -209,7 +244,7 @@ def test_back_from_blender_and_proxies_made_by_emtools(tmp_path, window, monkeyp
         assert entry["base"] == "blender" and entry["volume_m3"] == pytest.approx(1.32)
         assert messages[-1][1] == "Proxy da Blender" and "Da Blender 1: USM2" in messages[-1][2]
         assert w.proxies_pane.table.item(1, 3).text() == "1.320" and w.isWindowModified()
-        assert "1.320 m³" in [pane.table.item(r, 3).text() for r in range(pane.table.rowCount())]
+        assert "1,320 m³" in [pane.table.item(r, 3).text() for r in range(pane.table.rowCount())]
         # US 4 is drawn but has no proxy: EMtools is asked to start one, as wide as the unit, on the DEM
         w.units.append(UnitPolygon(box(x0 + 3.2, y0 + 0.4, x0 + 4.2, y0 + 1.0), us="4", area="1", tipo="US",
                                    attributes={"_layer": "Unita' stratigrafiche"}, sito="Scavo"))
@@ -335,3 +370,10 @@ def test_the_em_json_built_from_pyarchinit_in_the_window(tmp_path, window, monke
     finally:
         plugin.deactivate()
         context.release()
+
+
+def test_the_plugin_needs_the_program_with_the_looks():
+    from pathlib import Path
+
+    entry = Path(__file__).parents[1] / "entry.json"
+    assert json.loads(entry.read_text(encoding="utf-8"))["min_app"] == "2.4.0"

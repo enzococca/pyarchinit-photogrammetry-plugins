@@ -1,0 +1,399 @@
+{
+ "about": "A second trench, to control the first: written after the tools, which were improved on the first. Not wholly apart: two messages of the tools - a circle given in the field of the outline, and arguments that are not JSON - were mended after a failure seen here. Same form as recon_requests.json.",
+ "scene": {
+  "epochs": [
+   {
+    "id": "ep1",
+    "name": "Fase I",
+    "start": -100,
+    "end": 100,
+    "color": "#CC6633"
+   },
+   {
+    "id": "ep2",
+    "name": "Fase II",
+    "start": 100,
+    "end": 300,
+    "color": "#3366CC"
+   }
+  ],
+  "extent": [
+   0,
+   0,
+   20,
+   16
+  ],
+  "units": [
+   {
+    "us": "11",
+    "type": "USM",
+    "epoch": "ep1",
+    "description": "Muro obliquo in ciottoli, conservato per 55 cm",
+    "plan": {
+     "polygon": [
+      [
+       2,
+       1
+      ],
+      [
+       6,
+       2.5
+      ],
+      [
+       5.8,
+       3.1
+      ],
+      [
+       1.8,
+       1.6
+      ]
+     ]
+    },
+    "z": [
+     0,
+     0.55
+    ]
+   },
+   {
+    "us": "12",
+    "type": "USM",
+    "epoch": "ep1",
+    "description": "Spalla sud di una porta",
+    "plan": {
+     "box": [
+      8,
+      0.5,
+      8.7,
+      1.1
+     ]
+    },
+    "z": [
+     0,
+     1.6
+    ]
+   },
+   {
+    "us": "13",
+    "type": "USM",
+    "epoch": "ep1",
+    "description": "Spalla nord di una porta",
+    "plan": {
+     "box": [
+      8,
+      2.3,
+      8.7,
+      2.9
+     ]
+    },
+    "z": [
+     0,
+     1.6
+    ]
+   },
+   {
+    "us": "14",
+    "type": "USM",
+    "epoch": "ep1",
+    "description": "Parte di un forno circolare",
+    "plan": {
+     "ring": {
+      "centre": [
+       13,
+       12
+      ],
+      "inner": 1.4,
+      "outer": 1.8,
+      "from": 200,
+      "to": 330
+     }
+    },
+    "z": [
+     0,
+     0.9
+    ]
+   },
+   {
+    "us": "15",
+    "type": "US",
+    "epoch": "ep2",
+    "description": "Strato di crollo",
+    "plan": {
+     "polygon": [
+      [
+       9.5,
+       5.2
+      ],
+      [
+       13.5,
+       5
+      ],
+      [
+       13.8,
+       7.8
+      ],
+      [
+       11,
+       8.6
+      ]
+     ]
+    },
+    "thickness": 0.4
+   },
+   {
+    "us": "16",
+    "type": "USM",
+    "epoch": "ep1",
+    "description": "Zoccolo di un basamento quadrato",
+    "plan": {
+     "box": [
+      2,
+      9,
+      6,
+      13
+     ]
+    },
+    "z": [
+     0,
+     1.0
+    ]
+   }
+  ],
+  "relations": [
+   [
+    "15",
+    "is_after",
+    "14"
+   ]
+  ]
+ },
+ "tolerance": {
+  "height_m": 0.05,
+  "footprint": 0.1,
+  "surface_m": 0.05
+ },
+ "requests": [
+  {
+   "id": "oblique_wall",
+   "it": "Il muro USM 11 in origine era alto 1,95 m dalla base: ricostruisci quello che manca sopra la parte conservata. Fase I.",
+   "en": "The wall USM 11 was once 1.95 m high from its base: reconstruct what is missing above the standing part. Epoch 'Fase I'.",
+   "expected": [
+    {
+     "epoch": "Fase I",
+     "type": "USVs",
+     "top": 1.95,
+     "base": 0.55,
+     "base_whole": 0.0,
+     "footprint": {
+      "polygon": [
+       [
+        2,
+        1
+       ],
+       [
+        6,
+        2.5
+       ],
+       [
+        5.8,
+        3.1
+       ],
+       [
+        1.8,
+        1.6
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "door_arch",
+   "it": "La porta tra le spalle USM 12 e USM 13 era coperta da un arco a tutto sesto che nasce dalla loro cima. Lo spessore della ghiera è 25 cm, la profondità quella delle spalle. Fase I.",
+   "en": "The door between the jambs USM 12 and USM 13 was covered by a round arch that springs from their top. The ring is 25 cm thick, as deep as the jambs. Epoch 'Fase I'.",
+   "expected": [
+    {
+     "epoch": "Fase I",
+     "type": "USVs",
+     "top": 2.45,
+     "base": 1.6,
+     "footprint": {
+      "box": [
+       8,
+       0.85,
+       8.7,
+       2.55
+      ]
+     },
+     "solid": [
+      [
+       8.35,
+       1.7,
+       2.32
+      ],
+      [
+       8.35,
+       0.98,
+       1.7
+      ],
+      [
+       8.35,
+       2.42,
+       1.7
+      ]
+     ],
+     "empty": [
+      [
+       8.35,
+       1.7,
+       1.8
+      ],
+      [
+       8.35,
+       1.7,
+       2.1
+      ],
+      [
+       8.35,
+       0.95,
+       2.35
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "round_oven",
+   "it": "Del forno USM 14 resta solo un tratto della parete: ricostruisci il resto del giro, alto quanto il tratto conservato. Fase I.",
+   "en": "Only a stretch of the wall of the oven USM 14 is left: reconstruct the rest of the circle, as high as the standing stretch. Epoch 'Fase I'.",
+   "expected": [
+    {
+     "epoch": "Fase I",
+     "type": "USVs",
+     "top": 0.9,
+     "base": 0.0,
+     "footprint": {
+      "ring": {
+       "centre": [
+        13,
+        12
+       ],
+       "inner": 1.4,
+       "outer": 1.8,
+       "from": 330,
+       "to": 560
+      }
+     },
+     "remains": {
+      "ring": {
+       "centre": [
+        13,
+        12
+       ],
+       "inner": 1.4,
+       "outer": 1.8,
+       "from": 200,
+       "to": 330
+      }
+     },
+     "solid": [
+      [
+       13,
+       13.6,
+       0.45
+      ]
+     ],
+     "empty": [
+      [
+       13,
+       12,
+       0.45
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "lower_floor",
+   "it": "Sotto US 15 il pavimento doveva seguire il terreno di oggi, ma 15 cm più sotto: ricostruiscilo per l'area di US 15. Fase I.",
+   "en": "Under US 15 the floor must have followed today's ground, but 15 cm lower: reconstruct it for the area of US 15. Epoch 'Fase I'.",
+   "expected": [
+    {
+     "epoch": "Fase I",
+     "type": "USVn",
+     "ground_offset": -0.15,
+     "footprint": {
+      "polygon": [
+       [
+        9.5,
+        5.2
+       ],
+       [
+        13.5,
+        5
+       ],
+       [
+        13.8,
+        7.8
+       ],
+       [
+        11,
+        8.6
+       ]
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "stepped_base",
+   "it": "Completa il basamento USM 16: sale con la stessa pianta fino a 1,5 m dalla base, poi rientra di 50 cm su ogni lato e arriva a 3 m dalla base. Solo la parte che manca, in un'unica ipotesi. Fase I.",
+   "en": "Complete the base USM 16: it rises with the same plan up to 1.5 m above its base, then steps in by 50 cm on each side and reaches 3 m above its base. Only the missing part, as one hypothesis. Epoch 'Fase I'.",
+   "expected": [
+    {
+     "epoch": "Fase I",
+     "type": "USVs",
+     "top": 3.0,
+     "base": 1.0,
+     "base_whole": 0.0,
+     "footprint": {
+      "box": [
+       2,
+       9,
+       6,
+       13
+      ]
+     },
+     "solid": [
+      [
+       4,
+       11,
+       2.8
+      ],
+      [
+       2.2,
+       9.2,
+       1.3
+      ],
+      [
+       5.4,
+       12.4,
+       2.5
+      ]
+     ],
+     "empty": [
+      [
+       2.25,
+       11,
+       2.2
+      ],
+      [
+       4,
+       12.75,
+       2.8
+      ]
+     ]
+    }
+   ]
+  }
+ ]
+}

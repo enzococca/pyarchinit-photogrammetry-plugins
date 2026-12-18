@@ -79,12 +79,16 @@ def command(blender: str, manifest: str | Path, blend: str | Path | None = None,
     return cmd
 
 
+_SECRET = re.compile("KEY|TOKEN|SECRET|PASSWORD", re.IGNORECASE)  # in the name of a variable of the environment
+
+
 def environment(env: dict | None = None) -> dict:
     """The environment Blender starts in: without the Python and Qt of the program (Blender has its own),
-    and with the library paths the packaged application changed given back as they were (PyInstaller
-    keeps them in ``*_ORIG``)."""
+    without what the program was given in confidence (a variable named as a key, a token, a secret or a password:
+    a .blend runs the scripts of whoever made it), and with the library paths the packaged application changed
+    given back as they were (PyInstaller keeps them in ``*_ORIG``)."""
     env = dict(os.environ if env is None else env)
-    for key in [k for k in env if k.startswith(("PYTHON", "QT_"))]:
+    for key in [k for k in env if k.startswith(("PYTHON", "QT_")) or _SECRET.search(k)]:
         del env[key]
     for key in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
         if key + "_ORIG" in env:

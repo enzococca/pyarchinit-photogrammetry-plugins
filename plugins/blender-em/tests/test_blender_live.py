@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import textwrap
@@ -17,13 +16,34 @@ from pathlib import Path
 
 import pytest
 from samples import emjson, project
+from studio import isolate
 
 from ppg_blender_em import blender, scene
 from ppg_blender_em import emjson as em
 
 
+@pytest.fixture(autouse=True)
+def apart(tmp_path_factory, monkeypatch):
+    """Even with its factory settings Blender writes into the user folder: the cache of the extensions and their Python."""
+    folder = tmp_path_factory.mktemp("apart")
+    isolate(folder, monkeypatch.setenv)
+    return folder
+
+
+def test_blender_keeps_out_of_the_user_folder(apart, tmp_path):
+    exe = _bpy_runner()
+    if exe is None:
+        pytest.skip("no Blender: PPG_TEST_BLENDER is a Blender or a Python with bpy")
+    script = tmp_path / "where.py"
+    script.write_text("import bpy\nprint('PPG_RESULT', [bpy.utils.user_resource(k) for k in ('CONFIG', 'SCRIPTS', 'EXTENSIONS', 'DATAFILES')])", encoding="utf-8")
+    said = subprocess.run([exe, *([] if Path(exe).name.startswith("python") else ["--background", "--factory-startup", "--python"]), str(script)],
+                          env=blender.environment(), capture_output=True, close_fds=False, text=True, timeout=120).stdout
+    where = next(line for line in said.splitlines() if line.startswith("PPG_RESULT"))
+    assert where.count(str(apart)) == 4, where
+
+
 def _bpy_runner():
-    exe = os.environ.get("PPG_TEST_BLENDER") or shutil.which("blender")
+    exe = os.environ.get("PPG_TEST_BLENDER")
     if not exe:
         return None
     return exe
@@ -76,7 +96,7 @@ def _run(exe, tmp_path, manifest, step):
     else:
         cmd = [exe, "--background", "--factory-startup", "--python-exit-code", "1", "--python", str(script)]
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env=env)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env=env, close_fds=False)
     line = next((ln for ln in r.stdout.splitlines() if ln.startswith("PPG_RESULT ")), None)
     assert line is not None, (r.stdout + r.stderr)[-3000:]
     return json.loads(line.split(" ", 1)[1])
@@ -97,6 +117,259 @@ def test_the_environment_of_blender(monkeypatch):
     assert out == {"PATH": "/usr/bin", "LD_LIBRARY_PATH": "/usr/local/lib", "DYLD_LIBRARY_PATH": "/app"}
     monkeypatch.setattr(sys, "frozen", True, raising=False)  # the packaged application, without the originals
     assert blender.environment({"PATH": "/usr/bin", "LD_LIBRARY_PATH": "/app"}) == {"PATH": "/usr/bin"}
+
+
+@pytest.fixture
+def live(monkeypatch):
+    """blender_live.py with a bpy that records its calls: what needs no Blender."""
+    import importlib.util
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    bpy = MagicMock()
+    bpy.types = SimpleNamespace(**{n: type(n, (), {}) for n in ("Operator", "Panel", "PropertyGroup")})
+    bpy.ops.ed.undo_push.return_value = {"FINISHED"}
+    bpy.context.window_manager.windows = [SimpleNamespace(screen=SimpleNamespace(areas=[]))]
+    monkeypatch.setitem(sys.modules, "bpy", bpy)
+    spec = importlib.util.spec_from_file_location("blender_live_alone", Path(blender.LIVE_SCRIPT))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _Scene(dict):
+    """A scene with one camera of the link and one object of it."""
+
+    def __init__(self, *objects):
+        super().__init__()
+        self.objects = list(objects)
+
+    def __bool__(self):  # as a scene of Blender, also without properties
+        return True
+
+
+def _camera(name="IMG_1"):
+    from unittest.mock import MagicMock
+
+    obj = MagicMock()
+    obj.get = {"ppg_camera": name}.get
+    return obj
+
+
+def _manifest(tmp_path, **more):
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps({"format": "ppg-blender-em", "objects": [], "cameras": [], **more}), encoding="utf-8")
+    return str(path)
+
+
+def test_a_sync_that_changes_something_is_one_undo_step(live, tmp_path):
+    """Or the undo of the assistant, and the user's, would take back the proxy just updated with what was done before."""
+    push = live.bpy.ops.ed.undo_push
+    live.sync(_manifest(tmp_path), _Scene())
+    assert not push.called  # nothing changed
+    live.sync(_manifest(tmp_path), _Scene(_camera()))
+    assert push.call_count == 1 and "PPG" in push.call_args.kwargs["message"]
+    assert live.bpy.context.temp_override.call_args.kwargs == {"window": live.bpy.context.window_manager.windows[0]}
+
+
+@pytest.mark.parametrize("failure", ["poll", "raises", "cancelled"])
+def test_a_context_without_undo_does_not_stop_the_sync(live, tmp_path, failure):
+    push = live.bpy.ops.ed.undo_push
+    if failure == "poll":
+        push.poll.return_value = False
+    elif failure == "raises":
+        push.side_effect = RuntimeError("context is incorrect")
+    else:
+        push.return_value = {"CANCELLED"}
+    done = live.sync(_manifest(tmp_path), _Scene(_camera()))
+    assert done["cameras"]["removed"] == 1 and any("undo" in line for line in live.STATE["log"])
+
+
+def test_a_sync_that_fails_half_way_still_closes_its_step(live, tmp_path, monkeypatch):
+    live.STATE["manifest"] = _manifest(tmp_path)
+    monkeypatch.setattr(live, "sync_cameras", lambda *a: 1 / 0)
+    assert live._tick() == live.INTERVAL
+    assert live.bpy.ops.ed.undo_push.call_count == 1 and "division" in live.STATE["error"]
+
+
+def test_what_is_sent_says_whether_it_is_a_reconstruction(live, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    class Obj(dict):
+        type, select_get, select_set, hide_get = "MESH", lambda self: False, lambda self, on: None, lambda self: False
+
+        def __init__(self, name):
+            super().__init__()
+            self.name = name
+
+        def __eq__(self, other):
+            return self is other
+
+    objs = [Obj(n) for n in ("2.US4", "USM2", "Palma")]
+    live.bpy.context.view_layer = SimpleNamespace(objects=MagicMock(__iter__=lambda self: iter(objs)))
+    live.bpy.data.collections = {"PPG Ricostruzioni": SimpleNamespace(all_objects=[objs[0]]),
+                                 "PPG Contesto ambientale": SimpleNamespace(all_objects=[objs[2]])}
+    live.bpy.app.version_string = "5.1"
+    live.bpy.ops.export_scene.gltf.side_effect = lambda filepath, **k: Path(filepath).write_bytes(b"")
+    monkeypatch.setattr(live, "mesh_signature", lambda o: "x")
+    live.send(objs, str(tmp_path / "manifest.json"), scene=_Scene(*objs))
+    said = {n: json.loads((tmp_path / "ppg_inbox" / f"{n}.json").read_text()) for n in ("2.US4", "USM2", "Palma")}
+    assert {n: (d["recon"], d["context"]) for n, d in said.items()} == {
+        "2.US4": (True, False), "USM2": (False, False), "Palma": (False, True)}
+
+
+class _Original(dict):
+    """An object of PPG Ricostruzioni, with its custom properties."""
+
+    type = "MESH"
+    made = 100
+
+    def __init__(self, name, of=None):
+        super().__init__(of or {})  # a copy takes the custom properties too
+        self.name = name
+        _Original.made += 1
+        self.session_uid = _Original.made  # Blender gives each object its own, and keeps it when it is renamed
+
+
+def _imports(live, monkeypatch, tmp_path, scene, originals=()):
+    """What sync imports of a hypothesis whose objects in Blender are ``Muro`` and ``Merlo``."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    (tmp_path / "p.glb").write_bytes(b"x")
+    made = MagicMock(type="MESH", users_collection=[])
+    made.data.materials = []
+    monkeypatch.setattr(live, "_import", lambda path: [made])
+    monkeypatch.setattr(live, "_collection", lambda scene, kind: MagicMock())
+    monkeypatch.setattr(live, "mesh_signature", lambda o: "x")
+    live.bpy.data.collections = {"PPG Ricostruzioni": SimpleNamespace(all_objects=list(originals))}
+    record = {"name": "1.USVs1", "file": "p.glb", "sha1": "a", "kind": "proxy", "virtual": True, "objects": ["Muro", "Merlo"],
+              "proposal": "p1"}
+    return live.sync(_manifest(tmp_path, objects=[record]), scene)
+
+
+def test_one_copy_of_a_hypothesis_in_blender(live, tmp_path, monkeypatch):
+    """The reconstruction is in PPG Ricostruzioni: its proxy stays out until it is gone from there."""
+    from unittest.mock import MagicMock
+
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    done = _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo), [muro, merlo])
+    assert not done["imported"] and done["spared"] == ["1.USVs1"] and live.bpy.ops.ed.undo_push.call_count == 1  # of the marks
+    assert _imports(live, monkeypatch, tmp_path, _Scene())["imported"] == ["1.USVs1"]
+    # a copy that came before the original was back (undo) goes away
+    copy = MagicMock(type="MESH")
+    copy.name = "1.USVs1"
+    copy.get = {"ppg_file": "p.glb", "ppg_sha1": "a", "ppg_sig": "x"}.get
+    done = _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo, copy), [muro, merlo])
+    assert done["removed"] == ["1.USVs1"] and live.bpy.ops.ed.undo_push.call_count == 3
+    # a part of it is not the hypothesis: the whole one comes
+    assert _imports(live, monkeypatch, tmp_path, _Scene(muro), [muro])["imported"] == ["1.USVs1"]
+
+
+def test_an_original_renamed_makes_no_second_copy(live, tmp_path, monkeypatch):
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo), [muro, merlo])
+    assert muro["ppg_proposal"] == "p1"
+    muro.name = "Muro nord, rivisto"
+    assert _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo), [muro, merlo])["spared"] == ["1.USVs1"]
+    other = _Original("Muro nord, rivisto")  # without the mark it is another object
+    assert _imports(live, monkeypatch, tmp_path, _Scene(other, merlo), [other, merlo])["imported"] == ["1.USVs1"]
+
+
+def _spared(live, monkeypatch, tmp_path, *there) -> bool:
+    """Whether the originals are there for the link: else the proxy of the program comes."""
+    return bool(_imports(live, monkeypatch, tmp_path, _Scene(*there), there)["spared"])
+
+
+def test_a_copy_never_stands_for_its_original(live, tmp_path, monkeypatch):
+    """Blender copies the marks with the object."""
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    assert _spared(live, monkeypatch, tmp_path, muro, merlo)
+    copy = _Original("Muro.001", muro)
+    assert _spared(live, monkeypatch, tmp_path, muro, merlo, copy)
+    assert not _spared(live, monkeypatch, tmp_path, merlo, copy)
+    muro.name = "Muro vecchio"  # the original, whatever it is called
+    assert _spared(live, monkeypatch, tmp_path, muro, merlo, copy)
+    second = _Original("Muro vecchio.001", muro)
+    assert not _spared(live, monkeypatch, tmp_path, merlo, copy, second)
+    copy.name = "Muro"  # chosen by the user
+    assert _spared(live, monkeypatch, tmp_path, merlo, copy, second)
+    assert not _spared(live, monkeypatch, tmp_path, merlo, copy, muro)  # which of the two is not known
+
+
+def test_an_original_renamed_while_nobody_looked_is_not_guessed(live, tmp_path, monkeypatch):
+    """The scene was saved, and the object renamed without the link: it looks like a copy whose original is gone."""
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    _spared(live, monkeypatch, tmp_path, muro, merlo)
+    monkeypatch.setattr(live, "RUN", "another")
+    muro.session_uid, muro.name = 9001, "Muro vecchio"
+    assert not _spared(live, monkeypatch, tmp_path, muro, merlo)
+    muro.name = "Muro"
+    assert _spared(live, monkeypatch, tmp_path, muro, merlo)
+    muro.name = "Muro vecchio"  # from now on it is followed again
+    assert _spared(live, monkeypatch, tmp_path, muro, merlo)
+    monkeypatch.setattr(live, "RUN", "a third")  # and a Blender that gives no number
+    for o in (muro, merlo):
+        o.session_uid = None
+    assert _spared(live, monkeypatch, tmp_path, muro, merlo)
+    muro.name = "Altro"
+    assert not _spared(live, monkeypatch, tmp_path, muro, merlo)
+
+
+def test_the_original_of_another_hypothesis_is_not_marked_again(live, tmp_path, monkeypatch):
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    muro.update(ppg_proposal="p2", ppg_original="Torre", ppg_called="Muro")
+    (tmp_path / "t.glb").write_bytes(b"x")
+    manifest = live.read_manifest
+    other = {"name": "1.USVs2", "file": "t.glb", "sha1": "b", "kind": "proxy", "virtual": True, "objects": ["Torre"], "proposal": "p2"}
+    monkeypatch.setattr(live, "read_manifest", lambda path: (d := manifest(path)) and {**d, "objects": [*d["objects"], other]})
+    assert _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo), [muro, merlo])["spared"] == ["1.USVs2"]
+    assert muro["ppg_proposal"] == "p2"
+
+
+def test_the_timer_follows_a_new_name_without_a_step(live, tmp_path, monkeypatch):
+    """A step of its own after each new name would stand between the user and the undo of it."""
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    live.bpy.context.scene = _Scene(muro, merlo)
+    _imports(live, monkeypatch, tmp_path, live.bpy.context.scene, [muro, merlo])
+    live.STATE.update(manifest=str(tmp_path / "manifest.json"), mtime=(tmp_path / "manifest.json").stat().st_mtime_ns, live=True)
+    muro.name = "Muro vecchio"
+    live._tick()
+    assert muro["ppg_called"] == "Muro vecchio" and live.bpy.ops.ed.undo_push.call_count == 1
+    live.STATE["live"] = False  # the updates of the program are off: the names are followed all the same
+    muro.name = "Muro"
+    live._tick()
+    assert muro["ppg_called"] == "Muro"
+
+
+def test_the_marks_are_one_undo_step(live, tmp_path, monkeypatch):
+    """A property written by a timer outside any step would go with the next undo of the user."""
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo), [muro, merlo])
+    assert muro["ppg_original"] == "Muro" and live.bpy.ops.ed.undo_push.call_count == 1
+    _imports(live, monkeypatch, tmp_path, _Scene(muro, merlo), [muro, merlo])
+    assert live.bpy.ops.ed.undo_push.call_count == 1  # nothing written, no step
+
+
+def test_the_hypothesis_comes_when_its_original_goes(live, tmp_path, monkeypatch):
+    """Nothing else changes: the manifest is the same, the timer sees that an original is gone, or back."""
+    muro, merlo = _Original("Muro"), _Original("Merlo")
+    live.bpy.context.scene = _Scene(muro, merlo)
+    _imports(live, monkeypatch, tmp_path, live.bpy.context.scene, [muro, merlo])
+    live.STATE.update(manifest=str(tmp_path / "manifest.json"), mtime=(tmp_path / "manifest.json").stat().st_mtime_ns, live=True)
+    done, sync = [], live.sync
+    monkeypatch.setattr(live, "sync", lambda *a: done.append(sync(*a)) or done[-1])
+    live._tick()
+    assert not done
+    there = live.bpy.data.collections["PPG Ricostruzioni"].all_objects
+    there.remove(merlo)
+    live._tick()
+    live._tick()
+    assert [d["imported"] for d in done] == [["1.USVs1"]]
+    there.append(merlo)
+    live._tick()
+    assert len(done) == 2 and done[-1]["spared"] == ["1.USVs1"]
 
 
 def test_the_live_script_in_blender(tmp_path):
@@ -200,7 +473,7 @@ def _round(exe, tmp_path, manifest, step, dot):
     cmd = [exe, str(script)] if Path(exe).name.startswith("python") else \
         [exe, "--background", "--factory-startup", "--python-exit-code", "1", "--python", str(script)]
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env=env)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, env=env, close_fds=False)
     line = next((ln for ln in r.stdout.splitlines() if ln.startswith("PPG_RESULT ")), None)
     assert line is not None, (r.stdout + r.stderr)[-3000:]
     return json.loads(line.split(" ", 1)[1])

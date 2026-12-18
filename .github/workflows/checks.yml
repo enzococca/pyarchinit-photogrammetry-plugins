@@ -29,8 +29,8 @@ env:
   PPG_APP_PHOTOCAD: "pyarchinit-photogrammetry[gui,postgis]>=1.7.1"
   # flightplan needs 1.7.4 (context.add_rail_group); its tests never touch the network
   PPG_APP_FLIGHTPLAN: "pyarchinit-photogrammetry[gui,postgis]>=1.7.4"
-  # blender-em 0.2.0 needs 2.1.0 (site hook 3, unit_groups); with an older program its site tests skip
-  PPG_APP_BLENDER_EM: "pyarchinit-photogrammetry[gui,postgis]>=2.1.0"
+  # blender-em 0.4.0 needs 2.4.0 (site hook 3, unit_groups, and the looks of the hypotheses read by io/site_reconstructions)
+  PPG_APP_BLENDER_EM: "pyarchinit-photogrammetry[gui,postgis]>=2.4.0"
   # anomalies needs 2.2.0 (the register of the layers, context.supports("layer-register"))
   PPG_APP_ANOMALIES: "pyarchinit-photogrammetry[gui,postgis]>=2.2.0"
   PPG_NO_UPDATE_CHECK: "1"
@@ -55,7 +55,7 @@ jobs:
   plugins:
     name: tests of ${{ matrix.plugin }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: ${{ matrix.plugin == 'plugins/blender-em' && 120 || 45 }}  # blender-em: ~1800 tests with the real-Blender ones
     strategy:
       fail-fast: false
       matrix:

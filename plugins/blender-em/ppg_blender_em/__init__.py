@@ -4,8 +4,8 @@ in Blender and in the Extended Matrix of EMtools, kept up to date while the work
 * **The matrix is the em.json** that PyArchInit (*Extended Matrix > Esporta sito in em.json*),
   EMStudio or EMtools 1.6 wrote (:mod:`.emjson`), or the one the plugin builds from the PyArchInit database
   (:mod:`.build`); an em.json linked is read, never changed. Its units are paired with the proxies
-  of the chunk (*Strumenti > Proxy 3D delle US*) by the ``node_uuid`` of the US form, or by area,
-  type and number, or by name.
+  of the chunk (*Tools > Archaeology > 3D proxies of the units*) by the ``node_uuid`` of the US form,
+  or by area, type and number, or by name.
 * **The EM project** (:mod:`.scene`): each proxy into ``EM/proxies/<unit>.glb`` named as its node -
   the name EMtools pairs a proxy object with - and the survey into ``RB/<chunk>/<chunk>.glb``,
   shifted by whole metres, with the manifest ``ppg_scene.json``.
@@ -22,6 +22,10 @@ in Blender and in the Extended Matrix of EMtools, kept up to date while the work
 * **Cameras** (:mod:`.cameras`): the aligned cameras in Blender, each with its photo undistorted
   behind it, to model a reconstruction where the photos show it.
 
+* **Reconstructions with the assistant** (:mod:`.recon_pane`): in the Blender opened from here the assistant of the
+  program builds hypotheses on what is missing (:mod:`.recon_tools`, through rust-blender-mcp) and proposes them; the
+  user accepts them as virtual units of the matrix and virtual proxies of the chunk, retouches or discards them.
+
 * **The em.json from PyArchInit** (:mod:`.build`): *Crea l'em.json da PyArchInit...* builds the matrix of the
   site from the US forms of the PyArchInit database connected (units, relations, epochs) and links it to the
   chunk, so the units go to Blender and EMtools without leaving the program.
@@ -36,16 +40,16 @@ from pathlib import Path
 
 from pyarchinit_photogrammetry.plugins import Plugin
 
-from .texts import plural, t
+from .texts import number, plural, t
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 META = "blender_em"  # chunk.meta: the em.json linked and the EM project of the chunk
 LIVE_MS = 2000  # how often the live update looks at the chunk
 
 
 def _number(value, decimals: int = 3) -> str:
     try:
-        return f"{float(value):.{decimals}f}"
+        return number(value, decimals, trim=False)
     except (TypeError, ValueError):
         return ""
 
@@ -53,15 +57,20 @@ def _number(value, decimals: int = 3) -> str:
 def rows_for(chunk, matrix, node_uuids=None) -> list[dict]:
     """The rows of the pane: the units of ``matrix`` with the proxy of the chunk paired to each, then
     the proxies the matrix does not have."""
-    from .emjson import match
+    from .emjson import VIRTUAL, is_hypothesis, match
 
+    guess = t("{0} (ipotesi)", "{0} (hypothesis)")
     entries = list((chunk.meta or {}).get("proxies") or []) if chunk is not None else []
     matches = match(entries, matrix, node_uuids)
     by_unit = {m.unit.id: m for m in matches if m.unit is not None}
     rows = []
 
-    def proxy_text(entry):
+    def volume(entry):
         vol = _number(entry.get("volume_m3"))
+        return t("circa {0}", "about {0}").format(vol) if vol and entry.get("approximate") else vol
+
+    def proxy_text(entry):
+        vol = volume(entry)
         return f"{vol} m³" if vol else t("sì", "yes")
 
     for u in (matrix.units if matrix is not None else []):
@@ -71,16 +80,20 @@ def rows_for(chunk, matrix, node_uuids=None) -> list[dict]:
             e = m.entry
             info.append(t("proxy: {0} m³, {1} m²; tetto {2}-{3} m, fondo {4} m",
                           "proxy: {0} m³, {1} m²; top {2}-{3} m, bottom {4} m").format(
-                _number(e.get("volume_m3")), _number(e.get("area_m2"), 2), _number((e.get("z_top") or [None])[0]),
+                volume(e), _number(e.get("area_m2"), 2), _number((e.get("z_top") or [None])[0]),
                 _number((e.get("z_top") or [None, None])[1]), _number((e.get("z_bottom") or [None])[0])))
+            if e.get("unchecked"):
+                info.append(t("Volume non controllato: il modello è troppo grande per cercare se la superficie attraversa sé stessa",
+                              "Volume not checked: the model is too large to look whether its surface crosses itself"))
         if m is not None and m.warning:
             info.append(t("Abbinato dalla scheda: lo stesso {0}", "Paired by the form: the same {0}").format(m.warning))
-        rows.append({"name": u.name, "tipo": u.tipo, "epoch": u.epoch.name if u.epoch else "",
+        rows.append({"name": u.name, "tipo": guess.format(u.tipo) if is_hypothesis(u) else u.tipo, "epoch": u.epoch.name if u.epoch else "",
                      "proxy": proxy_text(m.entry) if m is not None else "", "node_id": u.id,
                      "color": u.color, "info": "\n".join(info)})
     for m in matches:
         if m.unit is None:
-            rows.append({"name": m.name, "tipo": m.entry.get("tipo") or "", "epoch": "",
+            tipo = str(m.entry.get("tipo") or "")
+            rows.append({"name": m.name, "tipo": guess.format(tipo).strip() if m.entry.get("virtual") or tipo.upper() in VIRTUAL else tipo, "epoch": "",
                          "proxy": proxy_text(m.entry) + (t(" - non nella matrice", " - not in the matrix")
                                                          if matrix is not None else ""),
                          "node_id": None, "info": t("Candidati: {0}", "Candidates: {0}").format(m.problem)
@@ -143,6 +156,7 @@ class BlenderEmPlugin(Plugin):
         self._live_signature = None
         self._matrices: dict[str, tuple] = {}  # path -> (mtime, Matrix)
         self._busy_signal = None
+        self._quit_signal = None
         self._commands: dict[str, str] = {}  # cmd_id -> the unit EMtools is asked to make a proxy of
 
     # ------------------------------------------------------------------ activation
@@ -172,7 +186,9 @@ class BlenderEmPlugin(Plugin):
         if hook >= 3:  # program 2.1.0: the epochs colour the unit volumes on the web site
             context.add_site_contributions(self.site_contributions, with_site=True)
         if context.window is not None:
-            self._install_pane()
+            self._install_pane(hook=hasattr(context, "add_assistant_tools"))
+            if self.pane.recon.hook:  # program 2.4.0: the assistant takes the tools of the plugins
+                context.add_assistant_tools(self.pane.recon.steps.tools)
             context.on_refresh(self.refresh_pane)
             context.add_tree_items(self._tree_items)
             from PySide6.QtCore import QTimer
@@ -198,12 +214,61 @@ class BlenderEmPlugin(Plugin):
                 signal.disconnect(self._busy)
             except (RuntimeError, TypeError):
                 pass
+        signal, self._quit_signal = self._quit_signal, None
+        if signal is not None:
+            try:
+                signal.disconnect(self._end_blender)
+            except (RuntimeError, TypeError):
+                pass
+        self._end_blender()
         self.pane = None
 
-    def _install_pane(self) -> None:
+    def _end_blender(self) -> None:
+        """The plugin is released, or the program closes: the server of Blender ends. Blender stays open: it is of the user,
+        with whatever is in it."""
+        if self.pane is not None and self.pane.recon is not None:
+            self.pane.recon.close_section()
+            self.pane.recon.steps.link.close()
+
+    def _reconstructions(self, hook: bool):
+        """The section of the reconstructions, with the steps behind it."""
+        from .recon_link import Link
+        from .recon_pane import ReconSection
+        from .recon_steps import Project, Steps
+
+        def project():
+            chunk = self._chunk()
+            folders = self.folders(chunk) if chunk is not None else None
+            return Project(chunk, folders, self.matrix(chunk), self.context.app.document, self.matrix) if folders is not None else None
+
+        link = Link(lambda: self.context.data_dir)  # one Blender for each EM project, and one server
+        steps = Steps(project, link, self.context.settings, self.context.save_settings, self._asked, lambda: section.proposed(),
+                      lambda: getattr(self.context.window, "pa", None))
+        section = ReconSection(self, steps, hook)
+        link.changed = section.link_changed
+        return section
+
+    def _asked(self) -> tuple[str, str, str]:
+        """The request of the user the assistant is answering, its provider and its model; "" for what is not known. The program
+        gives a plugin no more than the document: they are read from its conversation, where the request is written before the tools
+        are asked for."""
+        from .recon_steps import REQUEST
+
+        talk = getattr(getattr(self.context.window, "assistant", None), "assistant", None)
+        turns, provider = list(getattr(talk, "history", None) or []), getattr(talk, "provider", None)
+        request = next((str(x.text) for x in reversed(turns) if getattr(x, "role", "") == "user"), "")
+        return request[:REQUEST], str(getattr(provider, "kind", "") or ""), str(getattr(provider, "model", "") or "")
+
+    def _install_pane(self, hook: bool = False) -> None:
         from .pane import BlenderEmPane
 
         self.pane = BlenderEmPane()
+        self.pane.add_reconstructions(self._reconstructions(hook))
+        from PySide6.QtWidgets import QApplication
+
+        if QApplication.instance() is not None:
+            self._quit_signal = QApplication.instance().aboutToQuit
+            self._quit_signal.connect(self._end_blender)
         self.context.add_pane(self.pane, t("Blender ed EMtools", "Blender and EMtools"), "model", area="right")
         self.pane.link_requested.connect(self.link_emjson)
         self.pane.build_requested.connect(self.build_emjson)
@@ -283,11 +348,11 @@ class BlenderEmPlugin(Plugin):
     def matrix(self, chunk):
         """The matrix of the chunk: its em.json (read again when it changes), else the snapshot EMtools
         sent; None without either."""
-        from .emjson import EmJsonError, load
+        from .emjson import EmJsonError, load, stamp
 
         path = self._resolve(chunk, self.linked(chunk), "emjson") if chunk is not None else None
         if path is not None and path.exists():
-            mtime = path.stat().st_mtime_ns
+            mtime = stamp(path)  # of the overlay of the reconstructions too
             cached = self._matrices.get(str(path))
             if cached is None or cached[0] != mtime:
                 try:
@@ -368,25 +433,30 @@ class BlenderEmPlugin(Plugin):
 
     # ------------------------------------------------------------------ the pane
     def refresh_pane(self) -> None:
+        from .emjson import is_hypothesis
+
         if self.pane is None:
             return
         chunk = self._chunk()
         matrix = self.matrix(chunk)
         stored = self.linked(chunk)
         lines = []
+        units = matrix.units if matrix is not None else []
+        dug = [u for u in units if not is_hypothesis(u)]
+        guessed = t("; a parte, {0} ipotesi", "; apart, {0} {1}").format(len(units) - len(dug), plural(len(units) - len(dug), "hypothesis", "hypotheses")) \
+            if len(dug) < len(units) else ""
         emjson = self._resolve(chunk, stored, "emjson") if chunk is not None else None
         if emjson is not None:
             if matrix is not None and matrix.path is not None:
                 lines.append(t("em.json: {0} - grafo «{1}», {2} {3}, {4} {5}",
                                "em.json: {0} - graph '{1}', {2} {3}, {4} {5}").format(
-                    emjson.name, matrix.name, len(matrix.units), plural(len(matrix.units), t("unità", "unit"),
-                                                                         t("unità", "units")),
-                    len(matrix.epochs), plural(len(matrix.epochs), t("epoca", "epoch"), t("epoche", "epochs"))))
+                    emjson.name, matrix.name, len(dug), plural(len(dug), t("unità", "unit"), t("unità", "units")),
+                    len(matrix.epochs), plural(len(matrix.epochs), t("epoca", "epoch"), t("epoche", "epochs"))) + guessed)
             else:
                 lines.append(t("em.json non leggibile: {0}", "em.json not readable: {0}").format(emjson))
         elif matrix is not None:
             lines.append(t("Matrice di EMtools (sync): grafo «{0}», {1} unità",
-                           "EMtools' matrix (sync): graph '{0}', {1} units").format(matrix.name, len(matrix.units)))
+                           "EMtools' matrix (sync): graph '{0}', {1} units").format(matrix.name, len(dug)) + guessed)
         else:
             lines.append(t("Nessun em.json collegato: i proxy prendono il nome del programma (US12, USM3). "
                            "Crea em.json da PyArchInit... lo costruisce dal database collegato; PyArchInit lo scrive "
@@ -400,6 +470,8 @@ class BlenderEmPlugin(Plugin):
         self.pane.set_matrix("\n".join(lines))
         self.pane.set_rows(rows_for(chunk, matrix, self.form_uuids(chunk)) if chunk is not None else [])
         self._show_status()
+        if self.pane.recon is not None:
+            self.pane.recon.refresh()
 
     def _show_status(self, extra: str = "") -> None:
         if self.pane is None:
@@ -448,6 +520,12 @@ class BlenderEmPlugin(Plugin):
         from pyarchinit_photogrammetry.gui.dialogs import message
 
         message(window, kind, self.title, text, details)
+
+    def _confirm(self, text: str, yes: str) -> bool:
+        """Whether the user wants it: ``yes`` is the word of the button (a non-native box of the program)."""
+        from pyarchinit_photogrammetry.gui.dialogs import choice
+
+        return choice(self.context.window, "question", self.title, text, [yes], 0, t("Annulla", "Cancel")) == 0
 
     def link_emjson(self) -> None:
         chunk = self._chunk()
@@ -610,10 +688,10 @@ class BlenderEmPlugin(Plugin):
             return
         if not (chunk.meta or {}).get("proxies") and (chunk.product_path("model") is None
                                                       or not chunk.product_path("model").exists()):
-            self._message("warning", t("Il chunk non ha proxy delle US né un modello: crea i proxy (Strumenti > Proxy 3D "
-                                       "delle US) o costruisci il modello.",
-                                       "The chunk has no unit proxies and no model: make the proxies (Tools > 3D proxies "
-                                       "of the units) or build the model."))
+            self._message("warning", t("Il chunk non ha proxy delle US né un modello: crea i proxy (Strumenti > Archeologia > "
+                                       "Proxy 3D delle US) o costruisci il modello.",
+                                       "The chunk has no unit proxies and no model: make the proxies (Tools > Archaeology > "
+                                       "3D proxies of the units) or build the model."))
             return
         folders = self.folders(chunk, ask=True)
         if folders is None:
@@ -640,19 +718,30 @@ class BlenderEmPlugin(Plugin):
     def open_blender(self) -> None:
         from . import blender
 
+        recon = self.pane.recon if self.pane is not None else None
+
         def go(report):
             folders = self.folders(self._chunk())
+            follows = recon is not None and recon.hook and folders is not None
+            there = recon.steps.link.blender_of(folders) if follows else None
+            if there is not None:  # a second one on the same .blend would write over the first
+                self._show_status(t("Blender è già aperto su questo progetto", "Blender is already open on this project"))
+                if there is not recon.steps.link.process or recon.steps.link.state in ("off", "failed"):
+                    recon.steps.link.follow(there, folders)
+                return
             blends = sorted(Path(folders.base).glob("*.blend"), key=lambda p: p.stat().st_mtime, reverse=True) \
                 if folders is not None else []
             emtools = bool(self.matrix(self._chunk()) is not None and not blends)
             try:
-                blender.launch(report["manifest"], self.context.settings.get("blender"),
+                process = blender.launch(report["manifest"], self.context.settings.get("blender"),
                                blends[0] if blends else None, emtools=emtools)
             except (RuntimeError, OSError) as exc:
                 self._message("warning", str(exc))
                 return
             self._show_status(t("Blender avviato su {0}", "Blender started on {0}").format(
                 blends[0].name if blends else report["manifest"]))
+            if follows and process is not None:
+                recon.steps.link.follow(process, folders)
             if not self.context.settings.get("live"):
                 self.set_live(True)  # Blender follows: so does the program
 
@@ -687,26 +776,32 @@ class BlenderEmPlugin(Plugin):
         self.context.mark_modified()
         self.refresh_pane()
 
-    def take_from_blender(self, quiet: bool = False) -> dict | None:
-        """The proxies sent from Blender (*Invia al programma*) into the chunk, with their measures."""
-        from . import inbox
+    def take_from_blender(self, quiet: bool = False, project=None) -> dict | None:
+        """The proxies sent from Blender (*Invia al programma*) into the chunk, with their measures, and the looks for the web site baked
+        there beside their proxies (:mod:`.site_look`). ``project``: the one
+        (:class:`.recon_steps.Project`) they are of, when another may be open by now: then nothing is shown."""
+        from . import inbox, site_look
 
-        chunk = self._chunk()
-        folders = self.folders(chunk) if chunk is not None else None
+        chunk = project.chunk if project is not None else self._chunk()
+        folders = project.folders if project is not None else self.folders(chunk) if chunk is not None else None
         if folders is None:
             if not quiet:
                 self._message("warning", t("Il chunk non ha un progetto EM: esportalo prima.",
                                            "The chunk has no EM project: export it first."))
             return None
-        if not inbox.pending(folders):
+        if not inbox.pending(folders) and not site_look.pending_looks(folders):
             if not quiet:
                 self._message("info", t("Nessun proxy mandato da Blender (in Blender: pannello PPG, Invia al programma).",
                                         "No proxy sent from Blender (in Blender: PPG panel, Invia al programma)."))
             return None
-        report = inbox.take(chunk, folders, self.matrix(chunk))
-        if report["taken"]:
+        document = project.document if project is not None else self.context.app.document
+        report = inbox.take(chunk, folders, self.matrix(chunk), chunks=list(document.chunks))
+        if report["taken"] or report.get("looks"):
             self._proxies_changed(chunk)
         text = self._take_text(report)
+        if project is not None and not self.pane.recon.open_on(project):
+            self.context.log.info("%s", text)
+            return report
         self._show_status(text)
         if not quiet or report["errors"]:
             self._message("info" if not report["errors"] else "warning", t("Proxy da Blender", "Proxies from Blender"),
@@ -723,9 +818,17 @@ class BlenderEmPlugin(Plugin):
             lines.append(t("Sostituiti: {0}", "Replaced: {0}").format(", ".join(report["replaced"])))
         if report.get("open"):
             lines.append(t("Non chiusi, senza volume: {0}", "Not closed, no volume: {0}").format(", ".join(report["open"])))
+        if report.get("approximate"):
+            lines.append(t("Parti che si compenetrano o con le facce rovesciate, volume stimato: {0}",
+                           "Parts that overlap or are inside out, estimated volume: {0}").format(", ".join(report["approximate"])))
+        if report.get("unchecked"):
+            lines.append(t("Volume non controllato, il modello è troppo grande per cercare se la superficie attraversa sé stessa: {0}",
+                           "Volume not checked, the model is too large to look whether its surface crosses itself: {0}").format(", ".join(report["unchecked"])))
         if report.get("republish"):
             lines.append(t("Da ripubblicare in PyArchInit: {0}", "To publish again in PyArchInit: {0}").format(
                 ", ".join(report["republish"])))
+        if report.get("looks"):
+            lines.append(t("Aspetto per il sito: {0}", "Look for the web site: {0}").format(", ".join(report["looks"])))
         for name, reason in (report.get("errors") or {}).items():
             lines.append(t("{0} non letto: {1}", "{0} not read: {1}").format(name, reason))
         return "\n".join(lines)
@@ -774,6 +877,8 @@ class BlenderEmPlugin(Plugin):
             (self._timer.start if on else self._timer.stop)()
 
     def _signature(self, chunk):
+        from .emjson import stamp
+
         if chunk is None:
             return None
         sig = []
@@ -784,7 +889,7 @@ class BlenderEmPlugin(Plugin):
         model = chunk.product_path("model")
         sig.append(("model", str(model), model.stat().st_mtime_ns if model is not None and model.exists() else 0))
         emjson = self._resolve(chunk, self.linked(chunk), "emjson")
-        sig.append(("emjson", str(emjson), emjson.stat().st_mtime_ns if emjson is not None and emjson.exists() else 0))
+        sig.append(("emjson", str(emjson), stamp(emjson) if emjson is not None else 0))
         sig.append(("snapshot", id(self.snapshot)))
         return tuple(sig)
 
@@ -993,7 +1098,7 @@ class BlenderEmPlugin(Plugin):
 
             taken = inbox.take(chunk, folders, matrix)
             print(self._take_text(taken) or "nothing sent from Blender")
-            if taken["taken"]:
+            if taken["taken"] or taken["looks"]:
                 doc.save()
             return 0 if not taken["errors"] else 1
         report = scene.export_project(chunk, folders, matrix, survey=not a.no_survey,

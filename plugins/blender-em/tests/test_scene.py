@@ -175,3 +175,26 @@ def test_the_proxy_of_a_unit_drawn_on_an_elevation(tmp_path):
     assert scene.proxy_start(chunk, SimpleNamespace(us="78", tipo="US", area="1"), shift) == {}
     chunk.meta["elevations"][0]["crs"] = "EPSG:32632"  # left in another system: not placed
     assert scene.proxy_start(chunk, unit, shift) == {}
+
+
+def test_the_photographs_are_written_as_they_are(tmp_path):
+    """A textured model is no metal and nothing darkens its pictures: in a light of Blender's the remains would be nearly black."""
+    import walls
+
+    chunk = walls.site(tmp_path, [(walls.upright(0, 0, 0, 0), 2, 1.5, walls.masonry(2, 1.5, 0.01)), (walls.upright(4, 0, 0, 0), 2, 1, walls.masonry(2, 1, 0.01))],
+                       walls.box(0, 0, 0, 2, 0.6, 1.5))
+    folders = scene.project_folders(tmp_path / "EM")
+    scene.export_project(chunk, folders)
+    gltf, _ = _glb(next(folders.survey.rglob("*.glb")))
+    assert len(gltf["materials"]) == 2 and len(gltf["images"]) == 2
+    for m in gltf["materials"]:
+        pbr = m["pbrMetallicRoughness"]
+        assert "baseColorTexture" in pbr and pbr["metallicFactor"] == 0 and pbr.get("baseColorFactor", [1, 1, 1, 1]) == [1, 1, 1, 1]
+        assert pbr.get("roughnessFactor", 1) >= 0.8
+    # the one an earlier version wrote is written again
+    path = folders.base / scene.MANIFEST
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    survey = next(o for o in doc["objects"] if o["kind"] == "survey")
+    survey["source"] = [x for x in survey["source"] if x != scene.SURVEY_VERSION]
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    assert survey["name"] in scene.export_project(chunk, folders)["written"]

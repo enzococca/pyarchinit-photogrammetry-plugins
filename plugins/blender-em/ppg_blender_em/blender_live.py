@@ -19,6 +19,11 @@ here by itself.
   description each in ``ppg_inbox`` beside the manifest, which the program takes as the proxies of
   their units. When the program writes them again, the objects sent are *adopted* - they stay as
   they are, followed again by the link - instead of being imported a second time.
+* The hypotheses have two looks, *Ipotesi* and *Realistico*: the manifest says which is on and what each is made of, and
+  ``blender_look.py``, beside this file, makes the materials and puts them on; ``blender_day.py`` hides the proxies of what the model
+  shows meanwhile, and lights a scene that has no light.
+* What the program asks through ``ppg_ask``, beside the manifest, is answered: whether the look is on, the picture of the view
+  (``blender_view.py``), the *Realistico* look of a hypothesis baked for the web site of the program (``blender_bake.py``).
 * The cameras of the manifest go into ``PPG Camere``, with their pose, focal length, principal point
   and the undistorted photo behind each: looking through one, the proxies lie on the photo.
 
@@ -26,24 +31,55 @@ Only bpy and the Python of Blender: nothing of pyarchinit-photogrammetry is impo
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
 import time
+import uuid
 
 import bpy
 
 FORMAT = "ppg-blender-em"
 COLLECTIONS = {"proxy": "PPG Proxy", "survey": "PPG Rilievo", "camera": "PPG Camere"}
+RECONSTRUCTIONS, CONTEXT = "PPG Ricostruzioni", "PPG Contesto ambientale"  # where the assistant builds
 INBOX = "ppg_inbox"  # beside the manifest: what Blender sends back to the program
+# on an object of a hypothesis: which one, its name then, its name at the last look and the number Blender gives it, in this
+# run. Blender copies them with the object: a copy says the name and the number of its original
+PROPOSAL, ORIGINAL, CALLED, NUMBER = "ppg_proposal", "ppg_original", "ppg_called", "ppg_number"
+RUN = uuid.uuid4().hex[:8]
+ASK = "ppg_ask"  # beside the manifest: what the program asks, and the answers
 INTERVAL = 1.0  # seconds between two looks at the manifest
 STATE = {"manifest": "", "mtime": None, "revision": None, "live": True, "log": [], "detached": [],
-         "counts": {}, "error": ""}
+         "counts": {}, "error": "", "hypotheses": [], "standing": [],
+         "looks": {}, "put": None, "put_on": None, "said": []}  # the looks of the manifest, the one put on last, what was said of them
 
 
 def log(text: str) -> None:
     STATE["log"] = (STATE["log"] + [time.strftime("%H:%M:%S ") + text])[-12:]
     print("[ppg]", text)
+
+
+def _beside(*modules: str):
+    """The last of the ``modules``, from the folder of this file; None, and said, when they are not there (this file alone, pasted in the
+    editor)."""
+    here = [os.path.dirname(os.path.abspath(f)) for f in (globals().get("__file__"), *(t.filepath for t in getattr(bpy.data, "texts", ()))) if f]
+    folder = next((f for f in here if os.path.isfile(os.path.join(f, modules[-1] + ".py"))), None)
+    if folder is None:
+        log(f"{modules[-1]}.py is not beside this script: what it does is not done")
+        return None
+    import importlib
+
+    for name in modules:  # run again, after an update of the plugin
+        sys.modules.pop(name, None)
+    sys.path.insert(0, folder)
+    try:
+        return importlib.import_module(modules[-1])
+    except Exception as exc:  # noqa: BLE001 - another version of Blender: the rest of the link goes on
+        log(f"{modules[-1]}.py does not load: {exc}. What it does is not done")
+        return None
+    finally:
+        sys.path.remove(folder)
 
 
 def read_manifest(path: str) -> dict | None:
@@ -183,9 +219,23 @@ def set_shift(scene, manifest: dict) -> None:
                 scene.BL_epsg = str(manifest["epsg"])
 
 
+def _undo_step(message: str) -> None:
+    """Close an undo step on what the link has just changed: a timer makes none by itself, and the next undo
+    would take it back with the work of somebody else. Where the context allows none, the sync stands."""
+    try:
+        windows = list(getattr(bpy.context.window_manager, "windows", None) or [])
+        with bpy.context.temp_override(window=windows[0]) if windows else contextlib.nullcontext():
+            done = bpy.ops.ed.undo_push.poll() and "FINISHED" in bpy.ops.ed.undo_push(message=message)
+        if not done:
+            log("no undo step after the sync: Blender does not allow it now")
+    except Exception as exc:  # noqa: BLE001 - the objects are in place, with or without their step
+        log(f"no undo step after the sync: {exc}")
+
+
 def sync(path: str, scene=None) -> dict:
     """Bring the scene up to the manifest at ``path``. Returns what happened: ``imported``,
-    ``updated``, ``kept``, ``removed``, ``detached`` (changed in Blender: left as they are)."""
+    ``updated``, ``kept``, ``removed``, ``detached`` (changed in Blender: left as they are), ``spared`` (hypotheses whose
+    own objects are all in PPG Ricostruzioni: their proxy, the same shape again, stays out until one is gone)."""
     scene = scene or bpy.context.scene
     manifest = read_manifest(path)
     if manifest is None:
@@ -194,14 +244,20 @@ def sync(path: str, scene=None) -> dict:
     STATE["error"] = ""
     base = os.path.dirname(os.path.abspath(path))
     have = managed(scene)
-    done = {"imported": [], "updated": [], "kept": [], "removed": [], "detached": [], "adopted": []}
-    wanted = set()
+    done = {"imported": [], "updated": [], "kept": [], "removed": [], "detached": [], "adopted": [], "spared": []}
+    wanted, left, marked = set(), 0, False  # left: the objects detached now, and not by a sync before
+    _follow()
+    known = {r["proposal"] for r in manifest.get("objects") or [] if r.get("proposal")}
     for record in manifest.get("objects") or []:
         rel, sha1 = record.get("file"), record.get("sha1") or ""
         if not rel:
             continue
-        wanted.add(rel)
         objs = have.get(rel, [])
+        if record.get("virtual") and _standing(record, known):
+            marked = _mark(record, known) or marked
+            done["spared"].append(record.get("name") or rel)
+            continue  # not wanted: a copy that came before goes away below
+        wanted.add(rel)
         if objs and all(o.get("ppg_sha1") == sha1 for o in objs):
             done["kept"].append(record.get("name") or rel)
             continue
@@ -214,6 +270,7 @@ def sync(path: str, scene=None) -> dict:
             done["adopted"].append(record.get("name") or rel)
             continue
         if any(_edited(o) for o in objs):
+            left += sum(not o.get("ppg_detached") for o in objs)
             for o in objs:
                 o["ppg_detached"] = True
             done["detached"].append(record.get("name") or rel)
@@ -245,6 +302,7 @@ def sync(path: str, scene=None) -> dict:
         if rel in wanted:
             continue
         if any(_edited(o) for o in objs):
+            left += sum(not o.get("ppg_detached") for o in objs)
             for o in objs:
                 o["ppg_detached"] = True
             done["detached"].append(objs[0].name)
@@ -252,23 +310,155 @@ def sync(path: str, scene=None) -> dict:
             done["removed"].append(objs[0].name)
             _remove(objs)
     set_shift(scene, manifest)
+    hypotheses = [r for r in manifest.get("objects") or [] if r.get("virtual")]
+    STATE.update(hypotheses=hypotheses, standing=[_standing(r, known) for r in hypotheses])
+    STATE["looks"] = {"said": manifest.get("looks") or {}, "base": base}
+    try:
+        looked = put_look(scene)
+    except Exception as exc:  # noqa: BLE001 - the objects of the manifest are in place, with or without a look
+        looked = ""
+        log(f"the look was not put on: {exc}")
     done["cameras"] = sync_cameras(scene, manifest, base)
     STATE.update(manifest=path, revision=manifest.get("revision"), detached=done["detached"],
                  counts={k: len(v) for k, v in done.items()})
-    changed = {k: v for k, v in done.items() if v and k not in ("kept", "cameras")}
+    changed = {k: v for k, v in done.items() if v and k not in ("kept", "cameras", "spared")}
     if changed:
         log(f"revision {manifest.get('revision')}: " + "; ".join(f"{k} {', '.join(v)}" for k, v in changed.items()))
+    if left or marked or {*changed} - {"detached"} or any(done["cameras"].values()):
+        _undo_step("PPG: update from the program")
+    elif looked:
+        _undo_step(looked)
     return done
+
+
+def put_look(scene) -> str:
+    """The look the manifest asks for on the hypotheses of the scene; what was put on already is looked after, as the shapes
+    change. The name of a step of undo when it is another look than before, "" when it is not: what is only looked after has none,
+    as :func:`_follow`. A look the user took back with Ctrl+Z is left so."""
+    if LOOKS is None or not STATE["looks"]:
+        return ""
+    looks, want = STATE["looks"]["said"], LOOKS.told(STATE["looks"]["said"])
+    which = getattr(scene, "session_uid", scene.name)  # in a scene copied with a look on it, nothing was taken back
+    there, before = LOOKS.read(scene), STATE["put"] if STATE["put_on"] == which else None
+    if before is not None and LOOKS.same(before, want) and not LOOKS.same(there, want):
+        return ""
+
+    def say(text: str) -> None:
+        if text not in STATE["said"]:
+            STATE["said"].append(text)
+            log(text)
+
+    if before is None or not LOOKS.same(before, want):
+        STATE["said"] = []
+    known = {r["proposal"] for r in [*STATE["hypotheses"], *(looks.get("proposals") or [])] if r.get("proposal")}
+    LOOKS.put(scene, looks, STATE["looks"]["base"], lambda r: _found(r, known), mesh_signature, say)
+    _look_around(scene, want["on"], say)
+    STATE.update(put=want, put_on=which)
+    if there != want:
+        scene[LOOKS.ASPECT] = json.dumps(want, sort_keys=True)
+    if LOOKS.same(there, want):
+        return ""
+    LOOKS.views(want["on"])
+    name = "Realistico" if want["on"] else "Ipotesi"
+    log(f"look: {name}")
+    return f"PPG: {name}"
+
+
+def _look_around(scene, on: bool, say) -> None:
+    """The proxies and the light of the scene while *Realistico* is ``on`` (``blender_day.py``), never the proxy of a hypothesis; the line where the
+    hypotheses meet the remains, when their material has one (``blender_edge.py``)."""
+    if AROUND is None:
+        return
+    virtual, built = {r.get("file") for r in STATE["hypotheses"]}, {*_originals()}
+    for what, do in (("the proxies", lambda: AROUND.proxies(scene, on, mesh_signature, lambda o: o.get("ppg_file") in virtual or o in built)),
+                     ("the light", lambda: AROUND.daylight(scene, on)),
+                     ("the joints", lambda: LOOKS.blender_edge.put(scene, AROUND.models(scene) if on else [], mesh_signature, say))):
+        try:
+            do()
+        except Exception as exc:  # noqa: BLE001 - the look is on all the same
+            say(f"{what} of the scene stay as they are: {exc}")
+
+
+def _opened(*_args) -> None:
+    """Another file is open: its looks are not those put on here."""
+    STATE.update(put=None, said=[])
 
 
 def _safe(name: str) -> str:
     return "".join("_" if c in '\\/:*?"<>|' else c for c in name).strip(" .") or "proxy"
 
 
+def _is_in(obj, collection: str) -> bool:
+    """Whether an object is in a collection of this name, or in one inside it."""
+    found = bpy.data.collections.get(collection)
+    return found is not None and any(o == obj for o in found.all_objects)
+
+
+def _originals() -> list:
+    found = bpy.data.collections.get(RECONSTRUCTIONS)
+    return list(found.all_objects) if found is not None else []
+
+
+def _follow() -> None:
+    """The marks of the originals say how they are called now: a new name is of the original when the number is its own, and
+    never of a copy. Without a step of undo, which would stand between the user and the undo of the new name: one that takes
+    the marks back takes the name back too."""
+    for o in _originals():
+        if not o.get(PROPOSAL) or getattr(o, "library", None) is not None:
+            continue
+        uid = getattr(o, "session_uid", None)
+        number = f"{RUN}:{uid}" if uid is not None else None
+        if number is not None and o.get(NUMBER) == number:
+            if o.get(CALLED) != o.name:
+                o[CALLED] = o.name
+        elif o.name in (o.get(CALLED), o.get(ORIGINAL)):  # the scene was opened again, or the user gave it the name back
+            if o.get(CALLED) != o.name:
+                o[CALLED] = o.name
+            if number is not None:
+                o[NUMBER] = number
+
+
+def _sure(obj) -> bool:
+    return obj.name in (obj.get(ORIGINAL), obj.get(CALLED))
+
+
+def _found(record: dict, known) -> dict:
+    """The originals of a hypothesis that are in the reconstructions, by their name in the proposal; those of which two
+    objects, or only a copy, may be the one are left out. ``known``: the proposals of the manifest, whose objects are not for
+    others. The program has the same rule (``recon_originals.py``)."""
+    there, key, out = _originals(), record.get("proposal"), {}
+    for name in record.get("objects") or ():
+        mine = [o for o in there if key and o.get(PROPOSAL) == key and o.get(ORIGINAL) == name]
+        sure = [o for o in mine if _sure(o)]
+        if not mine:  # not marked yet
+            sure = [o for o in there if o.name == name and not (o.get(PROPOSAL) in known and _sure(o))]
+        if len(sure) == 1:
+            out[name] = sure[0]
+    return out
+
+
+def _standing(record: dict, known=()) -> bool:
+    """Whether every object a hypothesis was built of is in the reconstructions, also with another name."""
+    return bool(record.get("objects")) and len(_found(record, known)) == len({*record["objects"]})
+
+
+def _mark(record: dict, known=()) -> bool:
+    """The originals of a hypothesis marked as such, to be known under another name too. Whether a mark was written."""
+    written = False
+    for name, o in _found(record, known).items() if record.get("proposal") else ():
+        if o.get(PROPOSAL) != record["proposal"]:
+            o[PROPOSAL], o[ORIGINAL], o[CALLED] = record["proposal"], name, o.name
+            written = True
+    if written:
+        _follow()  # their numbers
+    return written
+
+
 def send(objects, path: str, scene=None) -> list[str]:
     """The ``objects`` to the program, each a glTF in ``ppg_inbox`` beside the manifest at ``path``
     (Y-up and shifted, as the files of the project) with a description: the program takes them as the
-    proxies of their units, with their volume. The names sent."""
+    proxies of their units, with their volume. An object of the reconstructions, or of the context, is said
+    to be one: it is never the proxy of a unit that was dug, whatever its name. The names sent."""
     import json as _json
     from datetime import datetime, timezone
 
@@ -277,7 +467,7 @@ def send(objects, path: str, scene=None) -> list[str]:
     os.makedirs(folder, exist_ok=True)
     view = bpy.context.view_layer
     before = [o for o in view.objects if o.select_get()], view.objects.active
-    sent = []
+    sent, hidden = [], []
     try:
         for obj in objects:
             if obj.type != "MESH":
@@ -285,13 +475,17 @@ def send(objects, path: str, scene=None) -> list[str]:
             stem = os.path.join(folder, _safe(obj.name))
             for o in view.objects:
                 o.select_set(False)
+            if obj.hide_get():  # one that is hidden is not selected, and the file would be empty
+                hidden.append(obj)
+                obj.hide_set(False)
             obj.select_set(True)
             view.objects.active = obj
             part = stem + ".part.glb"
             bpy.ops.export_scene.gltf(filepath=part, export_format="GLB", use_selection=True, export_apply=True,
-                                      export_yup=True)
+                                      export_yup=True, export_materials="NONE")  # the same file whatever its look
             os.replace(part, stem + ".glb")
             info = {"name": obj.name, "node_id": obj.get("ppg_node_id"), "kind": "proxy",
+                    "recon": _is_in(obj, RECONSTRUCTIONS), "context": _is_in(obj, CONTEXT),
                     "shift": list(scene.get("ppg_shift", [0.0, 0.0, 0.0])),
                     "sent": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     "blender": bpy.app.version_string}
@@ -303,6 +497,8 @@ def send(objects, path: str, scene=None) -> list[str]:
     finally:
         for o in view.objects:
             o.select_set(o in before[0])
+        for o in hidden:
+            o.hide_set(True)
         view.objects.active = before[1]
     if sent:
         log("sent to the program: " + ", ".join(sent))
@@ -405,24 +601,91 @@ def load_in_emtools(path: str) -> str:
         f"EMtools did not load {os.path.basename(emjson)}"
 
 
+def _asked() -> list[str]:
+    """The questions of the program that wait for an answer."""
+    folder = os.path.join(os.path.dirname(STATE.get("manifest") or ""), ASK)
+    try:
+        return sorted(os.path.join(folder, f) for f in os.listdir(folder) if f.endswith(".json")) if STATE.get("manifest") else []
+    except OSError:
+        return []
+
+
+def _waited(stem: str) -> bool:
+    """Whether the program still waits for the answer: it takes ``<id>.wait`` away when it gives up."""
+    return os.path.exists(stem + ".wait")
+
+
+def _answer(question: str) -> None:
+    """One of them: what it asks for is ready when the manifest written before it has been followed."""
+    stem = question[:-len(".json")]
+    with open(question, encoding="utf-8") as f:
+        asked = json.load(f)
+    os.remove(question)  # another Blender on the same project finds it no more
+    if float(asked.get("until") or 0) < time.time():
+        return
+    try:
+        if not STATE.get("live"):
+            said = {"error": "off"}
+        elif asked.get("what") == "look":
+            said = {"on": bool((STATE["put"] or {}).get("on")), "kept": STATE["said"]}
+        elif asked.get("what") == "picture" and VIEW is not None:
+            said = VIEW.picture(int(asked["size"]), stem + ".npy", lambda: _waited(stem))
+        elif asked.get("what") == "bake" and BAKE is not None:
+            said = BAKE.bake([str(n) for n in asked["objects"]], str(asked["glb"]), str(asked["png"]),
+                             int(asked.get("faces") or 19000), int(asked.get("side") or 1024))
+        else:
+            said = {"error": f"{asked.get('what')}?"}
+    except Exception as exc:  # noqa: BLE001 - who asked says it
+        said = {"error": f"{type(exc).__name__}: {exc}"}
+    if not _waited(stem):
+        return
+    with open(stem + ".part", "w", encoding="utf-8") as f:
+        json.dump(said, f)
+    os.replace(stem + ".part", stem + ".out")
+
+
 def _tick():
-    """The timer: the manifest again when it changed (its modification time)."""
+    """The timer: what the manifest says, then what the program asked before that."""
+    asked = _asked()
+    _follow_manifest()
+    for question in asked:
+        try:
+            _answer(question)
+        except Exception as exc:  # noqa: BLE001 - the timer must not die; who asked has gone, and its folder too
+            log(f"a question of the program was not answered: {exc}")
+    return INTERVAL
+
+
+def _follow_manifest() -> None:
+    """The manifest again when it changed (its modification time), or when the objects of a hypothesis went, or came back: its
+    proxy takes their place, or leaves it."""
     path = STATE.get("manifest")
+    try:
+        _follow()
+    except Exception as exc:  # noqa: BLE001 - the timer must not die
+        log(f"the objects of the hypotheses were not followed: {exc}")
     if not STATE.get("live") or not path:
-        return INTERVAL
+        return
     try:
         mtime = os.stat(path).st_mtime_ns
     except OSError:
-        return INTERVAL
-    if mtime != STATE.get("mtime"):
-        STATE["mtime"] = mtime
+        return
+    known = {r["proposal"] for r in STATE["hypotheses"] if r.get("proposal")}
+    standing = [_standing(r, known) for r in STATE["hypotheses"]]
+    if mtime != STATE.get("mtime") or standing != STATE["standing"]:
+        STATE["mtime"], STATE["standing"] = mtime, standing
         try:
             sync(path)
         except Exception as exc:  # noqa: BLE001 - the timer must not die
             STATE["error"] = str(exc)
             log(f"error: {exc}")
+            _undo_step("PPG: update from the program, interrupted")  # what was done before the error
         _redraw()
-    return INTERVAL
+    else:
+        try:
+            put_look(bpy.context.scene)
+        except Exception as exc:  # noqa: BLE001 - the timer must not die
+            log(f"the look was not looked after: {exc}")
 
 
 def _redraw() -> None:
@@ -436,8 +699,16 @@ def start(path: str) -> None:
     """Follow the manifest at ``path`` (the timer survives the opening of another .blend)."""
     STATE["manifest"] = os.path.abspath(path)
     STATE["mtime"] = None
+    if _opened.__name__ not in [getattr(f, "__name__", "") for f in bpy.app.handlers.load_post]:
+        bpy.app.handlers.load_post.append(bpy.app.handlers.persistent(_opened))
     if not bpy.app.timers.is_registered(_tick):
         bpy.app.timers.register(_tick, first_interval=0.1, persistent=True)
+
+
+LOOKS = _beside("look_map", "blender_edge", "blender_look")
+AROUND = _beside("blender_day")
+VIEW = _beside("blender_view")
+BAKE = _beside("blender_bake")
 
 
 # ---------------------------------------------------------------------- the panel (3D view, N)
