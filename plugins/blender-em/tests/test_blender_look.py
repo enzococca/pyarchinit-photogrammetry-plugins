@@ -470,7 +470,9 @@ def test_the_views_of_a_file_saved_with_the_look_on_go_back(dig):
 @pytest.mark.parametrize("color", ["#C9733C", "#8C6A4F", "#4F7FBF"])
 def test_what_is_reconstructed_is_told_from_the_remains(dig, color):
     """Also when the colour of the hypothesis is that of the stone: the same wall with the photograph and as a hypothesis, in the
-    same light, differ by more than an eye needs (5 in CIE 1976) and less than would make another masonry of it."""
+    same light, differ by more than an eye needs (5 in CIE 1976) and less than would make another masonry of it. The light is such that
+    the picture holds both: in more, the paler one would have its red cut at white (with the *Standard* view) and turn towards yellow,
+    which is of the picture and not of the material."""
     dig.run("make('Muro', (4, .6, 2), (0, 0, 1)); make('Resti', (4, .6, 2), (0, 9, 1), 'Rilievo')")
     dig.propose("Muro")
     dig.show(True)
@@ -486,11 +488,14 @@ t.nodes["Principled BSDF"].inputs["Specular IOR Level"].default_value = .15
 o = bpy.data.objects["Resti"]; o.data.materials.append(m); u = o.data.uv_layers.new(name="u")
 for l in o.data.loops:
     co = o.data.vertices[l.vertex_index].co; u.data[l.index].uv = (co.x / 6, co.z / 4)""", path=str(picture))
+    dig.run("bpy.context.scene.view_settings.exposure = -1")
     lab = []
     for name, y in (("Muro", 0), ("Resti", 9)):
         out = dig.tmp / f"{name}.png"
         dig.run(RENDER, show=[name], wide=3.2, turn=0, at=[0, y, 1], engine="BLENDER_EEVEE", size=[800, 450, 100], path=str(out))
-        lab.append(cv2.cvtColor(cv2.imread(str(out))[..., :3].astype(np.float32) / 255, cv2.COLOR_BGR2LAB).reshape(-1, 3).mean(0))
+        seen = cv2.imread(str(out))[..., :3]
+        assert (seen.max(2) >= 254).mean() < 0.03, name  # nothing cut at white
+        lab.append(cv2.cvtColor(seen.astype(np.float32) / 255, cv2.COLOR_BGR2LAB).reshape(-1, 3).mean(0))
     assert 5 < np.linalg.norm(lab[0] - lab[1]) < 20, lab
     (l1, a1, b1), (l0, a0, b0) = lab
     turned = (np.degrees(np.arctan2(b1, a1) - np.arctan2(b0, a0)) + 180) % 360 - 180
