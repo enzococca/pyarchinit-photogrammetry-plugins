@@ -754,7 +754,7 @@ def remade(proposal: Proposal, folders: Folders, made: dict, measured: dict | No
             replace(p, **(measured or {}))
         if new != p:
             ledger.save(new)
-        if paper and p.state == ACCEPTED and p.overlay and (new.regular, new.axis) != (p.regular, p.axis):
+        if paper and p.state == ACCEPTED and p.overlay:  # whatever the ledger said: a look at Blender may have brought it up to date already
             path = Path(folders.base) / p.overlay
             doc = _read(path, check_overlay)
             papers = {e["target"] for e in _rows(doc, "edges") if e.get("edge_type") == DOCUMENTED and e.get("source") == p.node_id}

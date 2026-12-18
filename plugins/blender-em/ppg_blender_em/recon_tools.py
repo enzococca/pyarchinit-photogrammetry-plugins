@@ -436,7 +436,7 @@ class LiveSession:
         collection and its material, and takes the shape that the call that made it gives with that, as a retouch would: one step of undo
         in Blender. Returns those made again (``rebuilt``), the ``measures`` of all the objects, how their solids were made (``regular``,
         ``axis``) and how those that can still be made again are now (``built``). ``built``: how they were when last made, by
-        :func:`as_built`; one that is no longer so was retouched by hand, which this would take away: refused. Not offered to the model."""
+        :func:`as_built`; one that is no longer so was changed since - retouched by hand, or removed and made again under its name -, which this would take away: refused. Not offered to the model."""
         with self._held(check):
             _, revision = self._mark()
             scene = self._listing()
@@ -1184,15 +1184,15 @@ def as_built(objects: dict[str, dict]) -> dict[str, list]:
 
 
 def retouched(names: Iterable[str], before: dict, now: dict) -> list[str]:
-    """Those of the ``names`` that are no longer as they were when last made (:func:`as_built`): edited by hand since. None of those
+    """Those of the ``names`` that are no longer as they were when last made (:func:`as_built`): edited by hand since, or removed and made again under their name. None of those
     nothing was kept of."""
     return [n for n in names if n in before and n in now and before[n] != now[n]]
 
 
 def retouched_text(names: list[str]) -> str:
-    return t("{0} è stato ritoccato a mano in Blender dopo essere stato alzato: il pulsante lo rifarebbe com'era, e il ritocco andrebbe perso. Annulla il ritocco in Blender, "
-             "oppure chiedi all'assistente di rifarlo come vuoi", "{0} was retouched by hand in Blender after it was raised: the button would make it again as it was, and the "
-             "retouch would be lost. Undo the retouch in Blender, or ask the assistant to make it again as you want").format(", ".join(f"«{n}»" for n in names))
+    return t("{0} è stato cambiato in Blender dopo che è stato fatto: il pulsante lo rifarebbe com'era, e la modifica andrebbe persa. Annulla la modifica in Blender, "
+             "oppure chiedi all'assistente di rifarlo come vuoi e di proporlo di nuovo", "{0} was changed in Blender after it was made: the button would make it again as it was, "
+             "and the change would be lost. Undo the change in Blender, or ask the assistant to make it again as you want and to propose it again").format(", ".join(f"«{n}»" for n in names))
 
 
 def shapes(props: dict[str, dict]) -> dict[str, list[dict]]:

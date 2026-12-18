@@ -622,9 +622,10 @@ def test_a_solid_retouched_by_hand_is_not_made_again_by_the_button(pane):
         pane.section.look()
         pane.settle()
         button = pane.card(key).b_choices["lean"]
-        assert not button.isEnabled() and "ritoccato a mano" in button.toolTip() and "«Rialzo»" in button.toolTip()
+        said_why = button.toolTip()  # true also when it was the assistant that removed it and made it again under its name
+        assert not button.isEnabled() and "cambiato in Blender dopo che è stato fatto" in said_why and "«Rialzo»" in said_why and "a mano" not in said_why
         pane.blender.sent.clear()
-        with pytest.raises(Refused, match="ritoccato a mano"):
+        with pytest.raises(Refused, match="cambiato in Blender dopo che è stato fatto"):
             pane.steps.follow(key, "lean")
         assert not pane.blender.sent and pane.proposal(key).axis[0]["follows"] is False
         pane.blender.objects["Rialzo"].update(before)
@@ -636,7 +637,7 @@ def test_a_solid_retouched_by_hand_is_not_made_again_by_the_button(pane):
     assert pane.proposal(key).axis[0]["by"] == "user" and pane.proposal(key).built == {}  # no call on it any more: nothing to compare
 
 
-@pytest.mark.parametrize("by", ["look", "deliver"])
+@pytest.mark.parametrize("by", ["look", "deliver", "look then deliver"])
 def test_an_accepted_card_says_of_its_solids_what_blender_does(pane, by):
     """Accepted with a lean the user chose, then the solid is no longer that one - made again by hand under its name, its mark gone: the card
     stops saying it when Blender is looked at, and *Aggiorna da Blender* takes it out of the ledger and of the document in the overlay."""
@@ -664,10 +665,11 @@ def test_an_accepted_card_says_of_its_solids_what_blender_does(pane, by):
 
     assert pane.proposal(key).state == "accepted" and "(scelta dell'utente)" in said(pane.card(key)) and paper()["axis"][0]["by"] == "user"
     del pane.blender.objects["Rialzo"]["props"]["ppg_axis"]
-    if by == "look":
+    if by.startswith("look"):
         pane.section.look()
         pane.settle()
-    else:
+        assert pane.proposal(key).axis == []  # the ledger knows already when the geometry is sent
+    if by.endswith("deliver"):
         pane.steps.deliver(key)
         assert "axis" not in paper() and paper()["objects"] == ["Rialzo"]
         pane.section.refresh()

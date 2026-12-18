@@ -9,9 +9,9 @@ assistant stays, as it was written, in ``recon.json``, which is of this computer
   site the em.json names by itself, stay.
 
 The text of an excavation is full of numbers, and has to stay whole: only what is plainly a position is taken out
-(:func:`without_positions`). What can get through, on purpose: a coordinate alone and without a letter beside it (``2577982``), a
+(:func:`without_positions`). What can get through, on purpose: a coordinate alone and without a letter beside it (``4183760``), a
 latitude or a longitude alone, degrees with fewer than four decimals, or with four and neither a sign nor a letter, degrees and whole minutes without seconds, an elevation,
-a pair written in another way (``486298 - 2577982``, ``486298/2577982``), a pair of whole numbers after a word such as *US*, *punti*
+a pair written in another way (``512340 - 4183760``, ``512340/4183760``), a pair of whole numbers after a word such as *US*, *punti*
 or *budget* or before one such as *mattoni*, *euro* or *a.C.*, and numbers of a local frame.
 """
 from __future__ import annotations
