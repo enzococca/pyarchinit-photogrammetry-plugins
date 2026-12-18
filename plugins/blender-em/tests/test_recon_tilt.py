@@ -194,3 +194,106 @@ def test_it_is_not_hung_from_anything(session, blender):
     assert "ppg_call" in blender.objects["Rialzo"]["props"]
     run(session, "build", tool="object", arguments={"action": "parent", "objects": ["Storto"], "parent": "Rialzo"}, epoch="Fase II")
     run(session, "build", tool="object", arguments={"action": "parent", "objects": ["Rialzo"], "parent": ""}, epoch="Fase II")
+
+
+# -- shown again by an instance of its collection ------------------------------------------------------------------------------------
+
+INSTANCE = {"action": "create", "kind": "instance", "name": "Vista", "options": {"collection": "Fase II"}}
+SHOWN = [  # what would tilt the solid in what an instance shows of it
+    ("object", {"action": "transform", "objects": ["Vista"], "rotation": [0, 7.5, 0]}),
+    ("set", {"target": "object:Vista", "values": {"rotation_euler": [0, 0.1309, 0]}}),
+    ("object", {"action": "parent", "objects": ["Vista"], "parent": "Perno"}),
+    ("object", {"action": "duplicate", "objects": ["Vista"], "name": "Vista 2", "rotation": [0, 7.5, 0]}),
+    ("object", {"action": "drape", "objects": ["Vista"], "surface": ["Rilievo"], "align_normal": True}),
+    ("object", {"action": "scatter", "objects": ["Vista"], "surface": ["Rilievo"], "count": 3}),
+]
+PIVOT = {"op": "object", "args": {"action": "create", "kind": "empty", "name": "Perno", "rotation": [0, 7.5, 0]}}
+IDS = [f"{t} {a.get('action') or a['target']} {k}" for k, (t, a) in enumerate(SHOWN)]
+
+
+def no_instance(error: str, solid: str = "Rialzo") -> bool:
+    return "soltanto l'utente" in error and f"«{solid}»" in error and "duplicalo" in error and "istanza" in error
+
+
+@pytest.mark.parametrize("tool, arguments", SHOWN, ids=IDS)
+def test_no_instance_shows_it_again_to_be_tilted(session, blender, tool, arguments):
+    """An instance of the collection it is in would show it a second time, and turned it would show it tilted: there is none. Alone, in a
+    batch with what would turn it, and in the batch that raises it."""
+    raised(session, blender)
+    assert blender.objects["Rialzo"]["collections"] == ["Fase II"]
+    assert no_instance(refused(session, blender, "object", INSTANCE))
+    error = refused(session, blender, "batch", {"steps": [PIVOT, {"op": "object", "args": INSTANCE}, {"op": tool, "args": arguments}]})
+    assert "Passo 2" in error and no_instance(error)
+    blender.objects.pop("Rialzo")
+    error = refused(session, blender, "batch", {"steps": [{"op": "solid", "args": {"name": "Rialzo", **LEAN}}, {"op": "object", "args": INSTANCE}]})
+    assert "Passo 2" in error and no_instance(error)
+
+
+def test_nor_an_instance_of_what_holds_its_collection(session, blender):
+    """The collection above, and one that shows it through an instance of its own."""
+    raised(session, blender)
+    assert no_instance(refused(session, blender, "object", {**INSTANCE, "options": {"collection": "PPG Ricostruzioni"}}))
+    for arguments in ({"action": "collection", "mode": "create", "collection": "Pezzi"}, {"action": "collection", "mode": "create", "collection": "Gruppo"},
+                      {"action": "create", "kind": "cube", "name": "Trave", "collection": "Pezzi"},
+                      {"action": "create", "kind": "instance", "name": "Dentro", "collection": "Gruppo", "options": {"collection": "Pezzi"}}):
+        run(session, "build", tool="object", arguments=arguments, epoch="Fase II")
+    assert blender.objects["Dentro"]["props"]["ppg_shows"] == "Pezzi"
+    run(session, "build", tool="object", arguments={**INSTANCE, "options": {"collection": "Gruppo"}}, epoch="Fase II")  # nothing raised in it
+    error = refused(session, blender, "object", {"action": "collection", "mode": "move", "objects": ["Rialzo"], "collection": "Pezzi"})
+    assert "soltanto l'utente" in error and "«Rialzo»" in error and "«Pezzi»" in error and "istanza" in error
+
+
+@pytest.mark.parametrize("how", ["built", "moved", "copied", "one batch", "moved in one batch"])
+def test_it_does_not_enter_a_collection_that_an_instance_shows(session, blender, how):
+    """The other way round: the instance first - in a build before, read again from the scene by its mark, or in the same batch -, then the solid
+    built there, moved there, or a copy of it put there."""
+    tower(blender)
+    made = [{"op": "object", "args": {"action": "collection", "mode": "create", "collection": "Pezzi"}},
+            {"op": "object", "args": {"action": "create", "kind": "instance", "name": "Vista", "options": {"collection": "Pezzi"}}}]
+    solid = {"op": "solid", "args": {"name": "Rialzo", **LEAN}}
+    move = {"op": "object", "args": {"action": "collection", "mode": "move", "objects": ["Rialzo"], "collection": "Pezzi"}}
+    there = "Fase II" if how in ("built", "one batch") else "Pezzi"  # a solid goes into the collection of its epoch
+    if how == "one batch":
+        error = refused(session, blender, "batch", {"steps": [{"op": "object", "args": INSTANCE}, solid]})
+        assert "Passo 2" in error
+    elif how == "built":
+        run(session, "build", tool="object", arguments=INSTANCE, epoch="Fase II")
+        error = refused(session, blender, "solid", solid["args"])
+    elif how == "moved in one batch":
+        error = refused(session, blender, "batch", {"steps": [solid, *made, move]})
+        assert "Passo 4" in error
+    else:
+        run(session, "build", tool="batch", arguments={"steps": made}, epoch="Fase II")
+        assert blender.objects["Vista"]["props"]["ppg_shows"] == "Pezzi"
+        run(session, "build", tool="solid", arguments=solid["args"], epoch="Fase II")
+        error = refused(session, blender, *(("object", move["args"]) if how == "moved" else
+                                            ("object", {"action": "duplicate", "objects": ["Rialzo"], "name": "Copia", "collection": "Pezzi"})))
+    assert "soltanto l'utente" in error and f"«{there}»" in error and "istanza" in error and "«Vista»" in error, error
+
+
+@pytest.mark.parametrize("tool, arguments", SHOWN, ids=IDS)
+def test_an_instance_that_is_there_all_the_same_is_as_little_to_be_tilted(session, blender, tool, arguments):
+    """One the scene has already - made before this rule, or marked by hand - is protected as the solid it shows, in a second build."""
+    raised(session, blender)
+    blender.add("Vista", "Fase II", kind="EMPTY", ppg_shows="Fase II")
+    run(session, "build", tool="object", arguments=PIVOT["args"], epoch="Fase II")
+    error = refused(session, blender, tool, arguments)
+    assert "soltanto l'utente" in error and "«Vista»" in error, error
+    run(session, "build", tool="object", arguments={"action": "transform", "objects": ["Vista"], "rotation": [0, 0, 30], "location": [5, 0, 0]}, epoch="Fase II")
+
+
+def test_a_copy_of_an_instance_is_known_as_one(session, blender):
+    """The mark goes with the copy: what its collection may not take, it still may not."""
+    tower(blender)
+    for arguments in (INSTANCE, {"action": "duplicate", "objects": ["Vista"], "name": "Vista 2"}, {"action": "delete", "objects": ["Vista"]}):
+        run(session, "build", tool="object", arguments=arguments, epoch="Fase II")
+    assert blender.objects["Vista 2"]["props"] == {"ppg_shows": "Fase II"}
+    error = refused(session, blender, "solid", {"name": "Rialzo", **LEAN})
+    assert "«Vista 2»" in error and "istanza" in error
+    for key in ("props", "unset"):
+        assert "non si tocca" in refused(session, blender, "object", {"action": "custom_props", "objects": ["Vista 2"], key: {"ppg_shows": ""} if key == "props" else ["ppg_shows"]})
+
+
+def test_an_instance_of_what_is_not_raised_on_leaning_remains_is_made_as_before(session, blender):
+    run(session, "build", tool="batch", arguments={"steps": [{"op": "object", "args": {"action": "create", "kind": "cube", "name": "Trave"}}, {"op": "object", "args": {**INSTANCE, "rotation": [0, 30, 0]}}]}, epoch="Fase II")
+    assert blender.objects["Vista"]["props"] == {"ppg_shows": "Fase II"}

@@ -53,7 +53,7 @@ STEP = "ppg_step"  # custom property of PPG Ricostruzioni: the last build
 _DEAD = re.compile(r"no (reachable )?Blender|Lost the connection to Blender|no instance with pid", re.IGNORECASE)
 _HIDDEN = re.compile(r"shift|epsg|geo_?position|(^|_)crs(_|$)", re.IGNORECASE)  # where the scene lies on Earth
 # the custom properties that serve the live link, not the reader
-_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original", "called", "number", "tint", "regular", "axis", "call")}
+_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original", "called", "number", "tint", "regular", "axis", "call", "shows")}
 
 
 def _ours(prop: str) -> bool:
@@ -1275,7 +1275,7 @@ def _offered() -> list[tuple[str, str, dict]]:
          "make what is of another material in another build.\n"
          "An object you change keeps its name: built again under a new name, it leaves the old one, and its proposal, behind.\n"
          "A solid raised on remains that lean is never tilted or bent by you afterwards: a rotation that is not about z, another mesh, a modifier "
-         "that deforms it, an extrusion aslant are refused; one that the user made follow the remains is not turned at all. Any other change of a solid whose "
+         "that deforms it, an extrusion aslant are refused, and so is an instance of a collection that holds it (duplicate it); one that the user made follow the remains is not turned at all. Any other change of a solid whose "
          "card has a button takes the button away: the answer says so, tell the user.\n"
          "For an ancient ground do not invent the relief: surface lays it on the survey, within the outline.",
          _schema({"tool": {"type": "string", "enum": ["batch", "solid", "surface", "object", "mesh_edit", "modifier", "set", "material"]},

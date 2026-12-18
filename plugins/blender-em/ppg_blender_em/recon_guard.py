@@ -38,6 +38,7 @@ LINK = "ppg_"  # the custom properties by which the live link knows its objects,
 AXIS = "ppg_axis"  # on a solid that goes on from remains that lean, upright or as they do, or that leans: see leaning_axis
 REGULAR = "ppg_regular"  # on a solid whose plan was made regular, or was not because too much of it would move: see _Judge.even
 ASPECT = "PPG aspetto "  # the materials of the two looks (blender_look.py): the plugin's, not of the assistant
+SHOWS = "ppg_shows"  # on an empty that instances a collection, with its name: what it shows a second time, it could show tilted
 CALL = "ppg_call"  # on a solid whose lean or regular plan the user may still choose, with a button of its card: the call that made it
 USER = "user"  # who chose, in a mark: see leaning_axis and regularity
 MADE = "ppg_made"  # on the materials made here, with their name: a copy made by the user has that of the first
@@ -876,7 +877,8 @@ class _Judge:
         self.objects[name] = o = {"type": "MESH", "writable": True, "own_data": True, "context": context, "parent": None,
                                   "collections": [place], "props": {}, "faces": 0, "size": None, **more}
         self.plan.names.append(name)
-        links = [k for k in o["props"] if k.startswith(LINK) and k != AXIS]  # a copy stands as the solid it is of, and is as little to be tilted
+        # a copy stands as the solid it is of, and is as little to be tilted; that of an instance shows the same collection
+        links = [k for k in o["props"] if k.startswith(LINK) and k not in (AXIS, SHOWS)]
         marks = {**({"unset": links} if links else {}), **({"props": {ILLUSTRATIVE: True}} if context else {})}
         if marks:
             self.after.append({"op": "object", "args": {"action": "custom_props", "objects": [name], **marks}})
@@ -906,10 +908,39 @@ class _Judge:
 
     # -- what only the user chooses --------------------------------------------------------------
 
+    def shown(self, collection: str) -> set[str]:
+        """The collections an instance of ``collection`` shows: it, those under it, and those that the instances in them show."""
+        out, todo = set(), [collection]
+        while todo:
+            c = todo.pop()
+            if c in out:
+                continue
+            out.add(c)
+            todo += [k for k, v in self.collections.items() if v.get("parent") == c]
+            todo += [s for o in self.objects.values() if c in o.get("collections", ()) and isinstance(s := (o.get("props") or {}).get(SHOWS), str)]
+        return out
+
+    def instances(self, collection: str) -> list[str]:
+        """The empties that show ``collection``, by their mark."""
+        return [n for n, o in self.objects.items() if isinstance(s := (o.get("props") or {}).get(SHOWS), str) and collection in self.shown(s)]
+
+    def enters(self, names: list[str], collection: str) -> None:
+        """Refused when a solid raised on remains that lean would be in a ``collection`` that an instance shows: turned, the instance
+        would show it tilted."""
+        for name in names:
+            if AXIS in (self.objects[name].get("props") or {}) and (by := self.instances(collection)):
+                raise self.users(name, f"non entra in «{collection}», che l'istanza «{by[0]}» mostra una seconda volta e, girata, mostrerebbe inclinato",
+                                 f"it does not enter '{collection}', which the instance '{by[0]}' shows a second time and, turned, would show tilted")
+
     def raised(self, name: str) -> dict | None:
         """How the axis of a solid raised on remains that lean stands, by its mark; None for any other object. A mark that cannot be
-        read counts as the strictest: a solid that leans by the user's choice."""
-        text = (self.objects[name].get("props") or {}).get(AXIS)
+        read counts as the strictest: a solid that leans by the user's choice. An instance stands as the strictest of the solids it shows."""
+        props = self.objects[name].get("props") or {}
+        text = props.get(AXIS)
+        if text is None and isinstance(props.get(SHOWS), str):
+            inside = self.shown(props[SHOWS])
+            marks = [self.raised(n) for n, o in self.objects.items() if AXIS in (o.get("props") or {}) and inside & {*o.get("collections", ())}]
+            return next((m for m in marks if m["follows"] is not False), marks[0] if marks else None)
         if text is None:
             return None
         try:
@@ -1000,6 +1031,8 @@ class _Judge:
             kept |= {CALL: json.dumps({"tool": tool, "arguments": arguments})} if left else {}
             self.plan.steps.append({"op": "object", "args": {"action": "custom_props", "objects": [arguments["name"]], "props": kept}})
             self.objects[arguments["name"]]["props"].update(kept)  # the steps that follow find it marked, as the next build will
+            for place in self.objects[arguments["name"]].get("collections", ()):
+                self.enters([arguments["name"]], place)
         self.off = self.stood = None
 
     # -- shapes --------------------------------------------------------------------------------
@@ -1277,12 +1310,14 @@ class _Judge:
         self.born(name, place, type={"empty": "EMPTY", "instance": "EMPTY", "text": "FONT", "curve": "CURVE"}.get(kind, "MESH"),
                   parent=args.get("parent"), size=size)
         if kind == "instance":
-            shown = {options["collection"]}
-            for _ in self.collections:  # and what is under it
-                shown |= {c for c, v in self.collections.items() if v.get("parent") in shown}
-            inside = [n for n, o in self.objects.items() if shown & {*o.get("collections", ())}]
+            shown = self.shown(options["collection"])
+            inside = [n for n, o in self.objects.items() if n != name and shown & {*o.get("collections", ())}]
             faces = sum(self.objects[n].get("faces", 0) for n in inside)
-            self.posed(inside, args.get("rotation"), args.get("scale"), below=False)  # shown again, and not tilted
+            # shown again it could be tilted by whatever turns the instance, now or later: there is none
+            self.kept(inside, "non se ne mostra un'istanza, che girata lo mostrerebbe inclinato: duplicalo",
+                      "no instance shows it, which turned would show it tilted: duplicate it")
+            self.objects[name]["props"][SHOWS] = options["collection"]  # the next build knows it by this
+            self.after.append({"op": "object", "args": {"action": "custom_props", "objects": [name], "props": {SHOWS: options["collection"]}}})
         self.grow(name, faces, 0.1 if kind == "instance" else 1)
 
     def object_transform(self, args: dict) -> None:
@@ -1306,6 +1341,7 @@ class _Judge:
         if old.get("context") is True:
             self.same_kind(source, place)
         self.posed(source, args.get("rotation"), args.get("scale"), below=False)
+        self.enters(source, place)
         more = {k: old[k] for k in ("type", "parent", "props", "faces", "size") if k in old}
         self.born(name, place, **copy.deepcopy(more))
 
@@ -1369,6 +1405,9 @@ class _Judge:
                 raise Refused(t("object collection move: servono objects e collection", "object collection move: objects and collection are needed"))
             args["objects"] = self.own(args["objects"])
             self.same_kind(args["objects"], self.place(args))
+            self.enters(args["objects"], args["collection"])
+            for name in args["objects"]:
+                self.objects[name]["collections"] = [args["collection"]]
             return
         if "objects" in args:
             raise Refused(t("object collection create: prima la collezione, poi gli oggetti con mode=move",
@@ -1378,7 +1417,7 @@ class _Judge:
             raise Refused(t("La collezione «{0}» c'è già", "The collection '{0}' is already there").format(name))
         if not isinstance(parent, str) or self.collections.get(parent, {}).get("writable") is not True:
             raise Refused(t("Le collezioni nuove vanno sotto {0} o {1}", "New collections go under {0} or {1}").format(RECON, CONTEXT))
-        self.collections[name] = dict(self.collections[parent])
+        self.collections[name] = {**self.collections[parent], "parent": parent}
         args["parent"] = parent
 
     def object_visibility(self, args: dict) -> None:
