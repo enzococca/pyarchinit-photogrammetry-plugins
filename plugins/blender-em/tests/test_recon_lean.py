@@ -276,3 +276,22 @@ def test_a_name_that_only_mentions_a_cover(name, yes):
     from ppg_blender_em import recon_rooms
 
     assert recon_rooms.covers(name) is yes and recon_rooms.covers(name.replace(" ", "_")) is yes
+
+
+@pytest.mark.parametrize("by_user", [False, True])
+def test_a_button_makes_the_user_s_only_what_the_user_chose(session, blender, monkeypatch, by_user):
+    """The call of a solid may say regular=true because the model made a plan regular within its 10 cm: pressing «Segui l'asse dei resti» does
+    not make that the user's too, were the remains further off by now. What the marks say the user chose before stays theirs."""
+    from test_recon_regular import rough
+
+    tower(blender, plan=rough(OVAL))
+    run(session, "build", tool="solid", arguments={"name": "Rialzo", **LEAN, "regular": True}, epoch="Fase II")
+    mark = json.loads(blender.objects["Rialzo"]["props"]["ppg_regular"])
+    assert mark["made"] is True and "by" not in mark and json.loads(blender.objects["Rialzo"]["props"]["ppg_call"])["arguments"]["regular"] is True
+    if by_user:
+        blender.objects["Rialzo"]["props"]["ppg_regular"] = json.dumps({**mark, "by": "user"})
+    asked, readers = [], session._readers
+    monkeypatch.setattr(session, "_readers", lambda scene, lower, chosen=(): asked.append({*chosen}) or readers(scene, lower, chosen))
+    made, _ = chose(session, blender, "lean")
+    assert asked == [{"lean", "regular"} if by_user else {"lean"}]
+    assert made["axis"][0]["by"] == "user" and made["regular"][0]["made"] is True

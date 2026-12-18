@@ -36,7 +36,7 @@ from .emjson import Epoch, Matrix, Unit, _parsed
 from .inbox import world_of
 from .mcp_client import _without_folders
 from .recon import TYPES, Ledger, live, propose
-from .recon_guard import (AXIS, CALL, CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, NUM, OBJECT, RECON, REGULAR, Refused,
+from .recon_guard import (AXIS, CALL, CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, NUM, OBJECT, RECON, REGULAR, USER, Refused,
                           a_regularity, absent, an_axis, fields, guard, inspected, judge, leaning_by, marked, matches, meant, read_scene, reserved, said, tidy,
                           to_even, to_follow, with_shapes)
 from .recon_originals import MARKS, of_another, originals, refuse_unsure
@@ -448,7 +448,10 @@ class LiveSession:
                     continue
                 arguments = {**call["arguments"], "name": name, what: True}
                 others = {**scene, "objects": {n: v for n, v in found.items() if n != name}}  # its name is taken again
-                plan = judge("solid", arguments, others, o["collections"][0], *self._readers(others, {}, {k for k in ("lean", "regular") if arguments.get(k) is True}))
+                # the call may say regular=true by the model, within what it may do: only what the marks say the user chose is theirs
+                theirs = {k for k, prop, right in (("lean", AXIS, an_axis), ("regular", REGULAR, a_regularity))
+                          if arguments.get(k) is True and (_mark_of(o["props"].get(prop), right) or {}).get("by") == USER}
+                plan = judge("solid", arguments, others, o["collections"][0], *self._readers(others, {}, {what} | theirs))
                 steps += _in_place(plan.steps, name, o["props"])
                 again.append(name)
             if not again:
