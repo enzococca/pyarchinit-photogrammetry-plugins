@@ -238,7 +238,8 @@ ed EMtools possono riscriverlo senza perderle. Un'unità dello stesso tempo di q
 epoca. **Realistico** la mostra con la **muratura dei resti**: dalle fotografie del modello, sul tratto migliore dell'unità che completa, il
 plugin ricava un campione che si ripete senza giunture e lo mette sull'ipotesi in scala, con i filari in piano e alla quota di quelli
 veri. La prima volta servono una decina di secondi per unità su un modello di un milione di facce; si può annullare. Cambia solo come Blender mostra le ricostruzioni: la matrice, i volumi, la scheda
-US, l'IFC, il sito web e la vista 3D del programma restano quelli dell'ipotesi.
+US, l'IFC e la vista 3D del programma restano quelli dell'ipotesi; il sito web mostra l'aspetto solo delle ipotesi
+il cui aspetto è stato preparato per lui ([Sul sito web](#gli-aspetti-delle-ipotesi)).
 
 * **Materiale**, sulla scheda, con *Realistico* acceso: *Come 1.USM2* per ogni unità completata o su cui poggia, poi intonaco, terra cruda, legno, foglie di
   palma, terreno, acqua. La muratura di un'unità su cui soltanto poggia - una scala o una rampa che non completa nulla - non si prende da sola:
@@ -334,6 +335,39 @@ sito vanno solo i nomi delle epoche, i loro colori e tipo, numero e area delle u
 Blender (`ppg_scene.json`, i percorsi del progetto EM, il sistema di riferimento o lo shift dell'em.json).
 Un chunk senza em.json collegato (o con uno illeggibile) si pubblica come prima; quello che EMtools manda
 dal vivo non viene usato. Con un programma più vecchio il plugin funziona come la 0.1.3.
+
+### Gli aspetti delle ipotesi
+
+La versione 0.4.0 richiede pyarchinit-photogrammetry 2.4.0, il cui sito web può mostrare un'ipotesi accettata com'è in
+Blender al posto del suo volume trasparente. Con *Realistico* acceso, **Aggiorna da Blender**, e l'invio di un'ipotesi
+accettata al chunk, preparano anche il suo aspetto per il sito web; **Aspetto per il sito**, sulla scheda di un'ipotesi
+già nel chunk, lo rifà, e **Aspetti per il sito**, accanto ad *Aspetto:*, lo fa per ogni ipotesi accettata del chunk.
+Serve Blender collegato; una scheda dice *Ha il suo aspetto per il sito web* quando ce l'ha.
+
+Che cosa fa Blender degli oggetti dell'ipotesi:
+
+* **una texture** di al massimo 1024 pixel per lato, JPEG, del **colore di base** dei materiali di *Realistico* - la
+  chiarezza e la linea di stacco comprese, non il rilievo delle pietre;
+* **la forma alleggerita** ad al massimo 20.000 facce (il plugin punta a 19.000), un binario glTF con la texture dentro;
+* **un'immagine della pianta**, l'ipotesi vista dall'alto, trasparente attorno, con i limiti che copre.
+
+Sono scritti in `proxies/looks/` del chunk, accanto al proxy, come `<proxy>.glb` e `<proxy>.png`, e nominati nella voce
+del proxy (`"look"`), dove il programma li trova. L'aspetto è rifatto ogni volta che la forma è mandata di nuovo con
+*Realistico* acceso, e tolto quando è mandata con *Ipotesi*, o l'ipotesi è ritirata: un aspetto è sempre della geometria
+che è nel chunk. Non porta **nomi** di persone, unità o oggetti, **cartelle** né **coordinate** del sito: le sue posizioni
+sono relative a un punto di metri interi scritto accanto, nella voce del proxy, e tutto ciò che Blender crea per lui si
+chiama `look`. L'aspetto non è mai nel PLY, nelle misure, nella matrice, nella scheda US o nell'IFC. Una cottura che
+fallisce o è annullata non ferma mai la geometria: va nel chunk, e il pannello dice perché l'aspetto non è stato
+preparato.
+
+Limiti:
+
+* Un'ipotesi ritoccata in Blender dopo l'invio richiede prima *Aggiorna da Blender*: il suo aspetto è rifiutato finché la
+  forma nel chunk non è quella di Blender.
+* Le ipotesi mandate con una versione precedente non hanno aspetto finché non premi *Aspetti per il sito*.
+* Qualche secondo di Blender per ogni ipotesi (Cycles), mentre Blender non risponde.
+* Solo il colore di base: **niente rilievo** (le pietre sono dipinte, non sporgenti) e **niente trasparenza**.
+* L'assistente non può preparare un aspetto: il pulsante lo premi tu.
 
 ## Uso
 

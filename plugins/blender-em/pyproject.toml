@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ppg-blender-em"
 version = "0.4.0"
-description = "pyarchinit-photogrammetry plugin: the unit proxies and the survey in Blender and in EMtools' Extended Matrix (em.json, also built from the PyArchInit database), kept up to date, the selection shared with EMtools 1.6, and the reconstructive hypotheses the assistant builds in Blender on request"
+description = "pyarchinit-photogrammetry plugin: the unit proxies and the survey in Blender and in EMtools' Extended Matrix (em.json, also built from the PyArchInit database), kept up to date, the selection shared with EMtools 1.6, and the reconstructive hypotheses the assistant builds in Blender on request, and their look on the web site"
 readme = "README.md"
 license = "GPL-2.0-or-later"
 authors = [{ name = "Enzo Cocca", email = "enzo.ccc@gmail.com" }]

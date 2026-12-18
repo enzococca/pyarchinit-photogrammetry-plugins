@@ -349,3 +349,10 @@ def test_the_em_json_built_from_pyarchinit_in_the_window(tmp_path, window, monke
     finally:
         plugin.deactivate()
         context.release()
+
+
+def test_the_plugin_needs_the_program_with_the_looks():
+    from pathlib import Path
+
+    entry = Path(__file__).parents[1] / "entry.json"
+    assert json.loads(entry.read_text(encoding="utf-8"))["min_app"] == "2.4.0"

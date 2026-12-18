@@ -240,7 +240,8 @@ PyArchInit and EMtools can write it again without losing them. A unit of the sam
 epoch. **Realistic** shows it with the **masonry of the remains**: from the photographs of the model, on the best stretch of the unit it completes, the
 plugin makes a sample that repeats without seams and lays it on the hypothesis at its scale, with the courses level and at the height of the
 real ones. The first time it takes about ten seconds for each unit on a model of a million faces, and can be cancelled. Only how Blender shows the reconstructions changes: the matrix, the volumes, the US
-form, the IFC, the web site and the 3D view of the program stay those of the hypothesis.
+form, the IFC and the 3D view of the program stay those of the hypothesis; the web site shows the look only of the hypotheses
+whose look was prepared for it ([On the web site](#the-looks-of-the-hypotheses)).
 
 * **Material**, on the card, while *Realistic* is on: *As 1.USM2* for each unit it completes or rests on, then plaster, mud brick, wood, palm
   leaves, ground, water. The masonry of a unit it only rests on - a stair or a ramp that completes nothing - is never taken by itself: you
@@ -335,6 +336,39 @@ epochs, their colours and the type, number and area of the units go to the site:
 (`ppg_scene.json`, the paths of the EM project, the reference system or the shift of the em.json). A chunk
 with no em.json linked (or one that cannot be read) is published as before; what EMtools sent live is not
 used. On an older program the plugin works as 0.1.3 did.
+
+### The looks of the hypotheses
+
+Version 0.4.0 needs pyarchinit-photogrammetry 2.4.0, whose web site can show an accepted hypothesis as it looks in
+Blender in place of its translucent volume. With *Realistic* on, **Update from Blender**, and sending an accepted
+hypothesis to the chunk, also prepare its look for the web site; **Look for the web site**, on the card of a hypothesis
+already in the chunk, does it again, and **Looks for the web site**, beside *Look:*, does it for every accepted
+hypothesis in the chunk. Blender has to be connected; a card says *It has its look for the web site* when it has one.
+
+What is made, by Blender, of the objects of the hypothesis:
+
+* **one texture** of at most 1024 pixels a side, JPEG, of the **base colour** of the *Realistic* materials - the paleness
+  and the line of detachment included, not the relief of the stones;
+* **the shape thinned** to at most 20,000 faces (the plugin aims at 19,000), a glTF binary with the texture inside it;
+* **a plan picture**, the hypothesis seen from above, transparent around it, with the bounds it covers.
+
+They are written in `proxies/looks/` of the chunk, beside the proxy, as `<proxy>.glb` and `<proxy>.png`, and named in
+the entry of the proxy (`"look"`), where the program finds them. The look is redone each time the shape is sent again
+with *Realistic* on, and dropped when it is sent with *Hypothesis*, or the hypothesis is withdrawn: a look is always of
+the geometry in the chunk. It carries **no names** of people, units or objects, **no folders** and **no coordinates** of
+the site: its positions are relative to a point of whole metres written beside it, in the entry of the proxy, and
+everything Blender makes for it is named `look`. The look is never in the PLY, the measures, the matrix, the US form or
+the IFC. A bake that fails or is cancelled never stops the geometry: it goes into the chunk, and the pane says why the
+look was not prepared.
+
+Limits:
+
+* A hypothesis retouched in Blender after it was sent needs *Update from Blender* first: its look is refused until the
+  shape in the chunk is that of Blender.
+* Hypotheses sent with an earlier version have no look until you press *Looks for the web site*.
+* A few seconds of Blender for each hypothesis (Cycles), while Blender does not answer.
+* Only the base colour: **no bump** (the stones are painted, not raised) and **no transparency**.
+* The assistant cannot prepare a look: you press the button.
 
 ## Use
 
