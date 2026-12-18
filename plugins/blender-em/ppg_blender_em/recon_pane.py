@@ -477,10 +477,12 @@ class ReconSection(QWidget):
         def work():
             try:
                 self.steps.follow_looks(now)
-            except Refused as exc:  # the rows say it
+            except Refused as exc:
                 log.info("looks: %s", exc)
-            except Exception:  # the cards go on with what they knew
+                self.steps.looks_failed(now, str(exc))
+            except Exception as exc:  # the cards go on with what they knew, the others with the palette
                 log.exception("the looks of the reconstructions")
+                self.steps.looks_failed(now, t("le fotografie non si sono potute guardare ({0})", "the photographs could not be looked at ({0})").format(type(exc).__name__))
             self.plugin.context.call_in_gui(followed)
 
         def followed():

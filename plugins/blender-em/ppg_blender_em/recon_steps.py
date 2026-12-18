@@ -466,6 +466,20 @@ class Steps:
                 self._looks[base, p.id] = rows, recon_aspect.look_of(now.chunk, p, now.matrix, rows)
                 self._plain[base, p.id] = left.get(p.id, "")
 
+    def looks_failed(self, now: Project, why: str) -> None:
+        """The photographs could not be looked at: the hypotheses nothing is known of have the palette alone, and ``why``, rather than
+        wait for ever."""
+        base = Path(now.folders.base)
+        palette = [{"key": k, "name": recon_aspect.name_of(k, now.matrix), "usable": True, "note": ""} for k in recon_aspect.PALETTE]
+        try:
+            every = Ledger(now.folders).all()
+        except Refused:  # the rows say it
+            return
+        for p in every:
+            if live(p) and self._here(p, now.matrix) and (base, p.id) not in self._looks:
+                self._looks[base, p.id] = palette, p.look or ("plaster" if p.volume else "ground")
+                self._plain[base, p.id] = why
+
     def _dress(self, now: Project, progress, back: Callable[[], None]) -> str:
         """What was chosen, in Blender: returns what to say when it has not shown it yet. ``back``: takes the choice back, when it is
         given up before Blender knew of it."""

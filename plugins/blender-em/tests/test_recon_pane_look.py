@@ -15,6 +15,7 @@ from test_recon_picture import answering, picture, seen
 
 from ppg_blender_em import recon_aspect, recon_ask, recon_link, recon_look, recon_shapes, scene
 from ppg_blender_em.recon import Ledger
+from ppg_blender_em.recon_guard import Refused
 from pyarchinit_photogrammetry.core.progress import Cancelled, Progress
 
 COARSE = "le fotografie hanno troppo poco dettaglio: 20 mm per pixel, ne servono al più 12"
@@ -166,6 +167,23 @@ def test_a_new_hypothesis_takes_its_look_by_itself(dig):
     assert _wait(dig.qapp, lambda: key in {r["proposal"] for r in dig.looks()["proposals"]})
     assert _wait(dig.qapp, lambda: dig.card(key).c_look is not None and dig.card(key).c_look.currentText() == "Intonaco")
     assert dig.asks == ["look"]  # nobody waits for it
+
+
+@pytest.mark.parametrize("error, why", [(ValueError("x"), "le fotografie non si sono potute guardare (ValueError)"), (Refused("Il modello non si legge"), "Il modello non si legge")])
+def test_photographs_that_cannot_be_looked_at_leave_the_palette(dig, monkeypatch, error, why):
+    """The card does not wait for ever on "Guardo le fotografie...": it has the palette, and says why it has nothing else."""
+    dig.opened()
+    dig.propose("Muro")
+    realistic(dig)
+
+    def broken(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(recon_aspect, "update", broken)
+    key = dig.propose("Tetto", name="Tetto", unit="1")
+    assert _wait(dig.qapp, lambda: not dig.section.dressing and dig.card(key).c_look is not None and dig.card(key).c_look.isEnabled())
+    assert entries(dig.card(key).c_look) == {"Intonaco": True, "Terra cruda": True, "Legno": True, "Foglie di palma": True, "Terreno": True, "Acqua": True}
+    assert f"Resta un'ipotesi a tinta unita: {why}" in said(dig.card(key))
 
 
 # -- the material ------------------------------------------------------------------------------------------------------------------
