@@ -1098,7 +1098,7 @@ class BlenderEmPlugin(Plugin):
 
             taken = inbox.take(chunk, folders, matrix)
             print(self._take_text(taken) or "nothing sent from Blender")
-            if taken["taken"]:
+            if taken["taken"] or taken["looks"]:
                 doc.save()
             return 0 if not taken["errors"] else 1
         report = scene.export_project(chunk, folders, matrix, survey=not a.no_survey,

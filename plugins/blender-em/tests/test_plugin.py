@@ -86,6 +86,27 @@ def test_the_command_line(tmp_path, capsys):
     assert [o["name"] for o in manifest["objects"]] == ["US1", "USM2", "US3", "Rilievo Chunk 1"]
 
 
+def test_a_take_that_brings_only_a_look_is_saved(tmp_path, capsys, monkeypatch):
+    """The command line saves the project when the take moved a look into the chunk, even with no geometry."""
+    import pyarchinit_photogrammetry as ppg
+
+    from ppg_blender_em import inbox
+
+    doc = project(tmp_path)
+    em_path = tmp_path / "Scavo" / "EM" / "Scavo.em.json"
+    emjson(em_path)
+
+    def take(chunk, folders, matrix=None, progress=None, chunks=()):
+        chunk.meta["proxies"] = [{"name": "USVs1", "virtual": True, "look": {"version": 1}}]
+        return {"taken": [], "replaced": [], "open": [], "approximate": [], "unchecked": [], "errors": {}, "republish": [],
+                "looks": ["USVs1"]}
+
+    monkeypatch.setattr(inbox, "take", take)
+    assert BlenderEmPlugin().command("take", str(doc.path), "--emjson", str(em_path)) == 0
+    assert "USVs1" in capsys.readouterr().out
+    assert ppg.Document.open(doc.path).chunk.meta["proxies"] == [{"name": "USVs1", "virtual": True, "look": {"version": 1}}]
+
+
 @pytest.fixture
 def window(tmp_path, monkeypatch):
     from PySide6.QtCore import QSettings
