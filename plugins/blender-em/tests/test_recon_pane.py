@@ -955,6 +955,25 @@ def test_the_assistant_is_not_suggested_where_it_cannot_build(pane, monkeypatch)
     assert "chiedi all'assistente" not in said(pane.section) and "PyArchInit" not in said(pane.section)
 
 
+@pytest.mark.parametrize("where", ["../../fuori.ply", "{outside}", "proxies/../../../fuori.ply"])
+def test_withdraw_deletes_no_file_outside_the_chunk(pane, tmp_path_factory, where):
+    """The entry of a proxy says its file, and a project may come from anyone: what is not inside the folder of the chunk is left alone."""
+    pane.opened()
+    key = pane.propose("Muro")
+    pane.card(key).b_accept.click()
+    pane.settle()
+    entry = next(e for e in pane.chunk.meta["proxies"] if e["name"] == "USVs1")
+    mine = pane.chunk.data_dir / entry["file"]
+    outside = tmp_path_factory.mktemp("altrove") / "fuori.ply" if where == "{outside}" else (pane.chunk.data_dir / where).resolve()
+    outside.write_text("non del chunk", encoding="utf-8")
+    entry["file"] = str(outside) if where == "{outside}" else where
+    pane.answer = True
+    pane.card(key).b_withdraw.click()
+    pane.settle()
+    assert "USVs1" not in pane.proxies() and key not in pane.section.cards
+    assert outside.read_text(encoding="utf-8") == "non del chunk" and mine.exists()
+
+
 def test_withdraw_takes_the_unit_and_its_proxy_away(pane):
     pane.opened()
     key = pane.propose("Muro")

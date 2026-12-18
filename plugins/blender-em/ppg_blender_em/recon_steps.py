@@ -592,8 +592,13 @@ class Steps:
             if str(entry.get("file")).casefold() in {str(e.get("file")).casefold() for e in chunk.meta["proxies"]}:
                 continue  # the solid of another unit too
             try:
-                (Path(chunk.data_dir) / str(entry.get("file") or "-")).unlink(missing_ok=True)
-            except OSError as exc:
+                folder = Path(chunk.data_dir).resolve()
+                file = (folder / str(entry.get("file") or "-")).resolve()
+                if folder in file.parents:  # the entry says where: nothing outside the chunk is deleted on its word
+                    file.unlink(missing_ok=True)
+                else:
+                    log.warning("the file of %s is not in the folder of its chunk: left where it is", p.unit)
+            except (OSError, ValueError) as exc:
                 log.warning("the file of %s was not deleted: %s", p.unit, exc)
             if entry.get("id_media"):
                 said.append(t("Il suo modello pubblicato in PyArchInit resta lì.", "Its model published in PyArchInit stays there."))
