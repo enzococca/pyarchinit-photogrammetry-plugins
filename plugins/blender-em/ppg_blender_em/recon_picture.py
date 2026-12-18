@@ -7,6 +7,7 @@ free text of the proposals - their names and requests may hold the name of a per
 from __future__ import annotations
 
 import os
+import uuid
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import date
@@ -129,7 +130,7 @@ def save(folders: Folders, rows: list, matrix, size: int, path: Path, check: Cal
     data = _written(said["picture"], lines)
     if check is not None:
         check()
-    part = path.with_name(f".{path.name}.part")
+    part = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.part")  # its own: two saves, or a file left there, do not meet
     claimed = False
     try:
         part.write_bytes(data)

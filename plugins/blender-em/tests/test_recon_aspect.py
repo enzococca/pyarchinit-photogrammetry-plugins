@@ -263,3 +263,28 @@ def test_nothing_else_of_the_project_knows_of_the_look(dig):
         assert rest() == before and objects() == there
     text = recon.overlay_path(dig.em).read_text(encoding="utf-8")
     assert "earth" not in text and "look" not in text
+
+
+def test_a_manifest_that_cannot_be_written_is_said_in_words(dig, monkeypatch):
+    """A full disk, a folder that went read-only: what the user reads names the file and the reason, not the kind of the error; nothing half
+    written is left, and a file of that name beside the manifest, of whoever it is, is not touched."""
+    from ppg_blender_em.recon_guard import Refused
+
+    dig.propose()
+    dig.export()
+    other = dig.folders.base / (scene.MANIFEST + ".tmp")
+    other.write_text("di un altro", encoding="utf-8")
+    recon_aspect.set_aspect(dig.folders, recon_aspect.REALISTIC)
+
+    def full(tmp, path):
+        raise OSError(28, "No space left on device")
+
+    before = sorted(p.name for p in dig.folders.base.iterdir() if scene.MANIFEST in p.name)
+    with monkeypatch.context() as m:
+        m.setattr(recon_aspect, "_replace", full)
+        with pytest.raises(Refused, match="non si è potuto scrivere") as said:
+            dig.update()
+    assert scene.MANIFEST in str(said.value) and "No space left" in str(said.value) and "OSError" not in str(said.value)
+    assert sorted(p.name for p in dig.folders.base.iterdir() if scene.MANIFEST in p.name) == before and "looks" not in scene.read_manifest(dig.folders.base)
+    assert dig.update()["written"] and scene.read_manifest(dig.folders.base)["looks"]["on"] == "realistic"
+    assert other.read_text(encoding="utf-8") == "di un altro" and sorted(p.name for p in dig.folders.base.iterdir() if scene.MANIFEST in p.name) == before

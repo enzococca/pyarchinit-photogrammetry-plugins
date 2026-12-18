@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from collections.abc import Callable
 from dataclasses import replace
 
@@ -276,9 +277,15 @@ def update(chunk, folders: Folders, matrix, progress=None) -> dict:
             return {"left": left, "written": False}
         new = {k: v for k, v in old.items() if k != "looks"} | ({"looks": looks} if looks else {}) | {"revision": int(old.get("revision") or 0) + 1}
         path = folders.base / MANIFEST
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(new, indent=1, ensure_ascii=False), encoding="utf-8")
-        _replace(tmp, path)
+        tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")  # its own: no other writer's, nor a file somebody left there
+        try:
+            tmp.write_text(json.dumps(new, indent=1, ensure_ascii=False), encoding="utf-8")
+            _replace(tmp, path)
+        except OSError as exc:
+            raise ReconError(t("L'aspetto non si è potuto scrivere in {0}: {1}", "The look could not be written into {0}: {1}")
+                          .format(path.name, exc.strerror or type(exc).__name__)) from exc
+        finally:
+            tmp.unlink(missing_ok=True)
         return {"left": left, "written": True}
 
 

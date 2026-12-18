@@ -202,6 +202,17 @@ def test_a_file_made_while_blender_draws_is_not_written_over(dig):
     assert path.read_bytes() == b"mine" and [p.name for p in dig.tmp.iterdir() if "vista" in p.name] == ["vista.png"]
 
 
+def test_a_file_beside_it_with_the_name_of_a_half_written_one_is_left_alone(dig):
+    """What is being written has a name of its own each time: a file called as it used to be, of another program or of another save going
+    on, is neither written over nor removed."""
+    path, other = dig.tmp / "vista.png", dig.tmp / ".vista.png.part"
+    other.write_bytes(b"di un altro")
+    answering(dig.folders, picture(seen("Muro")))
+    recon_picture.save(dig.folders, dig.rows, dig.matrix, 1600, path)
+    assert path.read_bytes()[:4] == b"\x89PNG" and other.read_bytes() == b"di un altro"
+    assert sorted(p.name for p in dig.tmp.iterdir() if "vista" in p.name) == [".vista.png.part", "vista.png"]
+
+
 @pytest.mark.parametrize("there", [False, True])
 def test_a_full_disk_leaves_no_broken_picture(dig, monkeypatch, there):
     """The system stops the writing after some bytes, as a disk that is full does."""
