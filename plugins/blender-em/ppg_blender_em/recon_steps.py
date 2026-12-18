@@ -462,7 +462,7 @@ class Steps:
         base = Path(now.folders.base)
         for p in Ledger(now.folders).all() if on else ():
             if live(p) and self._here(p, now.matrix):
-                rows = recon_aspect.choices(now.chunk, p, now.matrix)
+                rows = recon_aspect.choices(now.chunk, p, now.matrix, getattr(progress, "check", None) or (lambda: None))
                 self._looks[base, p.id] = rows, recon_aspect.look_of(now.chunk, p, now.matrix, rows)
                 self._plain[base, p.id] = left.get(p.id, "")
 

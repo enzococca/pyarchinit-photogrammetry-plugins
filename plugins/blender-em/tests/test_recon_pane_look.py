@@ -25,7 +25,7 @@ COARSE = "le fotografie hanno troppo poco dettaglio: 20 mm per pixel, ne servono
 def dig(pane, monkeypatch):  # noqa: F811
     """The pane with USM 2, whose photographs are good, and US 3, whose are not; ``asks``: what Blender was asked."""
     notes = {"1.USM2": (True, "dettaglio basso: 7 mm per pixel; campione piccolo: la ripetizione può vedersi"), "1.US3": (False, COARSE)}
-    monkeypatch.setattr(recon_look, "usable", lambda chunk, unit: notes.get(unit.name, (False, "il chunk non ha un modello")))
+    monkeypatch.setattr(recon_look, "usable", lambda chunk, unit, check=None: notes.get(unit.name, (False, "il chunk non ha un modello")))
     pane.notes, pane.tiled, pane.asks, pane.reply = notes, [], [], {"on": True, "kept": []}
     pane.slow = None
 

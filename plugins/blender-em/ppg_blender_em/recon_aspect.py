@@ -166,16 +166,17 @@ def _unit(key: str, matrix):
     return matrix.unit(matrix.aliases.get(here, here)) if matrix is not None else None
 
 
-def choices(chunk, proposal: Proposal, matrix) -> list[dict]:
+def choices(chunk, proposal: Proposal, matrix, check=lambda: None) -> list[dict]:
     """What the hypothesis may be made of: ``key``, ``name``, whether it is ``usable`` and a ``note`` (why not, or what is to be
-    known of it). The units it completes first, then the palette. Takes a second or two the first time for a large model."""
+    known of it). The units it completes first, then the palette. Takes a second or two the first time for a large model: ``check()``,
+    called meanwhile, raises to give up."""
     from .recon_look import usable
 
     out = []
     for u in proposal.completes:
         unit = _unit(UNIT + u["id"], matrix)
         if unit is not None:
-            good, note = usable(chunk, unit)
+            good, note = usable(chunk, unit, check)
             out.append({"key": UNIT + unit.id, "name": name_of(UNIT + unit.id, matrix), "usable": good, "note": note})
     return out + [{"key": k, "name": name_of(k, matrix), "usable": True, "note": ""} for k in PALETTE]
 

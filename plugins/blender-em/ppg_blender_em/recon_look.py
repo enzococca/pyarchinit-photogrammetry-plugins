@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import threading
 import math
 import warnings
 from collections import OrderedDict
@@ -315,6 +316,11 @@ def _faces(chunk, where, check) -> _Faces:
     coords = next((n for n in ("texcoord", "texcoords") if n in mesh.face_dtype.names and mesh.face_dtype[n].shape == (6,)), None)
     if coords is None:
         raise _No(none)
+    try:
+        records = mesh._faces  # the rows of the faces with their texture coordinates: the program has no other way to them
+    except AttributeError as exc:
+        raise _No(t("il modello non si legge con questa versione del programma: aggiorna il plugin, o il programma",
+                    "the model cannot be read with this version of the program: update the plugin, or the program")) from exc
     near = np.zeros(mesh.n_vertices, bool)
     block = 1_000_000
     for a in range(0, mesh.n_vertices, block):
@@ -323,7 +329,7 @@ def _faces(chunk, where, check) -> _Faces:
     index, uv, page = [], [], []
     for a in range(0, mesh.n_faces, block):
         check()
-        part = mesh._faces[a:a + block]
+        part = records[a:a + block]
         f = np.array(part[mesh.index_field], np.int64)
         if len(f) and (f.min() < 0 or f.max() >= mesh.n_vertices):
             raise _No(broken)
@@ -1189,6 +1195,7 @@ def light_of(y):
 
 
 _KNOWN: OrderedDict = OrderedDict()  # what usable() found, by the files it was found in
+_KNOWING = threading.Lock()  # one thread at a time reads or writes it
 
 
 def _stamp(chunk, unit) -> tuple:
@@ -1218,18 +1225,23 @@ def stamp(chunk, unit) -> str:
     return hashlib.sha1(repr(([(Path(p).name, size, time) for p, size, time in files], rest[:2], unit.name)).encode()).hexdigest()
 
 
-def usable(chunk, unit) -> tuple[bool, str]:
+def usable(chunk, unit, check=lambda: None) -> tuple[bool, str]:
     """Whether :func:`sample` finds good masonry on ``unit``, and why not, or what is to be known of it ("dettaglio basso"). The first time it takes a second or two for a large
-    model (it reads the texture); asked again about the same files it answers at once."""
+    model (it reads the texture); asked again about the same files it answers at once. ``check()``, called while the model is read, raises to
+    give up: nothing is kept then. The pane and the steps ask from their own threads."""
     key = _stamp(chunk, unit)
-    if key not in _KNOWN:
+    with _KNOWING:
+        found = _KNOWN.get(key)
+    if found is None:
         try:
-            _KNOWN[key] = True, _note(_look(chunk, unit, lambda: None))
+            found = True, _note(_look(chunk, unit, check))
         except _No as exc:
-            _KNOWN[key] = False, str(exc)
-        while len(_KNOWN) > 256:
-            _KNOWN.popitem(last=False)
-    return _KNOWN[key]
+            found = False, str(exc)
+        with _KNOWING:
+            _KNOWN[key] = found
+            while len(_KNOWN) > 256:
+                _KNOWN.popitem(last=False)
+    return found
 
 
 __all__ = ["Sample", "sample", "stamp", "usable"]

@@ -278,3 +278,92 @@ def test_the_pages_are_not_all_kept_in_memory(tmp_path, monkeypatch):
     monkeypatch.setattr(look._Pages, "__getitem__", count)
     s = look.sample(chunk, unit())
     assert most and max(most) <= 800_000 and np.array_equal(s.image, whole.image)
+
+
+# -- asked by the pane ---------------------------------------------------------------------------------------------------------------
+
+def test_a_program_that_keeps_the_faces_elsewhere_is_said_in_words(tmp_path, monkeypatch):
+    """The faces of the model are read through a field of the program's reader that is not promised: without it, a reason, not a crash."""
+    from pyarchinit_photogrammetry.io import mesh_ply
+
+    class Other(mesh_ply.PlyMesh):
+        def __getattribute__(self, name):
+            if name == "_faces" and object.__getattribute__(self, "__dict__").get("ready"):
+                raise AttributeError(name)
+            return super().__getattribute__(name)
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.ready = True
+
+    first, second = section(tmp_path / "a"), section(tmp_path / "b")
+    monkeypatch.setattr(mesh_ply, "PlyMesh", Other)
+    good, why = look.usable(first, unit())
+    assert not good and "versione del programma" in why
+    s = look.sample(second, unit())
+    assert not s.usable and "versione del programma" in s.reason
+
+
+def test_asking_whether_it_can_be_used_can_be_given_up(tmp_path):
+    """The model is read in a thread the user may be waiting for: ``check`` is called while it is, and what it raises comes out; nothing
+    is kept of a look that was given up."""
+    chunk = section(tmp_path)
+
+    class GivenUp(Exception):
+        pass
+
+    def check():
+        raise GivenUp
+
+    with pytest.raises(GivenUp):
+        look.usable(chunk, unit(), check)
+    assert look.usable(chunk, unit())[0] is True
+
+
+def test_many_ask_at_once(tmp_path, monkeypatch):
+    """The pane and a step ask together, and what is known is kept to 256 answers: no answer is lost to another thread's tidying."""
+    import threading
+
+    chunk = section(tmp_path)
+    monkeypatch.setattr(look, "_look", lambda chunk, unit, check: object())
+    monkeypatch.setattr(look, "_note", lambda found: "")
+    stamps = iter(range(10**6))
+    lock = threading.Lock()
+
+    def stamp(chunk, unit):
+        with lock:
+            return next(stamps)
+
+    monkeypatch.setattr(look, "_stamp", stamp)
+    wrong = []
+
+    def ask():
+        try:
+            for _ in range(3000):
+                assert look.usable(chunk, unit()) == (True, "")
+        except BaseException as exc:  # noqa: BLE001 - whatever it is, it is the failure
+            wrong.append(exc)
+
+    threads = [threading.Thread(target=ask) for _ in range(8)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert not wrong and len(look._KNOWN) <= 256
+
+
+def test_an_answer_tidied_away_meanwhile_is_found_again(tmp_path, monkeypatch):
+    """Between seeing that an answer is known and reading it, another thread may drop it as the oldest: it is read once, or found again."""
+    from collections import OrderedDict
+
+    class Tidied(OrderedDict):
+        def __contains__(self, key):
+            there = super().__contains__(key)
+            if there:
+                del self[key]  # as the other thread would, right now
+            return there
+
+    chunk = section(tmp_path)
+    key = look._stamp(chunk, unit())
+    monkeypatch.setattr(look, "_KNOWN", Tidied({key: (True, "già visto")}))
+    assert look.usable(chunk, unit())[0] is True
