@@ -45,11 +45,13 @@ def inbox(folders: Folders) -> Path:
 
 
 def pending(folders: Folders) -> list[Path]:
-    """The descriptions (``.json``) of the proxies waiting, whose glTF is there too."""
+    """The descriptions (``.json``) of the proxies waiting, whose glTF is there too; not the looks (:mod:`.site_look`)."""
+    from .site_look import is_look_file
+
     folder = inbox(folders)
     if not folder.is_dir():
         return []
-    return sorted(p for p in folder.glob("*.json") if p.with_suffix(".glb").exists())
+    return sorted(p for p in folder.glob("*.json") if not is_look_file(p) and p.with_suffix(".glb").exists())
 
 
 def close_holes(vertices: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -377,16 +379,20 @@ def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None, c
     """The proxies waiting in the inbox into ``chunk.meta["proxies"]`` - that of a hypothesis into the one of the ``chunks``
     of the project that has it already, when one does: two chunks may be of the same em.json. Returns ``taken`` (the names
     of the entries), ``replaced``, ``open`` (no volume), ``approximate`` (solids that overlap), ``unchecked`` (too
-    large to look whether they do), ``errors`` (``{file: reason}``) and
-    ``republish`` (entries that were published in PyArchInit with another geometry)."""
+    large to look whether they do), ``errors`` (``{file: reason}``),
+    ``republish`` (entries that were published in PyArchInit with another geometry) and ``looks`` (the entries that were given
+    the look sent for the web site, :mod:`.site_look`). A hypothesis taken again without a look in the same call loses the
+    one it had: it was of the geometry before."""
     from pyarchinit_photogrammetry.io.mesh_ply import write_mesh_ply
 
+    from . import site_look
+
     progress = progress or (lambda *a: None)
-    report = {"taken": [], "replaced": [], "open": [], "approximate": [], "unchecked": [], "errors": {}, "republish": []}
+    report = {"taken": [], "replaced": [], "open": [], "approximate": [], "unchecked": [], "errors": {}, "republish": [], "looks": []}
     waiting = pending(folders)
-    if not waiting:
+    if not waiting and not site_look.pending_looks(folders):
         return report
-    active, lists = chunk, {}
+    active, lists, again = chunk, {}, []
     for k, desc in enumerate(waiting):
         progress(k / len(waiting), desc.stem)
         glb = desc.with_suffix(".glb")
@@ -450,6 +456,8 @@ def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None, c
             report["unchecked" if m["unchecked"] else "approximate"].append(label)
         if old is not None:
             entries[entries.index(old)] = entry
+            if "look" in entry:
+                again.append((chunk, entry))
             report["replaced"].append(label)
             if old.get("id_media"):
                 report["republish"].append(label)
@@ -461,6 +469,12 @@ def take(chunk, folders: Folders, matrix: Matrix | None = None, progress=None, c
         _done(glb, desc, raw)
     for c, entries in lists.values():
         c.meta["proxies"] = entries
+    fresh: set[int] = set()
+    every = [active, *(c for c in chunks if c is not active)]
+    site_look.take(every + [c for c, _ in lists.values() if all(c is not d for d in every)], folders, report, fresh)
+    for c, entry in again:
+        if id(entry) not in fresh and any(e is entry for e in c.meta["proxies"]):
+            site_look.drop(c, entry)
     progress(1.0, "proxy")
     return report
 

@@ -2,8 +2,9 @@
 
 *Realistico* shows a hypothesis with the masonry of the remains (a tile of :mod:`.recon_tile`) or with a material of
 :data:`PALETTE`. It is how they are shown in Blender and nothing else: it is said in ``recon.json`` and, for the live link, under
-``looks`` in the manifest - never in the matrix, the volumes, the forms of PyArchInit, the IFC or the files of the proxies. The
-materials are made in Blender (``blender_look.py``).
+``looks`` in the manifest - never in the matrix, the volumes, the forms of PyArchInit, the IFC, the PLY of the proxies or their
+measures: the picture the web site shows travels in its own files (``proxies/looks/``, :mod:`.site_look`). The materials are
+made in Blender (``blender_look.py``).
 
 * :func:`aspect` and :func:`set_aspect`: which of the two is on; *Ipotesi* until it is asked.
 * :func:`choices`: what a hypothesis may be made of, ``unit:<id>`` for the masonry of a unit; :func:`look_of` the one it has - the

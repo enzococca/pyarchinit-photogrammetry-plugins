@@ -1,0 +1,220 @@
+"""The look of an accepted hypothesis, sent by Blender into the inbox, taken beside its proxy in the chunk as the web site of
+the program reads it (``entry["look"]``, ``proxies/looks/``). The site, the units and the looks are invented."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+import walls
+from looks import look_glb, png_rgba
+from test_recon import accepted, site
+
+from ppg_blender_em import emjson, inbox, scene, site_look
+from ppg_blender_em.recon import Ledger
+
+CENTRE = walls.ORIGIN + (2.0, 0.3, 0.0)
+HALF = np.array([1.5, 0.3, 1.0])  # a box of 3 x 0.6 x 2 m
+BOUNDS = [CENTRE[0] - 1.6, CENTRE[1] - 0.4, CENTRE[0] + 1.6, CENTRE[1] + 0.4]
+SECOND = {"id": "e2", "name": "Fase II"}
+
+
+def _box_ply(path: Path) -> None:
+    from pyarchinit_photogrammetry.io.mesh_ply import write_mesh_ply
+
+    v, f = walls.box(*(CENTRE - HALF), *(CENTRE + HALF))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_mesh_ply(path, v, f, double=True)
+
+
+def _virtual(chunk, node: str) -> dict:
+    """The proxy of the accepted hypothesis in ``chunk``, as the inbox writes it."""
+    _box_ply(chunk.data_dir / "proxies" / "USVs1.ply")
+    entry = {"name": "USVs1", "us": "1", "area": "1", "tipo": "USVs", "sito": "Prova", "node_id": node, "virtual": True,
+             "file": "proxies/USVs1.ply", "base": "blender"}
+    chunk.meta["proxies"] = [*chunk.meta["proxies"], entry]
+    return entry
+
+
+@pytest.fixture
+def dig(tmp_path):
+    """USM 2 in a chunk; the hypothesis USVs 1 of the second phase, accepted, that completes it, with its proxy beside."""
+    em = site(tmp_path, units=(("1", "USM", "2"),))
+    folders = scene.project_folders(emjson=em)
+    node = accepted(em, folders, name="Muro", completes=[{"id": "n2", "name": "1.USM2"}], objects=["Muro"], epoch=SECOND)
+    key = next(p.id for p in Ledger(folders).all() if p.node_id == node)
+    assert emjson.load(em).unit(node).epoch.name == "Fase II"  # what the bake writes as the epoch of the look
+    chunk = walls.flat(tmp_path / "a", np.full((40, 80, 3), 150.0), 4, 2)
+    _virtual(chunk, node)
+    return SimpleNamespace(chunk=chunk, folders=folders, em=em, node=node, key=key, matrix=emjson.load(em), tmp=tmp_path)
+
+
+def send_look(dig, origin=CENTRE, bounds=BOUNDS, node_id=None, epoch="Fase II", stem="Muro", png=True):
+    """A look as the bake delivers it: the GLB and the PNG written as ``.part``, then moved with the description."""
+    folder = inbox.inbox(dig.folders)
+    folder.mkdir(parents=True, exist_ok=True)
+    glb, plan = folder / f"{stem}.glb.part", folder / f"{stem}.png.part"
+    glb.write_bytes(look_glb())
+    plan.write_bytes(png_rgba(512, 128))
+    info = {"proposal": dig.key, "node_id": node_id or dig.node, "name": "1.USVs1", "origin": [float(x) for x in origin],
+            "plan_bounds": [float(x) for x in bounds], "epoch": epoch, "sent": "2026-01-01T10:00:00"}
+    site_look.write_inbox(dig.folders, stem, glb, plan, info)
+    if not png:
+        site_look.inbox_paths(dig.folders, stem)[1].unlink()
+    return site_look.inbox_paths(dig.folders, stem)
+
+
+def send_proxy(dig, name="Muro"):
+    """The geometry of the hypothesis sent again from Blender (no look)."""
+    import trimesh
+
+    folder = inbox.inbox(dig.folders)
+    folder.mkdir(parents=True, exist_ok=True)
+    v, f = walls.box(*(CENTRE - HALF), *(CENTRE + HALF))
+    trimesh.Trimesh(scene.to_gltf(v - CENTRE), f, process=False).export(str(folder / f"{name}.glb"))
+    (folder / f"{name}.json").write_text(json.dumps({"name": name, "proposal": dig.key, "shift": CENTRE.tolist()}), encoding="utf-8")
+
+
+def _entry(chunk) -> dict:
+    return next(e for e in chunk.meta["proxies"] if e.get("virtual"))
+
+
+def test_a_look_is_taken_beside_its_proxy(dig):
+    send_look(dig)
+    report = inbox.take(dig.chunk, dig.folders, dig.matrix)
+    entry = dig.chunk.meta["proxies"][-1]
+    assert report["looks"] == [entry["name"]] and not report["errors"]
+    assert entry["look"] == {"version": 1, "model": "looks/USVs1.glb", "plan": "looks/USVs1.png", "plan_bounds": BOUNDS,
+                             "origin": CENTRE.tolist(), "epoch": "Fase II"}
+    assert (dig.chunk.data_dir / "proxies/looks/USVs1.glb").read_bytes() == look_glb()
+    assert (dig.chunk.data_dir / "proxies/looks/USVs1.png").is_file()
+    assert not list(inbox.inbox(dig.folders).iterdir())
+
+
+def test_the_program_reads_it(dig):
+    sr = pytest.importorskip("pyarchinit_photogrammetry.io.site_reconstructions")
+    import trimesh
+
+    send_look(dig)
+    inbox.take(dig.chunk, dig.folders, dig.matrix)
+    entry = _entry(dig.chunk)
+    assert sr.look_of(dig.chunk, entry)["model"].name == "USVs1.glb"
+    kept = [(entry, trimesh.load(dig.chunk.data_dir / entry["file"]))]
+    notes = []
+    assert len(sr.check(dig.chunk, kept, notes)) == 1 and notes == []
+
+
+def test_new_geometry_without_a_look_drops_the_old_one(dig):
+    send_look(dig)
+    inbox.take(dig.chunk, dig.folders, dig.matrix)
+    send_proxy(dig)
+    report = inbox.take(dig.chunk, dig.folders, dig.matrix)
+    entry = _entry(dig.chunk)
+    assert report["replaced"] == ["USVs1"] and report["looks"] == []
+    assert "look" not in entry and not (dig.chunk.data_dir / "proxies/looks/USVs1.glb").exists()
+    assert not (dig.chunk.data_dir / "proxies/looks/USVs1.png").exists()
+
+
+def test_geometry_and_look_in_one_take_keep_the_look(dig):
+    send_look(dig)
+    inbox.take(dig.chunk, dig.folders, dig.matrix)
+    send_proxy(dig)
+    send_look(dig)
+    report = inbox.take(dig.chunk, dig.folders, dig.matrix)
+    entry = _entry(dig.chunk)
+    assert report["replaced"] == ["USVs1"] and report["looks"] == ["USVs1"]
+    assert entry["look"]["model"] == "looks/USVs1.glb" and (dig.chunk.data_dir / "proxies/looks/USVs1.glb").is_file()
+    assert not list(inbox.inbox(dig.folders).iterdir())
+
+
+def test_a_look_without_its_files_is_not_taken(dig):
+    _glb, _png, desc = send_look(dig, png=False)
+    report = inbox.take(dig.chunk, dig.folders, dig.matrix)
+    entry = _entry(dig.chunk)
+    assert report["looks"] == [] and "look" not in entry and desc.exists()
+    # files still being written (``.part``) are not the look either
+    folder = inbox.inbox(dig.folders)
+    (folder / "Muro.look.png.part").write_bytes(png_rgba(64, 64))
+    report = inbox.take(dig.chunk, dig.folders, dig.matrix)
+    assert report["looks"] == [] and "look" not in entry and desc.exists()
+    assert site_look.pending_looks(dig.folders) == []
+
+
+def test_a_look_waits_for_its_proxy(dig):
+    *_, desc = send_look(dig, node_id="nessuno")
+    report = inbox.take(dig.chunk, dig.folders, dig.matrix)
+    assert report["errors"] and report["looks"] == [] and desc.exists()
+    assert "look" not in _entry(dig.chunk)
+
+
+def test_a_look_of_a_dug_unit_is_refused(dig):
+    entry = _entry(dig.chunk)
+    del entry["virtual"]
+    glb, png, desc = send_look(dig)
+    report = inbox.take(dig.chunk, dig.folders, dig.matrix)
+    assert report["errors"] and report["looks"] == [] and "look" not in entry
+    assert not desc.exists() and not glb.exists() and not png.exists()
+    assert not (dig.chunk.data_dir / "proxies/looks").exists()
+
+
+def test_a_malformed_description_is_left(dig):
+    *_, desc = send_look(dig, bounds=[1, 2, 1, 2])
+    report = inbox.take(dig.chunk, dig.folders, dig.matrix)
+    assert report["errors"] and report["looks"] == [] and desc.exists() and "look" not in _entry(dig.chunk)
+    desc.write_text("{", encoding="utf-8")
+    report = inbox.take(dig.chunk, dig.folders, dig.matrix)
+    assert report["errors"] and desc.exists()
+
+
+def test_the_look_goes_to_the_chunk_that_has_the_proxy(dig):
+    entry = _entry(dig.chunk)
+    dig.chunk.meta["proxies"] = [e for e in dig.chunk.meta["proxies"] if e is not entry]
+    second = walls.flat(dig.tmp / "b", np.full((40, 80, 3), 150.0), 4, 2)
+    second_entry = _virtual(second, dig.node)
+    send_look(dig)
+    report = inbox.take(dig.chunk, dig.folders, dig.matrix, chunks=[second])
+    assert report["looks"] == ["USVs1"] and "look" in second_entry
+    assert (second.data_dir / "proxies/looks/USVs1.glb").is_file() and not (dig.chunk.data_dir / "proxies/looks").exists()
+
+
+def test_pending_proxies_ignore_look_files(dig):
+    send_look(dig)
+    assert inbox.pending(dig.folders) == [] and len(site_look.pending_looks(dig.folders)) == 1
+    assert site_look.is_look_file(Path("Muro.look.glb")) and not site_look.is_look_file(Path("Muro.glb"))
+
+
+def test_withdraw_removes_the_look_files(dig):
+    from ppg_blender_em.recon_link import Link
+    from ppg_blender_em.recon_steps import Project, Steps
+
+    send_look(dig)
+    inbox.take(dig.chunk, dig.folders, dig.matrix)
+    send_look(dig)  # one more, not yet taken
+    steps = Steps(lambda: Project(dig.chunk, dig.folders, emjson.load(dig.em)), Link(lambda: dig.tmp / "link"), {})
+    steps.withdraw(dig.key)
+    assert not any(e.get("virtual") for e in dig.chunk.meta["proxies"])
+    assert not list((dig.chunk.data_dir / "proxies/looks").glob("USVs1.*"))
+    assert not [p for p in inbox.inbox(dig.folders).iterdir() if site_look.is_look_file(p)]
+
+
+def test_a_look_named_by_another_entry_is_kept(dig):
+    send_look(dig)
+    inbox.take(dig.chunk, dig.folders, dig.matrix)
+    entry = _entry(dig.chunk)
+    other = {**entry, "name": "USVs9", "node_id": "altro", "look": dict(entry["look"])}
+    dig.chunk.meta["proxies"].append(other)
+    site_look.drop(dig.chunk, entry)
+    assert "look" not in entry and (dig.chunk.data_dir / "proxies/looks/USVs1.glb").is_file()
+
+
+def test_a_name_that_climbs_is_not_followed(dig):
+    entry = _entry(dig.chunk)
+    entry["file"] = "../x.ply"
+    send_look(dig)
+    report = inbox.take(dig.chunk, dig.folders, dig.matrix)
+    assert report["errors"] and report["looks"] == [] and "look" not in entry
+    assert not (dig.chunk.data_dir.parent / "looks").exists()
+    assert not [p for p in dig.tmp.rglob("x.*")]
+    assert not (dig.chunk.data_dir / "proxies/looks").exists()

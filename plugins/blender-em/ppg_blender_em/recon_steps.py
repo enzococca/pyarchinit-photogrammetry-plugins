@@ -17,8 +17,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-from . import recon, recon_aspect, recon_picture
-from .inbox import holders, pending
+from . import recon, recon_aspect, recon_picture, site_look
+from .inbox import holders, inbox, pending
 from .recon import ACCEPTED, DISCARDED, PROPOSED, Ledger, Proposal, live
 from .recon_ask import ask
 from .recon_back import database, deliver, form_there, to_pyarchinit
@@ -588,6 +588,7 @@ class Steps:
         self._drop_waiting(p, now)
         said = []
         for chunk, entry in held:
+            site_look.drop(chunk, entry)  # the look made for the web site, with its files
             chunk.meta["proxies"] = [e for e in chunk.meta["proxies"] if e is not entry]
             if str(entry.get("file")).casefold() in {str(e.get("file")).casefold() for e in chunk.meta["proxies"]}:
                 continue  # the solid of another unit too
@@ -615,13 +616,15 @@ class Steps:
 
     @staticmethod
     def _drop_waiting(p: Proposal, now: Project) -> None:
-        """What was delivered and not yet taken into the chunk."""
+        """What was delivered and not yet taken into the chunk: its geometry and its look."""
         import json
 
-        for desc in pending(now.folders):
+        folder = inbox(now.folders)
+        looks = sorted(folder.glob(f"*{site_look.MARK}.json")) if folder.is_dir() else []
+        for desc in [*pending(now.folders), *looks]:
             try:
                 if json.loads(desc.read_text(encoding="utf-8")).get("proposal") == p.id:
-                    for f in (desc, desc.with_suffix(".glb")):
+                    for f in (desc, desc.with_suffix(".glb"), *([desc.with_suffix(".png")] if desc in looks else [])):
                         f.unlink(missing_ok=True)
             except (OSError, ValueError, AttributeError) as exc:
                 log.warning("%s not read: %s", desc.name, exc)
