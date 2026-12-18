@@ -102,6 +102,7 @@ class FakeBlender:
         self.places = {}  # the matrix of an empty
         self.hidden = set()
         self.islands = {}  # how many, when not one
+        self.opened = set()  # the meshes a check finds open, with an edge of more than two faces
         self.cages = {}  # the bound_box of an object when it is not the box of its surface: (low, high) in its own space
         self.instanced = {}  # an empty: the shape the collection it instances brings, with its name
         self.hang = set()  # the tools that do not answer until they are taken out of here, or the caller gives up
@@ -295,7 +296,8 @@ class FakeBlender:
         if a.get("action") == "raycast":
             return {"text": "rays", "data": {"results": [self._ray(k, r, a.get("objects") or list(self.objects)) for k, r in enumerate(a["rays"])]}}
         if a.get("action") == "check":
-            return "".join(f"{n}: 8v 12e 6f 12t | 2 x 1 x 3 | 1 shell(s) | watertight\n  info  volume 6000000 cm3\n"
+            return "".join(f"{n}: 8v 13e 6f 12t | 2 x 1 x 3 | 2 shell(s) | open\n  ERROR 1 non-manifold edges (three or more faces share an edge)\n"
+                           if n in self.opened else f"{n}: 8v 12e 6f 12t | 2 x 1 x 3 | 1 shell(s) | watertight\n  info  volume 6000000 cm3\n"
                            for n in a["objects"])
         lines = []
         for n in a.get("objects") or list(self.objects):

@@ -883,3 +883,187 @@ def test_a_proposal_deleted_to_be_made_again_leaves_no_card(session, blender):
     said = made("Seconda")
     assert cards() == ["Altra", "Di US13", "Seconda"] and said["replaces"] == ["Prima"]
     assert not any("Prima" in w for w in said["warnings"])  # it does not remain in Blender
+
+
+# -- stretches that touch -----------------------------------------------------------------------------
+
+TOUCHING = {
+    "at a corner": MultiPolygon([rectangle(0, 0, 2, 1), rectangle(2, 1, 4, 2)]),
+    "a room and a wall at its corner": MultiPolygon([ROOM, rectangle(6, 5, 7, 8)]),
+    "three at one corner": MultiPolygon([rectangle(0, 0, 1, 1), rectangle(1, 1, 2, 2), Polygon([(1, 1), (2, 0.5), (2, 1)])]),
+}
+
+
+@pytest.mark.parametrize("what", TOUCHING)
+def test_stretches_that_touch_share_no_corner(what):
+    """Blender's boolean welds corners at one place: two bodies that touched there would share an edge of four faces,
+    and the solid cut would not be closed. They are kept a hair apart."""
+    plan = TOUCHING[what]
+    v, f = recon_shapes.prism(plan, 0.0, 2.0)
+    mesh = solid((v, f))
+    bodies = mesh.split(only_watertight=False)
+    assert len(bodies) == len(plan.geoms) and all(b.is_watertight for b in bodies)
+    corners = np.unique(np.round(np.asarray(v), 6), axis=0)
+    assert len(corners) == len(v)  # no two corners at one place
+    assert mesh.volume == pytest.approx(2 * plan.area, rel=1e-3)
+
+
+def _cut(solver=None):
+    return {"steps": [{"op": "solid", "args": {"name": "Muro", "outline": "US12", "z": [0.8, 2.4]}},
+                      {"op": "object", "args": {"action": "create", "kind": "cube", "name": "Taglio", "location": [2, 1.3, 2], "options": {"size": 1}}},
+                      {"op": "mesh_edit", "args": {"op": "boolean", "objects": ["Muro"], "other": "Taglio", "mode": "difference",
+                                                   **({"solver": solver} if solver else {})}}]}
+
+
+@pytest.mark.parametrize("solver, other", [(None, "MANIFOLD"), ("EXACT", "MANIFOLD"), ("MANIFOLD", "EXACT")])
+def test_a_boolean_that_leaves_a_solid_open_is_said(session, blender, solver, other):
+    """Its volume would not be measured: the answer says so at once, and which solver to try."""
+    blender.opened = {"Muro"}
+    said = run(session, "build", tool="batch", arguments=_cut(solver), epoch="Fase II")
+    warning = " ".join(said.get("warnings", []))
+    assert "Muro" in warning and other in warning and "undo" in warning
+
+
+def test_a_boolean_that_leaves_a_solid_closed_says_nothing(session, blender):
+    said = run(session, "build", tool="batch", arguments=_cut(), epoch="Fase II")
+    assert "warnings" not in said
+
+
+def test_the_solvers_of_a_boolean_are_in_the_description():
+    build = next(d for n, d, _ in recon_tools._offered() if n == "build")
+    assert "MANIFOLD" in build and "closed" in build
+
+
+# -- the options of a primitive, by the names a model knows --------------------------------------------
+
+@pytest.mark.parametrize("kind, given, sent", [
+    ("cone", {"radius": 1, "top_radius": 0.2, "height": 3, "segments": 16}, {"radius1": 1, "radius2": 0.2, "depth": 3, "vertices": 16}),
+    ("cone", {"bottom_radius": 1, "radius_top": 0}, {"radius1": 1, "radius2": 0}),
+    ("cylinder", {"radius": 0.3, "height": 2, "segments": 12}, {"radius": 0.3, "depth": 2, "vertices": 12}),
+    ("sphere", {"radius": 1, "vertices": 24, "rings": 12}, {"radius": 1, "segments": 24, "ring_count": 12}),
+    ("circle", {"radius": 1, "segments": 8}, {"radius": 1, "vertices": 8}),
+    ("cone", {"radius1": 1, "radius2": 0.5, "depth": 2}, {"radius1": 1, "radius2": 0.5, "depth": 2}),
+])
+def test_the_options_of_a_primitive_by_their_usual_names(session, blender, kind, given, sent):
+    run(session, "build", tool="object", arguments={"action": "create", "kind": kind, "name": "P", "options": given}, epoch="Fase II")
+    create = next(s for s in blender.sent if s["op"] == "object" and s["args"]["action"] == "create")
+    assert create["args"]["options"] == sent
+
+
+def test_an_option_given_twice_is_refused(session, blender):
+    error = session.run("build", {"tool": "object", "arguments": {"action": "create", "kind": "cone", "name": "P",
+                                                                  "options": {"radius": 1, "radius1": 2}}})["error"]
+    assert "radius1" in error and not blender.sent
+
+
+def test_the_options_of_the_primitives_are_in_the_description():
+    build = next(d for n, d, _ in recon_tools._offered() if n == "build")
+    assert "radius1" in build and "ring_count" in build and "top_radius" in build
+
+
+# -- an oval ring ------------------------------------------------------------------------------------
+
+def _ellipse_perimeter(a, b):
+    h = ((a - b) / (a + b)) ** 2
+    return math.pi * (a + b) * (1 + 3 * h / (10 + math.sqrt(4 - 3 * h)))
+
+
+@pytest.mark.parametrize("azimuth", [90, 60, 0, 120])
+def test_an_oval_ring_of_constant_thickness(session, blender, azimuth):
+    """The outer face an ellipse, the long axis to the bearing given (from north, clockwise), the wall as thick all round."""
+    oval = {"centre": [3, 4], "axes": [7.5, 5.0], "azimuth": azimuth, "thickness": 0.8}
+    said = run(session, "build", tool="solid", arguments={"name": "Anello", "oval": oval, "z": [10.0, 18.0]}, epoch="Fase II")
+    create, geometry, _ = steps(blender)
+    v = np.add(geometry["args"]["verts"], create["args"]["location"])
+    mesh = solid((v.tolist(), geometry["args"]["faces"]))
+    area = _ellipse_perimeter(7.5, 5.0) * 0.8 - math.pi * 0.8**2
+    assert mesh.is_watertight and mesh.volume == pytest.approx(area * 8.0, rel=5e-3) and said["created"] == ["Anello"]
+    way = np.array([math.sin(math.radians(azimuth)), math.cos(math.radians(azimuth))])
+    flat = v[:, :2] - (3, 4)
+    assert np.abs(flat @ way).max() == pytest.approx(7.5, abs=0.01) and np.abs(flat @ np.array([way[1], -way[0]])).max() == pytest.approx(5.0, abs=0.01)
+    inner = np.hypot(*flat.T).min()
+    assert inner == pytest.approx(4.2, abs=0.02)
+
+
+@pytest.mark.parametrize("oval, says", [({"centre": [0, 0], "axes": [5, 4], "azimuth": 0, "thickness": 4}, "thickness"),
+                                        ({"centre": [0, 0], "axes": [5], "azimuth": 0, "thickness": 1}, "axes"),
+                                        ({"centre": [0, 0], "axes": [5, 4], "thickness": 1}, "azimuth")])
+def test_an_oval_that_cannot_be_made(session, blender, oval, says):
+    assert says in session.run("build", {"tool": "solid", "arguments": {"name": "A", "oval": oval, "z": [0, 1]}})["error"] and not blender.sent
+
+
+def test_a_full_oval_without_thickness(session, blender):
+    run(session, "build", tool="solid", arguments={"name": "Piatto", "oval": {"centre": [0, 0], "axes": [2, 1], "azimuth": 90}, "z": [0, 1]})
+    create, geometry, _ = steps(blender)
+    mesh = solid((np.add(geometry["args"]["verts"], create["args"]["location"]).tolist(), geometry["args"]["faces"]))
+    assert mesh.is_watertight and mesh.volume == pytest.approx(math.pi * 2, rel=5e-3)
+
+
+# -- a top that slopes or follows the ground ----------------------------------------------------------
+
+WALL = [[1, 0], [9, 0], [9, 1], [1, 1]]
+
+
+def _made(blender):
+    create, geometry, *_ = steps(blender)
+    v = np.add(geometry["args"]["verts"], create["args"]["location"])
+    return v, solid((v.tolist(), geometry["args"]["faces"]))
+
+
+def test_a_top_that_rises_along_a_line(session, blender):
+    top = {"along": [[1, 0.5, 2.0], [9, 0.5, 4.0]]}
+    run(session, "build", tool="solid", arguments={"name": "Spalletta", "outline": WALL, "z": [0, 3], "top": top}, epoch="Fase II")
+    v, mesh = _made(blender)
+    assert mesh.is_watertight and mesh.volume == pytest.approx(8 * 1 * 3.0, rel=1e-6)
+    up = v[v[:, 2] > 0]
+    assert up[:, 2] == pytest.approx(2.0 + (up[:, 0] - 1) * 0.25)
+
+
+def test_a_top_on_a_plane_of_three_points(session, blender):
+    top = {"plane": [[0, 0, 2], [10, 0, 2], [0, 10, 4]]}  # level along x, up 0.2 m a metre to the north
+    run(session, "build", tool="solid", arguments={"name": "Recinto", "outline": WALL, "z": [0, 3], "top": top}, epoch="Fase II")
+    v, mesh = _made(blender)
+    assert mesh.is_watertight and mesh.volume == pytest.approx(8 * 2.1, rel=1e-6)
+
+
+def test_a_top_that_follows_the_ground(session, blender):
+    """2 m above the survey, a tent here: its ridge at x 5 is followed, also between the corners of the plan."""
+    xs = np.linspace(0, 10, 21)
+    grid = np.array([[x, y, 1 - abs(x - 5) * 0.2] for x in xs for y in (-5, 5)])
+    faces = [[2 * k, 2 * k + 2, 2 * k + 3] for k in range(20)] + [[2 * k, 2 * k + 3, 2 * k + 1] for k in range(20)]
+    blender.shapes["Rilievo"] = (grid, np.array(faces), np.eye(4))
+    top = {"over": ["Rilievo"], "offset": 2.0}
+    said = run(session, "build", tool="solid", arguments={"name": "Recinto", "outline": WALL, "z": [-1, 2], "top": top}, epoch="Fase II")
+    v, mesh = _made(blender)
+    up = v[v[:, 2] > -1]
+    assert mesh.is_watertight and up[:, 2] == pytest.approx(3 - np.abs(up[:, 0] - 5) * 0.2, abs=1e-6)
+    assert up[:, 2].max() == pytest.approx(3.0)
+    assert "Recinto" not in " ".join(said.get("notes", []))  # every corner has the ground below
+
+
+def test_a_top_off_the_ground_is_said(session, blender):
+    blender.shapes["Rilievo"] = (np.array([[0, -5, 0], [5, -5, 0], [5, 5, 0], [0, 5, 0]]), np.array([[0, 1, 2], [0, 2, 3]]), np.eye(4))
+    said = run(session, "build", tool="solid", arguments={"name": "Recinto", "outline": WALL, "z": [-1, 2.5],
+                                                          "top": {"over": ["Rilievo"], "offset": 1.0}}, epoch="Fase II")
+    v, mesh = _made(blender)
+    assert mesh.is_watertight and {*np.round(v[v[:, 2] > -1][:, 2], 6)} == {1.0, 2.5}
+    assert "Recinto" in " ".join(said["notes"]) and "2.5" in " ".join(said["notes"])
+
+
+@pytest.mark.parametrize("top, says", [({"along": [[0, 0, 1]]}, "along"), ({"plane": [[0, 0, 1], [1, 1, 1], [2, 2, 1]]}, "plane"),
+                                       ({"along": [[1, 0.5, -3], [9, 0.5, 4]]}, "z = 0"), ({"over": ["nessuno"]}, "nessuno"),
+                                       ({"slope": 3}, "along")])
+def test_a_top_that_cannot_be_made(session, blender, top, says):
+    error = session.run("build", {"tool": "solid", "arguments": {"name": "A", "outline": WALL, "z": [0, 3], "top": top}})["error"]
+    assert says in error and not blender.sent
+
+
+def test_a_top_and_a_batter_are_not_together(session, blender):
+    error = session.run("build", {"tool": "solid", "arguments": {"name": "A", "outline": WALL, "z": [0, 3], "batter": 5,
+                                                                 "top": {"along": [[1, 0.5, 2], [9, 0.5, 3]]}}})["error"]
+    assert "batter" in error and "top" in error
+
+
+def test_the_top_and_the_oval_are_in_the_description():
+    build = next(d for n, d, _ in recon_tools._offered() if n == "build")
+    assert "oval" in build and "top" in build and "along" in build and "over" in build

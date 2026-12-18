@@ -808,7 +808,7 @@ class LiveSession:
         def mine(what: str, unit: str) -> bool:
             return what in chosen
 
-        return outline, axis, mine, below
+        return outline, axis, mine, below, self._ground
 
     def _build(self, arguments: dict) -> dict:
         arguments = self._meant(arguments)
@@ -890,6 +890,8 @@ class LiveSession:
             answer["warnings"] = [t("«{0}»: {1} punti non hanno il rilievo sotto e sono rimasti fuori posto: rifalla con un contorno tutto sul rilievo",
                                     "'{0}': {1} points have no survey below them and were left out of place: make it again with an outline all on the "
                                     "survey").format(*m) for m in off]
+        if opened := self._opened(plan.steps, after):
+            answer["warnings"] = [*answer.get("warnings", []), *opened]
         under = [n for s in plan.steps if s["op"] == "object" and s["args"].get("action") == "drape" and s["args"].get("offset", 0) < 0 for n in s["args"]["objects"]]
         if plan.notes:
             answer["notes"] = plan.notes
@@ -899,6 +901,32 @@ class LiveSession:
                                  "'{0}' is under the survey, which covers it: tell the user that to see it they have to hide in Blender the survey and "
                                  "the proxies above it (the eye in the list of the objects)").format(", ".join(under))]
         return answer
+
+    def _opened(self, steps: list[dict], after: dict) -> list[str]:
+        """What to tell of the meshes a boolean of ``steps`` left open: an edge of more than two faces, or a hole. Their volume would
+        not be measured, and the model learns it only when it proposes them."""
+        solvers: dict[str, str] = {}
+        for s in steps:
+            if s["op"] == "mesh_edit" and s["args"].get("op") == "boolean":
+                solvers |= dict.fromkeys(s["args"]["objects"], s["args"].get("solver", "EXACT"))
+        names = [n for n in solvers if n in after]
+        if not names:
+            return []
+        try:
+            text = str(self._ask("measure", {"action": "check", "profile": "print", "objects": names}).get("text", ""))
+        except Refused:
+            return []
+        out = []
+        for name in (m[1] for m in re.finditer(r"^(.+?): \d+v .*\| open$", text, re.M)):
+            if name in solvers:
+                other = "EXACT" if solvers[name] == "MANIFOLD" else "MANIFOLD"
+                out.append(t("«{0}» dopo l'operazione booleana ({1}) non è chiuso, e il suo volume non si misura: annulla la costruzione (undo) e rifalla con "
+                             "\"solver\": \"{2}\" (MANIFOLD vuole due solidi chiusi; uno aperto lo lascia com'è); se non basta, taglia un pezzo alla volta "
+                             "(mesh_edit separate_loose, poi la booleana su ognuno), o di' all'utente che resta aperto",
+                             "'{0}' is not closed after the boolean ({1}), and its volume is not measured: undo the build and do it again with "
+                             "\"solver\": \"{2}\" (MANIFOLD wants two closed solids; it leaves an open one as it is); when that is not enough, cut one "
+                             "piece at a time (mesh_edit separate_loose, then the boolean on each), or tell the user it stays open").format(name, solvers[name], other))
+        return out
 
     # -- undoing -------------------------------------------------------------------------------
 
@@ -966,7 +994,7 @@ class LiveSession:
         if not completes and not rests_on:
             raise Refused(t("recon_propose: di' quali unità completa (completes) o su quali poggia (rests_on)",
                             "recon_propose: say which units it completes (completes) or rests on (rests_on)"))
-        look = self._look_named(arguments["look"], completes, "recon_propose") if "look" in arguments else ""
+        look = self._look_named(arguments["look"], [*completes, *rests_on], "recon_propose") if "look" in arguments else ""
         known = self._listing()["objects"]
         names = self.turn_objects if "objects" not in arguments else \
             [n for p in arguments["objects"] for n in ([p] if p in known else [n for n in known if matches(p, n)] or [p])]
@@ -1024,7 +1052,7 @@ class LiveSession:
 
     @staticmethod
     def _look_named(name: str, completes: list[dict], tool: str) -> str:
-        """The material called so; of the units only those the proposal ``completes``."""
+        """The material called so; of the units only those the proposal completes or rests on (``completes``)."""
         key = recon_aspect.key_of(name, completes)
         if key is None:
             raise Refused(t("{0}: look è uno tra {1}", "{0}: look is one of {1}").format(tool, ", ".join([*recon_aspect.PALETTE, *(u["name"] for u in completes)])))
@@ -1073,6 +1101,38 @@ class LiveSession:
                 out[proxy] = (t("riempie 1 vano della pianta di {1}", "fills 1 room of the plan of {1}") if count == 1 else
                               t("riempie {0} vani della pianta di {1}", "fills {0} rooms of the plan of {1}")).format(count, called[unit])
         return out
+
+    def _ground(self, names: list[str], points: np.ndarray) -> np.ndarray:
+        """The height of the first of the objects ``names`` met going down at each point (x, y); NaN where there is none. A corner on
+        the very edge of what is below - the top of a wall raised on its remains - is missed by a ray: then the nearest of a few around
+        it, at 5 and 20 cm, is taken."""
+        boxes = self._boxes(names)
+        start = max(b[1][2] for b in boxes.values()) + 1.0
+        reach = start - min(b[0][2] for b in boxes.values()) + 1.0
+
+        def down(at: np.ndarray) -> np.ndarray:
+            out: list[float] = []
+            for k in range(0, len(at), 24):  # a long answer is cut
+                rays = [{"origin": [*p, start], "direction": [0, 0, -1], "max_distance": reach} for p in np.round(at[k:k + 24], 4).tolist()]
+                data = self._ask("measure", {"action": "raycast", "objects": names, "rays": rays}).get("data")
+                found = data.get("results") if isinstance(data, dict) else None
+                if not isinstance(found, list) or len(found) != len(rays):
+                    raise Refused(t("Le misure degli oggetti non si leggono", "The measures of the objects cannot be read"))
+                out += [float(r["point"][2]) if r.get("hit") and isinstance(r.get("point"), list) else math.nan for r in found]
+            return np.array(out, float)
+
+        points = np.asarray(points, float).reshape(-1, 2)
+        heights = down(points) if len(points) else np.zeros(0)
+        around = np.radians(np.arange(0, 360, 45))
+        for radius in (0.05, 0.2):
+            missed = np.flatnonzero(np.isnan(heights))
+            if not len(missed):
+                break
+            ring = np.column_stack([np.cos(around), np.sin(around)]) * radius
+            near = down((points[missed][:, None, :] + ring[None]).reshape(-1, 2)).reshape(len(missed), len(around))
+            first = np.where(np.isnan(near).all(1), math.nan, near[np.arange(len(missed)), np.argmax(~np.isnan(near), 1)])
+            heights[missed] = first
+        return heights
 
     def _inside(self, name: str, points: np.ndarray) -> np.ndarray:
         """Which of the ``points`` are inside the solid ``name``: going up from there, and down, its surface is met from within. An open one,
@@ -1285,17 +1345,29 @@ def _offered() -> list[tuple[str, str, dict]]:
          "whatever the request says; ring {centre [x, y], inner, outer, from, "
          "to} with z, and batter if it leans - radii in metres at the bottom, degrees anticlockwise from x: what is missing of a wall standing from 35 to 250 goes from 250 to 395; "
          "arch {centre [x, y, z], inner, outer, along [x, y], depth}: centre in the middle of the opening and of the depth, at the height of "
-         "the springers; inner half the opening; along the direction from one springer to the other\n"
+         "the springers; inner half the opening; along the direction from one springer to the other; oval {centre [x, y], axes [a, b], azimuth, "
+         "thickness} with z, for an oval wall or tower: the outer face an ellipse with the semi-axes a (to the bearing azimuth, degrees from "
+         "north, clockwise) and b (across), the wall thickness metres thick all round; without thickness the oval is full. Never list the points "
+         "of an ellipse. top, for outline, ring and oval, when the top is not level: {along: [[x, y, z], [x, y, z]]} rises or falls from one point "
+         "to the other, level across (a ramp, a stair string); {plane: [[x, y, z], [x, y, z], [x, y, z]]}; {over: [objects], offset} follows the "
+         "height of the objects below (the survey, a proxy, a ground you made) plus offset metres, a corner every spacing metres (default half a metre): "
+         "z is still [bottom, top], top being where nothing is below. Not with batter or lean. Bearings are from the north of the scene (+y)\n"
          "- surface: an ancient ground. name, outline as above, offset (metres from the survey, negative is lower), over (default the survey)\n"
          f"- object: action {_actions(OBJECT)}. kind of create: cube, cylinder, cone, sphere, plane, grid, torus, curve, text, empty, "
-         "instance; options: size, radius, depth, vertices; rotation in degrees\n"
+         "instance; options (those of bpy; the names in brackets are taken too): cube, plane, grid size (grid x_subdivisions, y_subdivisions); "
+         "cylinder radius, depth (height), vertices (segments); cone radius1 (radius, bottom_radius), radius2 (top_radius; 0 for a point), depth "
+         "(height), vertices (segments); sphere radius, segments (vertices), ring_count (rings); ico_sphere radius, subdivisions; torus "
+         "major_radius, minor_radius; a primitive is centred on its location; rotation in degrees\n"
          f"- mesh_edit: op {_actions(MESH_EDIT)}. verts are relative to the location of the object; a proxy as other of a boolean needs "
-         "keep_other=true\n"
+         "keep_other=true. boolean solver: EXACT (default) for any mesh; MANIFOLD when both are closed solids - it leaves an open mesh "
+         "uncut -; FAST leaves holes. The answer warns when a boolean leaves a solid open: then undo and try the other solver\n"
          f"- modifier: action {_actions(MODIFIER)}; type one of {', '.join(MODIFIERS)}. A proxy may be the object or target "
          "of a modifier: it is only read\n"
          '- set: target "object:Name", "material:Name" or objects["Name"].modifiers["Name"]; values\n'
          "- material: action set (name, base_color, roughness, metallic, alpha, objects), assign (name, objects), replace; no image files\n"
-         "- batch: steps [{op: one of the tools above or measure, args: its arguments}], at most 100, about 45 when they are solids, all or nothing. Prefer it. Example: "
+         "- batch: steps [{op: one of the tools above or measure, args: its arguments}], all or nothing. Prefer it. Limits: at most 100 steps, and at most twice "
+         "as many counting those the plugin adds (a solid or a surface is three or four, each new object one or two more): about 45 solids; "
+         "for more, split the work into several builds of the same epoch. Example: "
          '{"tool": "batch", "epoch": "...", "arguments": {"steps": [{"op": "solid", "args": {"name": "Wall", "outline": "1.USM7", '
          '"z": [0.35, 2.7]}}, {"op": "object", "args": {"action": "rename", "objects": ["Old"], "name": "New"}}]}}\n'
          "A height the user gives from the base counts from the bottom of the remains, not from their top; only the lost part starts where "
@@ -1327,7 +1399,8 @@ def _offered() -> list[tuple[str, str, dict]]:
          "part: missing (default, only the lost part) or whole (remains included). method: in one or two sentences what the shape is "
          "based on - measures, symmetry, comparisons - and what is guessed. epoch: the one the request is about; leave it out only when "
          "the request does not say it. look: what it was made of, to show it so beside the plain hypothesis: the name of a unit it "
-         f"completes (the masonry of its photographs, the default when they are good enough) or one of {', '.join(recon_aspect.PALETTE)}; say it only "
+         "completes (the masonry of its photographs, the default when they are good enough) or rests on (a new element - a stair, a ramp, a USVn "
+         f"- of that masonry: only when asked) or one of {', '.join(recon_aspect.PALETTE)}; say it only "
          "when the request or the comparisons do. It is a suggestion: the user decides. later=true only when the request says that the hypothesis is a later addition to those units, not "
          "of their time. Objects of a proposal the user has not accepted yet: the new one replaces that, and what you do "
          "not say of type, epoch and later stays as the user chose (kept); those of an accepted one are refused. "

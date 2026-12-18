@@ -1138,3 +1138,18 @@ def test_the_plugin_is_imported_by_a_program_without_the_hook(monkeypatch):
     importlib.reload(sys.modules["ppg_blender_em.recon_tools"])
     with pytest.raises(ImportError):
         sys.modules["ppg_blender_em.recon_tools"].assistant_tools(None)
+
+
+def test_the_masonry_of_what_a_new_element_rests_on(blender, built):
+    answer = propose(built, completes=[], rests_on=["1.US12"], type="USVn", look="1.US12")
+    assert "error" not in answer, answer
+    assert Ledger(built.folders).get(answer["proposal"]).look == "unit:n12"
+    error = propose(built, completes=[], rests_on=["1.US12"], type="USVn", look="1.US13")["error"]
+    assert "1.US12" in error
+
+
+def test_the_limits_of_a_batch_are_in_the_description():
+    build = next(d for n, d, _ in rt._offered() if n == "build")
+    assert "100" in build and "twice" in build and "45 solids" in build
+    propose_ = next(d for n, d, _ in rt._offered() if n == "recon_propose")
+    assert "rests on" in propose_ and "masonry" in propose_

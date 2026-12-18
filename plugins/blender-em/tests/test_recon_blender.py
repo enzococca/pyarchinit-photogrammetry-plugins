@@ -193,6 +193,45 @@ def test_a_battered_tower_goes_on_in_blender(studio, tmp_path):
 
 
 @alone
+@pytest.mark.parametrize("solver", ["EXACT", "MANIFOLD"])
+def test_a_cut_through_stretches_that_touch_leaves_them_closed(studio, solver):
+    """Inner walls in several stretches, two of them meeting at a corner: a corridor cut out of the solid raised on them leaves every
+    edge between two faces, with either solver (the default one made an edge of four faces where the stretches touched)."""
+    from shapely.geometry import MultiPolygon, box
+
+    from ppg_blender_em import recon_guard, recon_shapes
+
+    plan = MultiPolygon([box(0, 0, 2, 1), box(2, 1, 4, 2), box(-1, 1, 0, 3)])
+    made = recon_guard.judge("solid", {"name": "Rialzo", "outline": "Resti", "z": [0.0, 3.0]}, {"collections": {RECON: True}}, RECON,
+                             lambda name, z: (plan, None))
+    create, geometry = (s["args"] for s in made.steps if s["op"] in ("object", "mesh_edit") and s["args"].get("op") != "shade_auto"
+                        and s["args"].get("action") != "custom_props")
+    bad, volume = studio.user("""
+        import bmesh
+        mesh = bpy.data.meshes.new("Rialzo")
+        mesh.from_pydata(v, [], f)
+        o = bpy.data.objects.new("Rialzo", mesh)
+        bpy.context.scene.collection.objects.link(o)
+        o.location = at
+        cut = bpy.data.objects.new("Taglio", bpy.data.meshes.new("Taglio"))
+        m = bmesh.new()
+        bmesh.ops.create_cube(m, size=1.0)
+        m.to_mesh(cut.data)
+        bpy.context.scene.collection.objects.link(cut)
+        cut.location, cut.scale = (2, 1, 2.5), (6, 0.5, 2)
+        b = o.modifiers.new("cut", "BOOLEAN")
+        b.object, b.operation, b.solver = cut, "DIFFERENCE", solver
+        bpy.context.view_layer.update()
+        done = o.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh()
+        m = bmesh.new()
+        m.from_mesh(done)
+        out = [sum(not e.is_manifold for e in m.edges), m.calc_volume(signed=True)]
+    """, v=geometry["verts"], f=geometry["faces"], at=create["location"], solver=solver)
+    cut = plan.intersection(box(-1, 0.75, 5, 1.25)).area * 1.5  # the cutter: y 0.75-1.25, z 1.5 up, over the top at 3
+    assert bad == 0 and volume == pytest.approx(plan.area * 3 - cut, abs=1e-3)
+
+
+@alone
 def test_a_leaning_tower_goes_on_upright_or_along_its_axis(studio, tmp_path):
     """An oval tower whose ground has given way, 7.5 degrees to the east, its outer face battered by 5: from its first three metres, as a survey
     from above gives them, the two reconstructions the user may ask for, side by side."""
@@ -609,6 +648,43 @@ def test_the_shapes_of_the_plugin(live):
     off = [[x0, y0], [x1 + 1, y0], [x1 + 1, y1], [x0, y1]]  # a part of it has no ground
     said = live.done("build", tool="surface", arguments={"name": "Fuori", "outline": off, "over": ["1.USM2"]}, epoch="Età romana")
     assert "Fuori" in said["warnings"][0]
+
+
+@linked
+def test_an_oval_tower_and_tops_that_are_not_level(live):
+    """Closed and where they were asked, as Blender measures them; a cut through the tower says nothing, as it leaves it closed."""
+    plan, = live.done("measure", action="plan", objects=["1.USM2"])["plans"]
+    high = plan["z"][1]
+    wall = [[10, 0], [18, 0], [18, 1], [10, 1]]
+    oval = {"axes": [3, 2.4], "azimuth": 60, "thickness": 0.6}
+    steps = [{"op": "solid", "args": {"name": "Torre", "oval": {"centre": [20, 7], **oval}, "z": [0, 4]}},
+             {"op": "solid", "args": {"name": "Cinta", "oval": {"centre": [4, 7], **oval}, "z": [0, 4]}},
+             {"op": "solid", "args": {"name": "Spalletta", "outline": wall, "z": [0, 1], "top": {"along": [[10, 0.5, 1.0], [18, 0.5, 3.0]]}}},
+             {"op": "solid", "args": {"name": "Cresta", "outline": "1.USM2", "z": [high, high + 1], "top": {"over": ["1.USM2"], "offset": 0.5}}},
+             {"op": "object", "args": {"action": "create", "kind": "cube", "name": "Porta", "location": [4, 4.6, 1], "scale": [1, 2, 2], "options": {"size": 1}}},
+             {"op": "mesh_edit", "args": {"op": "boolean", "objects": ["Cinta"], "other": "Porta", "mode": "difference"}}]
+    built = live.done("build", tool="batch", arguments={"steps": steps}, epoch="Età romana")
+    assert {*built["created"]} == {"Torre", "Cinta", "Spalletta", "Cresta"} and "warnings" not in built, built
+    seen = live.user("""
+        import bmesh
+        out = {}
+        for name in names:
+            o, m = bpy.data.objects[name], bmesh.new()
+            m.from_mesh(o.data)
+            z = [(o.matrix_world @ v.co).z for v in m.verts]
+            out[name] = [m.calc_volume(signed=True), all(e.is_manifold for e in m.edges), min(z), max(z),
+                         [list((o.matrix_world @ v.co).xy) for v in m.verts]]
+    """, names=built["created"])
+    assert all(closed for _, closed, *_ in seen.values()), seen
+    assert seen["Spalletta"][0] == pytest.approx(8 * 1 * 2.0, rel=1e-3) and seen["Spalletta"][2:4] == pytest.approx([0, 3.0], abs=1e-3)
+    way = np.array([np.sin(np.radians(60)), np.cos(np.radians(60))])
+    flat = np.array(seen["Torre"][4]) - (20, 7)
+    h = ((3 - 2.4) / (3 + 2.4)) ** 2
+    ring = np.pi * (3 + 2.4) * (1 + 3 * h / (10 + np.sqrt(4 - 3 * h))) * 0.6 - np.pi * 0.36  # perimeter x thickness, less the corners
+    assert np.abs(flat @ way).max() == pytest.approx(3.0, abs=0.01) and np.abs(flat @ np.array([way[1], -way[0]])).max() == pytest.approx(2.4, abs=0.01)
+    assert np.hypot(*flat.T).min() == pytest.approx(1.8, abs=0.02) and seen["Torre"][0] == pytest.approx(4 * ring, rel=5e-3)
+    assert seen["Torre"][2:4] == pytest.approx([0, 4.0], abs=1e-3) and seen["Cinta"][0] < seen["Torre"][0] - 0.1  # the door is cut
+    assert seen["Cresta"][3] == pytest.approx(high + 0.5, abs=0.02)
 
 
 @linked

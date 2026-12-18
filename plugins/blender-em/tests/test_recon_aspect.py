@@ -288,3 +288,13 @@ def test_a_manifest_that_cannot_be_written_is_said_in_words(dig, monkeypatch):
     assert sorted(p.name for p in dig.folders.base.iterdir() if scene.MANIFEST in p.name) == before and "looks" not in scene.read_manifest(dig.folders.base)
     assert dig.update()["written"] and scene.read_manifest(dig.folders.base)["looks"]["on"] == "realistic"
     assert other.read_text(encoding="utf-8") == "di un altro" and sorted(p.name for p in dig.folders.base.iterdir() if scene.MANIFEST in p.name) == before
+
+
+def test_the_masonry_of_a_unit_it_rests_on(dig):
+    """A stair or a ramp completes nothing: the masonry of what it rests on may be asked for it all the same, never taken by itself."""
+    stair = dig.propose(objects=["Scala"], completes=[], rests_on=[{"id": "n2", "name": "1.USM2"}], node_type="USVn", look="unit:n2")
+    assert recon_aspect.look_of(dig.chunk, stair, dig.matrix()) == "unit:n2"
+    assert "unit:n2" in [r["key"] for r in recon_aspect.choices(dig.chunk, stair, dig.matrix())]
+    plain = dig.propose(objects=["Rampa"], completes=[], rests_on=[{"id": "n2", "name": "1.USM2"}], node_type="USVn")
+    assert recon_aspect.look_of(dig.chunk, plain, dig.matrix()) == "plaster"
+    assert recon_aspect.key_of("Come 1.USM2", [{"id": "n2", "name": "1.USM2"}]) == "unit:n2"

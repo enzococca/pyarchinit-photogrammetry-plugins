@@ -312,6 +312,11 @@ _PRIMITIVE = {"size": POS, "radius": POS, "depth": POS, "radius1": POS, "radius2
               "minor_radius": POS, "vertices": _int(3, 512), "segments": _int(3, 512), "ring_count": _int(3, 512),
               "major_segments": _int(3, 512), "minor_segments": _int(3, 512), "subdivisions": _int(1, 7),
               "x_subdivisions": _int(1, 500), "y_subdivisions": _int(1, 500), "end_fill_type": _enum, "fill_type": _enum}
+# the names a model knows for those of bpy, kind by kind: what is not here is checked as it is
+_ALIASES = {"cone": {"radius": "radius1", "bottom_radius": "radius1", "radius_bottom": "radius1", "base_radius": "radius1",
+                     "top_radius": "radius2", "radius_top": "radius2", "height": "depth", "segments": "vertices"},
+            "cylinder": {"height": "depth", "segments": "vertices"}, "circle": {"segments": "vertices"},
+            "sphere": {"vertices": "segments", "rings": "ring_count"}}
 _POINTS = _list(_list(NUM, 3, 4), 2, 5000)
 _SPLINE = {"points": _POINTS, "type": _enum, "closed": _bool, "handles_left": _POINTS, "handles_right": _POINTS,
            "radius": lambda v: POS(v) or _list(POS, 1, 5000)(v), "tilt": lambda v: NUM(v) or _list(NUM, 1, 5000)(v)}
@@ -493,12 +498,19 @@ _OUTLINE = said(lambda v: _text(v) or _list(_FLAT, 3, 10**6)(v), "il nome del pr
                  "the name of the proxy of a unit or a list of [x, y]; a circle or a stretch of one goes in 'ring', an arch in 'arch'")
 _TURN = {"inner": _number(0.001), "outer": _number(0.001), "from": NUM, "to": NUM}
 _CURVES = {"ring": {"centre": _FLAT, **_TURN}, "arch": {"centre": VEC3, "along": _FLAT, "depth": _number(0.001), **_TURN}}
+_OVAL = {"centre": _FLAT, "axes": said(_list(_number(0.001), 2, 2), "[semiasse lungo l'azimut, semiasse di traverso] in metri",
+                                       "[semi-axis along the azimuth, semi-axis across] in metres"),
+         "azimuth": NUM, "thickness": _number(0.001)}
+_TOP = {"along": said(_list(VEC3, 2, 2), "due punti [[x, y, z], [x, y, z]]", "two points [[x, y, z], [x, y, z]]"),
+        "plane": said(_list(VEC3, 3, 3), "tre punti [[x, y, z], [x, y, z], [x, y, z]]", "three points [[x, y, z], [x, y, z], [x, y, z]]"),
+        "over": NAMES, "offset": NUM, "spacing": _number(0.05, 50)}
+TOP_SPACING = 0.5  # metres between the corners of a top that follows the ground
 _LEAN = _number(-60, 60)
 _BATTER = said(lambda v: _LEAN(v) or _list(_LEAN, 2, 2)(v), "i gradi dalla verticale delle facce esterne, o [esterne, interne], da -60 a 60",
                "the degrees from the vertical of the outer faces, or [outer, inner], from -60 to 60")
 _TILT = _ANY  # the user's, never the model's: see _Judge.aside
 # the shapes of the plugin, made of an object and its mesh: what takes the model many tries to list corner by corner
-SHAPES = {"solid": {"name": _ANY, "outline": _OUTLINE, "ring": _ANY, "arch": _ANY, "z": said(_list(NUM, 2, 2), "[base, sommità]", "[bottom, top]"), "batter": _BATTER,
+SHAPES = {"solid": {"name": _ANY, "outline": _OUTLINE, "ring": _ANY, "arch": _ANY, "oval": _ANY, "top": _ANY, "z": said(_list(NUM, 2, 2), "[base, sommità]", "[bottom, top]"), "batter": _BATTER,
                     "lean": _TILT, "regular": said(_bool, "true o false", "true or false")},
           "surface": {"name": _ANY, "outline": _OUTLINE, "offset": NUM, "over": NAMES, "spacing": _number(0.01, 10)}}
 _SURFACE = {"base_color": COLOR, "metallic": UNIT, "roughness": UNIT, "emission": COLOR, "emission_strength": _number(0, 1000),
@@ -737,8 +749,9 @@ def _lower(text: str) -> str:
 class _Judge:
     def __init__(self, scene: dict, into: str | None, outline: Callable[[str, float | None], tuple] | None = None,
                  axis: Callable[[str], recon_batter.Lean | None] | None = None, allowed: Callable[[str, str], bool] | None = None,
-                 below: Callable[[Polygon, float], str | None] | None = None):
+                 below: Callable[[Polygon, float], str | None] | None = None, ground: Callable[[list[str], np.ndarray], np.ndarray] | None = None):
         self.outline, self.axis, self.allowed, self.stands = outline, axis or (lambda name: None), allowed or (lambda what, unit: False), below or (lambda plan, z: None)
+        self.ground = ground
         scene = copy.deepcopy(scene)
         self.objects: dict[str, dict] = scene.get("objects") or {}
         self.collections = {k: v if isinstance(v, dict) else {"writable": v is True, "context": k == CONTEXT}
@@ -1126,10 +1139,11 @@ class _Judge:
                 fields(args, SHAPES["solid"], "solid")
         batter = args.get("batter", 0)
         batter = tuple(batter) if isinstance(batter, list) else (batter, 0)
-        given = [k for k in ("outline", "ring", "arch") if k in args]
+        given = [k for k in ("outline", "ring", "arch", "oval") if k in args]
         if len(given) != 1:
-            raise Refused(t("solid: serve uno solo tra outline, ring e arch", "solid: exactly one of outline, ring and arch is needed"))
+            raise Refused(t("solid: serve uno solo tra outline, ring, oval e arch", "solid: exactly one of outline, ring, oval and arch is needed"))
         curve, z = given[0], args.get("z")
+        top = self.top_of(args, curve, batter)
         if curve == "arch":
             if any(batter):
                 raise Refused(t("solid arch: «batter» è dei muri (outline, ring)", "solid arch: 'batter' is for walls (outline, ring)"))
@@ -1143,11 +1157,13 @@ class _Judge:
                          "solid: a solid of less than 1 mm is not made: check the measures, they are in metres"))
         if z is not None and z[1] - z[0] < recon_shapes.MIN - 1e-9:
             raise thin
-        if curve == "outline":
-            flat, at = self.flat(args["outline"], "solid", z[0], args)
+        if curve in ("outline", "oval"):
+            flat, at = self.flat(args["outline"], "solid", z[0], args) if curve == "outline" else (self.oval(args["oval"]), None)
             if not recon_shapes.thick(flat):
                 raise thin
-            return self.walls(args.get("name"), self.aside(args, recon_shapes.prism(*self.leaning(args, flat, z, at, batter)), z[0] if at is None else at))
+            flat = self.dense(flat, args) if top else flat
+            shape = self.topped(args, recon_shapes.prism(*self.leaning(args, flat, z, at, batter)), z, top)
+            return self.walls(args.get("name"), self.aside(args, shape, z[0] if at is None else at))
         what = f"solid {curve}"
         given = fields(args[curve], _CURVES[curve], what)
         missing = [k for k in _CURVES[curve] if k not in given and not (curve == "arch" and k in ("from", "to"))]
@@ -1164,12 +1180,104 @@ class _Judge:
         if curve == "ring":
             if any(batter):
                 self.stops(recon_shapes.rises(inner, outer, start, end, batter), z)
-            return self.walls(args.get("name"), self.aside(args, recon_shapes.ring(given["centre"], inner, outer, start, end, *z, batter), z[0]))
+            shape = self.topped(args, recon_shapes.ring(given["centre"], inner, outer, start, end, *z, batter), z, top)
+            return self.walls(args.get("name"), self.aside(args, shape, z[0]))
         along = given["along"][:2]
         if math.hypot(*along) < 1e-6:
             raise Refused(t("solid arch: «along» è la direzione in pianta da una spalla all'altra, come [1, 0]",
                             "solid arch: 'along' is the direction in plan from one springer to the other, as [1, 0]"))
         return self.walls(args.get("name"), recon_shapes.arch(given["centre"], inner, outer, start, end, along, given["depth"]))
+
+    @staticmethod
+    def oval(given) -> Polygon:
+        """The plan of a solid ``oval``: see :func:`.recon_shapes.oval`."""
+        given = fields(given if isinstance(given, dict) else {}, _OVAL, "solid oval")
+        for key in ("centre", "axes", "azimuth"):
+            if key not in given:
+                raise Refused(t("solid oval: manca «{0}»", "solid oval: '{0}' is missing").format(key))
+        if given.get("thickness") is not None and given["thickness"] >= min(given["axes"]) - recon_shapes.MIN:
+            raise Refused(t("solid oval: «thickness» (lo spessore del muro) deve essere minore del semiasse corto; senza, l'ovale è pieno",
+                            "solid oval: 'thickness' (that of the wall) must be less than the short semi-axis; without it the oval is full"))
+        return recon_shapes.tidy(recon_shapes.oval(given["centre"], given["axes"], given["azimuth"], given.get("thickness")))
+
+    def top_of(self, args: dict, curve: str, batter: tuple) -> dict | None:
+        """The ``top`` of a solid, checked: None for a level one."""
+        if "top" not in args:
+            return None
+        top = fields(args["top"] if isinstance(args["top"], dict) else {}, _TOP, "solid top")
+        ways = [k for k in ("along", "plane", "over") if k in top]
+        if len(ways) != 1:
+            raise Refused(t("solid top: serve uno solo tra along (due punti [x, y, z]: sale o scende dall'uno all'altro, in piano di traverso), plane (tre "
+                            "punti [x, y, z]) e over (oggetti, come il rilievo o un proxy: la sommità ne segue l'altezza, più offset)",
+                            "solid top: exactly one of along (two points [x, y, z]: it rises or falls from one to the other, level across), plane (three "
+                            "points [x, y, z]) and over (objects, as the survey or a proxy: the top follows their height, plus offset)"))
+        if {"offset", "spacing"} & {*top} and "over" not in top:
+            raise Refused(t("solid top: «offset» e «spacing» vanno con «over»", "solid top: 'offset' and 'spacing' go with 'over'"))
+        if curve == "arch":
+            raise Refused(t("solid arch: «top» è dei muri (outline, ring, oval)", "solid arch: 'top' is for walls (outline, ring, oval)"))
+        if args.get("lean"):
+            raise Refused(t("solid: «top» e «lean» non vanno insieme: un solido che segue l'asse dei resti ha la sommità in piano",
+                            "solid: 'top' and 'lean' do not go together: a solid that follows the axis of the remains has a level top"))
+        if any(batter):
+            raise Refused(t("solid: «top» e «batter» non vanno insieme: un muro a scarpa ha la sommità in piano; fai la sommità a parte, o senza scarpa",
+                            "solid: 'top' and 'batter' do not go together: a battered wall has a level top; make the top apart, or without batter"))
+        if "along" in top:
+            (x0, y0, _), (x1, y1, _) = top["along"]
+            if math.hypot(x1 - x0, y1 - y0) < recon_shapes.MIN:
+                raise Refused(t("solid top: i due punti di «along» sono nello stesso posto in pianta", "solid top: the two points of 'along' are at one place in plan"))
+        if "plane" in top:
+            p = np.asarray(top["plane"], float)
+            (ax, ay), (bx, by) = p[1, :2] - p[0, :2], p[2, :2] - p[0, :2]
+            if abs(ax * by - ay * bx) < 1e-6:
+                raise Refused(t("solid top: i tre punti di «plane» sono in fila in pianta: non dicono un piano", "solid top: the three points of 'plane' are on one line in plan: they make no plane"))
+        if "over" in top:
+            top["over"] = self.find(top["over"], "over")
+            if self.ground is None:
+                raise Refused(t("solid top: le altezze di «over» non si leggono", "solid top: the heights of 'over' cannot be read"))
+        return top
+
+    def dense(self, flat, args: dict):
+        """``flat`` with a corner every so often, for a top that follows the ground: between two corners it goes straight."""
+        top = args["top"]
+        if "over" not in top:
+            return flat
+        spacing = top.get("spacing", TOP_SPACING)
+        while recon_shapes.corners(out := shapely.segmentize(flat, spacing)) > MAX_CORNERS // 2:
+            spacing *= 1.5
+        if spacing > top.get("spacing", TOP_SPACING) + 1e-9:
+            self.plan.notes.append(t("«{0}»: la sommità segue il terreno con un vertice ogni {1:.2f} m", "'{0}': the top follows the ground with a corner every {1:.2f} m")
+                                   .format(args.get("name"), spacing))
+        return out
+
+    def topped(self, args: dict, shape, z: list, top: dict | None):
+        """``shape`` with the ``top`` asked for: see :func:`.recon_shapes.topped`."""
+        if not top:
+            return shape
+        name = args.get("name")
+        if "along" in top:
+            a, b = np.asarray(top["along"], float)
+            way = (b - a)[:2] / np.dot((b - a)[:2], (b - a)[:2])
+            heights = lambda xy: a[2] + (xy - a[:2]) @ way * (b[2] - a[2])  # noqa: E731
+        elif "plane" in top:
+            p = np.asarray(top["plane"], float)
+            k = np.linalg.solve(np.column_stack([p[:, :2], np.ones(3)]), p[:, 2])
+            heights = lambda xy: xy @ k[:2] + k[2]  # noqa: E731
+        else:
+            def heights(xy):
+                found = np.asarray(self.ground(top["over"], xy), float) + top.get("offset", 0.0)
+                if missing := int(np.isnan(found).sum()):
+                    self.plan.notes.append(t("«{0}»: {1} vertici della sommità non hanno sotto {2}: restano a z = {3:g}. Dillo all'utente",
+                                             "'{0}': {1} corners of the top have nothing of {2} below them: they stay at z = {3:g}. Tell the user")
+                                           .format(name, missing, ", ".join(top["over"]), z[1]))
+                return np.where(np.isnan(found), z[1], found)
+        out = recon_shapes.topped(shape, z[1], heights)
+        v, up = np.asarray(out[0], float), np.abs(np.asarray(shape[0], float)[:, 2] - z[1]) < 1e-9
+        if (v[up, 2] < z[0] + recon_shapes.MIN).any():
+            worst = v[up][np.argmin(v[up, 2])]
+            raise Refused(t("solid top: la sommità scende sotto la base (z = {0:g}) in x {1:.2f} y {2:.2f}, dove sarebbe a {3:.2f}: abbassa la base o rivedi «top»",
+                            "solid top: the top goes below the bottom (z = {0:g}) at x {1:.2f} y {2:.2f}, where it would be at {3:.2f}: lower the bottom or check 'top'")
+                          .format(z[0], *worst))
+        return out
 
     @staticmethod
     def stops(rise: float, z: list, since: float | None = None) -> None:
@@ -1278,11 +1386,25 @@ class _Judge:
         getattr(self, "object_" + self.pick(args, OBJECT, "object"))(args)
         return args
 
+    @staticmethod
+    def renamed_options(options: dict, aliases: dict, kind: str) -> dict:
+        """``options`` with the names of bpy for those a model knows, as ``aliases`` say; one given twice is refused."""
+        out: dict = {}
+        for key, value in options.items():
+            name = aliases.get(key, key) if isinstance(key, str) else key
+            if name in out:
+                raise Refused(t("object create {0}: «{1}» è dato due volte ({2})", "object create {0}: '{1}' is given twice ({2})").format(
+                    kind, name, ", ".join(k for k in options if aliases.get(k, k) == name)))
+            out[name] = value
+        return out
+
     def object_create(self, args: dict) -> None:
         kind, options = args.get("kind"), args.get("options", {})
         if not isinstance(kind, str) or kind not in _KINDS:
             raise Refused(t("object create: il tipo «{0}» non è tra quelli offerti ({1})",
                             "object create: the kind '{0}' is not among the offered ones ({1})").format(str(kind)[:60], ", ".join(_KINDS)))
+        if isinstance(options, dict) and (aliases := _ALIASES.get(kind)):
+            options = args["options"] = self.renamed_options(options, aliases, kind)
         fields(options, _KINDS[kind], f"object create {kind}")
         name = self.free_name(args.get("name"))
         place = self.place(args)
@@ -1666,17 +1788,19 @@ class _Judge:
 
 def judge(tool: str, arguments: dict, scene: dict, into: str | None = None, outline: Callable[[str, float | None], tuple] | None = None,
           axis: Callable[[str], recon_batter.Lean | None] | None = None, allowed: Callable[[str, str], bool] | None = None,
-          below: Callable[[Polygon, float], str | None] | None = None) -> Plan:
+          below: Callable[[Polygon, float], str | None] | None = None, ground: Callable[[list[str], np.ndarray], np.ndarray] | None = None) -> Plan:
     """The steps a build may send, or :class:`Refused`. ``into``: the collection of the objects that name none;
     ``outline`` and ``axis``: give the plan of the unit whose proxy is named, and how it leans; ``allowed``: whether the user wants what is
-    theirs to decide, "regular" or "lean", of a unit; ``below``: the unit a solid with that plan at that height stands on."""
-    judge_ = _Judge(scene if isinstance(scene, dict) else {}, into, outline, axis, allowed, below)
+    theirs to decide, "regular" or "lean", of a unit; ``below``: the unit a solid with that plan at that height stands on; ``ground``: the
+    heights of objects at points (x, y), NaN where they have nothing, for a top that follows them."""
+    judge_ = _Judge(scene if isinstance(scene, dict) else {}, into, outline, axis, allowed, below, ground)
     if tool != "batch":
         judge_.step(tool, arguments)
         return judge_.plan
     steps = fields(arguments, {"steps": _ANY}, "batch").get("steps")
     if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS:
-        raise Refused(t("batch: «steps» vuole da 1 a {0} passi", "batch: 'steps' wants 1 to {0} steps").format(MAX_STEPS))
+        raise Refused(t("batch: «steps» vuole da 1 a {0} passi, e al massimo 200 con quelli che aggiunge il plugin (un solid ne vale 3 o 4): dividi il lavoro in più costruzioni",
+                        "batch: 'steps' wants 1 to {0} steps, and at most 200 with those the plugin adds (a solid is 3 or 4 of them): split the work into several builds").format(MAX_STEPS))
     for number, step in enumerate(steps, 1):
         try:
             fields(step, {"op": _ANY, "args": _ANY}, "batch")

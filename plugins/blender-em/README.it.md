@@ -153,6 +153,8 @@ rust-blender-mcp non c'è per quel sistema; lì le ricostruzioni fatte su un alt
     * «Ricostruisci la torre in due fasi: alta 4 m nella prima, rialzata a 6 m nella seconda.»
     * «Rialza la torre circolare USM 9 fino a 7 m dalla base, con la stessa scarpa che hanno i resti.»
     * «Rialza i muri della stanza USM 14 fino a 3 m, con le facce esterne inclinate di 5 gradi verso l'interno e quelle interne a piombo.»
+    * «Rialza la torre ovale USM 101 fino a 6 m: faccia esterna un'ellisse di semiassi 7,5 e 5 m, quello lungo a 60 gradi, muro spesso 0,8 m.»
+    * «Costruisci il recinto lungo USM 102 con la sommità 1,5 m sopra il terreno del rilievo.»
     * «Mettici intorno delle palme e un canale, per ambientare la scena.»
 3. Ogni ipotesi compare nel pannello come una scheda: tipo, epoca, che cosa completa o su che cosa poggia, dimensioni, volume, su che
    cosa si basa e che cosa è supposto. Correggi il tipo, l'epoca, l'area, o di' che è un'aggiunta posteriore.
@@ -164,8 +166,13 @@ rust-blender-mcp non c'è per quel sistema; lì le ricostruzioni fatte su un alt
 
 Chiedere di nuovo di un'ipotesi non ancora accettata («falla più alta») la sostituisce, e tiene ciò che avevi scelto.
 
-Muri, torri, tratti di cerchio e archi li fa il plugin con le misure che dà il modello, sulla pianta dei resti: sono solidi chiusi, con il
-loro volume. Le stanze dentro i muri restano vuote e, se i resti sono in più tratti, si alzano tutti.
+Muri, torri, tratti di cerchio, muri ovali e archi li fa il plugin con le misure che dà il modello, sulla pianta dei resti: sono solidi chiusi, con il
+loro volume. Le stanze dentro i muri restano vuote e, se i resti sono in più tratti, si alzano tutti; i tratti che si toccano sono tenuti a un
+millimetro o due l'uno dall'altro dove si toccano, perché un taglio fatto poi in Blender (una porta, un corridoio) lasci il solido chiuso.
+Un muro ovale si dà con il centro, i due semiassi esterni, l'azimut di quello lungo e lo spessore, uguale tutto intorno. La sommità di un muro
+è in piano se la richiesta non dice altro: può salire da un punto a un altro (i muri laterali di una rampa), stare su un piano per tre punti, o
+seguire l'altezza del rilievo, di un proxy o di un terreno fatto prima, tanti metri più su (un recinto 2 m sopra il terreno); non insieme a una
+scarpa. Quando un taglio lascia aperto un solido la risposta lo dice subito, con l'altro modo di tagliare da provare.
 
 **Piante regolari.** Il contorno che un rilievo dà di un muro è irregolare, e alzato com'è disegnerebbe scanalature per tutta l'altezza. I muri sono
 regolari: la pianta presa da un'unità diventa, contorno per contorno, lati dritti con spigoli vivi, un cerchio o un'ellisse, o una curva liscia se nessuno di
@@ -233,8 +240,9 @@ plugin ricava un campione che si ripete senza giunture e lo mette sull'ipotesi i
 veri. La prima volta servono una decina di secondi per unità su un modello di un milione di facce; si può annullare. Cambia solo come Blender mostra le ricostruzioni: la matrice, i volumi, la scheda
 US, l'IFC, il sito web e la vista 3D del programma restano quelli dell'ipotesi.
 
-* **Materiale**, sulla scheda, con *Realistico* acceso: *Come 1.USM2* per ogni unità completata, poi intonaco, terra cruda, legno, foglie di
-  palma, terreno, acqua. Un'unità senza fotografie adatte è in elenco ma non si può scegliere, e sotto c'è il motivo. Il plugin parte dalla prima muratura
+* **Materiale**, sulla scheda, con *Realistico* acceso: *Come 1.USM2* per ogni unità completata o su cui poggia, poi intonaco, terra cruda, legno, foglie di
+  palma, terreno, acqua. La muratura di un'unità su cui soltanto poggia - una scala o una rampa che non completa nulla - non si prende da sola:
+  la scegli tu, o la chiede la richiesta. Un'unità senza fotografie adatte è in elenco ma non si può scegliere, e sotto c'è il motivo. Il plugin parte dalla prima muratura
   usabile, altrimenti dall'intonaco (dal terreno per una superficie); l'assistente può proporne un altro, ma la tua scelta vale di più e
   resta quando accetti, ritocchi o ritiri l'ipotesi.
 * *Dettaglio basso* vuol dire che le fotografie mostrano poco da vicino; *campione piccolo*, sotto i 3 m circa, che la ripetizione può vedersi.

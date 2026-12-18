@@ -153,7 +153,8 @@ def short(name: str) -> str:
 
 
 def key_of(said: str, completes: list[dict]) -> str | None:
-    """The look called so (:func:`name_of`, in either language, or its key); of the units only those it ``completes``. None: there is none."""
+    """The look called so (:func:`name_of`, in either language, or its key); of the units only those of ``completes`` (those the
+    hypothesis completes or rests on). None: there is none."""
     text = " ".join(said.split()).casefold()
     for key, names in PALETTE.items():
         if text in (key, *(n.casefold() for n in names)):
@@ -170,14 +171,16 @@ def _unit(key: str, matrix):
 
 def choices(chunk, proposal: Proposal, matrix, check=lambda: None) -> list[dict]:
     """What the hypothesis may be made of: ``key``, ``name``, whether it is ``usable`` and a ``note`` (why not, or what is to be
-    known of it). The units it completes first, then the palette. Takes a second or two the first time for a large model: ``check()``,
-    called meanwhile, raises to give up."""
+    known of it). The units it completes first, then those it rests on - a stair or a ramp completes nothing, and may be of the
+    masonry it stands on -, then the palette. Takes a second or two the first time for a large model: ``check()``, called meanwhile,
+    raises to give up."""
     from .recon_look import usable
 
-    out = []
-    for u in proposal.completes:
+    out, seen = [], set()
+    for u in (*proposal.completes, *proposal.rests_on):
         unit = _unit(UNIT + u["id"], matrix)
-        if unit is not None:
+        if unit is not None and unit.id not in seen:
+            seen.add(unit.id)
             good, note = usable(chunk, unit, check)
             out.append({"key": UNIT + unit.id, "name": name_of(UNIT + unit.id, matrix), "usable": good, "note": note})
     return out + [{"key": k, "name": name_of(k, matrix), "usable": True, "note": ""} for k in PALETTE]
@@ -185,12 +188,14 @@ def choices(chunk, proposal: Proposal, matrix, check=lambda: None) -> list[dict]
 
 def look_of(chunk, proposal: Proposal, matrix, rows: list[dict] | None = None) -> str:
     """The look of a hypothesis: the user's; the one the assistant proposed, if it can be had; else the masonry of the first unit it
-    completes that has photographs good enough. ``rows``: the :func:`choices`, when they are known."""
+    completes that has photographs good enough - never by itself that of a unit it only rests on. ``rows``: the :func:`choices`, when
+    they are known."""
     look = proposal.look
     if look in PALETTE or (look and proposal.chosen.get("look") == look and _unit(look, matrix) is not None):
         return look
     good = [c["key"] for c in (choices(chunk, proposal, matrix) if rows is None else rows) if c["usable"] and c["key"] not in PALETTE]
-    first = look if look in good else next(iter(good), None)
+    own = {UNIT + u["id"] for u in proposal.completes}
+    first = look if look in good else next((k for k in good if k in own), None)
     return first or ("plaster" if proposal.volume else "ground")
 
 

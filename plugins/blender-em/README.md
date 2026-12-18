@@ -154,6 +154,8 @@ build for it; the reconstructions made on another computer can be reviewed and a
     * "Reconstruct the tower in two phases: 4 m high in the first, raised to 6 m in the second."
     * "Raise the round tower USM 9 up to 7 m above its base, with the same batter as the remains."
     * "Raise the walls of the room USM 14 to 3 m, the outer faces leaning 5 degrees inwards and the inner ones upright."
+    * "Raise the oval tower USM 101 to 6 m: outer face an ellipse of semi-axes 7.5 and 5 m, the long one to 60 degrees, wall 0.8 m thick."
+    * "Build the enclosure along USM 102 with its top 1.5 m above the ground of the survey."
     * "Put some palms and a canal around it, to set the scene."
 3. Each hypothesis appears in the pane as a card: type, epoch, what it completes or rests on, size, volume, what it is based on and
    what is guessed. Correct the type, the epoch, the area, or say that it is a later addition.
@@ -165,8 +167,13 @@ build for it; the reconstructions made on another computer can be reviewed and a
 
 Asking again about a hypothesis not accepted yet ("make it higher") replaces it, and keeps what you had chosen.
 
-Walls, towers, stretches of a circle and arches are made by the plugin from the measures the model gives, on the plan of the remains: they
-are closed solids, with their volume. The rooms inside the walls stay open and, when the remains are in several stretches, all of them rise.
+Walls, towers, stretches of a circle, oval walls and arches are made by the plugin from the measures the model gives, on the plan of the remains: they
+are closed solids, with their volume. The rooms inside the walls stay open and, when the remains are in several stretches, all of them rise;
+stretches that touch are kept a millimetre or two apart where they touch, for a cut made later in Blender (a door, a corridor) to leave the solid closed.
+An oval wall is given by its centre, its two outer semi-axes, the bearing of the long one and its thickness, the same all round. The top of a
+wall is level unless the request says otherwise: it may rise from one point to another (the side walls of a ramp), lie on a plane through three
+points, or follow the height of the survey, of a proxy or of a ground made before, so many metres above it (an enclosure 2 m above the ground);
+not together with a batter. When a cut leaves a solid open, the answer says so at once, with the other way of cutting to try.
 
 **Regular plans.** The outline a survey gives of a wall is uneven, and raised as it is it would draw flutes up the whole height. Walls are
 regular: the plan taken from a unit becomes, ring by ring, straight sides with sharp corners, a circle or an ellipse, or a smooth curve when none of
@@ -235,8 +242,9 @@ plugin makes a sample that repeats without seams and lays it on the hypothesis a
 real ones. The first time it takes about ten seconds for each unit on a model of a million faces, and can be cancelled. Only how Blender shows the reconstructions changes: the matrix, the volumes, the US
 form, the IFC, the web site and the 3D view of the program stay those of the hypothesis.
 
-* **Material**, on the card, while *Realistic* is on: *As 1.USM2* for each unit it completes, then plaster, mud brick, wood, palm
-  leaves, ground, water. A unit without suitable photographs is listed but cannot be chosen, and the reason is below. The plugin starts from the first
+* **Material**, on the card, while *Realistic* is on: *As 1.USM2* for each unit it completes or rests on, then plaster, mud brick, wood, palm
+  leaves, ground, water. The masonry of a unit it only rests on - a stair or a ramp that completes nothing - is never taken by itself: you
+  choose it, or the request asks for it. A unit without suitable photographs is listed but cannot be chosen, and the reason is below. The plugin starts from the first
   masonry that can be used, else from plaster (from ground for a surface); the assistant may propose another, but your choice counts more and stays
   when you accept, retouch or withdraw the hypothesis.
 * *Little detail* means that the photographs show little from nearby; *small sample*, under about 3 m, that it may be seen to repeat.

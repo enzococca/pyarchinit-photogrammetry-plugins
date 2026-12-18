@@ -83,9 +83,31 @@ def _body(part: Polygon, low: float, high: float, batter=(0.0, 0.0), since: floa
     return np.concatenate([lower, upper]).tolist(), [*(t[::-1] for t in bottom), *([n + a for a in t] for t in top), *sides]
 
 
+def _parted(parts: list) -> list:
+    """``parts`` with a notch of 1 mm where two of them touch, at a corner or along a side: two bodies with corners at one place
+    are welded there by a boolean of Blender, and an edge of four faces leaves the solid cut open."""
+    tree = shapely.STRtree(parts)
+    near: dict[int, list] = {}
+    for a, b in zip(*tree.query(parts, predicate="dwithin", distance=MIN / 10)):
+        if a < b:
+            contact = parts[a].boundary.intersection(parts[b].boundary.buffer(MIN / 10))
+            for k in (a, b):
+                near.setdefault(k, []).append(contact)
+    if not near:
+        return parts
+    out = []
+    for k, part in enumerate(parts):
+        if k in near:
+            out += [p for p in shapely.get_parts(part.difference(shapely.union_all(near[k]).buffer(MIN, quad_segs=2))) if p.area > SPECK]
+        else:
+            out.append(part)
+    return out
+
+
 def apart(plan):
-    """``plan`` opened by a hair where two of its rings touch: there the solid has no thickness, and would not be closed."""
-    out, todo = [], [*shapely.get_parts(plan)]
+    """``plan`` opened by a hair where two of its rings touch: there the solid has no thickness, and would not be closed. Stretches
+    that touch each other are kept apart too: see :func:`_parted`."""
+    out, todo = [], _parted([*shapely.get_parts(plan)])
     while todo:
         part = todo.pop(0)
         if part.interiors and not shapely.MultiLineString([part.exterior, *part.interiors]).is_simple:
@@ -155,6 +177,37 @@ def ring(centre, inner: float, outer: float, start: float, end: float, low: floa
         return np.column_stack([flat[k][which] + np.asarray(centre, float)[:2], np.full(len(which), (low, high)[k])])
 
     return _ring(np.arange(n), np.arange(n, 2 * n), whole, at)
+
+
+def oval(centre, axes, azimuth: float, thickness: float | None = None) -> Polygon:
+    """The plan of an oval wall: its outer face an ellipse about ``centre`` (x, y) with the semi-axes ``axes``, the first of them to the
+    bearing ``azimuth`` (degrees from north, clockwise), the wall ``thickness`` thick all round - the inner face is the outer one
+    moved in, not a smaller ellipse -; without it, the whole oval. A side every 2.5 degrees."""
+    k = np.radians(np.arange(0, 360, STEP / 2))
+    way = np.array([math.sin(math.radians(azimuth)), math.cos(math.radians(azimuth))])
+    across = np.array([-way[1], way[0]])  # to the left of the first axis: the corners go anticlockwise
+    outer = Polygon(np.asarray(centre, float)[:2] + np.outer(np.cos(k) * axes[0], way) + np.outer(np.sin(k) * axes[1], across))
+    if not thickness:
+        return outer
+    inner = outer.buffer(-thickness, join_style="mitre")
+    return Polygon(outer.exterior, [r.exterior for r in shapely.get_parts(inner)])
+
+
+def topped(shape: Shape, high: float, heights) -> Shape:
+    """``shape`` with its top, the corners at ``high``, at the heights ``heights(xy)`` gives them: a top that slopes or follows the ground.
+    The faces of the top are made triangles, which stay flat whatever the heights; the sides, upright, stay flat by themselves."""
+    v = np.array(shape[0], float)
+    up = np.abs(v[:, 2] - high) < 1e-9
+    faces = []
+    for face in shape[1]:
+        if len(face) > 3 and up[face].all():
+            at = {tuple(p): k for k, p in zip(face, v[face, :2].tolist())}
+            for tri in shapely.get_parts(shapely.orient_polygons(shapely.constrained_delaunay_triangles(Polygon(v[face, :2])))):
+                faces.append([at[tuple(p)] for p in shapely.get_coordinates(tri)[:3].tolist()])
+        else:
+            faces.append(face)
+    v[up, 2] = heights(v[up, :2])
+    return v.tolist(), faces
 
 
 def rises(inner: float, outer: float, start: float, end: float, batter) -> float:
