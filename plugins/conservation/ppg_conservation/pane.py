@@ -76,8 +76,9 @@ OUTPUT_ACTIONS = (
      "IfcSurfaceFeature on the wall"),
     ("compare", ("Confronta...", "Compare..."), "Due campagne della stessa faccia", "Two campaigns of the same face"),
     ("restoration", ("Restauro: proponi", "Restoration: propose"), "Le parti restaurate e perse fra una campagna e una "
-     "successiva dello stesso muro, come proposte (servono due campagne nel progetto)", "The parts restored and lost "
-     "between a campaign and a later one of the same wall, as proposals (the project needs two campaigns)"),
+     "successiva dello stesso muro, come proposte (servono le campagne di due rilievi, in due chunk)", "The parts "
+     "restored and lost between a campaign and a later one of the same wall, as proposals (campaigns of two surveys, in "
+     "two chunks, are needed)"),
     ("restoration_outputs", ("Prospetto di restauro", "Restoration elevation"), "Originale, restaurato, perso e ipotesi "
      "della campagna scelta: tavola A3, DXF, tabella e relazione A4", "Original, restored, lost and hypothesis of the "
      "campaign chosen: A3 plate, DXF, table and A4 report"),

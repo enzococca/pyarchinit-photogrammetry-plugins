@@ -4,6 +4,7 @@ takes the plugin."""
 from __future__ import annotations
 
 import logging
+import shutil
 
 from .compare_ui import chunk_by_key, document
 from .texts import num, plural, t
@@ -20,8 +21,8 @@ def campaigns_of(plugin) -> list[tuple]:
 
 
 def can_propose(plugin) -> bool:
-    """Whether the project has two campaigns to compare."""
-    return len({c["id"] for _ch, c in campaigns_of(plugin)}) > 1
+    """Whether the project has campaigns of two surveys (two chunks) to compare."""
+    return len({str(ch.key) for ch, _c in campaigns_of(plugin)}) > 1
 
 
 def _key(chunk, c: dict) -> str:
@@ -40,14 +41,15 @@ def _label(plugin, chunk, c: dict) -> str:
 
 
 def _earlier_default(plugin, chunk, entry: dict, c: dict, found: list) -> str:
-    """The most recent campaign before ``c``, one of the same wall first; any other one when none is before."""
-    from .restoration import _same_wall
+    """The most recent campaign of another survey before ``c``, one of the same wall first; any other one of another
+    survey when none is before."""
+    from .restoration import same_wall
 
     def same(ch, x) -> bool:
         e = next((e for e in plugin._elevations(ch) if e["id"] == x["elevation"]), None)
-        return e is not None and _same_wall(chunk, entry, ch, e)
+        return e is not None and same_wall(chunk, entry, ch, e)
 
-    others = [(ch, x) for ch, x in found if x["id"] != c["id"]]
+    others = [(ch, x) for ch, x in found if ch is not chunk]
     before = [(ch, x) for ch, x in others if x["date"] < c["date"]]
     ch, x = next((p for p in reversed(before) if same(*p)), None) or (before[-1] if before else others[0])
     return _key(ch, x)
@@ -56,6 +58,9 @@ def _earlier_default(plugin, chunk, entry: dict, c: dict, found: list) -> str:
 def _readable(work):
     """``work(progress)`` with what a user can meet given back as ``{"refused": text}``, not raised."""
     from pyarchinit_photogrammetry.core.progress import Cancelled
+    from pyarchinit_photogrammetry.gui.i18n import engine
+
+    from .records import NotReady
 
     def run(progress):
         try:
@@ -70,7 +75,10 @@ def _readable(work):
                                  "program.")}
         except (RuntimeError, ValueError, OSError) as exc:  # NotReady is a RuntimeError
             LOG.warning("conservation: %s", exc, exc_info=not type(exc).__module__.startswith("ppg_"))
-            return {"refused": str(exc) or type(exc).__name__}
+            text = str(exc) or type(exc).__name__
+            if not isinstance(exc, NotReady):  # the engine's words, or a library's
+                text = t("Il lavoro non è riuscito: ", "The work did not succeed: ") + engine(text)
+            return {"refused": text}
 
     return run
 
@@ -86,9 +94,9 @@ def do_propose(plugin) -> None:
     chunk, entry, c = plugin._need_campaign()
     found = campaigns_of(plugin)
     if not can_propose(plugin):
-        raise records.NotReady(t("Servono due campagne della stessa faccia: quella prima del restauro e quella dopo.",
-                                 "Two campaigns of the same face are needed: the one before the restoration and the "
-                                 "one after."))
+        raise records.NotReady(t("Servono le campagne di due rilievi (due chunk) della stessa faccia: quella prima del "
+                                 "restauro e quella dopo.", "Campaigns of two surveys (two chunks) of the same face are "
+                                 "needed: the one before the restoration and the one after."))
     options = [(_key(ch, x), _label(plugin, ch, x)) for ch, x in found]
     v = plugin._ask(t("Restauro: proponi", "Restoration: propose"), [
         Field("earlier", t("Campagna precedente", "Earlier campaign"),
@@ -109,6 +117,12 @@ def do_propose(plugin) -> None:
     if cid_a == cid_b:
         raise records.NotReady(t("Scegli due campagne diverse.", "Choose two different campaigns."))
     first, later = chunk_by_key(plugin, key_a), chunk_by_key(plugin, key_b)
+    if first is later:  # one model: no difference to find
+        raise records.NotReady(t(
+            f"Le due campagne sono sullo stesso rilievo («{later.label}»): scegline una di un altro rilievo, o disegna le "
+            "parti a mano (Intervento (area), o Area con il termine della perdita).",
+            f"The two campaigns are on the same survey (“{later.label}”): choose one of another survey, or draw the "
+            "parts by hand (Treatment (area), or Area with the term of the loss)."))
     a, b = records.campaign(first, cid_a), records.campaign(later, cid_b)
     if b["date"] < a["date"]:
         raise records.NotReady(t(
@@ -123,20 +137,25 @@ def do_propose(plugin) -> None:
 
 
 def _propose(first, cid_a: str, later, cid_b: str, threshold: float, progress) -> dict:
-    """The proposals; the elevations made on the union of the two faces go again when the work does not end."""
+    """The proposals. The elevations made on the union of the two faces go again, however the work ends: they would show
+    beside the user's with the same name, and a later run would read the relief of a model made again since."""
     from pyarchinit_photogrammetry.engine.elevation import remove_elevation
 
     from .restoration import propose_restoration
 
-    chunks = [first] if later is first else [first, later]
-    there = [{e["id"] for e in ch.meta.get("elevations") or []} for ch in chunks]
+    def ids(ch) -> set:  # a build stopped half way has its folder only
+        folder = ch.data_dir / "elevations"
+        return {e["id"] for e in ch.meta.get("elevations") or []} | \
+            ({p.name for p in folder.iterdir() if p.is_dir()} if folder.is_dir() else set())
+
+    there = [(ch, ids(ch)) for ch in (first, later)]
     try:
         return propose_restoration(first, cid_a, cid_b, other=later, threshold_cm=threshold, progress=progress)
-    except BaseException:
-        for ch, known in zip(chunks, there):
-            for eid in [e["id"] for e in ch.meta.get("elevations") or [] if e["id"] not in known]:
-                remove_elevation(ch, eid)
-        raise
+    finally:
+        for ch, known in there:
+            for eid in ids(ch) - known:
+                if not remove_elevation(ch, eid):
+                    shutil.rmtree(ch.data_dir / "elevations" / eid, ignore_errors=True)
 
 
 def proposed(plugin, chunk, c: dict, before, threshold: float, out: dict) -> None:
@@ -179,9 +198,12 @@ def show(plugin, chunk, c: dict) -> None:
 def stones_choices(plugin, chunk, entry: dict, c: dict) -> list[tuple]:
     """``(eid, label, original)`` of the elevations of this wall with stones drawn, in any chunk, the likeliest first:
     that of the earlier campaign the accepted parts come from, then those surveyed before ``c``. ``original`` is False
-    for those only surveyed on its date or later: their stones are not the wall as it was found."""
+    for those only surveyed on its date or later (the dates of their campaigns, else that of the chunk): their stones are
+    not the wall as it was found."""
+    from pyarchinit_photogrammetry.archaeo.timeline import phase_date
+
     from . import records
-    from .restoration import _same_wall, earlier_campaigns
+    from .restoration import same_wall, earlier_campaigns
 
     try:
         from ppg_masonry.stones import face_stones
@@ -192,12 +214,15 @@ def stones_choices(plugin, chunk, entry: dict, c: dict) -> list[tuple]:
     out: dict = {}
     for ch in doc.chunks:
         for e in plugin._elevations(ch):
-            if e["id"] in out or not _same_wall(chunk, entry, ch, e):
+            if e["id"] in out or not same_wall(chunk, entry, ch, e):
                 continue
             n = len(face_stones(ch, e["id"]))
             if not n:
                 continue
             dates = [x["date"] for x in records.campaigns(ch, e["id"])]
+            when = None if dates else phase_date(ch)
+            if when is not None:
+                dates = [when.date().isoformat()]
             original = e["id"] in paired or any(d < c["date"] for d in dates) or (not dates and ch is not chunk)
             count = plural(n, ("pietra", "pietre"), ("stone", "stones"))
             out[e["id"]] = (e["id"], f"«{ch.label}»: {plugin._elevation_label(ch, e)}, {count}", original)
@@ -207,6 +232,7 @@ def stones_choices(plugin, chunk, entry: dict, c: dict) -> list[tuple]:
 def do_outputs(plugin) -> None:
     """*Prospetto di restauro* of the campaign chosen, the later one: whose stones to draw when there is a choice, the
     proposals left out said, the files in the background and their folder opened."""
+    from pyarchinit_photogrammetry.core.progress import Cancelled
     from pyarchinit_photogrammetry.gui.dialogs import Field
 
     from . import records, restoration
@@ -222,7 +248,7 @@ def do_outputs(plugin) -> None:
             [t("Continua", "Go on")]) is None:
         return
     found = stones_choices(plugin, chunk, entry, c)
-    stones_eid = None
+    stones_eid, notes = None, []
     if len(found) > 1:
         v = plugin._ask(t("Prospetto di restauro", "Restoration elevation"), [
             Field("stones", t("Pietre originali", "Original stones"), found[0][0],
@@ -235,24 +261,42 @@ def do_outputs(plugin) -> None:
         stones_eid = v["stones"]
     elif found and found[0][2]:
         stones_eid = found[0][0]
+    elif found:
+        label = found[0][1]
+        notes.append(t(f"Pietre lasciate fuori: {label}. Quel prospetto è stato rilevato alla data della "
+                       "campagna o dopo, quindi non sono l'originale. Se invece lo sono, fai su quel prospetto una campagna "
+                       "con una data precedente; altrimenti disegna le pietre sul prospetto del rilievo precedente.",
+                       f"Stones left out: {label}. That elevation was surveyed on the date of the campaign or "
+                       "later, so they are not the original. If they are, make a campaign with an earlier date on that "
+                       "elevation; otherwise draw the stones on the elevation of the earlier survey."))
     features = records.features(chunk, c["id"], status="accepted")
-    planned = sum(map(restoration._planned, features))
-    note = plural(planned, ("reintegrazione non segnata «Eseguito» è lasciata fuori: aprila con Modifica... se è già "
-                            "fatta.", "reintegrazioni non segnate «Eseguito» sono lasciate fuori: aprile con Modifica... "
-                            "se sono già fatte."),
-                  ("reintegration not marked “Done” is left out: open it with Edit... if it is done already.",
-                   "reintegrations not marked “Done” are left out: open them with Edit... if they are done already.")) \
-        if planned else ""
+    planned = sum(map(restoration.is_planned, features))
+    if planned:
+        notes.append(plural(
+            planned, ("reintegrazione non segnata «Eseguito» è lasciata fuori: aprila con Modifica... se è già fatta.",
+                      "reintegrazioni non segnate «Eseguito» sono lasciate fuori: aprile con Modifica... se sono già "
+                      "fatte."),
+            ("reintegration not marked “Done” is left out: open it with Edit... if it is done already.",
+             "reintegrations not marked “Done” are left out: open them with Edit... if they are done already.")))
     doc = document(plugin)
 
     def work(progress):
         progress(0.0, t("Prospetto di restauro", "Restoration elevation"))
         if not any(map(restoration.state_of, features)) and not restoration.overlays(doc, chunk, c["id"], stones_eid):
             return {"missing": True}
-        return {"files": restoration.restoration_outputs(doc, chunk, c["id"], stones_eid=stones_eid)}
+        files = restoration.restoration_outputs(doc, chunk, c["id"], stones_eid=stones_eid)
+        try:
+            progress(1.0, t("File scritti", "Files written"))
+        except Cancelled:
+            folder = next(iter(files.values())).parent
+            plugin.context.call_in_gui(plugin._message, "information", t(
+                f"Annullato: i file già scritti restano in {folder}", f"Cancelled: the files already written remain in "
+                f"{folder}"))
+            raise
+        return {"files": files}
 
     plugin.context.run(t("Conservazione: prospetto di restauro", "Conservation: restoration elevation"),
-                       _readable(work), lambda out: plugin._guarded(written, plugin, out, note))
+                       _readable(work), lambda out: plugin._guarded(written, plugin, out, "\n".join(notes)))
 
 
 def written(plugin, out: dict, note: str) -> None:

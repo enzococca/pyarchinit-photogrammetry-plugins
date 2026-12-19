@@ -554,7 +554,7 @@ def _done(feature: dict) -> bool:
     return bool((feature.get("treatment") or {}).get("done"))
 
 
-def _planned(feature: dict) -> bool:
+def is_planned(feature: dict) -> bool:
     """Whether the feature is a reintegration still to be done: work to come, no state of the wall."""
     return feature["kind"] == "treatment" and feature["code"] == RESTORED[1] and state_of(feature) is None
 
@@ -562,7 +562,7 @@ def _planned(feature: dict) -> bool:
 def on_elevation(ctx: dict) -> dict:
     """The context of a campaign (``outputs._context``) with the features a restoration elevation draws: all but the
     reintegrations still to be done, which would look like restored parts (:func:`overlays` says how many)."""
-    return dict(ctx, features=[f for f in ctx["features"] if not _planned(f)])
+    return dict(ctx, features=[f for f in ctx["features"] if not is_planned(f)])
 
 
 def _state_polygons(features: list, state: str) -> list:
@@ -586,7 +586,7 @@ def earlier_campaigns(doc, chunk, cid: str, features=None) -> list[tuple]:
     return sorted(out, key=lambda x: str(x[1].get("date") or ""), reverse=True)
 
 
-def _same_wall(chunk, entry: dict, other, other_entry: dict) -> bool:
+def same_wall(chunk, entry: dict, other, other_entry: dict) -> bool:
     """Whether ``(u, v)`` are the same place on the two elevations (their bounds may differ)."""
     anywhere = [0.0, 0.0, 0.0, 0.0]
     return same_system(chunk, other) and same_frame(dict(entry, bounds=anywhere), dict(other_entry, bounds=anywhere))
@@ -628,7 +628,7 @@ def _original_stones(doc, chunk, cid: str, entry: dict, stones_eid: str | None) 
                    "no original stones: the masonry plugin is not installed"))
         return []
     places = [(c, e) for c, eid in wanted for e in c.meta.get("elevations") or [] if e.get("id") == eid]
-    fit = [(c, e) for c, e in places if _same_wall(chunk, entry, c, e)]
+    fit = [(c, e) for c, e in places if same_wall(chunk, entry, c, e)]
     if places and not fit:
         LOG.warning(t("pietre di «%s» non disegnate: il loro prospetto non ha lo stesso piano, la stessa risoluzione, la "
                       "stessa profondità e lo stesso sistema di «%s»",
@@ -683,7 +683,7 @@ def overlays(doc, chunk, cid: str, stones_eid: str | None = None) -> list[Overla
     entry = records._elevation(chunk, records.campaign(chunk, cid)["elevation"])
     leg = legend(chunk)
     features = records.features(chunk, cid, status="accepted")
-    planned = sum(map(_planned, features))
+    planned = sum(map(is_planned, features))
     if planned:
         LOG.info(plural(planned, ("reintegrazione da eseguire lasciata fuori dal prospetto di restauro",
                                   "reintegrazioni da eseguire lasciate fuori dal prospetto di restauro"),

@@ -29,7 +29,7 @@ def _changed(d, u, v):
 
 
 @pytest.fixture
-def bench(tmp_path, monkeypatch):
+def bench(request, tmp_path, monkeypatch):
     """The program's window on the wall surveyed in 2017 and in 2024 (a part standing out, one further back), the
     plugin active, the later survey shown. The dialogs are the real ones, filled by ``b.fill(dialog)``."""
     import locale
@@ -41,10 +41,13 @@ def bench(tmp_path, monkeypatch):
     from pyarchinit_photogrammetry.plugins import Context
     from test_plugin import _window
 
+    path = getattr(request, "param", "plane") == "path"  # the wall traced on the plan
+    if path:
+        monkeypatch.setattr(S, "face", S.traced)
     numbers = locale.setlocale(locale.LC_NUMERIC)
     w, doc, ch, entry, errors, _infos = _window(tmp_path, monkeypatch)
     ch.label = "Muro 2017"
-    other = S.second_chunk(doc, label="Muro 2024")
+    other = S.add_l_chunk(doc, "Muro 2024") if path else S.second_chunk(doc, label="Muro 2024")
     built = compare.ensure_elevation(other, entry)
     plain = _relief(other, built)
     _relief(ch, entry, data=plain)
@@ -74,11 +77,11 @@ def bench(tmp_path, monkeypatch):
     b.pane = plugin.pane
     assert w._activate_chunk(other)
 
-    def request(name):
+    def press(name):
         plugin._requested(name)
         w.runner.wait()
 
-    b.request = request
+    b.request = press
     b.draw = lambda box: monkeypatch.setattr(
         plugin.context, "request_polygon",
         lambda done, cancelled=None, hint="": done(np.asarray(S.box(box).exterior.coords[:-1], float)))
@@ -175,6 +178,51 @@ def test_the_later_campaign_of_another_chunk_is_shown(bench):
     assert records.features(b.other) == []
 
 
+def _folders(chunk):
+    return sorted(p.name for p in (chunk.data_dir / "elevations").iterdir())
+
+
+def _model(chunk, offset):
+    """The model of the wall made again, ``offset`` metres towards the viewer."""
+    from pyarchinit_photogrammetry.io.mesh_ply import write_mesh_ply
+
+    verts, faces = S.wall_mesh(base=S.WORLD + np.array([0.0, -offset, 0.0]))
+    path = write_mesh_ply(chunk.data_dir / "model_2.ply", chunk.to_internal(verts), np.asarray(faces), double=True)
+    chunk._set_product("model", path)
+
+
+def test_a_run_leaves_no_elevation_and_reads_the_model_as_it_is(bench):
+    b = bench
+    _first, second = _taller(b)
+    before = [(copy.deepcopy(c.meta["elevations"]), _folders(c)) for c in (b.ch, b.other)]
+    b.request("restoration")
+    assert b.said[-1].startswith("Nessuna parte")
+    assert [(c.meta["elevations"], _folders(c)) for c in (b.ch, b.other)] == before
+    _model(b.ch, -0.10)  # the earlier wall 10 cm further back
+    b.request("restoration")
+    assert [(c.meta["elevations"], _folders(c)) for c in (b.ch, b.other)] == before
+    (f,) = records.features(b.other, second["id"])
+    assert restoration.state_of(f) == "restored" and f["extent"] > 15
+
+
+def test_a_survey_is_not_compared_with_itself(bench):
+    b = bench
+    first, second = _campaigns(b)
+    same = records.new_campaign(b.other, b.built["id"], date="2023-01-01", name="Altra")
+    b.request("restoration")
+    assert b.asked[-1].widgets["earlier"][1].currentData() == f"{b.ch.key}:{first['id']}"
+    b.w.history.undo()
+    assert records.features(b.other) == []
+    before = copy.deepcopy((b.ch.meta, b.other.meta))
+    b.fill = lambda d: _set(d, "earlier", f"{b.other.key}:{same['id']}")
+    b.request("restoration")
+    assert "stesso rilievo" in b.said[-1] and "a mano" in b.said[-1]
+    assert (b.ch.meta, b.other.meta) == before
+    records.remove_campaign(b.ch, first["id"])
+    b.plugin.refresh_pane()
+    assert not b.pane.buttons["restoration"].isEnabled()  # one survey only
+
+
 def test_the_later_before_the_earlier_is_refused(bench):
     b = bench
     first, second = _campaigns(b)
@@ -232,6 +280,16 @@ def test_a_cancel_leaves_no_change(bench, monkeypatch):
     b.request("restoration")
     assert (b.ch.meta, b.other.meta) == before and b.said == []
     assert len(b.w.history.entries) == entries
+    folders = [_folders(c) for c in (b.ch, b.other)]
+
+    def half(chunk, entry, progress=None):
+        (chunk.data_dir / "elevations" / "mezzo").mkdir()  # the files of a build that does not end
+        b.w.runner.task.cancel()
+        progress(0.5, "")
+
+    monkeypatch.setattr(restoration, "ensure_elevation", half)
+    b.request("restoration")
+    assert (b.ch.meta, b.other.meta) == before and [_folders(c) for c in (b.ch, b.other)] == folders
 
 
 def test_errors_are_readable(bench, monkeypatch):
@@ -254,7 +312,34 @@ def test_errors_are_readable(bench, monkeypatch):
     b.request("restoration_outputs")
     assert "/sola/lettura" in b.said[-1] and "scrivere" in b.said[-1] and "Errno" not in b.said[-1]
 
+    def broken(*_a, **_k):
+        raise RuntimeError("singular matrix")
 
+    monkeypatch.setattr(restoration, "restoration_outputs", broken)
+    b.request("restoration_outputs")
+    assert b.said[-1] == "Il lavoro non è riuscito: singular matrix"
+
+
+def test_outputs_cancelled_end_as_cancelled(bench, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    b = bench
+    _first, second = _campaigns(b)
+    records.add_feature(b.other, second["id"], "loss", "LOSS.MATERIAL", S.box(GONE))
+    real = restoration.restoration_outputs
+
+    def stopped(*args, **kwargs):
+        b.w.runner.task.cancel()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(restoration, "restoration_outputs", stopped)
+    b.request("restoration_outputs")
+    QApplication.processEvents()
+    assert b.opened == [] and len(b.said) == 1 and "già scritti restano" in b.said[0]
+    assert "restauro" in b.said[0]
+
+
+@pytest.mark.parametrize("bench", ["plane", "path"], indirect=True)
 def test_accepted_parts_go_into_the_five_files(bench):
     from pathlib import Path
 
@@ -283,7 +368,14 @@ def test_the_stones_are_asked_only_when_there_is_a_choice(bench, monkeypatch):
         stones_eid) or {"svg": b.other.data_dir / "x.svg"})
     put_stones(b.other, b.built["id"], stones())
     b.request("restoration_outputs")  # the later survey's own stones are not the original ones
-    assert asked == [] and b.asked == [] and "pietre" in b.said[-1]
+    assert asked == [] and b.asked == []
+    left = "Pietre lasciate fuori: «Muro 2024»: Prospetto sud"
+    assert left in b.said[-1] and "data precedente" in b.said[-1]
+    lost = records.add_feature(b.other, b.pane.campaign_id(), "loss", "LOSS.MATERIAL", S.box(GONE))
+    b.request("restoration_outputs")  # also when there is something to draw
+    assert asked == [None] and left in b.said[-1]
+    records.remove_feature(b.other, lost["id"])
+    asked.clear()
     put_stones(b.ch, b.entry["id"], stones())
     b.request("restoration_outputs")
     box = b.asked[-1].widgets["stones"][1]
@@ -291,7 +383,19 @@ def test_the_stones_are_asked_only_when_there_is_a_choice(bench, monkeypatch):
     assert asked == [b.entry["id"]]
     put_stones(b.other, b.built["id"], [])
     b.request("restoration_outputs")
-    assert len(b.asked) == 1 and asked == [b.entry["id"]] * 2
+    assert len(b.asked) == 1 and asked == [b.entry["id"]] * 2 and "Pietre lasciate" not in b.said[-1]
+
+
+def test_stones_of_a_chunk_without_campaigns_go_by_its_date(bench):
+    pytest.importorskip("ppg_masonry", reason="the stones are the masonry plugin's")
+    from ppg_conservation.restoration_ui import stones_choices
+
+    b = bench
+    c = records.new_campaign(b.other, b.built["id"], date="2024-05-14")
+    put_stones(b.ch, b.entry["id"], stones())
+    for date, original in (("2017-05-14", True), ("2027-05-14", False), (None, True)):
+        b.ch.meta["date"] = date
+        assert [x[2] for x in stones_choices(b.plugin, b.other, b.built, c)] == [original], date
 
 
 def test_nothing_to_draw_is_said(bench):
