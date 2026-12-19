@@ -17,7 +17,8 @@ is there) on an elevation, as outlines.
 
 :func:`overlays` gives what a restoration elevation draws beside the accepted features of the later campaign: the stones
 of the earlier one (from the masonry plugin when it is there) and the hypotheses. :func:`restoration_outputs` writes the
-plate, the DXF and the table of the four states - original, restored, lost, hypothesis."""
+plate, the DXF and the table of the four states - original, restored, lost, hypothesis - and :func:`restoration_report`
+the A4 pages for a report."""
 from __future__ import annotations
 
 import logging
@@ -58,7 +59,7 @@ class Grids:
     viewer, NaN where either face is absent); ``present_a`` / ``present_b`` the cells each face covers; ``bounds``
     ``(u0, v0, u1, v1)``, the union of the two faces, and ``resolution`` (m): row 0 starts at ``v1``, column 0 at
     ``u0`` (the program's grid may run up to a cell past ``u1`` and below ``v0``); ``entry_a`` / ``entry_b`` the
-    elevations of the two chunks on that grid."""
+    elevations of the two chunks on that grid; ``alignment`` what :func:`.compare.check_alignment` found."""
 
     diff_cm: np.ndarray
     present_a: np.ndarray
@@ -67,6 +68,7 @@ class Grids:
     resolution: float
     entry_a: dict
     entry_b: dict
+    alignment: dict | None = None
 
 
 def union_bounds(entry_a: dict, entry_b: dict) -> tuple[float, float, float, float]:
@@ -146,7 +148,7 @@ def restoration_grids(chunk, cid_a: str, cid_b: str, other=None, progress=None) 
     progress(1.0, t("Facce sulla stessa griglia", "Faces on one grid"))
     LOG.info("conservation: faces of %s / %s on one grid %s", cid_a, cid_b, bounds)
     return Grids(diff_cm=diff, present_a=present_a, present_b=present_b, bounds=bounds, resolution=res,
-                 entry_a=grid_a, entry_b=grid_b)
+                 entry_a=grid_a, entry_b=grid_b, alignment=alignment)
 
 
 def _window(resolution: float) -> int:
@@ -234,7 +236,10 @@ def propose_restoration(chunk, cid_a: str, cid_b: str, other=None, threshold_cm:
     The proposals made before for the same pair are replaced: those discarded come back, and edits to a part still
     proposed are lost (accept it to keep them). The accepted ones stay, and what they cover is not proposed again; a
     restored part drawn by hand has no pair, so the same part can be proposed again. Nothing changes in the records when
-    the grids are refused (NotReady, see :func:`restoration_grids`)."""
+    the grids are refused (NotReady, see :func:`restoration_grids`).
+
+    The settings and the alignment found are kept with the later campaign, in place of those of the last run on the same
+    pair (:func:`.records.restoration_runs`): the report states them."""
     from rasterio.features import geometry_mask
     from rasterio.transform import from_origin
     from shapely.geometry import box
@@ -295,6 +300,14 @@ def propose_restoration(chunk, cid_a: str, cid_b: str, other=None, threshold_cm:
         done = {"technique": code, "materials": "", "date": "", "done": True, "by": ""} if key == "restored" else None
         out[key] = [records.add_feature(other, cid_b, kind, code, p, status="proposed", source=SOURCE,
                                         notes=notes[key], treatment=done, pair=pair)["id"] for p in shapes[key]]
+    run = {"pair": pair, "threshold_cm": threshold, "min_area_m2": float(min_area_m2), "resolution": g.resolution,
+           "alignment": {k: v for k, v in g.alignment.items() if k != "message"}, "date": records._now(),
+           "proposals": out["restored"] + out["lost"]}
+    last = next((r for r in records.restoration_runs(other, cid_b) if r["pair"] == pair), None)
+    if last and all(last[k] == run[k] for k in ("threshold_cm", "min_area_m2", "resolution")):
+        there = {f["id"] for f in records.features(other, cid_b, status="accepted")}
+        run["proposals"] += [x for x in last["proposals"] if x in there]  # accepted before, with the same settings
+    records.set_restoration_run(other, run)
     LOG.info("conservation: %d restored and %d lost parts proposed from %s / %s", len(out["restored"]),
              len(out["lost"]), cid_a, cid_b)
     return out
@@ -520,6 +533,7 @@ class Overlay:
     layer: str  # of the DXF: "ORIGINALE_PIETRE" or "IPOTESI"
     legend_it: str
     legend_en: str
+    units: list | None = None  # of the hypotheses: the name and the epoch (or None) of each
 
 
 def state_of(feature: dict) -> str | None:
@@ -694,7 +708,7 @@ def overlays(doc, chunk, cid: str, stones_eid: str | None = None) -> list[Overla
         labels = [f"{h['name']} ({h['epoch']})" if h["epoch"] else str(h["name"]) for h in group["found"]]
         more = f": {epoch}" if epoch else ""
         out.append(Overlay("hypotheses", [h["outline"] for h in group["found"]], labels, colour, "dashed", "IPOTESI",
-                           it + more, en + more))
+                           it + more, en + more, units=[(str(h["name"]), h["epoch"]) for h in group["found"]]))
     return out
 
 
@@ -739,24 +753,60 @@ def states_table(doc, chunk, cid: str, layers: list[Overlay], stones_eid: str | 
                         t("Note", "Notes")], "rows": rows}
 
 
+def _place(chunk, cid: str, folder) -> tuple[Path, str]:
+    """The folder of the outputs of a restoration elevation, made, and the stem of their names."""
+    from . import outputs
+
+    folder = Path(folder) if folder else \
+        records.campaign_folder(chunk, records.campaign(chunk, cid)["elevation"], cid) / "restauro"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder, f"{outputs._stem(outputs._context(chunk, cid))}_{t('restauro', 'restoration')}"
+
+
+def restoration_report(doc, chunk, cid: str, folder=None, stones_eid: str | None = None,
+                       layers: list[Overlay] | None = None) -> Path:
+    """The A4 pages for a restoration report, a PDF in ``folder`` (default as :func:`restoration_outputs`): the drawing at
+    the largest standard scale that fits - the page turned to landscape for a long wall that gains by it -, then the
+    campaigns compared, the method, the areas of the four states and the hypotheses (:mod:`.report`). ``layers``: the
+    :func:`overlays`, when they are there already."""
+    import matplotlib
+    from matplotlib.backends.backend_pdf import PdfPages
+
+    from . import plate, report
+
+    folder, stem = _place(chunk, cid, folder)
+    layers = overlays(doc, chunk, cid, stones_eid) if layers is None else layers
+    first, _made = plate.figure(chunk, cid, overlays=layers, paper="A4", turn=True)
+    pages = report.text_pages(doc, chunk, cid, layers, states_table(doc, chunk, cid, layers, stones_eid))
+    path = folder / f"{stem}_{t('relazione', 'report')}.pdf"
+    with matplotlib.rc_context(plate.RC), PdfPages(path, metadata={"Title": stem.replace("_", " ")}) as pdf:
+        for fig in (first, *pages):
+            pdf.savefig(fig)
+    return path
+
+
 def restoration_outputs(doc, chunk, cid: str, folder=None, scale: int | None = None,
                         stones_eid: str | None = None) -> dict:
     """The restoration elevation of the later campaign ``cid`` in ``folder`` (default ``restauro`` in the campaign's
-    folder): the A3 plate, the DXF and the table of the states. Returns the paths ``{"svg", "pdf", "dxf", "xlsx"}``
-    (``"png"`` for the plate when matplotlib cannot write vector files here). ``stones_eid``: the elevation the original
+    folder): the A3 plate, the DXF, the table of the states and the A4 pages of :func:`restoration_report`. Returns the
+    paths ``{"svg", "pdf", "dxf", "xlsx", "report"}`` (``"png"`` for the plate and no report when matplotlib cannot write
+    vector files here). ``scale`` is that of the plate and of the DXF. ``stones_eid``: the elevation the original
     stones are taken from, see :func:`overlays`."""
     from pyarchinit_photogrammetry.io.tables import write_xlsx
 
     from . import outputs
 
     c = records.campaign(chunk, cid)
-    folder = Path(folder) if folder else records.campaign_folder(chunk, c["elevation"], cid) / "restauro"
-    folder.mkdir(parents=True, exist_ok=True)
+    folder, stem = _place(chunk, cid, folder)
     layers = overlays(doc, chunk, cid, stones_eid)
-    stem = f"{outputs._stem(outputs._context(chunk, cid))}_{t('restauro', 'restoration')}"
     made = outputs.plate(chunk, cid, folder, scale, stem=stem, overlays=layers)
     out = {k: made[k] for k in ("svg", "pdf", "png") if k in made}
     out["dxf"] = outputs.dxf(chunk, cid, folder / f"{stem}.dxf", overlays=layers, scale=made["scale"])
     table = states_table(doc, chunk, cid, layers, stones_eid)
     out["xlsx"] = write_xlsx(folder / f"{stem}.xlsx", {t("Stati", "States"): table}, title=c["name"])
+    try:
+        out["report"] = restoration_report(doc, chunk, cid, folder, stones_eid, layers)
+    except ImportError:  # a matplotlib without its vector backends (an old packaged program)
+        LOG.warning(t("relazione non scritta: questo programma non sa scrivere PDF",
+                      "report not written: this program cannot write PDF"))
     return out

@@ -107,7 +107,7 @@ def test_plate_has_four_states_in_legend(tmp_path):
     pytest.importorskip("ppg_masonry", reason="the stones are the masonry plugin's")
     doc, _ch, _a, other, b = wall(tmp_path)
     made = restoration.restoration_outputs(doc, other, b["id"], tmp_path / "out")
-    assert set(made) == {"svg", "pdf", "dxf", "xlsx"} and made["pdf"].read_bytes()[:4] == b"%PDF"
+    assert set(made) == {"svg", "pdf", "dxf", "xlsx", "report"} and made["pdf"].read_bytes()[:4] == b"%PDF"
     svg = svg_of(made)
     at = [svg.index(x) for x in STATES]
     assert at == sorted(at)

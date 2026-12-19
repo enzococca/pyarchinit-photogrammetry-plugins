@@ -162,8 +162,24 @@ def remove_campaign(chunk, cid: str, files: bool = True) -> None:
     st = store(chunk)
     st["campaigns"] = [c for c in st["campaigns"] if c["id"] != cid]
     st["features"] = [f for f in st["features"] if f.get("campaign") != cid]
+    if st.get("restoration_runs"):
+        st["restoration_runs"] = [r for r in st["restoration_runs"] if r["pair"][1] != cid]
     if files:
         shutil.rmtree(campaign_folder(chunk, rec["elevation"], cid), ignore_errors=True)
+
+
+def restoration_runs(chunk, cid: str) -> list[dict]:
+    """The comparisons the restored and lost parts of the campaign ``cid`` were proposed from, the last of each pair of
+    campaigns: ``{"pair", "threshold_cm", "min_area_m2", "resolution" (m), "alignment" (what check_alignment gave, but
+    its message), "date", "proposals" (the ids of the features)}``; [] in a project older than this record."""
+    found = (chunk.meta.get("conservation") or {}).get("restoration_runs") or []
+    return [r for r in found if r["pair"][1] == cid]
+
+
+def set_restoration_run(chunk, run: dict) -> None:
+    """Record a comparison in place of the one of the same pair of campaigns."""
+    st = store(chunk)
+    st["restoration_runs"] = [r for r in st.get("restoration_runs") or [] if r["pair"] != run["pair"]] + [run]
 
 
 def assessment(chunk, date) -> dict | None:

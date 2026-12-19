@@ -30,6 +30,8 @@ LABELS = 30  # cracks with their opening printed; beyond, the widest and the oth
 LEFT = 0.40  # the share of the title block for the campaign, the legend in the rest
 SWATCH_MM, LEGEND_PT, LINE_MM = (7.0, 3.2), 5.0, 2.7  # the legend and the lines of a block as high as its texts
 HYPOTHESIS_DASH = (0, (4.0, 2.0))
+TURN_FROM = 200  # the scale of an A4 page of a report from which it is turned to landscape, if the drawing gains
+RC = {"svg.fonttype": "none", "pdf.fonttype": 42, "hatch.linewidth": 0.4}  # matplotlib's settings to save a plate
 PRINT_DPI = 200  # the orthophoto read at the pixel this resolution needs at the plate's scale
 
 
@@ -163,9 +165,17 @@ def _wrap(text: str, width: int) -> str:
 
 
 def _fit(text: str, width_mm: float, size: float, weight: str = "normal") -> list[str]:
-    """``text`` in lines no wider than ``width_mm`` at ``size`` points, measured with the plate's font."""
+    """``text`` in lines no wider than ``width_mm`` at ``size`` points, measured with the plate's font; a word
+    wider than a line is broken."""
     lines = [""]
+    words = []
     for word in text.split():
+        while len(word) > 1 and _text_mm(word, size, weight) > width_mm:
+            k = next(i for i in range(len(word) - 1, 0, -1) if i == 1 or _text_mm(word[:i], size, weight) <= width_mm)
+            words.append(word[:k])
+            word = word[k:]
+        words.append(word)
+    for word in words:
         longer = f"{lines[-1]} {word}".strip()
         if lines[-1] and _text_mm(longer, size, weight) > width_mm:
             lines.append(word)
@@ -437,17 +447,11 @@ def _draw_hypotheses(ax, layers, features, per_m: float, window, taken: list) ->
                         bbox={"boxstyle": "round,pad=0.1", "fc": "white", "ec": "none"})
 
 
-def plate(chunk, cid: str, folder=None, scale: int | None = None, formats=("svg", "pdf"), stem: str = "tavola",
-          bounds=None, overlays=None, paper: str = "A3") -> dict:
-    """The plate of the campaign ``cid`` (A3 landscape, as the masonry plugin's) in ``folder`` (default the
-    campaign's folder), framing ``bounds`` (:func:`frame`: by default the accepted features' extent plus half a
-    metre, within the face). The orthophoto is read in that window at the pixel the scale needs at ``PRINT_DPI``.
-    The cracks' openings are printed up to ``LABELS`` cracks in the frame; beyond, the ``LABELS`` widest get their
-    opening and the others their number of the *Lesioni* table. ``overlays`` (a list, also empty) makes it a restoration
-    elevation, framed on all that it draws, and ``paper="A4"`` a portrait sheet: see the module.
-    Returns ``{"svg", "pdf", "scale", "bounds",
-    "labels", "numbers"}`` (``"png"`` instead of the vector files when matplotlib cannot write them here)."""
-    import matplotlib
+def figure(chunk, cid: str, scale: int | None = None, bounds=None, overlays=None, paper: str = "A3",
+           turn: bool = False) -> tuple:
+    """The plate of :func:`plate` as a matplotlib figure, to be saved with the settings ``RC``, and ``{"scale", "bounds",
+    "labels", "numbers"}``. With ``turn`` an A4 whose drawing would be at 1:``TURN_FROM`` or smaller is turned to
+    landscape when the drawing is larger there."""
     import matplotlib.patches as mpatches
     from matplotlib.colors import to_rgba
     from matplotlib.figure import Figure
@@ -485,18 +489,27 @@ def plate(chunk, cid: str, folder=None, scale: int | None = None, formats=("svg"
 
     # the sheet: on a restoration elevation and on an A4 the title block is as high as its texts need
     title_mm, rows, sheet = TITLE_MM, None, SHEET
-    if compact:
-        page = PAPERS[paper]
+
+    def block(page):  # the title block of a compact sheet, and what it leaves to the drawing
         block_w = MIN_WIDTH_MM if paper == "A3" else page[0] - 2 * MARGIN_MM
-        rows = _rows(ctx, overlays, window, style, paper)
         texts = _campaign_texts(chunk, ctx, None, states, len(opening), len(shown) - len(opening))
         least = TITLE_MM if paper == "A3" else TITLE_A4_MM
         grid, need = _legend_grid([r["text"] for r in rows], (1.0 - LEFT) * block_w - 3.0, least - 16.0 - 11.0)
         name = _fit(entry.get("name", ""), LEFT * block_w - 4.0, 10, "bold")
         texts = [line for x in texts for line in _fit(x, LEFT * block_w - 4.0, 5.5)]
         title_mm = max(least, 16.0 + need + 11.0, 16.0 + 4.6 * len(name) + LINE_MM * len(texts) + 7.0)
-        sheet = (page[0] - 2 * MARGIN_MM, page[1] - 2 * MARGIN_MM - title_mm)
+        return block_w, grid, name, title_mm, (page[0] - 2 * MARGIN_MM, page[1] - 2 * MARGIN_MM - title_mm)
+
+    if compact:
+        page = PAPERS[paper]
+        rows = _rows(ctx, overlays, window, style, paper)
+        block_w, grid, name, title_mm, sheet = block(page)
     n = int(scale or choose_scale(width_m, height_m, sheet))
+    if turn and paper == "A4" and not scale and n >= TURN_FROM:
+        turned = block(page[::-1])
+        if min(turned[-1]) > 0 and choose_scale(width_m, height_m, turned[-1]) < n:
+            page, (block_w, grid, name, title_mm, sheet) = page[::-1], turned
+            n = choose_scale(width_m, height_m, sheet)
     draw_w, draw_h = width_m * 1000.0 / n, height_m * 1000.0 / n
     fig_w = max(draw_w, MIN_WIDTH_MM) + 2 * MARGIN_MM
     fig_h = draw_h + title_mm + 2 * MARGIN_MM
@@ -685,10 +698,25 @@ def plate(chunk, cid: str, folder=None, scale: int | None = None, formats=("svg"
                 t("Interventi: contorno continuo = eseguito, tratteggiato = da eseguire",
                   "Treatments: solid outline = done, dashed = to be done"),
                 fontsize=4.5, transform=tb.transAxes, color="#444444")
-    folder = Path(folder) if folder else records.campaign_folder(chunk, entry["id"], c["id"])
+    return fig, {"scale": n, "bounds": (u0, v0, u1, v1), "labels": labels["opening"], "numbers": labels["number"]}
+
+
+def plate(chunk, cid: str, folder=None, scale: int | None = None, formats=("svg", "pdf"), stem: str = "tavola",
+          bounds=None, overlays=None, paper: str = "A3") -> dict:
+    """The plate of the campaign ``cid`` (A3 landscape, as the masonry plugin's) in ``folder`` (default the
+    campaign's folder), framing ``bounds`` (:func:`frame`: by default the accepted features' extent plus half a
+    metre, within the face). The orthophoto is read in that window at the pixel the scale needs at ``PRINT_DPI``.
+    The cracks' openings are printed up to ``LABELS`` cracks in the frame; beyond, the ``LABELS`` widest get their
+    opening and the others their number of the *Lesioni* table. ``overlays`` (a list, also empty) makes it a restoration
+    elevation, framed on all that it draws, and ``paper="A4"`` a portrait sheet: see the module.
+    Returns ``{"svg", "pdf", "scale", "bounds",
+    "labels", "numbers"}`` (``"png"`` instead of the vector files when matplotlib cannot write them here)."""
+    import matplotlib
+
+    fig, out = figure(chunk, cid, scale, bounds, overlays, paper)
+    folder = Path(folder) if folder else records.campaign_folder(chunk, records.campaign(chunk, cid)["elevation"], cid)
     folder.mkdir(parents=True, exist_ok=True)
-    out = {"scale": n, "bounds": (u0, v0, u1, v1), "labels": labels["opening"], "numbers": labels["number"]}
-    with matplotlib.rc_context({"svg.fonttype": "none", "pdf.fonttype": 42, "hatch.linewidth": 0.4}):
+    with matplotlib.rc_context(RC):
         try:
             for ext in formats:
                 path = folder / f"{stem}.{ext}"
