@@ -57,15 +57,17 @@ MIN_WIDTH = 0.02  # m (at least 3 cells): a narrower strip is the two surveys a 
 class Grids:
     """The two faces on one grid: ``diff_cm`` the later relief minus the earlier (cm, float32, positive towards the
     viewer, NaN where either face is absent); ``present_a`` / ``present_b`` the cells each face covers; ``bounds``
-    ``(u0, v0, u1, v1)``, the union of the two faces, and ``resolution`` (m): row 0 starts at ``v1``, column 0 at
-    ``u0`` (the program's grid may run up to a cell past ``u1`` and below ``v0``); ``entry_a`` / ``entry_b`` the
-    elevations of the two chunks on that grid; ``alignment`` what :func:`.compare.check_alignment` found."""
+    ``(u0, v0, u1, v1)``, the union of the two faces, ``resolution`` (m) and ``origin`` the ``(u, v)`` of the top left
+    corner of the first cell: the program lays its grids on multiples of the resolution, so that corner is up to a cell
+    outside ``(u0, v1)``, and the last row and column may pass the bounds too; ``entry_a`` / ``entry_b`` the elevations
+    of the two chunks on that grid; ``alignment`` what :func:`.compare.check_alignment` found."""
 
     diff_cm: np.ndarray
     present_a: np.ndarray
     present_b: np.ndarray
     bounds: tuple
     resolution: float
+    origin: tuple
     entry_a: dict
     entry_b: dict
     alignment: dict | None = None
@@ -93,6 +95,17 @@ def _relief(chunk, entry: dict):
     if nodata is not None and not np.isnan(nodata):
         data[data == nodata] = np.nan
     return data, transform, shape
+
+
+def _origin(entry: dict) -> tuple[float, float]:
+    """The ``(u, v)`` of the top left corner of an elevation's rasters, as the program lays them for its bounds."""
+    try:
+        from pyarchinit_photogrammetry.engine.elevation import grid_of
+    except ImportError:  # a program before 2.0.0: the same rounding outwards, to multiples of the resolution
+        res, left, top = float(entry["resolution"]), float(entry["bounds"][0]), float(entry["bounds"][3])
+        return float(np.floor(left / res) * res), float(np.ceil(top / res) * res)
+    (u0, v1), _shape = grid_of(entry)
+    return float(u0), float(v1)
 
 
 def restoration_grids(chunk, cid_a: str, cid_b: str, other=None, progress=None) -> Grids:
@@ -141,14 +154,15 @@ def restoration_grids(chunk, cid_a: str, cid_b: str, other=None, progress=None) 
     both = present_a & present_b
     diff = np.full(sa, np.nan, np.float32)
     diff[both] = (rb[both] - ra[both]) * 100.0
-    if abs(tra.c - union[0]) > res / 100 or abs(tra.f - union[3]) > res / 100:
+    u0, v1 = _origin(grid_a)
+    if abs(tra.c - u0) > res / 100 or abs(tra.f - v1) > res / 100:
         raise NotReady(t("La griglia del prospetto non corrisponde più al suo piano: rifai il prospetto.",
                          "The grid of the elevation no longer matches its plane: make the elevation again."))
     bounds = tuple(float(x) for x in union)
     progress(1.0, t("Facce sulla stessa griglia", "Faces on one grid"))
     LOG.info("conservation: faces of %s / %s on one grid %s", cid_a, cid_b, bounds)
     return Grids(diff_cm=diff, present_a=present_a, present_b=present_b, bounds=bounds, resolution=res,
-                 entry_a=grid_a, entry_b=grid_b, alignment=alignment)
+                 origin=(float(tra.c), float(tra.f)), entry_a=grid_a, entry_b=grid_b, alignment=alignment)
 
 
 def _window(resolution: float) -> int:
@@ -257,7 +271,7 @@ def propose_restoration(chunk, cid_a: str, cid_b: str, other=None, threshold_cm:
     g = restoration_grids(chunk, cid_a, cid_b, other=other, progress=progress.sub(0.0, 0.8))
     progress(0.8, t("Parti restaurate e perse", "Restored and lost parts"))
     pair = [cid_a, cid_b]
-    transform = from_origin(g.bounds[0], g.bounds[3], g.resolution, g.resolution)
+    transform = from_origin(*g.origin, g.resolution, g.resolution)
     face = box(*g.bounds)
     masks = {"restored": (g.diff_cm >= threshold) | (g.present_b & ~g.present_a),
              "lost": (g.diff_cm <= -threshold) | (g.present_a & ~g.present_b)}

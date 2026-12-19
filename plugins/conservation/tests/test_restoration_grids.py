@@ -29,12 +29,12 @@ def _campaigns(ch, entry, other, other_entry):
 
 def _rows_where(g, v0, v1):
     """The rows of the grid whose centres lie between the heights ``v0`` and ``v1``."""
-    v = g.bounds[3] - (np.arange(g.diff_cm.shape[0]) + 0.5) * g.resolution
+    v = g.origin[1] - (np.arange(g.diff_cm.shape[0]) + 0.5) * g.resolution
     return (v > v0) & (v < v1)
 
 
 def _cols_where(g, u0, u1):
-    u = g.bounds[0] + (np.arange(g.diff_cm.shape[1]) + 0.5) * g.resolution
+    u = g.origin[0] + (np.arange(g.diff_cm.shape[1]) + 0.5) * g.resolution
     return (u > u0) & (u < u1)
 
 

@@ -297,3 +297,69 @@ def test_works_on_a_wall_path(tmp_path):
     out = restoration.propose_restoration(ch, a, b, other=other)
     assert out["lost"] == [] and len(out["restored"]) == 1
     assert _iou(_geom(other, out["restored"][0]), block) > 0.9
+
+
+def _off_the_grid(entry, left=0.0103, top=0.0021):
+    """Bounds that fall between two cells of 5 mm: the program starts the raster up to a cell outside them."""
+    u0, v0, u1, v1 = entry["bounds"]
+    return [u0 + left, v0 + 0.0012, u1 - 0.0107, v1 - top]
+
+
+@pytest.mark.parametrize("wall", ["plane", "path"])
+@pytest.mark.parametrize("same", [True, False], ids=["same bounds", "other bounds"])
+def test_bounds_between_two_cells(tmp_path, wall, same):
+    """A part of the later face is proposed where it is, to half a cell, wherever the bounds of the faces fall."""
+    if wall == "path":
+        pytest.importorskip("pyarchinit_photogrammetry.engine.wall_path", reason="walls traced on the plan")
+        doc, ch, entry = S.traced(tmp_path)
+        other = S.add_l_chunk(doc, "Muro a L 2024")
+    else:
+        doc, ch, entry = S.face(tmp_path)
+        other = S.second_chunk(doc, label="Muro 2024")
+    res = 0.005
+    first = dict(entry, resolution=res, bounds=_off_the_grid(entry))
+    second = first if same else dict(first, bounds=_off_the_grid(entry, left=0.0577, top=0.0333))
+    a, b = compare.ensure_elevation(ch, first), compare.ensure_elevation(other, second)
+    union = restoration.union_bounds(a, b)
+    made = [compare.ensure_elevation(c, dict(a, bounds=list(union))) for c in (ch, other)]
+    u0, v1 = union[0] + 1.0, union[3] - 0.5
+    block = (u0, v1 - 0.6, u0 + 1.0, v1)
+    _relief(other, made[1], _moved(block, 0.05), data=_relief(ch, made[0]))
+    for c in (ch, other):
+        S.put_marker(c, "T1", 1.0, Z0 + 0.5)
+        S.put_marker(c, "T2", 3.0, Z0 + 1.5)
+    cid_a = records.new_campaign(ch, a["id"], date="2017-05-14")["id"]
+    cid_b = records.new_campaign(other, b["id"], date="2024-05-14")["id"]
+    g = restoration.restoration_grids(ch, cid_a, cid_b, other=other)
+    assert g.bounds == pytest.approx(union, abs=1e-9)
+    assert union[0] - res < g.origin[0] < union[0] - res / 50 and union[3] + res / 50 < g.origin[1] < union[3] + res
+    out = restoration.propose_restoration(ch, cid_a, cid_b, other=other)
+    assert out["lost"] == [] and len(out["restored"]) == 1
+    assert _geom(other, out["restored"][0]).bounds == pytest.approx(block, abs=res / 2 + 1e-6)
+    # what is accepted is left out where it lies: a second run has nothing more to propose
+    records.accept(other, out["restored"])
+    assert restoration.propose_restoration(ch, cid_a, cid_b, other=other) == {"restored": [], "lost": []}
+
+
+def test_a_grid_moved_from_its_plane_is_refused(tmp_path):
+    from pyarchinit_photogrammetry.engine.elevation import elevation_paths
+    import rasterio
+    from rasterio.transform import Affine
+
+    ch, a, other, b = _pair(tmp_path)
+    for c in (ch, other):
+        for path in elevation_paths(c, c.meta["elevations"][0]):
+            with rasterio.open(path, "r+") as dst:
+                dst.transform = Affine.translation(S.RESOLUTION, 0.0) @ dst.transform
+    with pytest.raises(records.NotReady, match="non corrisponde più"):
+        restoration.restoration_grids(ch, a, b, other=other)
+
+
+def test_the_origin_of_a_program_without_grid_of(monkeypatch):
+    from pyarchinit_photogrammetry.engine import elevation
+
+    entry = {"bounds": [-5.4603, 1.0012, 3.2, 4.0021], "resolution": 0.005}
+    found = restoration._origin(entry)
+    assert found == pytest.approx((-5.465, 4.005), abs=1e-9)
+    monkeypatch.delattr(elevation, "grid_of", raising=False)
+    assert restoration._origin(entry) == pytest.approx(found, abs=1e-12)
