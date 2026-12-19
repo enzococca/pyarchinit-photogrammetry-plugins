@@ -136,6 +136,24 @@ def _opened(mask: np.ndarray, resolution: float) -> np.ndarray:
                             borderType=cv2.BORDER_CONSTANT, borderValue=0).astype(bool)
 
 
+def _closed(mask: np.ndarray, limit: float, other: np.ndarray, least: float, accepted=None) -> np.ndarray:
+    """``mask`` with its holes of fewer than ``limit`` cells closed, but those that hold ``least`` cells or more of the
+    ``other`` state (fewer could not be a part of their own) or any cell of an ``accepted`` part."""
+    from scipy import ndimage
+
+    labels, n = ndimage.label(~mask)  # 4-connected: the cells of a part touch at the corners too
+    if not n:
+        return mask
+    close = np.bincount(labels.ravel(), minlength=n + 1) < limit
+    close &= np.bincount(labels[other], minlength=n + 1) < least
+    if accepted is not None:
+        close[labels[accepted]] = False
+    for side in (labels[0], labels[-1], labels[:, 0], labels[:, -1]):  # open to the border: no hole
+        close[side] = False
+    close[0] = False  # the mask itself
+    return mask | close[labels]
+
+
 def _parts(geoms) -> list:
     """The single polygons of ``geoms``."""
     import shapely
@@ -179,9 +197,13 @@ def propose_restoration(chunk, cid_a: str, cid_b: str, other=None, threshold_cm:
     end of the photographed strip): those cells are proposed all the same, and the user discards them. Rebuilding
     flush with the old face is not found.
 
-    Strips narrower than ``MIN_WIDTH`` (3 cells at least) and parts under ``min_area_m2`` are dropped, holes under
-    ``fill_holes_m2`` filled, unless the other state is in them. The proposals made before for the same pair are
-    replaced; the accepted ones stay, and what they cover is not proposed again. Nothing changes in the records when
+    Holes under ``fill_holes_m2`` are filled, unless a part of the other state or an accepted one is in them; strips
+    and parts under ``min_area_m2`` are dropped. The narrowest part kept is 2 cm (``MIN_WIDTH``) or 3 cells, whichever
+    is more: 6 cm at 2 cm/px.
+
+    The proposals made before for the same pair are replaced: those discarded come back, and edits to a part still
+    proposed are lost (accept it to keep them). The accepted ones stay, and what they cover is not proposed again; a
+    restored part drawn by hand has no pair, so the same part can be proposed again. Nothing changes in the records when
     the grids are refused (NotReady, see :func:`restoration_grids`)."""
     from rasterio.features import geometry_mask
     from rasterio.transform import from_origin
@@ -206,13 +228,21 @@ def propose_restoration(chunk, cid_a: str, cid_b: str, other=None, threshold_cm:
              "lost": (g.diff_cm <= -threshold) | (g.present_a & ~g.present_b)}
     states = {"restored": RESTORED, "lost": LOST}
     accepted = {key: _accepted(other, cid_b, kind, pair) for key, (kind, _code) in states.items()}
-    raw = {}
-    for key, mask in masks.items():
+    taken = accepted["restored"] + accepted["lost"]
+    covered = geometry_mask(taken, g.diff_cm.shape, transform, invert=True) if taken else None
+    for key in masks:
         if accepted[key]:
-            mask = mask & geometry_mask(accepted[key], mask.shape, transform)  # True outside them
+            masks[key] = masks[key] & geometry_mask(accepted[key], g.diff_cm.shape, transform)  # True outside them
+    # the holes first: every cell of noise under the threshold would take its surroundings away in the opening
+    cell = g.resolution ** 2
+    limits = fill_holes_m2 / cell, min_area_m2 / cell
+    closed = {"restored": _closed(masks["restored"], limits[0], masks["lost"], limits[1], covered),
+              "lost": _closed(masks["lost"], limits[0], masks["restored"], limits[1], covered)}
+    closed["lost"] &= ~closed["restored"]  # a hole closed on both sides belongs to one
+    raw = {}
+    for key, mask in closed.items():
         found = _parts(p.intersection(face) for p in mask_polygons(_opened(mask, g.resolution), transform))
         raw[key] = [p for p in found if p.area >= min_area_m2]
-    taken = accepted["restored"] + accepted["lost"]
     shapes = {"restored": _filled(raw["restored"], fill_holes_m2, raw["lost"] + taken),
               "lost": _filled(raw["lost"], fill_holes_m2, raw["restored"] + taken)}
     cm, area = num(threshold, 1), num(min_area_m2, 3)

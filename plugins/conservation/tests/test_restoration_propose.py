@@ -149,6 +149,36 @@ def test_small_areas_dropped_and_small_holes_filled(tmp_path):
     assert g.area == pytest.approx(0.6 - 0.09, abs=0.02)
 
 
+def test_noisy_part_just_over_the_threshold_stays_whole(tmp_path):
+    rng = np.random.default_rng(5)
+
+    def change(d, u, v):
+        d[_inside(u, v, BLOCK)] += 0.035  # 0.5 cm over the threshold, 5 mm of noise on every cell
+        d += rng.normal(0.0, 0.005, d.shape)
+        d[_inside(u, v, (1.495, Z0 + 1.295, 1.515, Z0 + 1.315))] = np.nan  # a few cells of no relief in it
+
+    ch, a, other, b = _pair(tmp_path, change_b=change)
+    out = restoration.propose_restoration(ch, a, b, other=other)
+    assert len(out["restored"]) == 1 and out["lost"] == []
+    g = _geom(other, out["restored"][0])
+    assert g.area == pytest.approx(0.6, abs=0.03) and _iou(g, BLOCK) > 0.95
+
+
+def test_holes_closed_on_the_grid():
+    mask = np.zeros((60, 60), bool)
+    mask[10:50, 10:50] = True
+    mask[12:15, 12:15] = mask[20:30, 20:30] = mask[35:38, 35:38] = mask[40:43, 12:15] = False
+    other, accepted = np.zeros_like(mask), np.zeros_like(mask)
+    other[35:38, 35:38] = True
+    accepted[41, 13] = True
+    closed = restoration._closed(mask, 50, other, 5, accepted)
+    assert closed[12:15, 12:15].all()  # small: closed
+    assert not closed[20:30, 20:30].any()  # over the limit
+    assert not closed[35:38, 35:38].any() and not closed[40:43, 12:15].any()  # the other state, an accepted part
+    assert restoration._closed(mask, 50, other, 10, accepted)[35:38, 35:38].all()  # too little of it to be a part
+    assert not closed[:10].any() and not closed[50:].any()
+
+
 def test_a_loss_inside_a_restored_part_is_not_covered(tmp_path):
     def change(d, u, v):
         d[_inside(u, v, BLOCK)] += 0.05
