@@ -168,6 +168,28 @@ def test_copies_of_two_epochs_stay(tmp_path, monkeypatch):
     assert [h["epoch"] for h in hypothesis_outlines(doc, ch, entry)] == ["I", "II"]
 
 
+@pytest.mark.parametrize("epochs, kept", [
+    ((None, "I"), ["I"]), (("I", None), ["I"]), ((None, None), [None]),
+    ((None, "I", "II"), ["I", "II"]), (("I", "II", None), ["I", "II"])])
+def test_a_copy_without_its_epoch_is_still_a_copy(tmp_path, monkeypatch, epochs, kept):
+    """The chunk of the elevation first, then its copies: one without the em.json is a copy all the same, and the entry
+    kept has the epoch and the colour of the one that knows them."""
+    doc, ch, entry = S.face(tmp_path)
+    _put(ch, "USVs101", _box(1.0, Z0 + 1.0, 2.0, Z0 + 2.0))
+    mesh = ch.data_dir / "proxies" / "USVs101.ply"
+    of = {ch.label: epochs[0]}
+    for k, epoch in enumerate(epochs[1:]):
+        other = doc.add_chunk(f"copia {k}")
+        other.crs = S.CRS
+        of[other.label] = epoch
+    colours = {"I": "#CC6633", "II": "#3366CC", None: None}
+    monkeypatch.setattr(restoration, "_hypotheses", lambda c: [
+        {"name": "USVs101", "epoch": of[c.label], "colour": colours[of[c.label]], "mesh": mesh}])
+    found = hypothesis_outlines(doc, ch, entry)
+    assert [(h["epoch"], h["colour"]) for h in found] == [(e, colours[e]) for e in kept]
+    assert found[0]["chunk"] == ch.label
+
+
 def test_a_hypothesis_of_another_local_chunk_is_said(tmp_path, caplog):
     doc, ch, entry = S.face(tmp_path)
     other = doc.add_chunk("altro locale")

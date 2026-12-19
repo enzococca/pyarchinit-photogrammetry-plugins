@@ -426,7 +426,8 @@ def hypothesis_outlines(doc, chunk, entry: dict) -> list[dict]:
 
     They come from ``chunk``, then from every other chunk of ``doc`` in the same system (the rest are left out; those of
     another local chunk are said in the log, since nothing tells whether two local frames agree). One copied into several
-    chunks - the same name, epoch and outline - is given once. The epoch and its colour are None without the blender-em
+    chunks - the same name and outline, and the same epoch or one not known - is given once, with the epoch and the colour
+    of the copy that has them. The epoch and its colour are None without the blender-em
     plugin or an em.json.
 
     A hypothesis is of this wall when its part within the two ends and above the foot of the elevation meets the depth
@@ -470,8 +471,11 @@ def hypothesis_outlines(doc, chunk, entry: dict) -> list[dict]:
                                   "hypothesis «%s» of «%s»: not drawn, its faces on this elevation have no projection "
                                   "(they cross the seam of the development or touch the axis)"), h["name"], c.label)
                 continue
-            if any(o["name"] == h["name"] and o["epoch"] == h["epoch"] and _same_outline(o["outline"], outline)
-                   for o in out):
+            copy = next((o for o in out if o["name"] == h["name"] and (None in (o["epoch"], h["epoch"])
+                         or o["epoch"] == h["epoch"]) and _same_outline(o["outline"], outline)), None)
+            if copy is not None:
+                if copy["epoch"] is None:  # its chunk has no em.json, this one may have it
+                    copy.update(epoch=h["epoch"], colour=h["colour"])
                 continue
             if len(missing):
                 LOG.warning(t("ipotesi «%s» di «%s»: contorno incompleto, alcune facce non hanno una proiezione su questo "
