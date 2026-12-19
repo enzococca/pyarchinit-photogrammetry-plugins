@@ -1,6 +1,6 @@
 # Conservazione
 
-Un plugin di [pyarchinit-photogrammetry](https://github.com/enzococca/pyarchinit-photogrammetry) (1.7.1 o successivo):
+Un plugin di [pyarchinit-photogrammetry](https://github.com/enzococca/pyarchinit-photogrammetry) (1.7.8 o successivo):
 la mappatura del degrado sui prospetti del programma.
 
 * **Lessico**: i termini del glossario ICOMOS-ISCS *Illustrated glossary on stone deterioration patterns* (2008) sono
@@ -42,6 +42,14 @@ la mappatura del degrado sui prospetti del programma.
   tabelle e una pagina PDF in `<prospetto>/compare_<A>_<B>/`. I due chunk devono essere già allineati dal programma
   (*Allinea chunk*): il plugin lo verifica (marker sulle due facce entro 1 cm, altrimenti uno spostamento delle
   ortofoto per correlazione di fase sotto 2 px) e altrimenti rifiuta, senza scrivere niente.
+* **Prospetti di restauro** (0.5.0, programma 1.7.8): su un solo disegno del muro le pietre originali (quelle del plugin
+  *Murature*, sul rilievo precedente), le parti restaurate e quelle perse fra due rilievi in due chunk allineati, e le
+  ipotesi ricostruttive come contorni tratteggiati (con le epoche da *Blender ed EMtools* 0.5.0). *Restauro: proponi*
+  trova le parti restaurate e perse dai due rilievi, come proposte da accettare o scartare; *Prospetto di restauro*
+  scrive la tavola A3, un DXF con un layer per stato, la tabella delle aree e una relazione A4 con il metodo. Se
+  l'allineamento dei due rilievi non si può verificare (a distanza di anni, senza marker in comune, il muro rifatto) il
+  plugin dice quanto i due rilievi concordano e quale soglia serve, e va avanti solo se l'operatore lo accetta: la
+  relazione lo scrive.
 
 * **Sito web** (0.2.0, programma 1.10.0 o successivo): quando il programma costruisce il sito web di un rilievo
   (*File > Esporta > Sito web*, `ppg web build`), il livello *Degrado* sulla pianta (le aree di degrado con i colori

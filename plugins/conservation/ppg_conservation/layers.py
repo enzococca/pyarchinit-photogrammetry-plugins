@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import numpy as np
 
-LAYERS = {"decay": "Degrado", "crack": "Lesioni", "treatment": "Interventi", "note": "Note", "proposed": "Proposte"}
+LAYERS = {"decay": "Degrado", "crack": "Lesioni", "treatment": "Interventi", "note": "Note", "loss": "Perso",
+          "proposed": "Proposte"}
 FILL_ALPHA = round(0.35 * 255)
 PROPOSED_ALPHA = round(0.15 * 255)
 # matplotlib hatches of the legend -> the Qt brush drawn over the fill on the view

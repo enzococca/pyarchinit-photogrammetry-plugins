@@ -31,7 +31,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import NAME, num, t
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 from .layers import LAYERS  # noqa: E402 - the plugin's layers
 from .vocabulary import UNNAMED  # noqa: E402 - the working term of a proposal not named yet
@@ -328,6 +328,9 @@ class ConservationPlugin(Plugin):
         eid = self.pane.elevation_id()
         rows = records.campaigns(chunk, eid) if chunk is not None and eid else []
         self.pane.set_campaigns([{"id": c["id"], "date": c["date"], "name": c["name"]} for c in rows])
+        from .restoration_ui import can_propose
+
+        self.pane.buttons["restoration"].setEnabled(bool(rows) and can_propose(self))
         self._fill_terms(chunk)
         self._fill_features(chunk)
         if not entries:
@@ -343,7 +346,7 @@ class ConservationPlugin(Plugin):
 
     def _fill_terms(self, chunk) -> None:
         from . import texts
-        from .pane import fold
+        from .pane import KIND_TITLES, fold
         from .vocabulary import FAMILIES, load
 
         lang = texts.lang()
@@ -351,11 +354,12 @@ class ConservationPlugin(Plugin):
 
         def row(term, children=()):
             names = list(term.names.values()) + list(term.aliases) + [term.code, vocab.name(term.code, lang)]
+            names += KIND_TITLES["loss"] if term.kind == "loss" else ()
             tip = f"{term.definition.get(lang, '')}\n{term.code} - {term.source}".strip()
             return {"code": term.code, "label": vocab.name(term.code, lang), "tip": tip,
                     "search": " ".join(fold(n) for n in names), "children": list(children)}
 
-        mappable = [tm for tm in vocab.terms() if tm.kind in ("decay", "crack") and tm.code != UNNAMED]
+        mappable = [tm for tm in vocab.terms() if tm.kind in ("decay", "crack", "loss") and tm.code != UNNAMED]
         known = {tm.code for tm in mappable}
         favs = [c for c in self._settings_list("favourites") if c in known]
         recent = [c for c in self._settings_list("recent") if c in known]
@@ -369,8 +373,10 @@ class ConservationPlugin(Plugin):
                 groups.append((f"ICOMOS-ISCS - {titles[1 if lang == 'en' else 0]}", items, False))
         uni = sorted((tm for tm in mappable if tm.code.startswith("UNI.")), key=lambda tm: fold(tm.names["it"]))
         groups.append(("UNI 11182", [row(tm) for tm in uni], False))
-        local = [tm for tm in mappable if not tm.code.startswith(("ISCS.", "UNI."))]
+        local = [tm for tm in mappable if not tm.code.startswith(("ISCS.", "UNI.")) and tm.kind != "loss"]
         groups.append((t("Termini locali", "Local terms"), [row(tm) for tm in local], False))
+        groups.append((t("Prospetto di restauro", "Restoration elevation"),
+                       [row(tm) for tm in mappable if tm.kind == "loss"], False))
         key = json.dumps(groups, sort_keys=True, default=str)
         if key == self._terms_key:  # the same terms: the tree stays as the user opened it
             return
@@ -546,11 +552,11 @@ class ConservationPlugin(Plugin):
 
         _chunk, entry, c = self._need_campaign()
         term = self._need_term()
-        if term.kind != "decay":
+        if term.kind not in ("decay", "loss"):
             raise NotReady(t("Una lesione si disegna con Linea.", "A crack is drawn with Line."))
-        self._request("polygon", entry, lambda xy: self._drawn("decay", term.code, c["id"], self._geometry(
-            "polygon", xy)), t("Area del degrado: clic per i vertici, doppio clic o Invio per chiudere; Esc annulla",
-                               "Area of the decay: click the vertices, double click or Enter to close; Esc cancels"))
+        self._request("polygon", entry, lambda xy: self._drawn(term.kind, term.code, c["id"], self._geometry(
+            "polygon", xy)), t("Area: clic per i vertici, doppio clic o Invio per chiudere; Esc annulla",
+                               "Area: click the vertices, double click or Enter to close; Esc cancels"))
 
     def _do_line(self) -> None:
         from .records import NotReady
@@ -565,8 +571,13 @@ class ConservationPlugin(Plugin):
                         "Crack: click the vertices, double click or Enter to end; Esc cancels"))
 
     def _do_point(self) -> None:
+        from .records import NotReady
+
         _chunk, entry, c = self._need_campaign()
         term = self._need_term()
+        if term.kind == "loss":
+            raise NotReady(t("Una parte persa è un'area: si disegna con Area.", "A lost part is an area: draw it with "
+                             "Area."))
         self._request("point", entry, lambda xy: self._drawn("note", term.code, c["id"], self._geometry("point", xy)),
                       t("Nota: clic sul punto; Esc annulla", "Note: click the point; Esc cancels"))
 
@@ -819,6 +830,17 @@ class ConservationPlugin(Plugin):
     def _opacity_changed(self, value: float) -> None:
         if self.overlay is not None:
             self.overlay.set_opacity(value)
+
+    # ------------------------------------------------------------------ restoration elevation (:mod:`.restoration_ui`)
+    def _do_restoration(self) -> None:
+        from . import restoration_ui
+
+        restoration_ui.do_propose(self)
+
+    def _do_restoration_outputs(self) -> None:
+        from . import restoration_ui
+
+        restoration_ui.do_outputs(self)
 
     # ------------------------------------------------------------------ outputs (:mod:`.outputs_ui`)
     def _do_ifc(self) -> None:

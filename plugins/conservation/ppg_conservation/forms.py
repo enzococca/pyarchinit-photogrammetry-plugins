@@ -88,7 +88,7 @@ def feature_form(plugin, chunk, rec: dict) -> dict | None:
     c = records.campaign(chunk, rec["campaign"])
     entry = plugin._entry(chunk, c["elevation"])
     if rec["kind"] == "note":
-        same = [tm for tm in vocab.terms() if tm.kind != "treatment"]
+        same = [tm for tm in vocab.terms() if tm.kind not in ("treatment", "loss")]
     else:
         same = [tm for tm in vocab.terms() if tm.kind == rec["kind"]]
     same = [tm for tm in same if tm.code != UNNAMED or tm.code == rec["code"]]  # the working term only while carried
@@ -160,12 +160,15 @@ def treatment_form(plugin, chunk, c: dict, treatment: dict, code: str | None, re
     default = code or plugin.context.settings.get("technique") or techniques[0][0]
     materials = [(m, m) for m in plugin._settings_list("materials")]
     fields = [Field("technique", t("Tecnica (EN 15898)", "Technique (EN 15898)"), default, choices=techniques),
+              Field("done", t("Eseguito (altrimenti da eseguire)", "Done (else to do)"),
+                    bool(treatment.get("done", False)),
+                    tip=t("Nel prospetto di restauro conta come parte restaurata solo una reintegrazione eseguita: "
+                          "quelle da eseguire restano fuori", "In the restoration elevation only a reintegration that "
+                          "is done counts as a restored part: those to do are left out")),
               Field("materials", t("Materiali e prodotti", "Materials and products"),
                     treatment.get("materials", ""), choices=materials, kind="combo_text"),
               Field("date", t("Data (AAAA-MM-GG)", "Date (YYYY-MM-DD)"), treatment.get("date") or c["date"],
                     kind="text"),
-              Field("done", t("Eseguito (altrimenti da eseguire)", "Done (else to do)"),
-                    bool(treatment.get("done", False))),
               Field("by", t("Eseguito da", "Done by"), treatment.get("by") or c.get("surveyor", ""), kind="text"),
               Field("notes", t("Note", "Notes"), (rec or {}).get("notes") or "", kind="text")]
     v = plugin._ask(t("Intervento", "Treatment"), fields, intro=intro)

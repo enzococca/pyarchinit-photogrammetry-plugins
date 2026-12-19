@@ -154,7 +154,7 @@ def do_drawings(plugin) -> None:
         progress(0.5, "GeoPackage")
         made = outputs.geopackages(chunk, c["id"], folder, f"{stem}_conservazione")
         rows = outputs.feature_rows(chunk, c["id"])
-        codes = {k: list(dict.fromkeys(v["code"] for _g, v in rows[k])) for k in outputs.TABLES}
+        codes = {k: list(dict.fromkeys(v["code"] for _g, v in rows[k])) for k in outputs._written(rows)}
         styles = outputs.qgis_styles(folder, codes, outputs._context(chunk, c["id"])["legend"], chunk=chunk)
         return paths + list(made.values()) + list(styles.values())
 
@@ -245,16 +245,20 @@ def do_pyarchinit(plugin) -> None:
                        lambda out: plugin._guarded(done, out))
 
 
-def do_folder(plugin) -> None:
+def open_folder(folder) -> None:
     from PySide6.QtCore import QUrl
     from PySide6.QtGui import QDesktopServices
 
+    QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+
+def do_folder(plugin) -> None:
     from .records import campaign_folder
 
     chunk, entry, c = plugin._need_campaign()
     folder = campaign_folder(chunk, entry["id"], c["id"])
     folder.mkdir(parents=True, exist_ok=True)
-    QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+    open_folder(folder)
 
 
 def qgis_entries(plugin):
@@ -280,6 +284,8 @@ def qgis_entries(plugin):
     vectors = []
     for table, (gtype, _style, _kinds) in outputs.TABLES.items():
         first = next((f["code"] for f in ctx["features"] if f["kind"] in outputs.TABLES[table][2]), None)
+        if first is None and table in outputs.OPTIONAL_TABLES:  # not in the GeoPackage
+            continue
         colour = (ctx["legend"].get(first) or {}).get("colour") if first else None
         vectors.append({"name": f"{t(*outputs.TABLE_TITLES[table])} - {ctx['campaign']['name']} (3D)",
                         "path": str(path), "table": table, "geometry": gtype, "color": colour or "#808080",
@@ -320,4 +326,4 @@ def export_ifc(plugin, chunk, path, progress=None):
 
 
 __all__ = ["ifc_done", "do_ifc", "output_folder", "done_files", "do_plate", "do_tables", "do_drawings", "do_qgis",
-           "do_pyarchinit", "do_folder", "qgis_entries", "export_plate", "export_ifc", "PLATE_FRAMES"]
+           "do_pyarchinit", "open_folder", "do_folder", "qgis_entries", "export_plate", "export_ifc", "PLATE_FRAMES"]

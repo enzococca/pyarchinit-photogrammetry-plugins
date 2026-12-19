@@ -1,0 +1,28 @@
+{
+ "standard": "plugin",
+ "url": "",
+ "note": "The plugin's terms of a restoration elevation, in no glossary: the material a face has lost between two campaigns (the restored part is an intervention of interventions.json). Colour and hatch are the plugin's defaults; the colour and the matplotlib hatch belong to no other term.",
+ "terms": [
+  {
+   "code": "LOSS.MATERIAL",
+   "family": "material_loss",
+   "kind": "loss",
+   "geometry": "area",
+   "local": false,
+   "names": {
+    "en": "Material lost since the earlier campaign",
+    "it": "Perdita di materiale dopo la campagna precedente"
+   },
+   "definition": {
+    "en": "material present on the face in the earlier campaign and missing in the later one",
+    "it": "materiale presente sulla faccia nella campagna precedente e mancante in quella successiva"
+   },
+   "source": "pyarchinit-photogrammetry conservation plugin (restoration elevations, in no glossary)",
+   "colour": "#ff00ff",
+   "hatch": {
+    "mpl": "\\\\\\\\",
+    "dxf": "ANSI37"
+   }
+  }
+ ]
+}

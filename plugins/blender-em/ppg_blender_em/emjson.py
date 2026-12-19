@@ -45,6 +45,8 @@ NOT_STUDIES = ("ShelfGraph", "DTCCorpus")  # the em_collection of the members th
 # a composite label of PyArchInit (area.unita_tipo + us) or a bare one (US12, USVs101)
 _NAME = re.compile(r"^(?:(?P<area>[^.]*)\.)?(?P<tipo>[A-Za-z]+)_?(?P<us>[0-9][^\s]*)$")
 
+META = "blender_em"  # chunk.meta: the em.json linked and the EM project of the chunk
+
 
 class EmJsonError(ValueError):
     """A file that is not an em.json this plugin can read, worded for the user."""
@@ -272,6 +274,31 @@ def load(path: str | Path) -> Matrix:
     matrix = read(doc, path.resolve())
     matrix.aliases, matrix.overlay = aliases, data
     return matrix
+
+
+# -- the em.json linked to a chunk --------------------------------------------------------------------
+
+def linked(chunk) -> dict:
+    """What the chunk keeps of its EM project: ``emjson``, ``root`` and their paths relative to the project."""
+    return dict((chunk.meta or {}).get(META) or {}) if chunk is not None else {}
+
+
+def linked_path(chunk, stored: dict, key: str) -> Path | None:
+    """A path kept for the chunk: as written, else relative to the project (a project moved with its
+    EM project)."""
+    value = stored.get(key)
+    if not value:
+        return None
+    path = Path(value)
+    if path.exists():
+        return path
+    doc = getattr(chunk, "document", None)
+    rel = stored.get(key + "_rel")
+    if rel and doc is not None and getattr(doc, "path", None):
+        other = (Path(doc.path).parent / rel).resolve()
+        if other.exists():
+            return other
+    return path
 
 
 # -- the overlay of the reconstructions --------------------------------------------------------------
@@ -570,4 +597,5 @@ def match(entries: list[dict], matrix: Matrix | None, node_uuids: dict | None = 
 
 
 __all__ = ["Edge", "Epoch", "Unit", "Matrix", "Match", "EmJsonError", "UNIT_TYPES", "read", "load", "match",
-           "VIRTUAL", "is_hypothesis", "graph_sections", "overlay_path", "stamp", "check_overlay", "read_or_set_aside"]
+           "VIRTUAL", "is_hypothesis", "META", "linked", "linked_path", "graph_sections",
+           "overlay_path", "stamp", "check_overlay", "read_or_set_aside"]

@@ -40,10 +40,12 @@ from pathlib import Path
 
 from pyarchinit_photogrammetry.plugins import Plugin
 
+from . import emjson as _emjson
+from .emjson import META  # chunk.meta: the em.json linked and the EM project of the chunk
+from .hypotheses import hypotheses  # noqa: F401 - for the other plugins
 from .texts import number, plural, t
 
-__version__ = "0.4.0"
-META = "blender_em"  # chunk.meta: the em.json linked and the EM project of the chunk
+__version__ = "0.5.0"
 LIVE_MS = 2000  # how often the live update looks at the chunk
 
 
@@ -305,27 +307,8 @@ class BlenderEmPlugin(Plugin):
         chunk = getattr(window, "chunk", None) if window is not None else None
         return chunk if chunk is not None else getattr(doc, "chunk", None)
 
-    @staticmethod
-    def linked(chunk) -> dict:
-        return dict((chunk.meta or {}).get(META) or {}) if chunk is not None else {}
-
-    @staticmethod
-    def _resolve(chunk, stored: dict, key: str) -> Path | None:
-        """A path kept for the chunk: as written, else relative to the project (a project moved with its
-        EM project)."""
-        value = stored.get(key)
-        if not value:
-            return None
-        path = Path(value)
-        if path.exists():
-            return path
-        doc = getattr(chunk, "document", None)
-        rel = stored.get(key + "_rel")
-        if rel and doc is not None and getattr(doc, "path", None):
-            other = (Path(doc.path).parent / rel).resolve()
-            if other.exists():
-                return other
-        return path
+    linked = staticmethod(_emjson.linked)
+    _resolve = staticmethod(_emjson.linked_path)
 
     def _store(self, chunk, **paths) -> None:
         stored = self.linked(chunk)

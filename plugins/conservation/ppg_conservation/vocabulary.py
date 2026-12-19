@@ -1,5 +1,5 @@
-"""The vocabulary of the plugin: the terms of four glossaries shipped as JSON (``thesaurus/``) and the local terms of a
-project.
+"""The vocabulary of the plugin: the terms of four glossaries shipped as JSON (``thesaurus/``), the plugin's own working
+terms and the local terms of a project.
 
 * ``iscs.json`` - ICOMOS-ISCS, *Illustrated glossary on stone deterioration patterns* (2008): its terms are the
   plugin's codes (``ISCS.CRACK``, sub-types under their term: ``ISCS.CRACK.HAIR_CRACK``; a sub-type is found also by
@@ -9,7 +9,9 @@ project.
 * ``masonry.json`` - masonry and structural symptoms, in neither glossary: ``LOCAL`` terms, flagged as such;
 * ``interventions.json`` - the kinds of intervention after the families of EN 15898;
 * ``plugin.json`` - the plugin's working term ``PPG.UNNAMED`` ("da nominare"): an area a detector proposed and the
-  user has not named yet (never accepted, counted nor exported).
+  user has not named yet (never accepted, counted nor exported);
+* ``restoration.json`` - the plugin's term of a restoration elevation, ``LOSS.MATERIAL`` (kind ``loss``): material
+  present in the earlier campaign of a face and missing in the later one.
 
 Names are the glossaries' own; definitions are the plugin's one-line paraphrases with the source cited; colours and
 hatches are the plugin's defaults (no standard prescribes them), changed per project in
@@ -27,7 +29,7 @@ from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
 THESAURUS = Path(__file__).resolve().parent / "thesaurus"
-FILES = ("iscs.json", "uni11182.json", "masonry.json", "interventions.json", "plugin.json")
+FILES = ("iscs.json", "uni11182.json", "masonry.json", "interventions.json", "plugin.json", "restoration.json")
 UNNAMED = "PPG.UNNAMED"  # the plugin's working term of a proposal not named yet: never accepted, counted or exported
 FAMILIES = {
     "general": ("Termini generali", "General terms"),

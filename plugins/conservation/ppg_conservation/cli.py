@@ -412,7 +412,8 @@ def _legend(doc, chunk, a) -> int:
         for f in records.features(chunk, status="accepted"):
             table = next(k for k, v in outputs.TABLES.items() if f["kind"] in v[2])
             rows.setdefault(table, []).append(f["code"])
-        codes = {table: list(dict.fromkeys(rows.get(table) or [])) for table in outputs.TABLES}
+        codes = {table: list(dict.fromkeys(rows.get(table) or [])) for table in outputs.TABLES
+                 if table not in outputs.OPTIONAL_TABLES or rows.get(table)}
         for path in outputs.qgis_styles(a.qml, codes, leg, chunk=chunk).values():
             print(f"  {path}")
     return 0

@@ -236,6 +236,12 @@ tabella è generata dal vocabolario del plugin (`scripts/legend_table.py`).
 | `INT.REPLACEMENT` | Replacement | sostituzione | <span style="color:#26a69a">&#9632;</span> `#26a69a` | `--` / `DASH` |
 | `INT.REMOVAL` | Removal of earlier materials | rimozione di materiali precedenti | <span style="color:#4dd0e1">&#9632;</span> `#4dd0e1` | `++` / `CROSS` |
 | `INT.RESTORATION` | Restoration | restauro | <span style="color:#006064">&#9632;</span> `#006064` | `xx` / `SQUARE` |
+
+**Prospetti di restauro (termini del plugin)**
+
+| Codice | Nome inglese | Nome italiano | Colore | Retino (matplotlib / DXF) |
+|---|---|---|---|---|
+| `LOSS.MATERIAL` | Material lost since the earlier campaign | Perdita di materiale dopo la campagna precedente | <span style="color:#ff00ff">&#9632;</span> `#ff00ff` | `\\\\` / `ANSI37` |
 <!-- legend:end -->
 
 ## Il pannello, passo per passo

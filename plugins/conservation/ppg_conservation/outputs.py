@@ -8,7 +8,7 @@ campaign's: the proposals not accepted are left out of every output.
   cracks, treatments, the lines of the EN 16096 report;
 * :func:`dxf` - in the elevation's ``(u, v)`` metres: a layer per family ``DEGRADO_<FAMILY>``, ``LESIONI``,
   ``INTERVENTI``, ``NOTE``, ``BORDO``; a block per term with the attributes ``ID``, ``CODE``, ``NAME_IT``, ``NAME_EN``
-  inserted on every feature, hatches with the legend's DXF patterns;
+  inserted on every feature, hatches with the legend's DXF patterns; a restoration elevation adds its own layers;
 * :func:`geopackages` - the program's pair: the unfolded GeoPackage in ``(u, v)`` (no system, srs -1, a ``geom_world``
   WKT column) and the 3D one in the chunk's system (``engine.elevation.write_world_tables``, on the plane of the
   elevation, ``d`` = 0, as the program's drawings), tables ``degrado``, ``lesioni``, ``interventi``, ``note``;
@@ -32,17 +32,21 @@ LOG = logging.getLogger("ppg_conservation")
 
 # the tables of the GeoPackages: (geometry type, geometry of the QGIS style, the feature kinds in it)
 TABLES = {"degrado": ("POLYGON", "area", ("decay",)), "lesioni": ("LINESTRING", "line", ("crack",)),
-          "interventi": ("POLYGON", "area", ("treatment",)), "note": ("POINT", "point", ("note",))}
+          "interventi": ("POLYGON", "area", ("treatment",)), "note": ("POINT", "point", ("note",)),
+          "perso": ("POLYGON", "area", ("loss",))}
+OPTIONAL_TABLES = ("perso",)  # written only when they have rows: a campaign without them exports as it always did
 TABLE_TITLES = {"degrado": ("Degrado", "Decay"), "lesioni": ("Lesioni", "Cracks"),
-                "interventi": ("Interventi", "Treatments"), "note": ("Note", "Notes")}
+                "interventi": ("Interventi", "Treatments"), "note": ("Note", "Notes"),
+                "perso": ("Perso", "Lost")}
 COLUMNS = {"id": "TEXT", "campaign": "TEXT", "date": "TEXT", "kind": "TEXT", "code": "TEXT", "code_iscs": "TEXT",
            "code_uni": "TEXT", "name_it": "TEXT", "name_en": "TEXT", "family": "TEXT", "extent": "REAL",
            "intensity": "TEXT", "width_mm": "REAL", "depth_mm": "REAL", "cause": "TEXT", "condition": "INTEGER",
            "urgency": "INTEGER", "status": "TEXT", "source": "TEXT", "photos": "TEXT", "us": "TEXT", "notes": "TEXT"}
 TREATMENT_COLUMNS = {"technique": "TEXT", "materials": "TEXT", "treatment_date": "TEXT", "done": "INTEGER",
                      "done_by": "TEXT", "shape": "TEXT"}
+LOSS_COLUMNS = {"pair": "TEXT"}  # the ids of the two campaigns, "earlier; later"
 KIND_WORDS = {"decay": ("degrado", "decay"), "crack": ("lesione", "crack"), "treatment": ("intervento", "treatment"),
-              "note": ("nota", "note")}
+              "note": ("nota", "note"), "loss": ("perso", "lost")}
 INTENSITY_WORDS = {"low": ("bassa", "low"), "medium": ("media", "medium"), "high": ("alta", "high")}
 STATUS_WORDS = {"accepted": ("accettato", "accepted"), "proposed": ("proposto", "proposed")}
 ELEVATION_TITLES_EN = {"unita": "Units", "quote": "Spot heights", "punti": "Measuring points", "pietre": "Stones",
@@ -128,8 +132,8 @@ def glossary_names(vocab, code: str, codes_iscs=None) -> dict:
 
 def _order(ctx: dict) -> list[dict]:
     """The features in the order they are drawn and listed: areas of decay (larger first, so the small ones stay on
-    top), treatments, cracks, notes."""
-    rank = {"decay": 0, "treatment": 1, "crack": 2, "note": 3}
+    top), losses, treatments, cracks, notes."""
+    rank = {"decay": 0, "loss": 0.5, "treatment": 1, "crack": 2, "note": 3}
     return sorted(ctx["features"], key=lambda f: (rank.get(f["kind"], 4), -(float(f.get("extent") or 0.0))))
 
 
@@ -145,7 +149,7 @@ def _codes_present(ctx: dict) -> list[str]:
 
     def key(f):
         fam = vocab.term(f["code"]).family if f["code"] in vocab else "masonry"
-        kind = {"decay": 0, "crack": 1, "treatment": 2, "note": 3}.get(f["kind"], 4)
+        kind = {"decay": 0, "crack": 1, "treatment": 2, "note": 3, "loss": 3.5}.get(f["kind"], 4)
         return kind, FAMILY_ORDER.index(fam) if fam in FAMILY_ORDER else 99, f["code"]
 
     return list(dict.fromkeys(f["code"] for f in sorted(ctx["features"], key=key)))
@@ -228,7 +232,8 @@ def table_data(chunk, cid: str) -> dict:
     rows = []
     for f in feats:
         g = glossary_names(vocab, f["code"], f.get("code_iscs"))
-        polygon = f["kind"] in ("decay", "treatment") and f["geometry"].startswith(("POLYGON", "MULTIPOLYGON"))
+        polygon = f["kind"] in ("decay", "treatment", "loss") and \
+            f["geometry"].startswith(("POLYGON", "MULTIPOLYGON"))
         unit = "m²" if polygon else ("m" if f["kind"] in ("crack", "treatment") else "")
         rows.append([f["id"], _word(KIND_WORDS, f["kind"]), f["code"], g["it"] if lang() == "it" else g["en"],
                      "; ".join(g["iscs"]), "; ".join(g["iscs_names"]), f.get("code_uni") or g["uni"] or "",
@@ -335,16 +340,24 @@ def tables(chunk, cid: str, folder, stem: str = "tabelle") -> dict:
 
 
 # ---------------------------------------------------------------- the DXF
+DASH = 0.2  # of ezdxf's DASHED in a drawing in metres: 25 cm of line, 5 cm of gap
+TEXT_MM = 2.0  # on the plate: the texts of a restoration elevation
+
+
 def _rgb(colour: str) -> tuple[int, int, int]:
     return tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
 
 
 def dxf_layer(vocab, f: dict) -> str:
-    """The DXF layer of a feature: ``DEGRADO_<FAMILY>`` for decay, ``LESIONI``, ``INTERVENTI``, ``NOTE``."""
+    """The DXF layer of a feature: ``DEGRADO_<FAMILY>`` for decay, ``LESIONI``, ``INTERVENTI``, ``NOTE``; on a
+    restoration elevation ``PERSO`` for a loss and ``RESTAURO`` for a treatment with the pair of campaigns it comes
+    from (``pair``, missing in records saved before it)."""
     if f["kind"] == "crack":
         return "LESIONI"
+    if f["kind"] == "loss":
+        return "PERSO"
     if f["kind"] == "treatment":
-        return "INTERVENTI"
+        return "RESTAURO" if f.get("pair") else "INTERVENTI"
     if f["kind"] == "note":
         return "NOTE"
     family = vocab.term(f["code"]).family if f["code"] in vocab else "masonry"
@@ -355,24 +368,74 @@ def block_name(code: str) -> str:
     return "T_" + re.sub(r"[^A-Za-z0-9_]", "_", code)
 
 
-def dxf(chunk, cid: str, path) -> Path:
+def _dxf_overlay(doc, msp, overlay, height: float) -> None:
+    """A layer of a restoration elevation in the DXF: its outlines, dashed or solid, and the labels as texts."""
+    from ezdxf import colors
+
+    linetype = "DASHED" if overlay.style == "dashed" else "CONTINUOUS"
+    if overlay.layer not in doc.layers:  # the epochs of the hypotheses share theirs
+        doc.layers.add(overlay.layer, linetype=linetype).rgb = _rgb(overlay.colour)
+    attribs = {"layer": overlay.layer, "true_color": colors.rgb2int(_rgb(overlay.colour))}
+    for i, geom in enumerate(overlay.geoms):
+        parts = _parts(geom, "Polygon")
+        for poly in parts:
+            for ring in (poly.exterior, *poly.interiors):
+                msp.add_lwpolyline([(float(q[0]), float(q[1])) for q in ring.coords[:-1]], close=True,
+                                   dxfattribs=dict(attribs, linetype=linetype, ltscale=DASH))
+        if overlay.labels and parts:
+            a = _anchor(max(parts, key=lambda p: p.area))
+            msp.add_text(overlay.labels[i], height=height, dxfattribs=attribs).set_placement((a.x, a.y))
+
+
+def _dxf_heights(doc, msp, window, left: float, height: float) -> None:
+    """The height marks of the plate on the layer ``QUOTE``, left of the drawing: a line and its value in metres."""
+    from ezdxf.enums import TextEntityAlignment
+
+    from .plate import marks, marks_text
+
+    doc.layers.add("QUOTE", color=8)
+    values = marks(window[1], window[3])
+    for v, text in zip(values, marks_text(values)):
+        msp.add_line((left - 4 * height, v), (left - height, v), dxfattribs={"layer": "QUOTE"})
+        msp.add_text(text, height=height, dxfattribs={"layer": "QUOTE"}).set_placement(
+            (left - 4.5 * height, v), align=TextEntityAlignment.MIDDLE_RIGHT)
+
+
+def dxf(chunk, cid: str, path, overlays=None, scale: int | None = None) -> Path:
     """The campaign's drawing in the elevation's ``(u, v)`` metres (see the module): outlines, hatches with the
-    legend's DXF patterns, a block per term inserted on every feature with its attributes."""
+    legend's DXF patterns, a block per term inserted on every feature with its attributes. With the ``overlays`` of a
+    restoration elevation (:func:`.restoration.overlays`) also the layers ``ORIGINALE_PIETRE`` (under the features) and
+    ``IPOTESI`` (dashed, over them), and ``QUOTE`` with the height marks when ``v`` is the height; their texts are
+    ``TEXT_MM`` high at 1:``scale`` (that of the plate; by default the one that fits an A3). Every restored part is then
+    on ``RESTAURO`` with the colour and the hatch of the state, as on the plate. When accepted parts come from a comparison
+    whose alignment was not verified a text under the drawing says so, on the layer ``AVVERTENZE``."""
     import ezdxf
     from ezdxf import colors
     from shapely.geometry import box
 
     from pyarchinit_photogrammetry.engine.elevation import bounds_of
 
+    from .restoration import LOST, RESTORED, caveat, on_elevation, state_of, unverified_parts
+
     ctx = _context(chunk, cid)
+    if overlays is not None:
+        ctx = on_elevation(ctx)
     entry, vocab, leg = ctx["entry"], ctx["vocab"], ctx["legend"]
+
+    def drawn_as(f):  # the layer, and the code whose colour and hatch it takes
+        state = state_of(f) if overlays is not None else None
+        if state:
+            return ("RESTAURO", RESTORED[1]) if state == "restored" else ("PERSO", LOST[1])
+        return dxf_layer(vocab, f), f["code"]
+
     doc = ezdxf.new("R2010", setup=True)
     doc.units = ezdxf.units.M
     msp = doc.modelspace()
     height = max(0.02, 4 * float(entry.get("resolution") or 0.005))
     layers: dict[str, str] = {}
     for f in _order(ctx):
-        layers.setdefault(dxf_layer(vocab, f), (leg.get(f["code"]) or {}).get("colour") or "#808080")
+        layer, code = drawn_as(f)
+        layers.setdefault(layer, (leg.get(code) or {}).get("colour") or "#808080")
     for name, colour in layers.items():
         doc.layers.add(name).rgb = _rgb(colour)
     doc.layers.add("BORDO", color=8)
@@ -382,12 +445,22 @@ def dxf(chunk, cid: str, path) -> Path:
         for i, tag in enumerate(("ID", "CODE", "NAME_IT", "NAME_EN")):
             blk.add_attdef(tag, insert=(height / 2, -i * height * 1.2), text="",
                            dxfattribs={"height": height, "flags": 0 if tag in ("CODE",) else 1})
+    if overlays is not None:
+        from .plate import choose_scale, frame
+
+        window = frame(chunk, cid, overlays=overlays)
+        paper = scale or choose_scale(window[2] - window[0], window[3] - window[1])
+        text_height = TEXT_MM * paper / 1000.0
+    for overlay in overlays or []:
+        if overlay.key != "hypotheses":
+            _dxf_overlay(doc, msp, overlay, text_height)
     for f in _order(ctx):
         g = _geom(f)
-        layer = dxf_layer(vocab, f)
-        style = leg.get(f["code"]) or {"colour": "#808080", "hatch": {"dxf": "ANSI31"}}
+        layer, code = drawn_as(f)
+        style = leg.get(code) or {"colour": "#808080", "hatch": {"dxf": "ANSI31"}}
         attribs = {"layer": layer, "true_color": colors.rgb2int(_rgb(style["colour"]))}
         dashed = f["kind"] == "treatment" and not (f.get("treatment") or {}).get("done")
+        dashed = dashed and (overlays is None or not state_of(f))  # dashed there would read as a hypothesis
         line_attribs = dict(attribs, **({"linetype": "DASHED"} if dashed else {}))
         for poly in _parts(g, "Polygon"):
             rings = [np.asarray(poly.exterior.coords)[:-1]] + [np.asarray(r.coords)[:-1] for r in poly.interiors]
@@ -415,6 +488,17 @@ def dxf(chunk, cid: str, path) -> Path:
     border = box(*bounds_of(chunk, entry))
     msp.add_lwpolyline([tuple(map(float, q)) for q in np.asarray(border.exterior.coords)[:-1]], close=True,
                        dxfattribs={"layer": "BORDO"})
+    if overlays is not None:
+        if entry.get("v_is_height"):
+            _dxf_heights(doc, msp, window, min(window[0], border.bounds[0]), text_height)
+        for overlay in overlays:
+            if overlay.key == "hypotheses":
+                _dxf_overlay(doc, msp, overlay, text_height)
+        if unverified_parts(chunk, cid):
+            doc.layers.add("AVVERTENZE", color=1)
+            low = min(window[1], border.bounds[1]) - 3 * text_height
+            msp.add_text(caveat(), height=text_height, dxfattribs={"layer": "AVVERTENZE"}).set_placement(
+                (min(window[0], border.bounds[0]), low))
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(path)
@@ -473,6 +557,9 @@ def feature_rows(chunk, cid: str) -> dict:
             out["lesioni"] += [(p, values) for p in _parts(g, "LineString")]
         elif f["kind"] == "note":
             out["note"] += [(p, values) for p in _parts(g, "Point")]
+        elif f["kind"] == "loss":
+            extra = {"pair": "; ".join(f.get("pair") or ())}
+            out["perso"] += [(p, dict(values, **extra)) for p in _parts(g, "Polygon")]
         elif f["kind"] == "treatment":
             tr = f.get("treatment") or {}
             extra = {"technique": tr.get("technique") or f["code"], "materials": tr.get("materials") or "",
@@ -487,7 +574,12 @@ def feature_rows(chunk, cid: str) -> dict:
 
 
 def _columns(table: str) -> dict:
-    return dict(COLUMNS, **(TREATMENT_COLUMNS if table == "interventi" else {}))
+    return dict(COLUMNS, **{"interventi": TREATMENT_COLUMNS, "perso": LOSS_COLUMNS}.get(table, {}))
+
+
+def _written(rows: dict) -> list[str]:
+    """The tables a campaign's files hold: all but the optional ones without rows."""
+    return [table for table in TABLES if table not in OPTIONAL_TABLES or rows[table]]
 
 
 def _fresh(path: Path) -> None:
@@ -502,7 +594,7 @@ def geopackages(chunk, cid: str, folder, stem: str) -> dict:
     """``<stem>.gpkg`` (unfolded: ``(u, v)`` metres, srs -1, with ``geom_world``, the WKT of the geometry on the
     plane in the chunk's system) and ``<stem>_mondo.gpkg`` (3D in the chunk's system, through the program's
     ``write_world_tables``), tables ``degrado`` (POLYGON), ``lesioni`` (LINESTRING), ``interventi`` (POLYGON),
-    ``note`` (POINT). Returns ``{"gpkg", "gpkg_world"}``."""
+    ``note`` (POINT), and ``perso`` (POLYGON) when the campaign has losses. Returns ``{"gpkg", "gpkg_world"}``."""
     import shapely
 
     from pyarchinit_photogrammetry.engine.elevation import write_world_tables
@@ -521,7 +613,8 @@ def geopackages(chunk, cid: str, folder, stem: str) -> dict:
     try:
         con.execute("BEGIN IMMEDIATE")
         gpkg.create(con, gpkg.srs_of(None))
-        for table, (gtype, _style, _kinds) in TABLES.items():
+        for table in _written(rows):
+            gtype = TABLES[table][0]
             columns = dict(_columns(table), geom_world="TEXT")
             cols = gpkg.ensure_table(con, table, gtype, columns, -1, recreate=True)
             feats = [(g, dict(v, geom_world=shapely.to_wkt(place(g), rounding_precision=4))) for g, v in rows[table]]
@@ -538,8 +631,8 @@ def geopackages(chunk, cid: str, folder, stem: str) -> dict:
     try:
         con.execute("BEGIN IMMEDIATE")
         gpkg.create(con, srs)
-        write_world_tables(con, {table: (gtype, _columns(table), [(place(g), v) for g, v in rows[table]])
-                                 for table, (gtype, _s, _k) in TABLES.items()}, srs[0])
+        write_world_tables(con, {table: (TABLES[table][0], _columns(table), [(place(g), v) for g, v in rows[table]])
+                                 for table in _written(rows)}, srs[0])
         con.execute("COMMIT")
     except BaseException:
         if con.in_transaction:
@@ -562,7 +655,8 @@ def qgis_styles(folder, codes, legend: dict, chunk=None) -> dict:
     from .vocabulary import write_qml
 
     folder = Path(folder)
-    per_table = codes if isinstance(codes, dict) else {table: list(codes) for table in TABLES}
+    per_table = codes if isinstance(codes, dict) else {table: list(codes) for table in TABLES
+                                                       if table not in OPTIONAL_TABLES}
     out = {}
     for table, found in per_table.items():
         if table not in TABLES:
@@ -630,9 +724,10 @@ def qgis_project(chunk, cid: str, folder, open_it: bool = True) -> Path:
     stem = _stem(ctx)
     ours = geopackages(chunk, cid, folder, f"{stem}_conservazione")
     rows = feature_rows(chunk, cid)
-    codes = {table: list(dict.fromkeys(v["code"] for _g, v in rows[table])) for table in TABLES}
+    codes = {table: list(dict.fromkeys(v["code"] for _g, v in rows[table])) for table in _written(rows)}
     styles = qgis_styles(folder, codes, leg or legend(chunk), chunk=chunk)
-    for table, (gtype, _style, _kinds) in TABLES.items():
+    for table in _written(rows):
+        gtype = TABLES[table][0]
         first = codes[table][0] if codes[table] else None
         colour = (leg.get(first) or {}).get("colour") if first else None
         vectors.append({"name": f"{_tr(TABLE_TITLES[table])} - {c['name']}", "path": str(ours["gpkg"]),
@@ -668,7 +763,7 @@ def export_campaign(chunk, cid: str, folder=None, scale: int | None = None) -> d
     out.update(geopackages(chunk, cid, folder, f"{stem}_conservazione"))
     rows = feature_rows(chunk, cid)
     out["styles"] = qgis_styles(folder, {table: list(dict.fromkeys(v["code"] for _g, v in rows[table]))
-                                         for table in TABLES}, ctx["legend"], chunk=chunk)
+                                         for table in _written(rows)}, ctx["legend"], chunk=chunk)
     return out
 
 

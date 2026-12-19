@@ -336,6 +336,11 @@ Blender (`ppg_scene.json`, i percorsi del progetto EM, il sistema di riferimento
 Un chunk senza em.json collegato (o con uno illeggibile) si pubblica come prima; quello che EMtools manda
 dal vivo non viene usato. Con un programma più vecchio il plugin funziona come la 0.1.3.
 
+### Sui prospetti di restauro
+
+Dalla 0.5.0 il plugin *Conservazione* (0.5.0) legge le ipotesi del chunk, con le epoche dell'em.json collegato, e le
+disegna come contorni tratteggiati sui suoi prospetti di restauro. Blender non deve essere aperto.
+
 ### Gli aspetti delle ipotesi
 
 La versione 0.4.0 richiede pyarchinit-photogrammetry 2.4.0, il cui sito web può mostrare un'ipotesi accettata com'è in

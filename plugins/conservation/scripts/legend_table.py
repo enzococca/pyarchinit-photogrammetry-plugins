@@ -15,9 +15,9 @@ HEADERS = {"en": (("Code", "ICOMOS-ISCS name", "UNI 11182 name", "Colour", "Hatc
            "it": (("Codice", "Nome ICOMOS-ISCS", "Nome UNI 11182", "Colore", "Retino (matplotlib / DXF)"),
                   ("Codice", "Nome inglese", "Nome italiano", "Colore", "Retino (matplotlib / DXF)"))}
 TITLES = {"en": ("Glossary terms (ICOMOS-ISCS and UNI 11182)", "Local terms (masonry, not in a standard)",
-                 "Interventions (families of EN 15898)"),
+                 "Interventions (families of EN 15898)", "Restoration elevations (the plugin's terms)"),
           "it": ("Termini dei glossari (ICOMOS-ISCS e UNI 11182)", "Termini locali (murature, non normativi)",
-                 "Interventi (famiglie di EN 15898)")}
+                 "Interventi (famiglie di EN 15898)", "Prospetti di restauro (termini del plugin)")}
 
 
 def _cell(text: str) -> str:
@@ -39,16 +39,19 @@ def _table(headers, rows) -> list[str]:
 
 
 def tables(lang: str = "en") -> str:
-    """The three tables (glossaries, local terms, interventions) of the default legend, in ``lang``."""
+    """The four tables (glossaries, local terms, interventions, restoration elevations) of the default legend, in
+    ``lang``."""
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from ppg_conservation.vocabulary import UNNAMED, load
 
     vocab = load()
-    glossary, local, treat = [], [], []
+    glossary, local, treat, restoration = [], [], [], []
     for term in vocab.terms():
         if term.code == UNNAMED:
             continue
-        if term.kind == "treatment":
+        if term.kind == "loss":
+            restoration.append(_row(term.code, term.names["en"], term.names["it"], term))
+        elif term.kind == "treatment":
             treat.append(_row(term.code, term.names["en"], term.names["it"], term))
         elif term.local:
             local.append(_row(term.code, term.names["en"], term.names["it"], term))
@@ -59,9 +62,9 @@ def tables(lang: str = "en") -> str:
             uni = vocab.term(term.uni).names["it"] if term.uni and term.uni in vocab else "-"
             glossary.append(_row(term.code, term.names["en"], uni, term))
     head, other = HEADERS[lang]
-    t1, t2, t3 = TITLES[lang]
+    t1, t2, t3, t4 = TITLES[lang]
     out = [f"**{t1}**", ""] + _table(head, glossary) + ["", f"**{t2}**", ""] + _table(other, local) + \
-        ["", f"**{t3}**", ""] + _table(other, treat)
+        ["", f"**{t3}**", ""] + _table(other, treat) + ["", f"**{t4}**", ""] + _table(other, restoration)
     return "\n".join(out)
 
 

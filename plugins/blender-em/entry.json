@@ -1,10 +1,10 @@
 {
   "title": "Blender and EMtools",
-  "description": "Unit proxies, survey and cameras with their photos into an Extended Matrix project, named after the nodes of the em.json (PyArchInit, EMStudio or built from the database); Blender kept up to date, proxies modelled there back with their volume; selection shared with EMtools 1.6; reconstructions the assistant builds in Blender on request, hypotheses or realistic, and their look on the web site",
+  "description": "Unit proxies, survey and cameras with their photos into an Extended Matrix project, named after the em.json nodes (PyArchInit, EMStudio or from the database); Blender kept up to date, its proxies back with their volume; selection shared with EMtools 1.6; reconstructions built by the assistant on request, hypotheses or realistic, with their look on the web site and outline on restoration elevations",
   "i18n": {
     "it": {
       "title": "Blender ed EMtools",
-      "description": "Proxy delle US, rilievo e camere con le foto in un progetto Extended Matrix, con i nomi dei nodi dell'em.json (PyArchInit, EMStudio o creato dal database); Blender aggiornato dal vivo, i proxy modellati lì di ritorno con il volume; selezione condivisa con EMtools 1.6; ricostruzioni che l'assistente costruisce in Blender su richiesta, come ipotesi o realistiche, e il loro aspetto sul sito web"
+      "description": "Proxy delle US, rilievo e camere con le foto in un progetto Extended Matrix, con i nomi dei nodi dell'em.json (PyArchInit, EMStudio o creato dal database); Blender aggiornato dal vivo, i proxy fatti lì di ritorno con il volume; selezione condivisa con EMtools 1.6; ricostruzioni dell'assistente su richiesta, ipotesi o realistiche, con l'aspetto sul sito web e il contorno sui prospetti di restauro"
     }
   },
   "min_app": "2.4.0",

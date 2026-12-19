@@ -34,6 +34,18 @@ def num(value, decimals: int = 2) -> str:
         return f"{value:,.{decimals}f}".replace(",", "\x00").replace(".", ",").replace("\x00", ".")
 
 
+def day(value) -> str:
+    """An ISO date as a printed page writes it: ``19/12/2026`` in Italian, ``2026-12-19`` in English; a text that is no
+    date as it is."""
+    from datetime import date
+
+    try:
+        when = date.fromisoformat(str(value or "")[:10])
+    except ValueError:
+        return str(value or "")
+    return when.strftime(t("%d/%m/%Y", "%Y-%m-%d"))
+
+
 def plural(n: int, it: tuple, en: tuple) -> str:
     """``n`` with its noun, ``(one, many)`` in each language."""
     one, many = it if lang() == "it" else en

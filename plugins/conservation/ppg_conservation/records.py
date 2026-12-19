@@ -3,10 +3,13 @@
 * ``campaigns`` - ``{id, elevation, date (YYYY-MM-DD), name, surveyor, method, weather, notes, classes: {cc, uc,
   reason}, made}``: one survey of a face (an elevation of the program) on a date; the EN 16096 condition and urgency
   classes are the surveyor's, never filled by the plugin;
-* ``features`` - what is mapped on a face in a campaign: ``{id, campaign, kind (decay|crack|treatment|note), code,
-  code_uni, code_iscs (the ICOMOS-ISCS codes of the term), geometry (WKT in (u, v): POLYGON for areas, LINESTRING for
-  cracks, POINT for notes), intensity, extent (m2 or m, computed), width_mm, depth_mm, cause, condition, urgency,
-  notes, photos, source, status (accepted|proposed), treatment, links: {us}, made}``;
+* ``features`` - what is mapped on a face in a campaign: ``{id, campaign, kind (decay|crack|treatment|note|loss),
+  code, code_uni, code_iscs (the ICOMOS-ISCS codes of the term), geometry (WKT in (u, v): POLYGON for areas,
+  LINESTRING for cracks, POINT for notes), intensity, extent (m2 or m, computed), width_mm, depth_mm, cause, condition, urgency,
+  notes, photos, source, status (accepted|proposed), treatment, links: {us}, pair, made}``; ``loss`` is material
+  present in an earlier campaign and missing in this one (a POLYGON); ``pair`` the ids ``[earlier, later]`` of the two
+  campaigns a restored part (a treatment) or a loss comes from, None otherwise (and missing in projects saved before
+  it, read as None);
 * ``assessments`` - ``{date: {rc, reason, surveyor}}``: the EN 16096 recommendation class of the whole object
   surveyed on that date, one per chunk and date;
 * ``legend``, ``local_terms`` - the project's colours and hatches and its own terms (:mod:`.vocabulary`).
@@ -24,16 +27,18 @@ import numpy as np
 
 from .texts import t
 
-FEATURE_KINDS = ("decay", "crack", "treatment", "note")
+FEATURE_KINDS = ("decay", "crack", "treatment", "note", "loss")
 GEOMETRY_OF = {"decay": ("Polygon", "MultiPolygon"), "crack": ("LineString", "MultiLineString"),
-               "treatment": ("Polygon", "MultiPolygon", "LineString", "MultiLineString"), "note": ("Point",)}
-WKT_OF = {"decay": "POLYGON", "crack": "LINESTRING", "treatment": "POLYGON or LINESTRING", "note": "POINT"}
+               "treatment": ("Polygon", "MultiPolygon", "LineString", "MultiLineString"), "note": ("Point",),
+               "loss": ("Polygon", "MultiPolygon")}
+WKT_OF = {"decay": "POLYGON", "crack": "LINESTRING", "treatment": "POLYGON or LINESTRING", "note": "POINT",
+          "loss": "POLYGON"}
 INTENSITIES = ("low", "medium", "high")
 STATUSES = ("accepted", "proposed")
 CLASSES = (0, 1, 2, 3)  # EN 16096: CC, UC and RC 0-3
 CAMPAIGN_FIELDS = ("date", "name", "surveyor", "method", "weather", "notes", "classes")
 FEATURE_FIELDS = ("kind", "code", "code_uni", "geometry", "intensity", "width_mm", "depth_mm", "cause", "condition",
-                  "urgency", "notes", "photos", "source", "status", "treatment", "links")
+                  "urgency", "notes", "photos", "source", "status", "treatment", "links", "pair")
 LINK_SHARE = 0.10  # a unit is linked to a feature it covers for at least this share of the feature's area
 
 
@@ -157,8 +162,27 @@ def remove_campaign(chunk, cid: str, files: bool = True) -> None:
     st = store(chunk)
     st["campaigns"] = [c for c in st["campaigns"] if c["id"] != cid]
     st["features"] = [f for f in st["features"] if f.get("campaign") != cid]
+    if st.get("restoration_runs"):
+        st["restoration_runs"] = [r for r in st["restoration_runs"] if r["pair"][1] != cid]
     if files:
         shutil.rmtree(campaign_folder(chunk, rec["elevation"], cid), ignore_errors=True)
+
+
+def restoration_runs(chunk, cid: str) -> list[dict]:
+    """The comparisons the restored and lost parts of the campaign ``cid`` were proposed from, the last of each pair of
+    campaigns: ``{"pair", "threshold_cm", "min_area_m2", "fill_holes_m2", "min_width_m", "resolution" (m), "alignment"
+    (what check_alignment gave, but its message; ``ok`` False: not verified, accepted by the operator), "agreement" (how
+    far the two reliefs agree, :func:`.restoration.agreement`; missing in older records), "date", "proposals" (the ids of
+    the features), "unverified" (the ids of the parts still accepted that earlier comparisons not verified proposed;
+    missing in older records)}``; [] in a project older than this record."""
+    found = (chunk.meta.get("conservation") or {}).get("restoration_runs") or []
+    return [r for r in found if r["pair"][1] == cid]
+
+
+def set_restoration_run(chunk, run: dict) -> None:
+    """Record a comparison in place of the one of the same pair of campaigns."""
+    st = store(chunk)
+    st["restoration_runs"] = [r for r in st.get("restoration_runs") or [] if r["pair"] != run["pair"]] + [run]
 
 
 def assessment(chunk, date) -> dict | None:
@@ -188,6 +212,9 @@ def _checked(chunk, kind: str, code: str, geometry):
         if term.kind == "treatment":
             raise ValueError(t(f"{term.code} è un intervento: serve il tipo 'treatment'",
                                f"{term.code} is a treatment: kind 'treatment' expected"))
+        if term.kind == "loss":
+            raise ValueError(t(f"{term.code} è un'area persa: serve il tipo 'loss', non una nota",
+                               f"{term.code} is a lost area: kind 'loss' expected, not a note"))
     elif term.kind != kind:
         raise ValueError(t(f"{term.code} è di tipo {term.kind!r}, non {kind!r}",
                            f"{term.code} is a {term.kind}: kind {term.kind!r} expected, not {kind!r}"))
@@ -234,6 +261,18 @@ def _check_fields(rec: dict) -> None:
     rec["urgency"] = _class(rec.get("urgency"), "UC")
     rec["width_mm"] = _optional(rec.get("width_mm"), "width_mm")
     rec["depth_mm"] = _optional(rec.get("depth_mm"), "depth_mm")
+    if "pair" in rec:  # a record saved before the field keeps without it
+        rec["pair"] = _pair(rec["pair"])
+
+
+def _pair(value):
+    """None, or the ids ``[earlier, later]`` of two campaigns; ValueError otherwise."""
+    if value is None:
+        return None
+    if isinstance(value, (list, tuple)) and len(value) == 2 and all(isinstance(x, str) and x for x in value):
+        return [value[0], value[1]]
+    raise ValueError(t(f"la coppia di campagne è [precedente, successiva], non {value!r}",
+                       f"the pair of campaigns is [earlier, later], not {value!r}"))
 
 
 def iscs_codes(term) -> list[str] | None:
@@ -247,12 +286,13 @@ def iscs_codes(term) -> list[str] | None:
 def add_feature(chunk, cid: str, kind: str, code: str, geometry, status: str = "accepted", source: str = "drawn",
                 code_uni: str | None = None, intensity: str | None = None, width_mm=None, depth_mm=None,
                 cause: str = "", condition=None, urgency=None, notes: str = "", photos=None,
-                treatment: dict | None = None) -> dict:
+                treatment: dict | None = None, pair=None) -> dict:
     """A feature of the campaign ``cid``: ``geometry`` a shapely geometry or its WKT in ``(u, v)`` of the campaign's
     elevation; the term's code (a sub-type by its short form too) stored in full, ``code_uni`` from the vocabulary's
     mapping when not given; ``extent`` the area (m2) of a polygon, the length (m) of a line. ValueError when the kind
     does not match the term or the geometry, or when an accepted feature would carry the working term
-    ``PPG.UNNAMED`` (a proposal may)."""
+    ``PPG.UNNAMED`` (a proposal may). ``pair``: the ids ``[earlier, later]`` of the campaigns a restored part or a
+    loss comes from."""
     campaign(chunk, cid)
     term, _geom, text, extent = _checked(chunk, kind, code, geometry)
     rec = {"id": uuid.uuid4().hex[:8], "campaign": cid, "kind": kind, "code": term.code,
@@ -260,7 +300,8 @@ def add_feature(chunk, cid: str, kind: str, code: str, geometry, status: str = "
            "geometry": text, "intensity": intensity,
            "extent": extent, "width_mm": width_mm, "depth_mm": depth_mm, "cause": cause, "condition": condition,
            "urgency": urgency, "notes": notes, "photos": list(photos or []), "source": source, "status": status,
-           "treatment": dict(treatment) if treatment is not None else None, "links": {"us": []}, "made": _now()}
+           "treatment": dict(treatment) if treatment is not None else None, "links": {"us": []}, "pair": pair,
+           "made": _now()}
     _check_fields(rec)
     store(chunk)["features"].append(rec)
     return rec
