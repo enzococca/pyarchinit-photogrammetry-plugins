@@ -406,6 +406,7 @@ def test_stones_of_a_chunk_without_campaigns_go_by_its_date(bench):
     b.plugin.refresh_pane()
     b.request("restoration_outputs")
     assert b.opened == [] and "Pietre lasciate fuori: «Muro 2024»: Prospetto largo" in b.said[-1]
+    assert "è del rilievo successivo, o è stato rilevato alla data della campagna o dopo" in b.said[-1]  # true here too
 
 
 def test_nothing_to_draw_is_said(bench):

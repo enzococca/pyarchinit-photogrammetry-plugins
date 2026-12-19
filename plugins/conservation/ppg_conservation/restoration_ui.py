@@ -263,12 +263,14 @@ def do_outputs(plugin) -> None:
         stones_eid = found[0][0]
     elif found:
         label = found[0][1]
-        notes.append(t(f"Pietre lasciate fuori: {label}. Quel prospetto è stato rilevato alla data della "
-                       "campagna o dopo, quindi non sono l'originale. Se invece lo sono, fai su quel prospetto una campagna "
-                       "con una data precedente; altrimenti disegna le pietre sul prospetto del rilievo precedente.",
-                       f"Stones left out: {label}. That elevation was surveyed on the date of the campaign or "
-                       "later, so they are not the original. If they are, make a campaign with an earlier date on that "
-                       "elevation; otherwise draw the stones on the elevation of the earlier survey."))
+        notes.append(t(f"Pietre lasciate fuori: {label}. Quel prospetto è del rilievo successivo, o è stato "
+                       "rilevato alla data della campagna o dopo, quindi non sono l'originale. Se invece lo sono, fai su "
+                       "quel prospetto una campagna con una data precedente; altrimenti disegna le pietre sul prospetto del "
+                       "rilievo precedente.",
+                       f"Stones left out: {label}. That elevation belongs to the later survey, or was "
+                       "surveyed on the date of the campaign or later, so they are not the original. If they are, make a "
+                       "campaign with an earlier date on that elevation; otherwise draw the stones on the elevation of the "
+                       "earlier survey."))
     features = records.features(chunk, c["id"], status="accepted")
     planned = sum(map(restoration.is_planned, features))
     if planned:
