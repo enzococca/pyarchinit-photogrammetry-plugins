@@ -407,8 +407,8 @@ def test_unverified_accepted_with_the_advised_threshold(bench):
     def take(dialog):
         if _is_question(dialog):
             widget = dialog.widgets["threshold"][1]
-            assert widget.currentData() == 3.0 and widget.count() == 2
-            widget.setCurrentIndex(1)
+            assert widget.count() == 2 and widget.itemData(0) == 3.0  # the chosen one can still be taken
+            assert widget.currentIndex() == 1 and widget.currentData() == widget.itemData(1) > 12.0
 
     b.fill = take
     b.request("restoration")
@@ -466,7 +466,7 @@ def test_the_question_in_english(bench, monkeypatch):
     b = bench
     exc = restoration.Unverified("The check.", {"ok": False, "method": "phase"},
                                  {"median_cm": -3.0, "spread_cm": 5.0, "share": 0.84})
-    assert restoration_ui.ask_unverified(b.plugin, exc, 3.0) == 3.0
+    assert restoration_ui.ask_unverified(b.plugin, exc, 3.0) == 13.0
     dialog = b.asked[-1]
     assert dialog.windowTitle() == "Alignment not verified" and "Continue without verification" in _buttons(dialog)
     text = _text(dialog)

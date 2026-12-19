@@ -32,7 +32,7 @@ from pathlib import Path
 import numpy as np
 
 from . import records
-from .compare import check_alignment, ensure_elevation, same_frame, same_system
+from .compare import check_alignment, ensure_elevation, refuse_stale, same_frame, same_system
 from .records import NotReady
 from .texts import num, plural, t
 
@@ -153,7 +153,8 @@ def restoration_grids(chunk, cid_a: str, cid_b: str, other=None, progress=None, 
 
     An alignment not verified on the markers or the orthophotos is refused as :class:`Unverified`, with what the two
     reliefs say; ``unverified=True`` goes on all the same (``alignment["ok"]`` stays False), on the data as they are. Two
-    different systems are always refused."""
+    different systems are always refused, and so is an elevation made before its chunk was moved
+    (:func:`.compare.refuse_stale`), before anything is built."""
     from pyarchinit_photogrammetry.core.progress import as_progress
 
     progress = as_progress(progress)
@@ -165,6 +166,7 @@ def restoration_grids(chunk, cid_a: str, cid_b: str, other=None, progress=None, 
     if not entry_a.get("bounds") or not entry_b.get("bounds"):
         raise NotReady(t("Il prospetto non ha i suoi limiti (fatto prima della 1.5.5): rifallo, poi confronta.",
                          "The elevation has no bounds (made before 1.5.5): make it again, then compare."))
+    refuse_stale((chunk, entry_a), (other, entry_b))
     union = union_bounds(entry_a, entry_b)
     template = dict(entry_a, bounds=list(union))
     if not same_frame(template, dict(entry_b, bounds=list(union))):
@@ -373,14 +375,38 @@ def propose_restoration(chunk, cid_a: str, cid_b: str, other=None, threshold_cm:
            "date": records._now(),
            "proposals": out["restored"] + out["lost"]}
     last = next((r for r in records.restoration_runs(other, cid_b) if r["pair"] == pair), None)
-    if last and all(last.get(k) == run[k] for k in ("threshold_cm", "min_area_m2", "fill_holes_m2", "min_width_m",
-                                                    "resolution")):
-        there = {f["id"] for f in records.features(other, cid_b, status="accepted")}
+    there = {f["id"] for f in records.features(other, cid_b, status="accepted")}
+    run["unverified"] = [x for x in _unverified(last) if x in there] if last else []
+    if last and _verified(last) == _verified(run) and all(
+            last.get(k) == run[k] for k in ("threshold_cm", "min_area_m2", "fill_holes_m2", "min_width_m", "resolution")):
         run["proposals"] += [x for x in last["proposals"] if x in there]  # accepted before, with the same settings
     records.set_restoration_run(other, run)
     LOG.info("conservation: %d restored and %d lost parts proposed from %s / %s", len(out["restored"]),
              len(out["lost"]), cid_a, cid_b)
     return out
+
+
+def _verified(run: dict) -> bool:
+    return run["alignment"].get("ok") is not False  # older records: only verified comparisons were made
+
+
+def _unverified(run: dict) -> list:
+    """The ids of the parts that come from comparisons not verified, up to ``run``: its own proposals when it was not, and
+    those it inherited."""
+    return list(dict.fromkeys([*(run.get("unverified") or []), *([] if _verified(run) else run["proposals"])]))
+
+
+def unverified_parts(chunk, cid: str) -> set:
+    """The ids of the restored and lost parts accepted in ``cid`` that were proposed by a comparison whose alignment was
+    not verified."""
+    from_them = {x for run in records.restoration_runs(chunk, cid) for x in _unverified(run)}
+    return {f["id"] for f in records.features(chunk, cid, status="accepted") if f["id"] in from_them and state_of(f)}
+
+
+def caveat() -> str:
+    """The line the files of a restoration elevation carry when some of its parts are :func:`unverified_parts`."""
+    return t("Allineamento non verificato: confronto accettato dall'operatore",
+             "Alignment not verified: comparison accepted by the operator")
 
 
 def _hypotheses(chunk) -> list[dict]:
@@ -638,6 +664,15 @@ def _state_polygons(features: list, state: str) -> list:
     return _parts(wkt.loads(f["geometry"]) for f in features if state_of(f) == state)
 
 
+def _state_lines(features: list, state: str) -> list:
+    """The parts of ``state`` drawn as lines (a repointing, a band): measured by their length."""
+    import shapely
+    from shapely import wkt
+
+    return [p for f in features if state_of(f) == state for p in shapely.get_parts(wkt.loads(f["geometry"]))
+            if p.geom_type == "LineString" and p.length > 0]
+
+
 def earlier_campaigns(doc, chunk, cid: str, features=None) -> list[tuple]:
     """The earlier campaigns the restored and lost parts accepted in ``cid`` come from (those of ``features`` when
     given), the most recent first: ``(chunk, campaign)``, looked for in all the chunks of ``doc``. A campaign copied with
@@ -784,7 +819,9 @@ def overlays(doc, chunk, cid: str, stones_eid: str | None = None) -> list[Overla
 
 def states_table(doc, chunk, cid: str, layers: list[Overlay], stones_eid: str | None = None) -> dict:
     """The sheet of the areas, ``{"headers", "rows"}``: a row for each of the four states. The parts of a state that
-    overlap count once in its area; there is no total, the area of a hypothesis being hypothetical.
+    overlap count once in its area; there is no total, the area of a hypothesis being hypothetical. The parts drawn as
+    lines are counted apart, with their length, and never in the area. A state with :func:`unverified_parts` says so in
+    its note.
     ``stones_eid`` as given to :func:`overlays`."""
     from shapely.ops import unary_union
 
@@ -802,11 +839,19 @@ def states_table(doc, chunk, cid: str, layers: list[Overlay], stones_eid: str | 
             "restored": t("nessuna parte accettata", "no accepted part"),
             "lost": t("nessuna parte accettata", "no accepted part"),
             "hypothesis": t("nessuna ipotesi su questo prospetto", "no hypothesis on this elevation")}
-    rows = []
+    rows, doubtful = [], unverified_parts(chunk, cid)
     for state, names in STATES.items():
         found = polygons[state]
+        drawn = state in ("restored", "lost")
+        lines = _state_lines(features, state) if drawn else []
+        note = notes[state] if found or lines else none[state]
+        own = [f for f in features if f["id"] in doubtful and state_of(f) == state]
+        if own:
+            n = len(_state_polygons(own, state)) + len(_state_lines(own, state))
+            note = "; ".join(x for x in (note, caveat()[0].lower() + caveat()[1:] + " (" + plural(
+                n, ("parte", "parti"), ("part", "parts")) + ")") if x)
         before, after = [], []
-        if state in ("restored", "lost") and found:
+        if drawn and (found or lines):
             pairs = earlier_campaigns(doc, chunk, cid, [f for f in features if state_of(f) == state])
             before, after = list({c["id"]: c for _chunk, c in pairs}.values()), [later]
         elif state == "original" and found:
@@ -814,10 +859,12 @@ def states_table(doc, chunk, cid: str, layers: list[Overlay], stones_eid: str | 
             before = [first] if first else []
         rows.append([t(*names), len(found), len(found) if state == "original" else None,
                      round(float(unary_union(found).area), 4) if found else None,
+                     len(lines) if drawn else None, round(float(unary_union(lines).length), 3) if lines else None,
                      *("; ".join(str(c.get(key) or "") for c in group) for group in (before, after)
                        for key in ("name", "date")),
-                     notes[state] if found else none[state]])
+                     note])
     return {"headers": [t("Stato", "State"), t("Parti", "Parts"), t("Pietre", "Stones"), t("Area (m²)", "Area (m²)"),
+                        t("Linee", "Lines"), t("Lunghezza (m)", "Length (m)"),
                         t("Campagna precedente", "Earlier campaign"), t("Data precedente", "Earlier date"),
                         t("Campagna successiva", "Later campaign"), t("Data successiva", "Later date"),
                         t("Note", "Notes")], "rows": rows}

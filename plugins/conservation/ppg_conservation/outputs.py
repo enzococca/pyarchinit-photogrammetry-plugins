@@ -407,14 +407,15 @@ def dxf(chunk, cid: str, path, overlays=None, scale: int | None = None) -> Path:
     restoration elevation (:func:`.restoration.overlays`) also the layers ``ORIGINALE_PIETRE`` (under the features) and
     ``IPOTESI`` (dashed, over them), and ``QUOTE`` with the height marks when ``v`` is the height; their texts are
     ``TEXT_MM`` high at 1:``scale`` (that of the plate; by default the one that fits an A3). Every restored part is then
-    on ``RESTAURO`` with the colour and the hatch of the state, as on the plate."""
+    on ``RESTAURO`` with the colour and the hatch of the state, as on the plate. When accepted parts come from a comparison
+    whose alignment was not verified a text under the drawing says so, on the layer ``AVVERTENZE``."""
     import ezdxf
     from ezdxf import colors
     from shapely.geometry import box
 
     from pyarchinit_photogrammetry.engine.elevation import bounds_of
 
-    from .restoration import LOST, RESTORED, on_elevation, state_of
+    from .restoration import LOST, RESTORED, caveat, on_elevation, state_of, unverified_parts
 
     ctx = _context(chunk, cid)
     if overlays is not None:
@@ -493,6 +494,11 @@ def dxf(chunk, cid: str, path, overlays=None, scale: int | None = None) -> Path:
         for overlay in overlays:
             if overlay.key == "hypotheses":
                 _dxf_overlay(doc, msp, overlay, text_height)
+        if unverified_parts(chunk, cid):
+            doc.layers.add("AVVERTENZE", color=1)
+            low = min(window[1], border.bounds[1]) - 3 * text_height
+            msp.add_text(caveat(), height=text_height, dxfattribs={"layer": "AVVERTENZE"}).set_placement(
+                (min(window[0], border.bounds[0]), low))
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(path)

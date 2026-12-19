@@ -107,20 +107,49 @@ def same_frame(entry_a: dict, entry_b: dict, settings: bool = False) -> bool:
 
 
 def find_elevation(other, entry: dict) -> dict | None:
-    """The elevation of ``other`` on the same grid as ``entry`` (one painted the same way first), or None."""
+    """The elevation of ``other`` on the same grid as ``entry`` (one made where the chunk is now first, then one painted
+    the same way), or None."""
     found = [e for e in other.meta.get("elevations") or [] if same_frame(entry, e)]
-    return next((e for e in found if not settings_differ(entry, e)), found[0] if found else None)
+    return min(found, key=lambda e: (is_stale(other, e), bool(settings_differ(entry, e))), default=None)
+
+
+def is_stale(chunk, entry: dict) -> bool:
+    """Whether the elevation was made before ``chunk`` was moved (*Align chunks*, another georeference): its relief lies
+    where the survey was, the markers and the model where it is. An elevation that does not say (made before 1.7.2) is
+    taken as it is."""
+    from pyarchinit_photogrammetry.core.stamps import entry_stale
+
+    return entry_stale(chunk, entry)
+
+
+def refuse_stale(*places) -> None:
+    """NotReady, naming them, when elevations of ``places`` (``(chunk, entry)``) are stale. Two campaigns on one elevation
+    are compared on one raster, wherever it lies: that is never refused."""
+    if len({(id(ch), e["id"]) for ch, e in places}) < 2:
+        return
+    old = [(e.get("name") or e["id"], ch.label) for ch, e in places if is_stale(ch, e)]
+    if not old:
+        return
+    it = "; ".join(f"«{name}» del chunk «{label}»" for name, label in old)
+    en = "; ".join(f"«{name}» of the chunk «{label}»" for name, label in old)
+    raise NotReady(t(f"Da rifare prima del confronto il prospetto {it}: è di prima dell'ultimo spostamento del chunk "
+                     "(Allinea chunk, o una nuova georeferenziazione), quindi il suo rilievo non è dove il chunk è "
+                     "adesso. Attiva quel chunk, usa Flusso di lavoro > Ricostruisci i prodotti da rifare, poi ripeti: le "
+                     "campagne restano.",
+                     f"To be made again before the comparison, the elevation {en}: it is older than the last move of the "
+                     "chunk (Align chunks, or a new georeference), so its relief is not where the chunk is now. Activate "
+                     "that chunk, use Workflow > Rebuild the stale products, then try again: the campaigns stay."))
 
 
 def ensure_elevation(other, entry: dict, progress=None) -> dict:
     """The elevation of the chunk ``other`` with the frame, resolution, bounds and depth band of ``entry``: found
-    when it is there, built with the program's ``build_elevation`` when it is not (the two grids then coincide). Along
+    when it is there and not stale (:func:`is_stale`), built with the program's ``build_elevation`` when it is not (the two grids then coincide). Along
     a wall traced on the plan the frame is kept as it is, its map of ``u`` on the face of the first survey with it
     (``scale="keep"``): the same grid, the second wall read on it."""
     from pyarchinit_photogrammetry.engine.elevation import build_elevation, frame_from_dict
 
     found = find_elevation(other, entry)
-    if found is not None:
+    if found is not None and not is_stale(other, found):
         return found
     if not entry.get("bounds"):
         raise NotReady(t("Il prospetto non ha i suoi limiti (fatto prima della 1.5.5): rifallo, poi confronta.",
@@ -697,6 +726,7 @@ def compare(chunk, cid_a: str, cid_b: str, folder=None, progress=None, other=Non
         raise ValueError(t("Scegli due campagne diverse.", "Choose two different campaigns."))
     entry_a = records._elevation(chunk, ca["elevation"])
     entry_b = records._elevation(other, cb["elevation"])
+    refuse_stale((chunk, entry_a), (other, entry_b))
     if not (other is chunk and entry_a["id"] == entry_b["id"]):
         if not same_frame(entry_a, entry_b):
             raise NotReady(t("Le due campagne non stanno su prospetti con lo stesso piano, la stessa risoluzione e gli "

@@ -173,7 +173,8 @@ def restoration_runs(chunk, cid: str) -> list[dict]:
     campaigns: ``{"pair", "threshold_cm", "min_area_m2", "fill_holes_m2", "min_width_m", "resolution" (m), "alignment"
     (what check_alignment gave, but its message; ``ok`` False: not verified, accepted by the operator), "agreement" (how
     far the two reliefs agree, :func:`.restoration.agreement`; missing in older records), "date", "proposals" (the ids of
-    the features)}``; [] in a project older than this record."""
+    the features), "unverified" (the ids of the parts still accepted that earlier comparisons not verified proposed;
+    missing in older records)}``; [] in a project older than this record."""
     found = (chunk.meta.get("conservation") or {}).get("restoration_runs") or []
     return [r for r in found if r["pair"][1] == cid]
 

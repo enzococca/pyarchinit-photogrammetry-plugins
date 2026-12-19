@@ -243,15 +243,15 @@ def ask_unverified(plugin, found, threshold: float) -> float | None:
         if threshold < advised:
             text.append(advice + t(f": con {chosen} cm molte proposte sarebbero solo lo scarto fra i rilievi.",
                                    f": with {chosen} cm many proposals would only be the gap between the surveys."))
-            fields.append(Field("threshold", t("Soglia", "Threshold"), threshold, choices=[
+            fields.append(Field("threshold", t("Soglia", "Threshold"), advised, choices=[
                 (threshold, t(f"{chosen} cm (scelta)", f"{chosen} cm (chosen)")),
                 (advised, t(f"{least} cm (consigliata)", f"{least} cm (advised)"))]))
         else:
             text.append(advice + t(f": quella scelta, {chosen} cm, basta.", f": the one chosen, {chosen} cm, is enough."))
-    text.append(t("Se continui, i rilievi non vengono spostati e la relazione scrive che l'allineamento non è stato "
-                  "verificato e che il confronto è stato accettato dall'operatore.",
-                  "If you continue, the surveys are not moved and the report states that the alignment was not verified "
-                  "and that the operator accepted the comparison."))
+    text.append(t("Se continui, i rilievi non vengono spostati. La relazione scrive che cosa ha trovato la verifica e che "
+                  "il confronto è stato accettato dall'operatore; la tavola, il DXF e la tabella portano un avviso.",
+                  "If you continue, the surveys are not moved. The report states what the check found and that the "
+                  "operator accepted the comparison; the plate, the DXF and the table carry a warning."))
     dialog = ParamDialog(t("Allineamento non verificato", "Alignment not verified"), fields, plugin.context.window,
                          "\n\n".join(text))
     box = dialog.findChild(QDialogButtonBox)

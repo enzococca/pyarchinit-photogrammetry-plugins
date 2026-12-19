@@ -395,9 +395,11 @@ def _campaign_texts(chunk, ctx, n, states: bool, opening: int, number: int, when
     rc = records.assessment(chunk, c["date"]) or {}
     classes = c.get("classes") or {}
     if states:
-        from .restoration import earlier_campaigns
+        from .restoration import caveat, earlier_campaigns, unverified_parts
 
         lines = [t("Prospetto di restauro", "Restoration elevation")]
+        if unverified_parts(chunk, c["id"]):
+            lines.append(caveat())
         doc = getattr(chunk, "document", None)
         earlier = earlier_campaigns(doc, chunk, c["id"]) if doc is not None else []
         lines += [t(f"Campagna precedente: {x['name']} del {when(x['date'])}",

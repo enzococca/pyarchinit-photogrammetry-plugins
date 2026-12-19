@@ -137,20 +137,23 @@ def _alignment(a: dict) -> str:
 
 
 def _accepted(run: dict) -> str:
-    """The alignment of a comparison made although it was not verified: that the operator accepted it, what the check
-    found, how far the two reliefs agree, the threshold."""
+    """The alignment of a comparison made although the check refused it: that the two surveys were found not aligned, or
+    that it could not tell; that the operator accepted it, how far the two reliefs agree, the threshold."""
     from .restoration import NEAR_CM
 
     a, measured = run["alignment"], run.get("agreement") or {}
+    measured_gap = True
     if a.get("method") == "markers":
         n, gap, limit = int(a["markers"]), num(a["shift_m"] * 100, 1), num(MARKER_TOLERANCE * 100, 0)
         seen = plural(n, ("marker visto", "marker visti"), ("marker", "markers"))
         found = t(f"{seen} sulle due facce: scarto massimo {gap} cm, oltre il limite di {limit} cm.",
                   f"{seen} seen on both faces: largest gap {gap} cm, over the limit of {limit} cm.")
     elif a.get("shift_px") is None:
+        measured_gap = False
         found = t("nessun marker in comune, e le ortofoto hanno troppo poco in comune per la correlazione di fase.",
                   "no marker in common, and the orthophotos have too little in common for the phase correlation.")
     elif a.get("response") is not None and a["response"] < PHASE_MIN_RESPONSE:
+        measured_gap = False
         response, limit = num(a["response"], 3), num(PHASE_MIN_RESPONSE, 2)
         found = t(f"nessun marker in comune, e la correlazione di fase delle ortofoto è troppo debole ({response}; "
                   f"minimo {limit}).",
@@ -162,10 +165,15 @@ def _accepted(run: dict) -> str:
                   f"oltre il limite di {limit} pixel.",
                   f"no marker in common, and by phase correlation the orthophotos are {px} pixels, {cm} cm apart, over "
                   f"the limit of {limit} pixels.")
-    text = t("L'allineamento dei due rilievi NON è stato verificato: il confronto è stato accettato dall'operatore. Esito "
-             "della verifica: ",
-             "The alignment of the two surveys was NOT verified: the comparison was accepted by the operator. Outcome of "
-             "the check: ") + found + " "
+    if measured_gap:
+        text = t("La verifica dell'allineamento ha trovato i due rilievi NON allineati: ",
+                 "The check of the alignment found the two surveys NOT aligned: ") + found + t(
+            " Il confronto è stato accettato dall'operatore. ", " The comparison was accepted by the operator. ")
+    else:
+        text = t("L'allineamento dei due rilievi NON è stato verificato: il confronto è stato accettato dall'operatore. "
+                 "Esito della verifica: ",
+                 "The alignment of the two surveys was NOT verified: the comparison was accepted by the operator. "
+                 "Outcome of the check: ") + found + " "
     near = num(NEAR_CM, 0)
     if measured.get("median_cm") is not None:
         median, spread = num(measured["median_cm"], 1), num(measured["spread_cm"], 1)
@@ -187,13 +195,16 @@ def _accepted(run: dict) -> str:
 def _method(chunk, cid: str, names: dict) -> list[str]:
     """The paragraphs of the method: each comparison recorded, with its settings, and where the accepted parts come
     from; ``names``: the earlier campaigns by id."""
-    from .restoration import SOURCE, _state_polygons, state_of
+    from .restoration import SOURCE, _state_lines, _state_polygons, state_of
 
     later = records.campaign(chunk, cid)["name"]
     features = [f for f in records.features(chunk, cid, status="accepted") if state_of(f)]
 
     def count(found) -> int:  # polygons, as the table counts them
         return sum(len(_state_polygons([f], state_of(f))) for f in found)
+
+    def lines(state) -> int:
+        return len(_state_lines(features, state))
 
     compared = [f for f in features if f.get("source") == SOURCE]
     out, told = [], set()
@@ -227,7 +238,16 @@ def _method(chunk, cid: str, names: dict) -> list[str]:
         else:
             out.append(t("Nessuna parte proposta da questo confronto è fra quelle accettate.",
                          "No part proposed by this comparison is among those accepted."))
-        older = count(mine) - count(own)
+        doubtful = [f for f in mine if f not in own and f["id"] in (run.get("unverified") or [])]
+        if count(doubtful):
+            out.append(plural(count(doubtful), (
+                "parte accettata viene da un confronto precedente il cui allineamento NON era verificato, accettato "
+                "dall'operatore.", "parti accettate vengono da un confronto precedente il cui allineamento NON era "
+                "verificato, accettato dall'operatore."), (
+                "accepted part comes from an earlier comparison whose alignment was NOT verified, accepted by the "
+                "operator.", "accepted parts come from an earlier comparison whose alignment was NOT verified, accepted "
+                "by the operator.")))
+        older = count(mine) - count(own) - count(doubtful)
         if older:
             out.append(plural(older, ("parte accettata da un confronto precedente fra le stesse campagne, i cui "
                                       "parametri non sono registrati.",
@@ -256,7 +276,14 @@ def _method(chunk, cid: str, names: dict) -> list[str]:
                                          "parti proposte da altri strumenti del plugin e accettate."),
                           ("part proposed by other tools of the plugin and accepted.",
                            "parts proposed by other tools of the plugin and accepted.")))
-    if not count(features):
+    for n, it, en in ((lines("restored"), ("restaurata", "restaurate"), "restored"),
+                      (lines("lost"), ("persa", "perse"), "lost")):
+        if n:
+            out.append(plural(n, (f"parte {it[0]} disegnata a linea, contata con la sua lunghezza e non nell'area.",
+                                  f"parti {it[1]} disegnate a linea, contate con la loro lunghezza e non nell'area."),
+                              (f"{en} part drawn as a line, counted by its length and not in the area.",
+                               f"{en} parts drawn as lines, counted by their length and not in the area.")))
+    if not count(features) and not lines("restored") and not lines("lost"):
         out.append(t("Nessuna parte restaurata o persa accettata.", "No restored or lost part accepted."))
     if compared or records.restoration_runs(chunk, cid):
         out.append(t("Il confronto non trova i rifacimenti a filo della vecchia faccia né la ristilatura dei giunti: "
@@ -317,19 +344,23 @@ def text_pages(doc, chunk, cid: str, layers: list, table: dict, stones_eid: str 
     # the figures of the table with the decimals its Excel sheet shows
     areas = [r[3] for r in table["rows"] if r[3] is not None]
     decimals = len((number_format(areas) or "").partition(".")[2])
-    rows = []
+    rows, lines = [], any(r[4] for r in table["rows"])
     for state, row in zip(STATES, table["rows"]):
         area = "–" if row[3] is None else num(row[3], decimals)
         if state == "hypothesis" and row[3] is not None:
             area += t(" (ipotetica)", " (hypothetical)")
-        dates = "; ".join(day(x) for x in (row[5] or "").split("; "))
-        first = " ".join(x for x in (row[4], dates and f"({dates})") if x)
-        rows.append([" / ".join(STATES[state]), row[1], "–" if row[2] is None else row[2], area, first or "–", row[8]])
+        dates = "; ".join(day(x) for x in (row[7] or "").split("; "))
+        first = " ".join(x for x in (row[6], dates and f"({dates})") if x)
+        more = ["–" if row[4] is None else row[4], "–" if row[5] is None else num(row[5], 2)] if lines else []
+        rows.append([" / ".join(STATES[state]), row[1], "–" if row[2] is None else row[2], area, *more, first or "–",
+                     row[10]])
     head = table["headers"]
-    widths = [33.0, 13.0, 15.0, 22.0, 41.0]
+    # the two columns of the lines only when there are any
+    widths = [30.0, 12.0, 14.0, 19.0, 12.0, 20.0, 31.0] if lines else [33.0, 13.0, 15.0, 22.0, 41.0]
+    more = head[4:6] if lines else []
     flow.heading(t("Aree per stato", "Areas by state"), keep=30.0)
-    flow.table([head[0], head[1], head[2], head[3], head[4], head[8]], rows, [*widths, COLUMN - sum(widths)],
-               right=(1, 2, 3))
+    flow.table([*head[:4], *more, head[6], head[10]], rows, [*widths, COLUMN - sum(widths)],
+               right=(1, 2, 3, 4, 5) if lines else (1, 2, 3))
 
     flow.heading(t("Ipotesi ricostruttive", "Reconstructive hypotheses"))
     units = [(o.colour, name, epoch) for o in layers if o.key == "hypotheses"
