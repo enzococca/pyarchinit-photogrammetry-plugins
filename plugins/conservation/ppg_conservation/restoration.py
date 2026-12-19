@@ -7,7 +7,10 @@ with :func:`.compare.ensure_elevation`) on the union of their bounds, on the fra
 earlier one, and their reliefs are read cell by cell: :class:`Grids` holds which cells each face covers (a finite
 relief) and the later face minus the earlier in cm, positive where the later stands out towards the viewer. The two
 surveys must be in the same system: :func:`.compare.check_alignment` decides, on the two elevations of the grid, and
-the work is refused as the comparison refuses it."""
+the work is refused as the comparison refuses it.
+
+:func:`propose_restoration` turns the grids into proposals of restored parts (treatments) and of losses, for the user
+to accept, correct or discard."""
 from __future__ import annotations
 
 import logging
@@ -18,9 +21,13 @@ import numpy as np
 from . import records
 from .compare import check_alignment, ensure_elevation, same_frame
 from .records import NotReady
-from .texts import t
+from .texts import num, t
 
 LOG = logging.getLogger("ppg_conservation")
+SOURCE = "proposed:restoration"
+RESTORED = ("treatment", "INT.REINTEGRATION")  # the kind and the term of a restored part
+LOST = ("loss", "LOSS.MATERIAL")
+MIN_WIDTH = 0.02  # m (at least 3 cells): a narrower strip is the two surveys a few mm apart along an edge
 
 
 @dataclass
@@ -118,3 +125,115 @@ def restoration_grids(chunk, cid_a: str, cid_b: str, other=None, progress=None) 
     LOG.info("conservation: faces of %s / %s on one grid %s", cid_a, cid_b, bounds)
     return Grids(diff_cm=diff, present_a=present_a, present_b=present_b, bounds=bounds, resolution=res,
                  entry_a=grid_a, entry_b=grid_b)
+
+
+def _opened(mask: np.ndarray, resolution: float) -> np.ndarray:
+    """``mask`` without what is narrower than ``MIN_WIDTH`` (a morphological opening, its size in cells odd)."""
+    import cv2
+
+    n = max(3, 2 * int(round(MIN_WIDTH / resolution / 2.0)) + 1)
+    return cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, np.ones((n, n), np.uint8),
+                            borderType=cv2.BORDER_CONSTANT, borderValue=0).astype(bool)
+
+
+def _parts(geoms) -> list:
+    """The single polygons of ``geoms``."""
+    import shapely
+
+    return [p for g in geoms for q in shapely.get_parts(g) for p in shapely.get_parts(q)
+            if p.geom_type == "Polygon" and p.area > 0]
+
+
+def _filled(polygons: list, limit: float, taken: list) -> list:
+    """The polygons with their holes under ``limit`` m2 filled, but those where a polygon of ``taken`` lies (the other
+    state, or an accepted part: no state hides another)."""
+    import shapely
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+
+    other = unary_union(taken)
+    out = []
+    for p in polygons:
+        holes = [h for h in p.interiors
+                 if Polygon(h).area >= limit or Polygon(h).intersection(other).area > 0]
+        out.append(Polygon(p.exterior, holes))
+    return _parts(shapely.get_parts(unary_union(out)))  # an island in a filled hole joins the part around it
+
+
+def _accepted(chunk, cid: str, kind: str, pair: list) -> list:
+    """The polygons accepted in the campaign ``cid`` as ``kind`` for the pair of campaigns."""
+    from shapely import wkt
+
+    return _parts(wkt.loads(f["geometry"]) for f in records.features(chunk, cid, status="accepted")
+                  if f["kind"] == kind and f.get("pair") == pair)
+
+
+def propose_restoration(chunk, cid_a: str, cid_b: str, other=None, threshold_cm: float = 3.0,
+                        min_area_m2: float = 0.02, fill_holes_m2: float = 0.05, progress=None) -> dict:
+    """The parts restored and lost between campaign ``cid_a`` of ``chunk`` (the earlier) and campaign ``cid_b`` of
+    ``other`` (the later; default ``chunk``), as proposals of ``cid_b``: ``{"restored": [fid], "lost": [fid]}``.
+
+    Restored (a done treatment, ``INT.REINTEGRATION``): the later face stands out by ``threshold_cm`` or more, or is
+    there where the earlier is not. Lost (``loss``, ``LOSS.MATERIAL``): the earlier stands out by as much, or the
+    later is not there. A face is also absent where its survey did not see the wall (hidden by a tree or a heap, the
+    end of the photographed strip): those cells are proposed all the same, and the user discards them. Rebuilding
+    flush with the old face is not found.
+
+    Strips narrower than ``MIN_WIDTH`` (3 cells at least) and parts under ``min_area_m2`` are dropped, holes under
+    ``fill_holes_m2`` filled, unless the other state is in them. The proposals made before for the same pair are
+    replaced; the accepted ones stay, and what they cover is not proposed again. Nothing changes in the records when
+    the grids are refused (NotReady, see :func:`restoration_grids`)."""
+    from rasterio.features import geometry_mask
+    from rasterio.transform import from_origin
+    from shapely.geometry import box
+
+    from pyarchinit_photogrammetry.core.progress import as_progress
+
+    from .detect import mask_polygons
+
+    threshold = float(threshold_cm)
+    if not np.isfinite(threshold) or threshold <= 0:
+        raise ValueError(t(f"la soglia è un numero positivo di centimetri, non {threshold_cm!r}",
+                           f"the threshold is a positive number of centimetres, not {threshold_cm!r}"))
+    progress = as_progress(progress)
+    other = chunk if other is None else other
+    g = restoration_grids(chunk, cid_a, cid_b, other=other, progress=progress.sub(0.0, 0.8))
+    progress(0.8, t("Parti restaurate e perse", "Restored and lost parts"))
+    pair = [cid_a, cid_b]
+    transform = from_origin(g.bounds[0], g.bounds[3], g.resolution, g.resolution)
+    face = box(*g.bounds)
+    masks = {"restored": (g.diff_cm >= threshold) | (g.present_b & ~g.present_a),
+             "lost": (g.diff_cm <= -threshold) | (g.present_a & ~g.present_b)}
+    states = {"restored": RESTORED, "lost": LOST}
+    accepted = {key: _accepted(other, cid_b, kind, pair) for key, (kind, _code) in states.items()}
+    raw = {}
+    for key, mask in masks.items():
+        if accepted[key]:
+            mask = mask & geometry_mask(accepted[key], mask.shape, transform)  # True outside them
+        found = _parts(p.intersection(face) for p in mask_polygons(_opened(mask, g.resolution), transform))
+        raw[key] = [p for p in found if p.area >= min_area_m2]
+    taken = accepted["restored"] + accepted["lost"]
+    shapes = {"restored": _filled(raw["restored"], fill_holes_m2, raw["lost"] + taken),
+              "lost": _filled(raw["lost"], fill_holes_m2, raw["restored"] + taken)}
+    cm, area = num(threshold, 1), num(min_area_m2, 3)
+    notes = {"restored": t(f"parte restaurata proposta: la faccia più recente sporge di almeno {cm} cm o prima non "
+                           f"c'era (o non era rilevata); area minima {area} m²",
+                           f"restored part proposed: the later face stands out by at least {cm} cm or was not there "
+                           f"before (or not surveyed); least area {area} m²"),
+             "lost": t(f"perdita proposta: la faccia più recente rientra di almeno {cm} cm o non c'è più (o non è "
+                       f"rilevata); area minima {area} m²",
+                       f"loss proposed: the later face is at least {cm} cm further back or is no longer there (or not "
+                       f"surveyed); least area {area} m²")}
+    progress(1.0, t(f"Proposte: {len(shapes['restored'])} parti restaurate, {len(shapes['lost'])} perse",
+                    f"Proposals: {len(shapes['restored'])} restored parts, {len(shapes['lost'])} lost"))
+    # the records last: a refusal or a cancelled work leaves them as they were
+    records.discard(other, [f["id"] for f in records.features(other, cid_b, status="proposed")
+                            if f.get("source") == SOURCE and f.get("pair") == pair])
+    out = {}
+    for key, (kind, code) in states.items():
+        done = {"technique": code, "materials": "", "date": "", "done": True, "by": ""} if key == "restored" else None
+        out[key] = [records.add_feature(other, cid_b, kind, code, p, status="proposed", source=SOURCE,
+                                        notes=notes[key], treatment=done, pair=pair)["id"] for p in shapes[key]]
+    LOG.info("conservation: %d restored and %d lost parts proposed from %s / %s", len(out["restored"]),
+             len(out["lost"]), cid_a, cid_b)
+    return out

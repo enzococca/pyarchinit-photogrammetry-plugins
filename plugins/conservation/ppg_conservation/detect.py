@@ -148,20 +148,26 @@ def lab(rgb: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(rgb.astype(np.float32) / 255.0, cv2.COLOR_RGB2Lab)
 
 
-def _polygons(mask: np.ndarray, win: Window, min_area: float = 0.0) -> list:
-    """The polygons of ``mask`` in (u, v) (``rasterio.features.shapes``), those of at least ``min_area`` m2."""
+def mask_polygons(mask: np.ndarray, transform, min_area: float = 0.0) -> list:
+    """The polygons of ``mask`` (a raster with the Affine ``transform``) in (u, v) (``rasterio.features.shapes``),
+    those of at least ``min_area`` m2."""
     from rasterio.features import shapes
     from shapely.geometry import shape
 
     out = []
     if not mask.any():
         return out
-    for geom, value in shapes(mask.astype(np.uint8), mask=mask, transform=win.transform, connectivity=8):
+    for geom, value in shapes(mask.astype(np.uint8), mask=mask, transform=transform, connectivity=8):
         if value:
             g = shape(geom).buffer(0)
             if not g.is_empty and g.area >= min_area:
                 out.append(g)
     return out
+
+
+def _polygons(mask: np.ndarray, win: Window, min_area: float = 0.0) -> list:
+    """:func:`mask_polygons` on the grid of a window."""
+    return mask_polygons(mask, win.transform, min_area)
 
 
 def _proposal(kind, code, geometry, notes, coverage, width_mm=None, depth_mm=None) -> dict:
