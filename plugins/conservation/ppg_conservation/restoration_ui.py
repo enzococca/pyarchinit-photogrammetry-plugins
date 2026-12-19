@@ -198,8 +198,8 @@ def show(plugin, chunk, c: dict) -> None:
 def stones_choices(plugin, chunk, entry: dict, c: dict) -> list[tuple]:
     """``(eid, label, original)`` of the elevations of this wall with stones drawn, in any chunk, the likeliest first:
     that of the earlier campaign the accepted parts come from, then those surveyed before ``c``. ``original`` is False
-    for those only surveyed on its date or later (the dates of their campaigns, else that of the chunk): their stones are
-    not the wall as it was found."""
+    for those only surveyed on its date or later (the dates of their campaigns, else that of the chunk, when it is another
+    one): their stones are not the wall as it was found."""
     from pyarchinit_photogrammetry.archaeo.timeline import phase_date
 
     from . import records
@@ -220,7 +220,7 @@ def stones_choices(plugin, chunk, entry: dict, c: dict) -> list[tuple]:
             if not n:
                 continue
             dates = [x["date"] for x in records.campaigns(ch, e["id"])]
-            when = None if dates else phase_date(ch)
+            when = None if dates or ch is chunk else phase_date(ch)
             if when is not None:
                 dates = [when.date().isoformat()]
             original = e["id"] in paired or any(d < c["date"] for d in dates) or (not dates and ch is not chunk)

@@ -396,6 +396,16 @@ def test_stones_of_a_chunk_without_campaigns_go_by_its_date(bench):
     for date, original in (("2017-05-14", True), ("2027-05-14", False), (None, True)):
         b.ch.meta["date"] = date
         assert [x[2] for x in stones_choices(b.plugin, b.other, b.built, c)] == [original], date
+    # another elevation of the campaign's own survey, the chunk dated some days before the campaign
+    put_stones(b.ch, b.entry["id"], [])
+    b.other.meta["date"] = "2024-05-10"
+    wider = dict(b.built, id="wider", name="Prospetto largo", bounds=[0.0, Z0, S.WALL_LENGTH, Z0 + 4.0])
+    b.other.meta["elevations"].append(wider)
+    put_stones(b.other, "wider", stones())
+    assert [(x[0], x[2]) for x in stones_choices(b.plugin, b.other, b.built, c)] == [("wider", False)]
+    b.plugin.refresh_pane()
+    b.request("restoration_outputs")
+    assert b.opened == [] and "Pietre lasciate fuori: «Muro 2024»: Prospetto largo" in b.said[-1]
 
 
 def test_nothing_to_draw_is_said(bench):
