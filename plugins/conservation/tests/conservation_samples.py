@@ -46,12 +46,19 @@ def groove():
     return LineString(GROOVE)
 
 
-def wall_mesh(base=None, step: float = 0.025):
-    """The face of a flat wall along +x from ``base`` (world), seen from -y: (vertices, faces)."""
+def wall_mesh(base=None, step: float = 0.025, height: float = WALL_HEIGHT, patch=None):
+    """The face of a flat wall along +x from ``base`` (world), seen from -y, ``height`` high: (vertices, faces).
+    ``patch``: ``((s0, h0, s1, h1), d)`` - the vertices between ``s0`` and ``s1`` metres along the wall and ``h0`` and
+    ``h1`` above its foot moved ``d`` metres towards the viewer (-y)."""
     base = WORLD if base is None else np.asarray(base, np.float64)
-    nu, nv = int(round(WALL_LENGTH / step)) + 1, int(round(WALL_HEIGHT / step)) + 1
+    nu, nv = int(round(WALL_LENGTH / step)) + 1, int(round(height / step)) + 1
     s, t = np.meshgrid(np.linspace(0, 1, nu), np.linspace(0, 1, nv), indexing="ij")
-    verts = base + np.column_stack([s.ravel() * WALL_LENGTH, np.zeros(s.size), t.ravel() * WALL_HEIGHT])
+    along, up = s.ravel() * WALL_LENGTH, t.ravel() * height
+    y = np.zeros(s.size)
+    if patch is not None:
+        (s0, h0, s1, h1), d = patch
+        y[(along >= s0) & (along <= s1) & (up >= h0) & (up <= h1)] = -d
+    verts = base + np.column_stack([along, y, up])
     idx = np.arange(nu * nv).reshape(nu, nv)
     a, b, c, d = idx[:-1, :-1].ravel(), idx[1:, :-1].ravel(), idx[1:, 1:].ravel(), idx[:-1, 1:].ravel()
     faces = np.concatenate([np.column_stack([a, b, c]), np.column_stack([a, c, d])])
@@ -275,16 +282,17 @@ def tower(folder: Path, resolution: float = 0.02):
 
 
 # ------------------------------------------------------------------ a second survey of the same face (another chunk)
-def second_chunk(doc, label: str = "Muro 2027", offset: float = 0.0, shift_u: float = 0.0, date: str = "2027-05-14"):
+def second_chunk(doc, label: str = "Muro 2027", offset: float = 0.0, shift_u: float = 0.0, date: str = "2027-05-14",
+                 height: float = WALL_HEIGHT, patch=None):
     """A chunk of ``doc`` holding the wall again, moved ``offset`` metres towards the viewer (-y) and ``shift_u``
     metres along it (+x): in the same system as the first chunk (the program's *Allinea chunk* done) when
-    ``shift_u`` is 0."""
+    ``shift_u`` is 0. ``height`` and ``patch`` as in :func:`wall_mesh` (a wall raised, a patch standing out)."""
     from pyarchinit_photogrammetry.io.mesh_ply import write_mesh_ply
 
     ch = doc.add_chunk(label)
     ch.crs = CRS
     ch.transform = transform()
-    verts, faces = wall_mesh(base=WORLD + np.array([shift_u, -offset, 0.0]))
+    verts, faces = wall_mesh(base=WORLD + np.array([shift_u, -offset, 0.0]), height=height, patch=patch)
     internal = ch.to_internal(np.asarray(verts, np.float64))
     path = write_mesh_ply(ch.data_dir / "model.ply", internal, np.asarray(faces), double=True)
     ch._set_product("model", path)
