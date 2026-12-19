@@ -300,11 +300,14 @@ def propose_restoration(chunk, cid_a: str, cid_b: str, other=None, threshold_cm:
         done = {"technique": code, "materials": "", "date": "", "done": True, "by": ""} if key == "restored" else None
         out[key] = [records.add_feature(other, cid_b, kind, code, p, status="proposed", source=SOURCE,
                                         notes=notes[key], treatment=done, pair=pair)["id"] for p in shapes[key]]
-    run = {"pair": pair, "threshold_cm": threshold, "min_area_m2": float(min_area_m2), "resolution": g.resolution,
+    run = {"pair": pair, "threshold_cm": threshold, "min_area_m2": float(min_area_m2),
+           "fill_holes_m2": float(fill_holes_m2), "min_width_m": _window(g.resolution) * g.resolution,
+           "resolution": g.resolution,
            "alignment": {k: v for k, v in g.alignment.items() if k != "message"}, "date": records._now(),
            "proposals": out["restored"] + out["lost"]}
     last = next((r for r in records.restoration_runs(other, cid_b) if r["pair"] == pair), None)
-    if last and all(last[k] == run[k] for k in ("threshold_cm", "min_area_m2", "resolution")):
+    if last and all(last.get(k) == run[k] for k in ("threshold_cm", "min_area_m2", "fill_holes_m2", "min_width_m",
+                                                    "resolution")):
         there = {f["id"] for f in records.features(other, cid_b, status="accepted")}
         run["proposals"] += [x for x in last["proposals"] if x in there]  # accepted before, with the same settings
     records.set_restoration_run(other, run)
@@ -766,9 +769,10 @@ def _place(chunk, cid: str, folder) -> tuple[Path, str]:
 def restoration_report(doc, chunk, cid: str, folder=None, stones_eid: str | None = None,
                        layers: list[Overlay] | None = None) -> Path:
     """The A4 pages for a restoration report, a PDF in ``folder`` (default as :func:`restoration_outputs`): the drawing at
-    the largest standard scale that fits - the page turned to landscape for a long wall that gains by it -, then the
-    campaigns compared, the method, the areas of the four states and the hypotheses (:mod:`.report`). ``layers``: the
-    :func:`overlays`, when they are there already."""
+    the largest standard scale that fits - the page turned to landscape for a long wall that gains by it, and followed
+    by its strips in detail when it is at 1:200 or smaller (:func:`.plate.details`) -, then the campaigns compared, the
+    method, the areas of the four states and the hypotheses (:mod:`.report`). ``layers``: the :func:`overlays`, when
+    they are there already."""
     import matplotlib
     from matplotlib.backends.backend_pdf import PdfPages
 
@@ -776,11 +780,15 @@ def restoration_report(doc, chunk, cid: str, folder=None, stones_eid: str | None
 
     folder, stem = _place(chunk, cid, folder)
     layers = overlays(doc, chunk, cid, stones_eid) if layers is None else layers
-    first, _made = plate.figure(chunk, cid, overlays=layers, paper="A4", turn=True)
-    pages = report.text_pages(doc, chunk, cid, layers, states_table(doc, chunk, cid, layers, stones_eid))
+    first, made = plate.figure(chunk, cid, overlays=layers, paper="A4", leaf=plate.Leaf())
+    parts, windows, n = plate.details(chunk, cid, layers, made)
+    if parts:
+        plate.mark_strips(first, windows, n, page=2)
+    pages = report.text_pages(doc, chunk, cid, layers, states_table(doc, chunk, cid, layers, stones_eid), stones_eid,
+                              before=1 + len(parts))
     path = folder / f"{stem}_{t('relazione', 'report')}.pdf"
     with matplotlib.rc_context(plate.RC), PdfPages(path, metadata={"Title": stem.replace("_", " ")}) as pdf:
-        for fig in (first, *pages):
+        for fig in (first, *parts, *pages):
             pdf.savefig(fig)
     return path
 
@@ -805,8 +813,10 @@ def restoration_outputs(doc, chunk, cid: str, folder=None, scale: int | None = N
     table = states_table(doc, chunk, cid, layers, stones_eid)
     out["xlsx"] = write_xlsx(folder / f"{stem}.xlsx", {t("Stati", "States"): table}, title=c["name"])
     try:
-        out["report"] = restoration_report(doc, chunk, cid, folder, stones_eid, layers)
+        import matplotlib.backends.backend_pdf  # noqa: F401
     except ImportError:  # a matplotlib without its vector backends (an old packaged program)
         LOG.warning(t("relazione non scritta: questo programma non sa scrivere PDF",
                       "report not written: this program cannot write PDF"))
+    else:
+        out["report"] = restoration_report(doc, chunk, cid, folder, stones_eid, layers)
     return out

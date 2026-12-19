@@ -7,7 +7,7 @@ from __future__ import annotations
 from . import records
 from .compare import MARKER_TOLERANCE, PHASE_TOLERANCE
 from .plate import HYPOTHESIS_DASH, MARGIN_MM, PAPERS, _fit
-from .texts import num, plural, t
+from .texts import day, num, plural, t
 
 WIDTH, HEIGHT = PAPERS["A4"]
 COLUMN = WIDTH - 2 * MARGIN_MM
@@ -155,17 +155,21 @@ def _method(chunk, cid: str, names: dict) -> list[str]:
         told |= {f["id"] for f in mine}
         own = [f for f in mine if f["id"] in (run.get("proposals") or [])]
         cell, cm = _exact(run["resolution"] * 100, 1), _exact(run["threshold_cm"], 1)
+        narrow = run.get("min_width_m")
+        narrow = t(f", larghezza minima {_exact(narrow * 100)} cm", f", least width {_exact(narrow * 100)} cm") \
+            if narrow else ""
         out.append(t(
-            f"Confronto fra «{first.get('name') or run['pair'][0]}» e «{later}», fatto il {run['date'][:10]}: i rilievi "
+            f"Confronto fra «{first.get('name') or run['pair'][0]}» e «{later}», fatto il {day(run['date'])}: i rilievi "
             f"delle due facce sono messi sulla stessa griglia (celle di {cell} cm) e confrontati cella per cella nella "
             f"profondità. Soglia: {cm} cm. È proposto come restaurato ciò che nella faccia successiva sporge di almeno "
-            f"{cm} cm o c'è dove prima non c'era; come perso ciò che rientra di almeno {cm} cm o non c'è più. Area "
-            f"minima di una parte: {_exact(run['min_area_m2'], 2)} m².",
-            f"Comparison of «{first.get('name') or run['pair'][0]}» with «{later}», made on {run['date'][:10]}: the "
+            f"{cm} cm o c'è dove prima non c'era (o non era rilevato); come perso ciò che rientra di almeno {cm} cm o "
+            f"non c'è più (o non è rilevato). Area minima di una parte: {_exact(run['min_area_m2'], 2)} m²{narrow}.",
+            f"Comparison of «{first.get('name') or run['pair'][0]}» with «{later}», made on {day(run['date'])}: the "
             f"reliefs of the two faces are put on one grid (cells of {cell} cm) and compared cell by cell in depth. "
             f"Threshold: {cm} cm. What stands out by at least {cm} cm in the later face, or is there where nothing was "
-            f"before, is proposed as restored; what lies at least {cm} cm further back, or is no longer there, as lost. "
-            f"Least area of a part: {_exact(run['min_area_m2'], 2)} m²."))
+            f"before (or was not surveyed), is proposed as restored; what lies at least {cm} cm further back, or is no "
+            f"longer there (or not surveyed), as lost. Least area of a part: {_exact(run['min_area_m2'], 2)} "
+            f"m²{narrow}."))
         out.append(_alignment(run["alignment"]))
         if count(own):
             out.append(plural(count(own), ("parte proposta da questo confronto e accettata.",
@@ -177,14 +181,14 @@ def _method(chunk, cid: str, names: dict) -> list[str]:
                          "No part proposed by this comparison is among those accepted."))
         older = count(mine) - count(own)
         if older:
-            out.append(plural(older, ("parte accettata da un confronto precedente fra le stesse campagne, con altri "
-                                      "parametri, che non sono registrati.",
-                                      "parti accettate da un confronto precedente fra le stesse campagne, con altri "
-                                      "parametri, che non sono registrati."),
-                              ("part accepted from an earlier comparison of the same campaigns with other settings, "
-                               "which are not recorded.",
-                               "parts accepted from an earlier comparison of the same campaigns with other settings, "
-                               "which are not recorded.")))
+            out.append(plural(older, ("parte accettata da un confronto precedente fra le stesse campagne, i cui "
+                                      "parametri non sono registrati.",
+                                      "parti accettate da un confronto precedente fra le stesse campagne, i cui "
+                                      "parametri non sono registrati."),
+                              ("part accepted from an earlier comparison of the same campaigns, whose settings are "
+                               "not recorded.",
+                               "parts accepted from an earlier comparison of the same campaigns, whose settings are "
+                               "not recorded.")))
     unknown = count(f for f in compared if f["id"] not in told)
     if unknown:
         out.append(plural(unknown, ("parte accettata da un confronto i cui parametri non sono registrati.",
@@ -214,23 +218,26 @@ def _method(chunk, cid: str, names: dict) -> list[str]:
     return out
 
 
-def _earlier(doc, chunk, cid: str) -> tuple[dict, int]:
-    """The earlier campaigns of the accepted parts and of the comparisons recorded, ``{id: campaign}`` by date, and how
-    many of them are no longer in the project."""
+def _earlier(doc, chunk, cid: str, stones: dict | None) -> tuple[dict, int]:
+    """The earlier campaigns of the accepted parts, of the comparisons recorded and of the ``stones`` drawn, ``{id:
+    campaign}`` by date, and how many of them are no longer in the project."""
     from .restoration import state_of
 
     wanted = [f["pair"][0] for f in records.features(chunk, cid, status="accepted") if state_of(f) and f.get("pair")]
     wanted = dict.fromkeys(wanted + [r["pair"][0] for r in records.restoration_runs(chunk, cid)])
     found = {c["id"]: c for x in doc.chunks for c in records.campaigns(x) if c["id"] in wanted}
-    return dict(sorted(found.items(), key=lambda x: str(x[1].get("date") or ""))), len(wanted) - len(found)
+    gone = len(wanted) - len(found)
+    if stones:
+        found.setdefault(stones["id"], stones)
+    return dict(sorted(found.items(), key=lambda x: str(x[1].get("date") or ""))), gone
 
 
-def text_pages(doc, chunk, cid: str, layers: list, table: dict) -> list:
-    """The figures of the pages after the drawing: ``layers`` as :func:`.restoration.overlays` gives them, ``table`` the
-    areas of :func:`.restoration.states_table`."""
+def text_pages(doc, chunk, cid: str, layers: list, table: dict, stones_eid: str | None = None, before: int = 1) -> list:
+    """The figures of the pages after the ``before`` ones of the drawing: ``layers`` as :func:`.restoration.overlays`
+    gives them for ``stones_eid``, ``table`` the areas of :func:`.restoration.states_table`."""
     from pyarchinit_photogrammetry.io.tables import number_format
 
-    from .restoration import STATES
+    from .restoration import STATES, _stones_campaign, state_of
 
     later = records.campaign(chunk, cid)
     entry = records._elevation(chunk, later["elevation"])
@@ -239,17 +246,19 @@ def text_pages(doc, chunk, cid: str, layers: list, table: dict) -> list:
     flow.paragraph(str(entry.get("name") or entry["id"]), 11, after=2.0, color=GREY)
 
     flow.heading(t("Campagne confrontate", "Campaigns compared"))
-    earlier, gone = _earlier(doc, chunk, cid)
+    stones = _stones_campaign(doc, chunk, cid, stones_eid) if any(o.key == "stones" for o in layers) else None
+    earlier, gone = _earlier(doc, chunk, cid, stones)
+    parts = [f for f in records.features(chunk, cid, status="accepted") if state_of(f)]
     which = [f"A{i}" if len(earlier) > 1 else "A" for i in range(1, len(earlier) + 1)]
-    rows = [[f"{k} - {t('precedente', 'earlier')}", c["name"], c["date"]] for k, c in zip(which, earlier.values())]
-    rows.append([f"B - {t('successiva', 'later')}", later["name"], later["date"]])
+    rows = [[f"{k} - {t('precedente', 'earlier')}", c["name"], day(c["date"])] for k, c in zip(which, earlier.values())]
+    rows.append([f"B - {t('successiva', 'later')}", later["name"], day(later["date"])])
     flow.table([t("Campagna", "Campaign"), t("Nome", "Name"), t("Data", "Date")], rows, [34.0, COLUMN - 60.0, 26.0])
     if gone:
         flow.paragraph(plural(gone, ("campagna precedente non è più nel progetto.",
                                      "campagne precedenti non sono più nel progetto."),
                               ("earlier campaign is no longer in the project.",
                                "earlier campaigns are no longer in the project.")))
-    elif not earlier:
+    elif parts and not any(f.get("pair") for f in parts) and not records.restoration_runs(chunk, cid):
         flow.paragraph(t("Le parti disegnate non indicano una campagna precedente.",
                          "The parts drawn do not name an earlier campaign."))
 
@@ -265,8 +274,9 @@ def text_pages(doc, chunk, cid: str, layers: list, table: dict) -> list:
         area = "–" if row[3] is None else num(row[3], decimals)
         if state == "hypothesis" and row[3] is not None:
             area += t(" (ipotetica)", " (hypothetical)")
-        before = " ".join(x for x in (row[4], f"({row[5]})" if row[5] and ";" not in row[5] else row[5]) if x)
-        rows.append([" / ".join(STATES[state]), row[1], "–" if row[2] is None else row[2], area, before or "–", row[8]])
+        dates = "; ".join(day(x) for x in (row[5] or "").split("; "))
+        first = " ".join(x for x in (row[4], dates and f"({dates})") if x)
+        rows.append([" / ".join(STATES[state]), row[1], "–" if row[2] is None else row[2], area, first or "–", row[8]])
     head = table["headers"]
     widths = [33.0, 13.0, 15.0, 22.0, 41.0]
     flow.heading(t("Aree per stato", "Areas by state"), keep=30.0)
@@ -283,8 +293,8 @@ def text_pages(doc, chunk, cid: str, layers: list, table: dict) -> list:
     else:
         flow.paragraph(t("Nessuna ipotesi su questo prospetto.", "No hypothesis on this elevation."))
 
-    total = len(flow.pages) + 1  # the drawing is the first
-    for i, fig in enumerate(flow.pages, 2):
+    total = len(flow.pages) + before
+    for i, fig in enumerate(flow.pages, before + 1):
         y = 10.0 / HEIGHT
         fig.text(MARGIN_MM / WIDTH, y, "pyarchinit-photogrammetry · " + t("Conservazione", "Conservation"), fontsize=6,
                  color=GREY)

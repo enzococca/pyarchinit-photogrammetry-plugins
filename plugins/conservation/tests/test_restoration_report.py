@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 import json
 import re
+import sys
+import time
 
 import pytest
 
@@ -19,6 +21,9 @@ from test_restoration_outputs import HYPOTHESIS, LOST, STATES, TOP, Z0, lost, pu
 from test_restoration_propose import BLOCK, SECOND, _moved, _pair  # noqa: E402
 
 A4 = (210.0, 297.0)
+
+
+OLDER = "1 parte accettata da un confronto precedente fra le stesse campagne, i cui parametri non sono registrati."
 
 
 def pages(path) -> list:
@@ -53,7 +58,8 @@ def test_report_two_pages_a4(tmp_path):
     # the first is the plate on an A4, vector: the same texts, the four states in the legend
     over = restoration.overlays(doc, other, b["id"])
     made = outputs.plate(other, b["id"], tmp_path / "o", formats=("pdf",), overlays=over, paper="A4")
-    assert words(found[0]) == words(pages(made["pdf"])[0])
+    assert words(found[0]) == words(pages(made["pdf"])[0]).replace("2017-05-14", "14/05/2017").replace(
+        "2024-05-14", "14/05/2024")  # the dates as that of the print
     assert all(x in words(found[0]) for x in STATES)
     # at the largest standard scale that fits
     n = made["scale"]
@@ -64,8 +70,10 @@ def test_report_two_pages_a4(tmp_path):
     assert grown[0] > A4[0] + 0.1 or grown[1] > A4[1] + 0.1  # the next one does not
     # the second: campaigns and hypotheses
     text = words(found[1])
-    for x in ("Prospetto", "Rilievo 2017", "2017-05-14", "Rilievo 2024", "2024-05-14", "USVs101"):
+    for x in ("Prospetto", "Rilievo 2017", "14/05/2017", "Rilievo 2024", "14/05/2024", "USVs101"):
         assert x in text, x
+    assert "stampata il " + time.strftime("%d/%m/%Y") in words(found[0])
+    assert not re.search(r"\d{4}-\d\d-\d\d", words(found[0]) + text)
     # the default folder is that of the other outputs
     default = restoration.restoration_report(doc, other, b["id"])
     assert default.parent == records.campaign_folder(other, b["elevation"], b["id"]) / "restauro"
@@ -102,7 +110,7 @@ def test_a_long_wall_turns_the_drawing_only(tmp_path):
     b = records.new_campaign(ch, entry["id"], date="2024-05-14")
     lost(ch, b["id"], S.box((40.0, Z0, 41.0, Z0 + 1.0)), None)
     lost(ch, b["id"], S.box((1.0, Z0, 2.0, Z0 + 1.0)), None)
-    first, second = pages(restoration.restoration_report(doc, ch, b["id"], tmp_path / "out"))
+    first, *_strips, second = pages(restoration.restoration_report(doc, ch, b["id"], tmp_path / "out"))
     assert size(first) == pytest.approx(A4[::-1], abs=0.1) and size(second) == pytest.approx(A4, abs=0.1)
     assert "Scala 1:200" in words(first)  # 1:250 upright
     made = outputs.plate(ch, b["id"], tmp_path / "o", formats=("pdf",), overlays=[], paper="A4")
@@ -191,11 +199,133 @@ def test_a_rerun_replaces_the_record(tmp_path):
     # the part accepted at the first threshold is not said to come from the second
     text = words(pages(restoration.restoration_report(doc, other, b, tmp_path / "out"))[1])
     assert "2,0 cm" in text and "1 parte proposta da questo confronto e accettata" in text
-    assert "1 parte accettata da un confronto precedente" in text
+    assert OLDER in text and "altri parametri" not in text
     # with the same settings it is
     restoration.propose_restoration(ch, a, b, other=other, threshold_cm=2.0)
     text = words(pages(restoration.restoration_report(doc, other, b, tmp_path / "out"))[1])
     assert "1 parte proposta da questo confronto e accettata" in text
+
+
+@pytest.mark.parametrize("sequence", ["back to the first threshold", "accepted before the record"])
+def test_settings_of_an_earlier_run_are_not_guessed(tmp_path, sequence):
+    """Those settings may well be the same as the last run's: the report only says that they are not recorded."""
+    doc, ch, a, other, b, got = proposed(tmp_path)
+    records.accept(other, got["restored"])
+    if sequence == "accepted before the record":
+        del other.meta["conservation"]["restoration_runs"]
+    else:
+        restoration.propose_restoration(ch, a, b, other=other, threshold_cm=2.0)
+    restoration.propose_restoration(ch, a, b, other=other)
+    text = words(pages(restoration.restoration_report(doc, other, b, tmp_path / "out"))[1])
+    assert OLDER in text and "altri parametri" not in text
+
+
+def test_the_holes_filled_are_a_setting_too(tmp_path):
+    doc, ch, a, other, b, got = proposed(tmp_path)
+    records.accept(other, got["restored"])
+    restoration.propose_restoration(ch, a, b, other=other, fill_holes_m2=0.5)
+    assert records.restoration_runs(other, b)[0]["fill_holes_m2"] == 0.5
+    assert OLDER in words(pages(restoration.restoration_report(doc, other, b, tmp_path / "out"))[1])
+
+
+def test_absent_may_be_not_surveyed(tmp_path, monkeypatch):
+    from pyarchinit_photogrammetry.gui import i18n
+
+    doc, _ch, _a, other, b, _got = proposed(tmp_path)
+    text = words(pages(restoration.restoration_report(doc, other, b, tmp_path / "out"))[1])
+    assert "c'è dove prima non c'era (o non era rilevato)" in text and "non c'è più (o non è rilevato)" in text
+    assert "larghezza minima 3 cm" in text  # 3 cells of 1 cm, more than 2 cm
+    assert "Nessuna parte restaurata o persa accettata" in text and "non indicano una campagna" not in text
+    monkeypatch.setattr(i18n, "current", lambda: "en")
+    text = words(pages(restoration.restoration_report(doc, other, b, tmp_path / "en"))[1])
+    assert "nothing was before (or was not surveyed)" in text and "no longer there (or not surveyed)" in text
+
+
+def test_the_campaign_of_the_stones_is_listed(tmp_path):
+    from test_restoration_outputs import put_stones, stones
+
+    pytest.importorskip("ppg_masonry", reason="the stones are the masonry plugin's")
+    doc, _ch, _a, other, b = wall(tmp_path)
+    entry = other.meta["elevations"][0]
+    records.new_campaign(other, entry["id"], date="2020-03-09", name="Rilievo 2020")
+    put_stones(other, entry["id"], stones()[:3])
+    text = words(pages(restoration.restoration_report(doc, other, b["id"], tmp_path / "o", entry["id"]))[1])
+    listed = text[text.index("Campagne confrontate"):text.index("Metodo")]
+    assert "Rilievo 2017 14/05/2017" in listed and "Rilievo 2020 09/03/2020" in listed
+
+
+def test_without_a_pdf_backend_only_the_report_is_missing(tmp_path, monkeypatch, caplog):
+    from ppg_conservation import report
+
+    doc, _ch, _a, other, b = wall(tmp_path)
+    with monkeypatch.context() as m:
+        m.setitem(sys.modules, "matplotlib.backends.backend_pdf", None)  # importing it fails
+        made = restoration.restoration_outputs(doc, other, b["id"], tmp_path / "out")
+    assert "report" not in made and made["xlsx"].exists() and "relazione non scritta" in caplog.text
+
+    def broken(*_a, **_k):
+        raise ImportError("something else")
+
+    monkeypatch.setattr(report, "text_pages", broken)  # any other fault is not hidden
+    with pytest.raises(ImportError, match="something else"):
+        restoration.restoration_outputs(doc, other, b["id"], tmp_path / "out2")
+
+
+# ---------------------------------------------------------------- long walls
+def long_wall(tmp_path, monkeypatch):
+    """A wall of 75 m traced on the plan, round a corner, with its stones: ``(doc, chunk, later campaign id)``."""
+    from test_restoration_outputs import put_stones, stones
+
+    monkeypatch.setattr(S, "L_A", 50.0)
+    monkeypatch.setattr(S, "L_B", 25.0)
+    doc, ch, entry = S.traced(tmp_path, 0.05)
+    a = records.new_campaign(ch, entry["id"], date="2017-05-14", name="Rilievo 2017")
+    b = records.new_campaign(ch, entry["id"], date="2024-05-14", name="Rilievo 2024")
+    put_stones(ch, entry["id"], stones(length=75.0))
+    pair = [a["id"], b["id"]]
+    restored(ch, b["id"], S.box((20.0, TOP - 0.5, 30.0, TOP)), pair)  # cut by the first strip
+    lost(ch, b["id"], S.box((70.0, Z0 + 1.0, 71.0, Z0 + 1.6)), pair)  # on the last only
+    put_hypothesis(ch, "USVs7", (5.0, TOP, 8.0, TOP + 1.0))  # on the first only
+    return doc, ch, b["id"]
+
+
+def test_a_long_wall_has_an_overview_and_strips(tmp_path, monkeypatch):
+    pytest.importorskip("ppg_masonry", reason="the stones are the masonry plugin's")
+    doc, ch, cid = long_wall(tmp_path, monkeypatch)
+    found = list(pages(restoration.restoration_report(doc, ch, cid, tmp_path / "out")))
+    strips = [p for p in found if re.search(r"Tratto \d di \d", words(p))]
+    assert found[1:4] == strips and len(found) == 5  # 75 m, 26.1 m a page at most
+    assert all(size(p) == pytest.approx(A4[::-1], abs=0.1) for p in strips)
+    assert all("Scala 1:100 " in words(p) for p in strips)
+    ranges = []
+    for i, p in enumerate(strips, 1):
+        assert f"Tratto {i} di 3" in words(p)
+        ranges.append([float(x.replace(",", ".")) for x in re.search(r"u da ([-−\d,]+) a ([\d,]+) m",
+                                                                     words(p)).groups()])
+    assert ranges[0][0] <= 0.0 and ranges[-1][1] >= 75.0
+    assert all(p[1] - q[0] == pytest.approx(0.5, abs=0.011) for p, q in zip(ranges, ranges[1:]))
+    # the states of each strip in its legend
+    states = [[x in words(p) for x in STATES] for p in strips]
+    assert states == [[True, True, False, True], [True, True, False, False], [True, False, True, False]]
+    # the overview: the whole wall, the strips marked over it
+    first = words(found[0])
+    assert "Tratti 1-3 alle pagine 2-4, scala 1:100" in first and all(x in first for x in STATES)
+    assert "pagina 5 di 5" in words(found[4]) and size(found[4]) == pytest.approx(A4, abs=0.1)
+
+
+def test_a_higher_long_wall_takes_the_next_scale(tmp_path, monkeypatch):
+    doc, ch, entry = S.face(tmp_path)
+    b = records.new_campaign(ch, entry["id"], date="2024-05-14")
+    lost(ch, b["id"], S.box((0.0, Z0, 100.0, Z0 + 15.0)), None)  # 15 m: too high for 1:100 in landscape
+    found = pages(restoration.restoration_report(doc, ch, b["id"], tmp_path / "out"))
+    strips = [p for p in found if "Tratto " in words(p)]
+    assert len(strips) == 2 and all("Scala 1:200 " in words(p) for p in strips)
+
+
+def test_a_short_wall_has_no_strips(tmp_path):
+    doc, _ch, _a, other, b = wall(tmp_path)
+    found = pages(restoration.restoration_report(doc, other, b["id"], tmp_path / "out"))
+    assert len(found) == 2 and "Tratt" not in words(found[0])
 
 
 def test_a_refused_comparison_leaves_the_record(tmp_path):

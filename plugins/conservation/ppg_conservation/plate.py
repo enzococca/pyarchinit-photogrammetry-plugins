@@ -11,12 +11,13 @@ portrait sheet for a report."""
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
 from . import records
-from .texts import lang, num, t
+from .texts import day, lang, num, t
 
 SCALES = (10, 20, 25, 50, 100, 200, 250, 500, 1000)
 SHEET = (384.0, 199.0)  # the drawing on an A3 sheet (420 x 297 mm, landscape) beside its margins and title block
@@ -30,9 +31,21 @@ LABELS = 30  # cracks with their opening printed; beyond, the widest and the oth
 LEFT = 0.40  # the share of the title block for the campaign, the legend in the rest
 SWATCH_MM, LEGEND_PT, LINE_MM = (7.0, 3.2), 5.0, 2.7  # the legend and the lines of a block as high as its texts
 HYPOTHESIS_DASH = (0, (4.0, 2.0))
-TURN_FROM = 200  # the scale of an A4 page of a report from which it is turned to landscape, if the drawing gains
+TURN_FROM = 200  # a report's A4 at this scale or smaller is turned, if the drawing gains, and followed by details
+DETAIL = 100  # the scale of the details of a long wall, the next ones where its height does not fit
+OVERLAP_M = 0.5  # m: between two consecutive strips of a long wall
 RC = {"svg.fonttype": "none", "pdf.fonttype": 42, "hatch.linewidth": 0.4}  # matplotlib's settings to save a plate
 PRINT_DPI = 200  # the orthophoto read at the pixel this resolution needs at the plate's scale
+
+
+@dataclass
+class Leaf:
+    """What the A4 pages of a report change in the plate: the dates all written as that of the print, the page turned to
+    ``landscape`` (None: from 1:``TURN_FROM``, when the drawing is larger there) and, on the strips of a long wall, its
+    ``part``: the number and how many they are."""
+
+    landscape: bool | None = None
+    part: tuple[int, int] | None = None
 
 
 def _o():
@@ -373,9 +386,9 @@ def _rows(ctx, overlays, window, style, paper: str) -> list[dict]:
     return rows
 
 
-def _campaign_texts(chunk, ctx, n, states: bool, opening: int, number: int) -> list[str]:
+def _campaign_texts(chunk, ctx, n, states: bool, opening: int, number: int, when=str) -> list[str]:
     """The lines of the title block under the name of the elevation; on a restoration elevation the campaigns compared,
-    and of the classes only those chosen."""
+    and of the classes only those chosen. ``when`` writes the dates of the campaigns."""
     from .assess import class_text
 
     c, language = ctx["campaign"], lang()
@@ -387,12 +400,13 @@ def _campaign_texts(chunk, ctx, n, states: bool, opening: int, number: int) -> l
         lines = [t("Prospetto di restauro", "Restoration elevation")]
         doc = getattr(chunk, "document", None)
         earlier = earlier_campaigns(doc, chunk, c["id"]) if doc is not None else []
-        lines += [t(f"Campagna precedente: {x['name']} del {x['date']}", f"Earlier campaign: {x['name']} of {x['date']}")
+        lines += [t(f"Campagna precedente: {x['name']} del {when(x['date'])}",
+                    f"Earlier campaign: {x['name']} of {when(x['date'])}")
                   for x in {x["id"]: x for _chunk, x in earlier}.values()]
-        lines.append(t(f"Campagna successiva: {c['name']} del {c['date']}",
-                       f"Later campaign: {c['name']} of {c['date']}"))
+        lines.append(t(f"Campagna successiva: {c['name']} del {when(c['date'])}",
+                       f"Later campaign: {c['name']} of {when(c['date'])}"))
     else:
-        lines = [t(f"Campagna: {c['name']} del {c['date']}", f"Campaign: {c['name']} of {c['date']}")]
+        lines = [t(f"Campagna: {c['name']} del {when(c['date'])}", f"Campaign: {c['name']} of {when(c['date'])}")]
     who = [x for x in (c.get("surveyor"), c.get("method")) if x]
     if who:
         lines.append(t("Rilevatore e metodo: ", "Surveyor and method: ") + " · ".join(who))
@@ -448,10 +462,9 @@ def _draw_hypotheses(ax, layers, features, per_m: float, window, taken: list) ->
 
 
 def figure(chunk, cid: str, scale: int | None = None, bounds=None, overlays=None, paper: str = "A3",
-           turn: bool = False) -> tuple:
+           leaf: Leaf | None = None) -> tuple:
     """The plate of :func:`plate` as a matplotlib figure, to be saved with the settings ``RC``, and ``{"scale", "bounds",
-    "labels", "numbers"}``. With ``turn`` an A4 whose drawing would be at 1:``TURN_FROM`` or smaller is turned to
-    landscape when the drawing is larger there."""
+    "labels", "numbers"}``. ``leaf``: an A4 page of a report, see :class:`Leaf`."""
     import matplotlib.patches as mpatches
     from matplotlib.colors import to_rgba
     from matplotlib.figure import Figure
@@ -487,25 +500,38 @@ def figure(chunk, cid: str, scale: int | None = None, bounds=None, overlays=None
         s = leg.get(code) or {"colour": "#808080", "hatch": {"mpl": "//"}}
         return s["colour"], (s.get("hatch") or {}).get("mpl") or None
 
+    title, when = entry.get("name", ""), day if leaf else str
+    listed = ctx  # what the legend tells of
+    if leaf and leaf.part:
+        title += " - " + t("Tratto {} di {}", "Part {} of {}").format(*leaf.part)
+        listed = dict(ctx, features=[f for f in ctx["features"] if _geom(f).intersects(window)])
+
+    def campaign_texts(scale, with_opening, with_number):
+        out = _campaign_texts(chunk, ctx, scale, states, with_opening, with_number, when)
+        if leaf and leaf.part:
+            out.insert(0, t(f"u da {num(u0, 2)} a {num(u1, 2)} m lungo la faccia",
+                            f"u from {num(u0, 2)} to {num(u1, 2)} m along the face"))
+        return out
+
     # the sheet: on a restoration elevation and on an A4 the title block is as high as its texts need
     title_mm, rows, sheet = TITLE_MM, None, SHEET
 
     def block(page):  # the title block of a compact sheet, and what it leaves to the drawing
         block_w = MIN_WIDTH_MM if paper == "A3" else page[0] - 2 * MARGIN_MM
-        texts = _campaign_texts(chunk, ctx, None, states, len(opening), len(shown) - len(opening))
+        texts = campaign_texts(None, len(opening), len(shown) - len(opening))
         least = TITLE_MM if paper == "A3" else TITLE_A4_MM
         grid, need = _legend_grid([r["text"] for r in rows], (1.0 - LEFT) * block_w - 3.0, least - 16.0 - 11.0)
-        name = _fit(entry.get("name", ""), LEFT * block_w - 4.0, 10, "bold")
+        name = _fit(title, LEFT * block_w - 4.0, 10, "bold")
         texts = [line for x in texts for line in _fit(x, LEFT * block_w - 4.0, 5.5)]
         title_mm = max(least, 16.0 + need + 11.0, 16.0 + 4.6 * len(name) + LINE_MM * len(texts) + 7.0)
         return block_w, grid, name, title_mm, (page[0] - 2 * MARGIN_MM, page[1] - 2 * MARGIN_MM - title_mm)
 
     if compact:
-        page = PAPERS[paper]
-        rows = _rows(ctx, overlays, window, style, paper)
+        page = PAPERS[paper][::-1] if leaf and leaf.landscape else PAPERS[paper]
+        rows = _rows(listed, overlays, window, style, paper)
         block_w, grid, name, title_mm, sheet = block(page)
     n = int(scale or choose_scale(width_m, height_m, sheet))
-    if turn and paper == "A4" and not scale and n >= TURN_FROM:
+    if leaf and leaf.landscape is None and paper == "A4" and not scale and n >= TURN_FROM:
         turned = block(page[::-1])
         if min(turned[-1]) > 0 and choose_scale(width_m, height_m, turned[-1]) < n:
             page, (block_w, grid, name, title_mm, sheet) = page[::-1], turned
@@ -636,7 +662,7 @@ def figure(chunk, cid: str, scale: int | None = None, bounds=None, overlays=None
     left = LEFT
     tb.axvline(left, color="black", lw=0.5)
     if compact:
-        texts = _campaign_texts(chunk, ctx, n, states, labels["opening"], labels["number"])
+        texts = campaign_texts(n, labels["opening"], labels["number"])
         texts = [line for x in texts for line in _fit(x, LEFT * block_w - 4.0, 5.5)]
         for i, line in enumerate(name):
             tb.text(2.0 / tb_w, 1.0 - (2.0 + 4.6 * i) / tb_h, line, fontsize=10, weight="bold", va="top",
@@ -693,12 +719,61 @@ def figure(chunk, cid: str, scale: int | None = None, bounds=None, overlays=None
             text = legend_line(vocab, code)
             tb.text(x + sw + 0.005, y + sh / 2, _wrap(text, int(col_w * tb_w / 0.95)) if cols > 1 else text,
                     fontsize=4.5, va="center", transform=tb.transAxes)
-    if any(f["kind"] == "treatment" and not (states and state_of(f)) for f in ctx["features"]):
+    if any(f["kind"] == "treatment" and not (states and state_of(f)) for f in listed["features"]):
         tb.text(left + (2.0 / tb_w if compact else 0.01), 1.6 / tb_h if compact else 0.03,
                 t("Interventi: contorno continuo = eseguito, tratteggiato = da eseguire",
                   "Treatments: solid outline = done, dashed = to be done"),
                 fontsize=4.5, transform=tb.transAxes, color="#444444")
     return fig, {"scale": n, "bounds": (u0, v0, u1, v1), "labels": labels["opening"], "numbers": labels["number"]}
+
+
+def strips(window, scale: int) -> list[tuple]:
+    """The ``window`` cut along u in as few equal windows as fit the width of an A4 in landscape at 1:``scale``, each
+    ``OVERLAP_M`` over the next."""
+    u0, v0, u1, v1 = window
+    widest = (PAPERS["A4"][1] - 2 * MARGIN_MM) * scale / 1000.0
+    n = max(1, int(np.ceil((u1 - u0 - OVERLAP_M) / (widest - OVERLAP_M) - 1e-9)))
+    step = (u1 - u0 - OVERLAP_M) / n
+    return [(u0 + i * step, v0, u1 if i == n - 1 else u0 + (i + 1) * step + OVERLAP_M, v1) for i in range(n)]
+
+
+def details(chunk, cid: str, overlays, overview: dict) -> tuple[list, list, int]:
+    """The strips of a long wall, whose drawing in one page is at 1:``TURN_FROM`` or smaller (``overview``, what
+    :func:`figure` says of it): their figures, A4 in landscape, their windows and their scale, ``DETAIL`` or the next one
+    at which the height fits; no figures when none is larger than the overview."""
+    high = overview["bounds"][3] - overview["bounds"][1]
+    for n in SCALES:
+        if overview["scale"] < TURN_FROM or not DETAIL <= n < overview["scale"]:
+            continue
+        if high * 1000.0 / n > PAPERS["A4"][0] - 2 * MARGIN_MM - TITLE_A4_MM:  # whatever the title block
+            continue
+        windows = strips(overview["bounds"], n)
+        figures = []
+        for i, w in enumerate(windows, 1):
+            fig, _made = figure(chunk, cid, n, w, overlays, "A4", Leaf(True, (i, len(windows))))
+            if fig.get_size_inches()[1] * 25.4 > PAPERS["A4"][0] + 0.1:  # its title block leaves no room
+                break
+            figures.append(fig)
+        else:
+            return figures, windows, n
+    return [], [], 0
+
+
+def mark_strips(fig, windows, scale: int, page: int) -> None:
+    """Over the drawing of ``fig`` where each of the ``windows`` drawn in detail begins and ends, with its number, and
+    the pages they are on, from ``page``."""
+    ax = fig.axes[0]
+    v1, per_mm = ax.get_ylim()[1], 1.0 / (ax.get_position().height * fig.get_size_inches()[1] * 25.4)
+    per_mm *= ax.get_ylim()[1] - ax.get_ylim()[0]  # metres for a millimetre on the sheet
+    style = {"color": "#333333", "lw": 0.6, "clip_on": False}
+    for i, (u0, _v0, u1, _v1) in enumerate(windows):
+        y = v1 + (2.0 + 1.2 * (i % 2)) * per_mm  # two heights: the ends of two strips cross
+        ax.plot([u0, u0, u1, u1], [v1 + 0.5 * per_mm, y, y, v1 + 0.5 * per_mm], gid=f"strip-{i + 1}", **style)
+        ax.text((u0 + u1) / 2.0, v1 + 3.8 * per_mm, str(i + 1), fontsize=6, ha="center", va="bottom", color="#333333")
+    n = len(windows)
+    ax.text(ax.get_xlim()[0], v1 + 7.5 * per_mm,
+            t(f"Tratti 1-{n} alle pagine {page}-{page + n - 1}, scala 1:{scale}",
+              f"Parts 1-{n} on pages {page}-{page + n - 1}, scale 1:{scale}"), fontsize=6, va="bottom", color="#333333")
 
 
 def plate(chunk, cid: str, folder=None, scale: int | None = None, formats=("svg", "pdf"), stem: str = "tavola",
