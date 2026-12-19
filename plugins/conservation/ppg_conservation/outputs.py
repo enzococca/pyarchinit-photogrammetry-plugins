@@ -8,7 +8,7 @@ campaign's: the proposals not accepted are left out of every output.
   cracks, treatments, the lines of the EN 16096 report;
 * :func:`dxf` - in the elevation's ``(u, v)`` metres: a layer per family ``DEGRADO_<FAMILY>``, ``LESIONI``,
   ``INTERVENTI``, ``NOTE``, ``BORDO``; a block per term with the attributes ``ID``, ``CODE``, ``NAME_IT``, ``NAME_EN``
-  inserted on every feature, hatches with the legend's DXF patterns;
+  inserted on every feature, hatches with the legend's DXF patterns; a restoration elevation adds its own layers;
 * :func:`geopackages` - the program's pair: the unfolded GeoPackage in ``(u, v)`` (no system, srs -1, a ``geom_world``
   WKT column) and the 3D one in the chunk's system (``engine.elevation.write_world_tables``, on the plane of the
   elevation, ``d`` = 0, as the program's drawings), tables ``degrado``, ``lesioni``, ``interventi``, ``note``;
@@ -340,6 +340,9 @@ def tables(chunk, cid: str, folder, stem: str = "tabelle") -> dict:
 
 
 # ---------------------------------------------------------------- the DXF
+DASH = 0.2  # of ezdxf's DASHED in a drawing in metres: 10 cm of line, 2 cm of gap
+
+
 def _rgb(colour: str) -> tuple[int, int, int]:
     return tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
 
@@ -364,9 +367,44 @@ def block_name(code: str) -> str:
     return "T_" + re.sub(r"[^A-Za-z0-9_]", "_", code)
 
 
-def dxf(chunk, cid: str, path) -> Path:
+def _dxf_overlay(doc, msp, overlay, height: float) -> None:
+    """A layer of a restoration elevation in the DXF: its outlines, dashed or solid, and the labels as texts."""
+    from ezdxf import colors
+
+    linetype = "DASHED" if overlay.style == "dashed" else "CONTINUOUS"
+    if overlay.layer not in doc.layers:  # the epochs of the hypotheses share theirs
+        doc.layers.add(overlay.layer, linetype=linetype).rgb = _rgb(overlay.colour)
+    attribs = {"layer": overlay.layer, "true_color": colors.rgb2int(_rgb(overlay.colour))}
+    for i, geom in enumerate(overlay.geoms):
+        parts = _parts(geom, "Polygon")
+        for poly in parts:
+            for ring in (poly.exterior, *poly.interiors):
+                msp.add_lwpolyline([(float(q[0]), float(q[1])) for q in ring.coords[:-1]], close=True,
+                                   dxfattribs=dict(attribs, linetype=linetype, ltscale=DASH))
+        if overlay.labels and parts:
+            a = _anchor(max(parts, key=lambda p: p.area))
+            msp.add_text(overlay.labels[i], height=height, dxfattribs=attribs).set_placement((a.x, a.y))
+
+
+def _dxf_heights(doc, msp, window, left: float, height: float) -> None:
+    """The height marks of the plate on the layer ``QUOTE``, left of the drawing: a line and its value in metres."""
+    from ezdxf.enums import TextEntityAlignment
+
+    from .plate import marks, marks_text
+
+    doc.layers.add("QUOTE", color=8)
+    values = marks(window[1], window[3])
+    for v, text in zip(values, marks_text(values)):
+        msp.add_line((left - 10 * height, v), (left - 2 * height, v), dxfattribs={"layer": "QUOTE"})
+        msp.add_text(text, height=height, dxfattribs={"layer": "QUOTE"}).set_placement(
+            (left - 11 * height, v), align=TextEntityAlignment.MIDDLE_RIGHT)
+
+
+def dxf(chunk, cid: str, path, overlays=None) -> Path:
     """The campaign's drawing in the elevation's ``(u, v)`` metres (see the module): outlines, hatches with the
-    legend's DXF patterns, a block per term inserted on every feature with its attributes."""
+    legend's DXF patterns, a block per term inserted on every feature with its attributes. With the ``overlays`` of a
+    restoration elevation (:func:`.restoration.overlays`) also the layers ``ORIGINALE_PIETRE`` (under the features) and
+    ``IPOTESI`` (dashed, over them), and ``QUOTE`` with the height marks when ``v`` is the height."""
     import ezdxf
     from ezdxf import colors
     from shapely.geometry import box
@@ -391,6 +429,9 @@ def dxf(chunk, cid: str, path) -> Path:
         for i, tag in enumerate(("ID", "CODE", "NAME_IT", "NAME_EN")):
             blk.add_attdef(tag, insert=(height / 2, -i * height * 1.2), text="",
                            dxfattribs={"height": height, "flags": 0 if tag in ("CODE",) else 1})
+    for overlay in overlays or []:
+        if overlay.key != "hypotheses":
+            _dxf_overlay(doc, msp, overlay, height)
     for f in _order(ctx):
         g = _geom(f)
         layer = dxf_layer(vocab, f)
@@ -424,6 +465,15 @@ def dxf(chunk, cid: str, path) -> Path:
     border = box(*bounds_of(chunk, entry))
     msp.add_lwpolyline([tuple(map(float, q)) for q in np.asarray(border.exterior.coords)[:-1]], close=True,
                        dxfattribs={"layer": "BORDO"})
+    if overlays is not None:
+        from .plate import frame
+
+        if entry.get("v_is_height"):
+            window = frame(chunk, cid, overlays=overlays)
+            _dxf_heights(doc, msp, window, min(window[0], border.bounds[0]), height)
+        for overlay in overlays:
+            if overlay.key == "hypotheses":
+                _dxf_overlay(doc, msp, overlay, height)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(path)

@@ -13,11 +13,17 @@ the work is refused as the comparison refuses it.
 to accept, correct or discard.
 
 :func:`hypothesis_outlines` draws the reconstructive hypotheses (the virtual proxies, from the blender-em plugin when it
-is there) on an elevation, as outlines."""
+is there) on an elevation, as outlines.
+
+:func:`overlays` gives what a restoration elevation draws beside the accepted features of the later campaign: the stones
+of the earlier one (from the masonry plugin when it is there) and the hypotheses. :func:`restoration_outputs` writes the
+plate, the DXF and the table of the four states - original, restored, lost, hypothesis."""
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -35,6 +41,14 @@ MIN_OUTLINE = 1e-6  # m2: a smaller piece of an outline is the rounding
 AXIS = 1e-3  # of the radius of a cylinder: nearer than this to its axis a point has no place along the wall
 SAME = 1e-3  # m: two outlines this near everywhere are copies of one hypothesis
 SAME_AREA = 1e-3  # or differing by less than this share of their area
+# the four states of a restoration elevation, in the order of its legend and table: Italian, English
+STATES = {"original": ("Originale", "Original"), "restored": ("Restaurato", "Restored"), "lost": ("Perso", "Lost"),
+          "hypothesis": ("Ipotesi", "Hypothesis")}
+STONE_COLOUR = "#1a1a1a"
+HYPOTHESIS_COLOUR = "#1a1aff"  # of the hypotheses with no epoch, or whose epoch has no colour
+SPARE_COLOURS = ("#e60000", "#7a00cc", "#d97700", "#006400", "#8c564b", "#b8006b", "#5b7f00", "#4d4d4d")
+COLOUR_DISTANCE = 50.0  # in RGB: two nearer colours are taken one for the other on paper
+LIGHTEST = 0.85  # luminance: a lighter line is lost on the paper
 MIN_WIDTH = 0.02  # m (at least 3 cells): a narrower strip is the two surveys a few mm apart along an edge
 
 
@@ -489,4 +503,215 @@ def hypothesis_outlines(doc, chunk, entry: dict) -> list[dict]:
             LOG.warning(t("ipotesi dal chunk locale «%s», non verificato che il suo sistema sia quello di «%s»: %s",
                           "hypotheses from the local chunk «%s», not checked that its frame is the one of «%s»: %s"),
                         c.label, chunk.label, ", ".join(names))
+    return out
+
+
+# ---------------------------------------------------------------- the four states drawn
+@dataclass
+class Overlay:
+    """A layer drawn beside the campaign's features: ``geoms`` in ``(u, v)`` with their ``labels`` (one each, or None),
+    outlined in ``colour`` and never filled. The stones go under the features, the hypotheses over everything."""
+
+    key: str  # "stones" or "hypotheses"
+    geoms: list
+    labels: list[str] | None
+    colour: str
+    style: str  # "solid" or "dashed"
+    layer: str  # of the DXF: "ORIGINALE_PIETRE" or "IPOTESI"
+    legend_it: str
+    legend_en: str
+
+
+def state_of(feature: dict) -> str | None:
+    """``"restored"`` for a treatment with the pair of campaigns it comes from, ``"lost"`` for a loss, else None."""
+    if feature["kind"] == "loss":
+        return "lost"
+    return "restored" if feature["kind"] == "treatment" and feature.get("pair") else None
+
+
+def _state_polygons(features: list, state: str) -> list:
+    from shapely import wkt
+
+    return _parts(wkt.loads(f["geometry"]) for f in features if state_of(f) == state)
+
+
+def earlier_campaigns(doc, chunk, cid: str, features=None) -> list[tuple]:
+    """The earlier campaigns the restored and lost parts accepted in ``cid`` come from (those of ``features`` when
+    given), the most recent first: ``(chunk, campaign)``, looked for in all the chunks of ``doc``. A campaign copied with
+    its chunk is given once for each chunk; one that is no longer there is said in the log."""
+    features = records.features(chunk, cid, status="accepted") if features is None else features
+    out = []
+    for first in dict.fromkeys(f["pair"][0] for f in features if state_of(f) and f.get("pair")):
+        found = [(c, x) for c in doc.chunks for x in records.campaigns(c) if x["id"] == first]
+        if not found:
+            LOG.warning(t("la campagna precedente %s non è più nel progetto",
+                          "the earlier campaign %s is no longer in the project"), first)
+        out += found
+    return sorted(out, key=lambda x: str(x[1].get("date") or ""), reverse=True)
+
+
+def _same_wall(chunk, entry: dict, other, other_entry: dict) -> bool:
+    """Whether ``(u, v)`` are the same place on the two elevations (their bounds may differ)."""
+    anywhere = [0.0, 0.0, 0.0, 0.0]
+    return same_system(chunk, other) and same_frame(dict(entry, bounds=anywhere), dict(other_entry, bounds=anywhere))
+
+
+def _original_stones(doc, chunk, cid: str, entry: dict, stones_eid: str | None) -> list:
+    """The stones of the earlier campaign's elevation (of ``stones_eid`` when given), [] with the reason in the log."""
+    if stones_eid is not None:
+        wanted, name = [(c, stones_eid) for c in doc.chunks], stones_eid
+    else:
+        earlier = earlier_campaigns(doc, chunk, cid)
+        if not earlier:
+            LOG.info(t("nessuna pietra originale: le parti accettate non dicono da quale campagna precedente vengono",
+                       "no original stones: the accepted parts do not say which earlier campaign they come from"))
+            return []
+        latest = earlier[0][1]
+        if len({c["id"] for _c, c in earlier}) > 1:
+            LOG.info(t("più campagne precedenti: le pietre sono quelle della più recente, «%s» del %s",
+                       "several earlier campaigns: the stones are those of the most recent, «%s» of %s"),
+                     latest["name"], latest["date"])
+        wanted, name = [(c, x["elevation"]) for c, x in earlier if x["id"] == latest["id"]], latest["name"]
+    try:
+        from ppg_masonry.stones import face_stones
+    except ImportError:
+        LOG.info(t("nessuna pietra originale: il plugin murature non è installato",
+                   "no original stones: the masonry plugin is not installed"))
+        return []
+    places = [(c, e) for c, eid in wanted for e in c.meta.get("elevations") or [] if e.get("id") == eid]
+    fit = [(c, e) for c, e in places if _same_wall(chunk, entry, c, e)]
+    if places and not fit:
+        LOG.warning(t("pietre di «%s» non disegnate: il loro prospetto non ha lo stesso piano, la stessa risoluzione, la "
+                      "stessa profondità e lo stesso sistema di «%s»",
+                      "stones of «%s» not drawn: their elevation does not have the plane, resolution, depth and system "
+                      "of «%s»"), name, entry.get("name") or entry["id"])
+        return []
+    for c, e in fit:  # a chunk copied without its drawings has none
+        stones = face_stones(c, e["id"])
+        if stones:
+            return stones
+    LOG.info(t("nessuna pietra disegnata sul prospetto di «%s»", "no stones drawn on the elevation of «%s»"), name)
+    return []
+
+
+def _hex(colour) -> str | None:
+    """``#rrggbb`` of an epoch's colour that can be seen on paper, else None."""
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(colour or "")):
+        return None
+    r, g, b = _rgb(colour)
+    return str(colour).lower() if (0.299 * r + 0.587 * g + 0.114 * b) / 255.0 <= LIGHTEST else None
+
+
+def _rgb(colour: str) -> tuple:
+    return tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def _own_colour(wanted: str, taken: list) -> str:
+    """``wanted``, or when a colour ``taken`` is too near it the first spare one that is not (the farthest of them when
+    all are); the colour is added to ``taken``."""
+    def apart(colour):
+        return min((float(np.linalg.norm(np.subtract(_rgb(colour), _rgb(x)))) for x in taken), default=np.inf)
+
+    wheel = [f"#{r:02x}{g:02x}{b:02x}" for r in (0, 90, 180) for g in (0, 90, 180) for b in (0, 90, 180)]
+    choices = [wanted, *SPARE_COLOURS, *wheel]
+    colour = next((c for c in choices if apart(c) >= COLOUR_DISTANCE), None) or max(choices, key=apart)
+    taken.append(colour)
+    return colour
+
+
+def overlays(doc, chunk, cid: str, stones_eid: str | None = None) -> list[Overlay]:
+    """What the restoration elevation of ``cid``, the later campaign, draws beside its accepted features: the original
+    stones, then the hypotheses (see :func:`hypothesis_outlines`), one layer for each epoch with a colour and one for
+    the rest. A layer with nothing in it is left out.
+
+    The stones are those the masonry plugin keeps with the elevation of the earlier campaign - the first of the ``pair``
+    of the restored and lost parts, the most recent when there are several - or with the elevation ``stones_eid`` of any
+    chunk of ``doc``. They are drawn only when that elevation has the frame of the campaign's. No layer takes a colour
+    the campaign's legend uses, or one that could be mistaken for it: an epoch's colour is then changed, said in the
+    log."""
+    from .vocabulary import legend
+
+    entry = records._elevation(chunk, records.campaign(chunk, cid)["elevation"])
+    leg = legend(chunk)
+    codes = {RESTORED[1], LOST[1], *(f["code"] for f in records.features(chunk, cid, status="accepted"))}
+    taken = [leg[c]["colour"] for c in sorted(codes) if c in leg]
+    out = []
+    stones = _original_stones(doc, chunk, cid, entry, stones_eid)
+    if stones:
+        out.append(Overlay("stones", stones, None, _own_colour(STONE_COLOUR, taken), "solid", "ORIGINALE_PIETRE",
+                           f"{STATES['original'][0]} (pietre)", f"{STATES['original'][1]} (stones)"))
+    groups: dict = {}  # the epochs with a colour; None the rest
+    for h in hypothesis_outlines(doc, chunk, entry):
+        colour = _hex(h["colour"]) if h["epoch"] else None
+        groups.setdefault(h["epoch"] if colour else None, {"colour": colour, "found": []})["found"].append(h)
+    it, en = STATES["hypothesis"]
+    for epoch, group in sorted(groups.items(), key=lambda x: x[0] is None):  # stable: the epochs as they come
+        wanted = group["colour"] or HYPOTHESIS_COLOUR
+        colour = _own_colour(wanted, taken)
+        if epoch and colour != wanted:
+            LOG.info(t("epoca «%s»: il suo colore %s si confonde con un altro della tavola, disegnata in %s",
+                       "epoch «%s»: its colour %s could be mistaken for another of the plate, drawn in %s"),
+                     epoch, wanted, colour)
+        labels = [f"{h['name']} ({h['epoch']})" if h["epoch"] else str(h["name"]) for h in group["found"]]
+        more = f": {epoch}" if epoch else ""
+        out.append(Overlay("hypotheses", [h["outline"] for h in group["found"]], labels, colour, "dashed", "IPOTESI",
+                           it + more, en + more))
+    return out
+
+
+def states_table(doc, chunk, cid: str, layers: list[Overlay]) -> dict:
+    """The sheet of the areas, ``{"headers", "rows"}``: a row for each of the four states. The parts of a state that
+    overlap count once in its area; there is no total, the area of a hypothesis being hypothetical."""
+    from shapely.ops import unary_union
+
+    features = records.features(chunk, cid, status="accepted")
+    later = records.campaign(chunk, cid)
+    polygons = {"original": _parts(g for o in layers if o.key == "stones" for g in o.geoms),
+                "restored": _state_polygons(features, "restored"), "lost": _state_polygons(features, "lost"),
+                "hypothesis": _parts(g for o in layers if o.key == "hypotheses" for g in o.geoms)}
+    notes = {"original": t("pietre della campagna precedente, giunti esclusi; comprese quelle poi perse o coperte",
+                           "stones of the earlier campaign, without the joints; those lost or covered since included"),
+             "restored": "", "lost": "",
+             "hypothesis": t("area ipotetica: non misurata sul muro e non sommata ad alcun totale",
+                             "hypothetical area: not measured on the wall and not added to any total")}
+    none = {"original": t("nessuna pietra disegnata", "no stones drawn"),
+            "restored": t("nessuna parte accettata", "no accepted part"),
+            "lost": t("nessuna parte accettata", "no accepted part"),
+            "hypothesis": t("nessuna ipotesi su questo prospetto", "no hypothesis on this elevation")}
+    rows = []
+    for state, names in STATES.items():
+        found = polygons[state]
+        before, after = [], []
+        if state in ("restored", "lost") and found:
+            pairs = earlier_campaigns(doc, chunk, cid, [f for f in features if state_of(f) == state])
+            before, after = list({c["id"]: c for _chunk, c in pairs}.values()), [later]
+        rows.append([t(*names), len(found), len(found) if state == "original" else None,
+                     round(float(unary_union(found).area), 4) if found else None,
+                     *("; ".join(str(c.get(key) or "") for c in group) for group in (before, after)
+                       for key in ("name", "date")),
+                     notes[state] if found else none[state]])
+    return {"headers": [t("Stato", "State"), t("Parti", "Parts"), t("Pietre", "Stones"), t("Area (m²)", "Area (m²)"),
+                        t("Campagna precedente", "Earlier campaign"), t("Data precedente", "Earlier date"),
+                        t("Campagna successiva", "Later campaign"), t("Data successiva", "Later date"),
+                        t("Note", "Notes")], "rows": rows}
+
+
+def restoration_outputs(doc, chunk, cid: str, folder=None, scale: int | None = None) -> dict:
+    """The restoration elevation of the later campaign ``cid`` in ``folder`` (default ``restauro`` in the campaign's
+    folder): the A3 plate, the DXF and the table of the states. Returns the paths ``{"svg", "pdf", "dxf", "xlsx"}``
+    (``"png"`` for the plate when matplotlib cannot write vector files here)."""
+    from pyarchinit_photogrammetry.io.tables import write_xlsx
+
+    from . import outputs
+
+    c = records.campaign(chunk, cid)
+    folder = Path(folder) if folder else records.campaign_folder(chunk, c["elevation"], cid) / "restauro"
+    folder.mkdir(parents=True, exist_ok=True)
+    layers = overlays(doc, chunk, cid)
+    stem = f"{outputs._stem(outputs._context(chunk, cid))}_{t('restauro', 'restoration')}"
+    made = outputs.plate(chunk, cid, folder, scale, stem=stem, overlays=layers)
+    out = {k: made[k] for k in ("svg", "pdf", "png") if k in made}
+    out["dxf"] = outputs.dxf(chunk, cid, folder / f"{stem}.dxf", overlays=layers)
+    out["xlsx"] = write_xlsx(folder / f"{stem}.xlsx", {t("Stati", "States"): states_table(doc, chunk, cid, layers)},
+                             title=c["name"])
     return out
