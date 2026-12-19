@@ -1,6 +1,6 @@
 # Conservation
 
-A plugin of [pyarchinit-photogrammetry](https://github.com/enzococca/pyarchinit-photogrammetry) (1.7.1 or later):
+A plugin of [pyarchinit-photogrammetry](https://github.com/enzococca/pyarchinit-photogrammetry) (1.7.8 or later):
 decay mapping on the program's elevations.
 
 * **Vocabulary**: the terms of the ICOMOS-ISCS *Illustrated glossary on stone deterioration patterns* (2008) are the
@@ -38,6 +38,11 @@ decay mapping on the program's elevations.
   `<elevation>/compare_<A>_<B>/`. The two chunks must already be aligned by the program (*Allinea chunk*): the plugin
   checks it (markers on both faces within 1 cm, else a phase-correlation shift of the orthophotos under 2 px) and
   refuses otherwise, writing nothing.
+* **Restoration elevations** (0.5.0, program 1.7.8): on one drawing of a wall the original stones (the *Masonry*
+  plugin's, on the earlier survey), the parts restored and those lost between two surveys in two aligned chunks, and the
+  reconstructive hypotheses as dashed outlines (with their epochs from *Blender and EMtools* 0.5.0). *Restoration:
+  propose* finds the restored and lost parts from the two reliefs, as proposals to accept or discard; *Restoration
+  elevation* writes the A3 plate, a DXF with a layer per state, the table of the areas and an A4 report with its method.
 
 * **Web site** (0.2.0, program 1.10.0 or later): when the program builds the web site of a survey (*File > Export >
   Web site*, `ppg web build`), the layer *Decay* on the plan (the areas of decay coloured with the project's legend, a

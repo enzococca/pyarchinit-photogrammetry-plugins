@@ -337,6 +337,11 @@ epochs, their colours and the type, number and area of the units go to the site:
 with no em.json linked (or one that cannot be read) is published as before; what EMtools sent live is not
 used. On an older program the plugin works as 0.1.3 did.
 
+### On the restoration elevations
+
+Since 0.5.0 the *Conservation* plugin (0.5.0) reads the hypotheses of the chunk, with the epochs of the em.json linked to
+it, and draws them as dashed outlines on its restoration elevations. Blender does not need to be open.
+
 ### The looks of the hypotheses
 
 Version 0.4.0 needs pyarchinit-photogrammetry 2.4.0, whose web site can show an accepted hypothesis as it looks in

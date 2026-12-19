@@ -16,9 +16,8 @@ env:
   # masonry are ray cast by Open3D as in the app; without it the program falls back to trimesh's rays, which is far
   # slower and has twice brought the runner down
   PPG_APP_MASONRY: "pyarchinit-photogrammetry[gui,postgis,bim,mesh]>=1.7.0"
-  # conservation needs 1.7.1 (engine.elevation.bounds_of), with bim and mesh as masonry: from GitHub main until 1.7.1
-  # is on PyPI, then switch to "pyarchinit-photogrammetry[gui,postgis,bim,mesh]>=1.7.1"
-  PPG_APP_CONSERVATION: "pyarchinit-photogrammetry[gui,postgis,bim,mesh]>=1.7.1"
+  # conservation needs 1.7.8 (gui.i18n.engine), with bim and mesh as masonry
+  PPG_APP_CONSERVATION: "pyarchinit-photogrammetry[gui,postgis,bim,mesh]>=1.7.8"
   # architecture: bim and mesh, with masonry and conservation beside it, for the test of the three plugins in the IFC
   # of the project (it runs with a program 2.2.0 or later, it skips with an older one)
   PPG_APP_ARCHITECTURE: "pyarchinit-photogrammetry[gui,postgis,bim,mesh]>=1.7.1"
