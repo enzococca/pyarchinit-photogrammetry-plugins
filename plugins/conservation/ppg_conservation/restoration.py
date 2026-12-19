@@ -7,7 +7,9 @@ with :func:`.compare.ensure_elevation`) on the union of their bounds, on the fra
 earlier one, and their reliefs are read cell by cell: :class:`Grids` holds which cells each face covers (a finite
 relief) and the later face minus the earlier in cm, positive where the later stands out towards the viewer. The two
 surveys must be in the same system: :func:`.compare.check_alignment` decides, on the two elevations of the grid, and
-the work is refused as the comparison refuses it.
+the work is refused as the comparison refuses it - unless the operator accepts an alignment that could not be verified
+(two surveys years apart of a wall since rebuilt, with no marker in common): how far the two reliefs agree
+(:func:`agreement`) is measured for that decision, and the data are never moved.
 
 :func:`propose_restoration` turns the grids into proposals of restored parts (treatments) and of losses, for the user
 to accept, correct or discard.
@@ -22,6 +24,7 @@ the A4 pages for a report."""
 from __future__ import annotations
 
 import logging
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,7 +53,18 @@ HYPOTHESIS_COLOUR = "#1a1aff"  # of the hypotheses with no epoch, or whose epoch
 SPARE_COLOURS = ("#e60000", "#7a00cc", "#d97700", "#006400", "#8c564b", "#b8006b", "#5b7f00", "#4d4d4d")
 COLOUR_DISTANCE = 50.0  # in RGB: two nearer colours are taken one for the other on paper
 LIGHTEST = 0.85  # luminance: a lighter line is lost on the paper
+NEAR_CM = 25.0  # cm: farther apart than this, the two faces are a change of the wall and not the gap of the surveys
 MIN_WIDTH = 0.02  # m (at least 3 cells): a narrower strip is the two surveys a few mm apart along an edge
+
+
+class Unverified(NotReady):
+    """The alignment of the two surveys was not verified on the markers or the orthophotos: ``alignment`` what
+    :func:`.compare.check_alignment` found, ``agreement`` what the two reliefs say (:func:`agreement`). The work can go on
+    with ``unverified=True``, when the operator accepts it."""
+
+    def __init__(self, message: str, alignment: dict, agreement: dict):
+        super().__init__(message)
+        self.alignment, self.agreement = alignment, agreement
 
 
 @dataclass
@@ -60,7 +74,8 @@ class Grids:
     ``(u0, v0, u1, v1)``, the union of the two faces, ``resolution`` (m) and ``origin`` the ``(u, v)`` of the top left
     corner of the first cell: the program lays its grids on multiples of the resolution, so that corner is up to a cell
     outside ``(u0, v1)``, and the last row and column may pass the bounds too; ``entry_a`` / ``entry_b`` the elevations
-    of the two chunks on that grid; ``alignment`` what :func:`.compare.check_alignment` found."""
+    of the two chunks on that grid; ``alignment`` what :func:`.compare.check_alignment` found, ``agreement`` how far
+    the two reliefs agree (:func:`agreement`)."""
 
     diff_cm: np.ndarray
     present_a: np.ndarray
@@ -71,6 +86,7 @@ class Grids:
     entry_a: dict
     entry_b: dict
     alignment: dict | None = None
+    agreement: dict | None = None
 
 
 def union_bounds(entry_a: dict, entry_b: dict) -> tuple[float, float, float, float]:
@@ -108,11 +124,36 @@ def _origin(entry: dict) -> tuple[float, float]:
     return float(u0), float(v1)
 
 
-def restoration_grids(chunk, cid_a: str, cid_b: str, other=None, progress=None) -> Grids:
+def agreement(diff_cm: np.ndarray) -> dict:
+    """How far two faces agree where the wall did not change: over the cells both cover that are less than ``NEAR_CM``
+    apart, the median of the difference (``median_cm``) and its robust spread (``spread_cm``: 1.4826 times the median
+    absolute deviation), None without any; ``share`` the part of the common cells they are."""
+    common = diff_cm[np.isfinite(diff_cm)].astype(np.float64)
+    near = common[np.abs(common) < NEAR_CM]
+    if not near.size:
+        return {"median_cm": None, "spread_cm": None, "share": 0.0}
+    median = float(np.median(near))
+    return {"median_cm": median, "spread_cm": float(1.4826 * np.median(np.abs(near - median))),
+            "share": float(near.size / common.size)}
+
+
+def advised_threshold(found: dict) -> float | None:
+    """The least threshold (cm, to the mm above) that leaves out the gap of two surveys :func:`agreement` measured: the
+    median, whatever its side, and twice the spread; None when nothing was measured."""
+    if found.get("median_cm") is None:
+        return None
+    return math.ceil((abs(found["median_cm"]) + 2.0 * found["spread_cm"]) * 10.0 - 1e-6) / 10.0
+
+
+def restoration_grids(chunk, cid_a: str, cid_b: str, other=None, progress=None, unverified: bool = False) -> Grids:
     """Campaign ``cid_a`` of ``chunk`` (the earlier) and campaign ``cid_b`` of ``other`` (the later; default
     ``chunk``) on one grid covering both faces: see the module. The two elevations must share frame, resolution,
     depth band and kind (their bounds may differ); NotReady otherwise, and when the surveys are not aligned (the
-    elevations on the union are made first when the bounds differ - derived products, as the comparison's)."""
+    elevations on the union are made first when the bounds differ - derived products, as the comparison's).
+
+    An alignment not verified on the markers or the orthophotos is refused as :class:`Unverified`, with what the two
+    reliefs say; ``unverified=True`` goes on all the same (``alignment["ok"]`` stays False), on the data as they are. Two
+    different systems are always refused."""
     from pyarchinit_photogrammetry.core.progress import as_progress
 
     progress = as_progress(progress)
@@ -136,7 +177,7 @@ def restoration_grids(chunk, cid_a: str, cid_b: str, other=None, progress=None) 
     grid_b = grid_a if other is chunk else ensure_elevation(other, template, progress.sub(0.4, 0.4))
     progress(0.8, t("Verifica dell'allineamento", "Checking the alignment"))
     alignment = check_alignment(chunk, grid_a, other, grid_b)
-    if not alignment["ok"]:
+    if not alignment["ok"] and alignment["method"] not in ("markers", "phase"):
         raise NotReady(alignment["message"])
     progress(0.9, t("Rilievi delle due facce", "Reliefs of the two faces"))
     ra, tra, sa = _relief(chunk, grid_a)
@@ -158,11 +199,18 @@ def restoration_grids(chunk, cid_a: str, cid_b: str, other=None, progress=None) 
     if abs(tra.c - u0) > res / 100 or abs(tra.f - v1) > res / 100:
         raise NotReady(t("La griglia del prospetto non corrisponde più al suo piano: rifai il prospetto.",
                          "The grid of the elevation no longer matches its plane: make the elevation again."))
+    agreed = agreement(diff)
+    if not alignment["ok"]:
+        if not unverified:
+            raise Unverified(alignment["message"], alignment, agreed)
+        LOG.warning("conservation: alignment of %s / %s not verified (%s), accepted by the operator: %s", cid_a, cid_b,
+                    alignment["method"], agreed)
     bounds = tuple(float(x) for x in union)
     progress(1.0, t("Facce sulla stessa griglia", "Faces on one grid"))
     LOG.info("conservation: faces of %s / %s on one grid %s", cid_a, cid_b, bounds)
     return Grids(diff_cm=diff, present_a=present_a, present_b=present_b, bounds=bounds, resolution=res,
-                 origin=(float(tra.c), float(tra.f)), entry_a=grid_a, entry_b=grid_b, alignment=alignment)
+                 origin=(float(tra.c), float(tra.f)), entry_a=grid_a, entry_b=grid_b,
+                 alignment=alignment, agreement=agreed)
 
 
 def _window(resolution: float) -> int:
@@ -232,7 +280,8 @@ def _accepted(chunk, cid: str, kind: str, pair: list) -> list:
 
 
 def propose_restoration(chunk, cid_a: str, cid_b: str, other=None, threshold_cm: float = 3.0,
-                        min_area_m2: float = 0.02, fill_holes_m2: float = 0.05, progress=None) -> dict:
+                        min_area_m2: float = 0.02, fill_holes_m2: float = 0.05, progress=None,
+                        unverified: bool = False) -> dict:
     """The parts restored and lost between campaign ``cid_a`` of ``chunk`` (the earlier) and campaign ``cid_b`` of
     ``other`` (the later; default ``chunk``), as proposals of ``cid_b``: ``{"restored": [fid], "lost": [fid]}``.
 
@@ -252,8 +301,11 @@ def propose_restoration(chunk, cid_a: str, cid_b: str, other=None, threshold_cm:
     restored part drawn by hand has no pair, so the same part can be proposed again. Nothing changes in the records when
     the grids are refused (NotReady, see :func:`restoration_grids`).
 
-    The settings and the alignment found are kept with the later campaign, in place of those of the last run on the same
-    pair (:func:`.records.restoration_runs`): the report states them."""
+    Two surveys whose alignment is not verified are refused (:class:`Unverified`) unless ``unverified``, which the
+    operator accepts knowing how far the reliefs agree (:func:`advised_threshold` is the threshold to use then).
+
+    The settings, the alignment found and the agreement of the reliefs are kept with the later campaign, in place of
+    those of the last run on the same pair (:func:`.records.restoration_runs`): the report states them."""
     from rasterio.features import geometry_mask
     from rasterio.transform import from_origin
     from shapely.geometry import box
@@ -268,7 +320,7 @@ def propose_restoration(chunk, cid_a: str, cid_b: str, other=None, threshold_cm:
                            f"the threshold is a positive number of centimetres, not {threshold_cm!r}"))
     progress = as_progress(progress)
     other = chunk if other is None else other
-    g = restoration_grids(chunk, cid_a, cid_b, other=other, progress=progress.sub(0.0, 0.8))
+    g = restoration_grids(chunk, cid_a, cid_b, other=other, progress=progress.sub(0.0, 0.8), unverified=unverified)
     progress(0.8, t("Parti restaurate e perse", "Restored and lost parts"))
     pair = [cid_a, cid_b]
     transform = from_origin(*g.origin, g.resolution, g.resolution)
@@ -317,7 +369,8 @@ def propose_restoration(chunk, cid_a: str, cid_b: str, other=None, threshold_cm:
     run = {"pair": pair, "threshold_cm": threshold, "min_area_m2": float(min_area_m2),
            "fill_holes_m2": float(fill_holes_m2), "min_width_m": _window(g.resolution) * g.resolution,
            "resolution": g.resolution,
-           "alignment": {k: v for k, v in g.alignment.items() if k != "message"}, "date": records._now(),
+           "alignment": {k: v for k, v in g.alignment.items() if k != "message"}, "agreement": g.agreement,
+           "date": records._now(),
            "proposals": out["restored"] + out["lost"]}
     last = next((r for r in records.restoration_runs(other, cid_b) if r["pair"] == pair), None)
     if last and all(last.get(k) == run[k] for k in ("threshold_cm", "min_area_m2", "fill_holes_m2", "min_width_m",

@@ -43,6 +43,9 @@ decay mapping on the program's elevations.
   reconstructive hypotheses as dashed outlines (with their epochs from *Blender and EMtools* 0.5.0). *Restoration:
   propose* finds the restored and lost parts from the two reliefs, as proposals to accept or discard; *Restoration
   elevation* writes the A3 plate, a DXF with a layer per state, the table of the areas and an A4 report with its method.
+  When the alignment of the two surveys cannot be verified (years apart, no marker in common, the wall rebuilt) the plugin
+  says how far the two reliefs agree and the threshold that takes, and goes on only if the operator accepts it: the report
+  states it.
 
 * **Web site** (0.2.0, program 1.10.0 or later): when the program builds the web site of a survey (*File > Export >
   Web site*, `ppg web build`), the layer *Decay* on the plan (the areas of decay coloured with the project's legend, a

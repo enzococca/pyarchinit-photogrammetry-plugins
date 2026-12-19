@@ -131,31 +131,140 @@ def do_propose(plugin) -> None:
             f"earlier one, “{a['name']}” ({a['date']}): swap them."))
     threshold = float(v["threshold"])
     before = plugin._snapshot(later)
-    plugin.context.run(t("Conservazione: parti restaurate e perse", "Conservation: restored and lost parts"),
-                       _readable(lambda progress: _propose(first, cid_a, later, cid_b, threshold, progress)),
-                       lambda out: plugin._guarded(proposed, plugin, later, b, before, threshold, out))
+
+    def start(threshold: float, kept: Kept | None = None) -> bool:
+        def work(progress):
+            return _propose(first, cid_a, later, cid_b, threshold, progress, kept)
+
+        return plugin.context.run(
+            t("Conservazione: parti restaurate e perse", "Conservation: restored and lost parts"), _readable(work),
+            lambda out: plugin._guarded(answered, out, threshold)) is not False
+
+    def answered(out: dict, threshold: float) -> None:
+        if "unverified" not in out:
+            proposed(plugin, later, b, before, threshold, out)
+            return
+        kept, started = out["kept"], False
+        try:
+            accepted = ask_unverified(plugin, out["unverified"], threshold)
+            started = accepted is not None and start(accepted, kept)
+        finally:
+            if not started:
+                kept.clear()
+
+    start(threshold)
 
 
-def _propose(first, cid_a: str, later, cid_b: str, threshold: float, progress) -> dict:
-    """The proposals. The elevations made on the union of the two faces go again, however the work ends: they would show
-    beside the user's with the same name, and a later run would read the relief of a model made again since."""
-    from pyarchinit_photogrammetry.engine.elevation import remove_elevation
+class Kept:
+    """The elevations a run makes on the union of the two faces, taken away when the work ends: they would show beside
+    the user's with the same name, and a later run would read the relief of a model made again since. While the user is
+    asked whether to go on they are set aside, out of the project, so that they are not built twice."""
 
-    from .restoration import propose_restoration
+    def __init__(self, chunks):
+        self.there = [(ch, self._ids(ch)) for ch in chunks]
+        self.aside: list = []
 
-    def ids(ch) -> set:  # a build stopped half way has its folder only
+    @staticmethod
+    def _ids(ch) -> set:  # a build stopped half way has its folder only
         folder = ch.data_dir / "elevations"
         return {e["id"] for e in ch.meta.get("elevations") or []} | \
             ({p.name for p in folder.iterdir() if p.is_dir()} if folder.is_dir() else set())
 
-    there = [(ch, ids(ch)) for ch in (first, later)]
-    try:
-        return propose_restoration(first, cid_a, cid_b, other=later, threshold_cm=threshold, progress=progress)
-    finally:
-        for ch, known in there:
-            for eid in ids(ch) - known:
+    def set_aside(self) -> None:
+        for ch, known in self.there:
+            entries = ch.meta.get("elevations") or []
+            self.aside.append((ch, [e for e in entries if e["id"] not in known]))
+            ch.meta["elevations"] = [e for e in entries if e["id"] in known]
+
+    def put_back(self) -> None:
+        for ch, entries in self.aside:
+            ch.meta["elevations"] = [*(ch.meta.get("elevations") or []), *entries]
+        self.aside = []
+
+    def clear(self) -> None:
+        from pyarchinit_photogrammetry.engine.elevation import remove_elevation
+
+        for ch, known in self.there:
+            for eid in self._ids(ch) - known:
                 if not remove_elevation(ch, eid):
                     shutil.rmtree(ch.data_dir / "elevations" / eid, ignore_errors=True)
+
+
+def _propose(first, cid_a: str, later, cid_b: str, threshold: float, progress, kept: Kept | None = None) -> dict:
+    """The proposals; ``{"unverified", "kept"}`` when the alignment was not verified and the user must say whether to go
+    on: ``kept`` then makes the second run, the alignment accepted, on the same elevations. Ended in any other way, the
+    work leaves none of them."""
+    from .restoration import Unverified, propose_restoration
+
+    accepted = kept is not None
+    kept = kept or Kept((first, later))
+    asked = False
+    try:
+        kept.put_back()
+        return propose_restoration(first, cid_a, cid_b, other=later, threshold_cm=threshold, progress=progress,
+                                   unverified=accepted)
+    except Unverified as exc:
+        kept.set_aside()
+        asked = True
+        return {"unverified": exc, "kept": kept}
+    finally:
+        if not asked:
+            kept.clear()
+
+
+def ask_unverified(plugin, found, threshold: float) -> float | None:
+    """Whether to go on although the alignment was not verified (``found``: the engine's :class:`.restoration.Unverified`):
+    what the check says, how far the two reliefs agree, the threshold that takes. The threshold to use, None to stop."""
+    from PySide6.QtWidgets import QDialog, QDialogButtonBox
+
+    from pyarchinit_photogrammetry.gui.dialogs import Field, ParamDialog
+
+    from .restoration import NEAR_CM, advised_threshold
+
+    measured, advised = found.agreement, advised_threshold(found.agreement)
+    near, chosen = num(NEAR_CM, 0), num(threshold, 1)
+    text, fields = [str(found)], []
+    if advised is None:
+        text.append(t(f"Dove entrambi i rilievi vedono il muro, le due facce distano ovunque {near} cm o più: non c'è una "
+                      "parte rimasta uguale che dica se i rilievi combaciano.",
+                      f"Where both surveys see the wall the two faces are {near} cm or more apart everywhere: no part "
+                      "left as it was tells whether the surveys match."))
+    else:
+        median, spread = num(measured["median_cm"], 1), num(measured["spread_cm"], 1)
+        share, least = num(100 * measured["share"], 0), num(advised, 1)
+        text.append(t(f"Dove le due facce distano meno di {near} cm ({share} % delle celle in comune) la successiva è a "
+                      f"{median} cm dalla precedente (mediana; positivo verso chi guarda), con una "
+                      f"dispersione di {spread} cm.",
+                      f"Where the two faces are less than {near} cm apart ({share} % of the cells in common) the later "
+                      f"one is {median} cm from the earlier (median; positive towards the viewer), with a "
+                      f"spread of {spread} cm."))
+        advice = t(f"Con questi scarti serve una soglia di almeno {least} cm (|mediana| + 2 × dispersione)",
+                   f"With these gaps a threshold of at least {least} cm is needed (|median| + 2 × spread)")
+        if threshold < advised:
+            text.append(advice + t(f": con {chosen} cm molte proposte sarebbero solo lo scarto fra i rilievi.",
+                                   f": with {chosen} cm many proposals would only be the gap between the surveys."))
+            fields.append(Field("threshold", t("Soglia", "Threshold"), threshold, choices=[
+                (threshold, t(f"{chosen} cm (scelta)", f"{chosen} cm (chosen)")),
+                (advised, t(f"{least} cm (consigliata)", f"{least} cm (advised)"))]))
+        else:
+            text.append(advice + t(f": quella scelta, {chosen} cm, basta.", f": the one chosen, {chosen} cm, is enough."))
+    text.append(t("Se continui, i rilievi non vengono spostati e la relazione scrive che l'allineamento non è stato "
+                  "verificato e che il confronto è stato accettato dall'operatore.",
+                  "If you continue, the surveys are not moved and the report states that the alignment was not verified "
+                  "and that the operator accepted the comparison."))
+    dialog = ParamDialog(t("Allineamento non verificato", "Alignment not verified"), fields, plugin.context.window,
+                         "\n\n".join(text))
+    box = dialog.findChild(QDialogButtonBox)
+    go, stop = (box.button(x) for x in (QDialogButtonBox.StandardButton.Ok, QDialogButtonBox.StandardButton.Cancel))
+    go.setText(t("Continua senza verifica", "Continue without verification"))
+    stop.setText(t("Annulla", "Cancel"))
+    go.setAutoDefault(False)
+    go.setDefault(False)
+    stop.setDefault(True)
+    stop.setFocus()
+    if dialog.exec() != QDialog.DialogCode.Accepted:
+        return None
+    return float(dialog.values()["threshold"]) if fields else threshold
 
 
 def proposed(plugin, chunk, c: dict, before, threshold: float, out: dict) -> None:

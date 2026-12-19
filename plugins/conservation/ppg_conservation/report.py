@@ -5,7 +5,7 @@ one page to the next: a row of a table is never cut, and its head comes again.""
 from __future__ import annotations
 
 from . import records
-from .compare import MARKER_TOLERANCE, PHASE_TOLERANCE
+from .compare import MARKER_TOLERANCE, PHASE_MIN_RESPONSE, PHASE_TOLERANCE
 from .plate import HYPOTHESIS_DASH, MARGIN_MM, PAPERS, _fit
 from .texts import day, num, plural, t
 
@@ -136,6 +136,54 @@ def _alignment(a: dict) -> str:
              f"shift {px} pixels, {cm} cm (limit {limit} pixels).")
 
 
+def _accepted(run: dict) -> str:
+    """The alignment of a comparison made although it was not verified: that the operator accepted it, what the check
+    found, how far the two reliefs agree, the threshold."""
+    from .restoration import NEAR_CM
+
+    a, measured = run["alignment"], run.get("agreement") or {}
+    if a.get("method") == "markers":
+        n, gap, limit = int(a["markers"]), num(a["shift_m"] * 100, 1), num(MARKER_TOLERANCE * 100, 0)
+        seen = plural(n, ("marker visto", "marker visti"), ("marker", "markers"))
+        found = t(f"{seen} sulle due facce: scarto massimo {gap} cm, oltre il limite di {limit} cm.",
+                  f"{seen} seen on both faces: largest gap {gap} cm, over the limit of {limit} cm.")
+    elif a.get("shift_px") is None:
+        found = t("nessun marker in comune, e le ortofoto hanno troppo poco in comune per la correlazione di fase.",
+                  "no marker in common, and the orthophotos have too little in common for the phase correlation.")
+    elif a.get("response") is not None and a["response"] < PHASE_MIN_RESPONSE:
+        response, limit = num(a["response"], 3), num(PHASE_MIN_RESPONSE, 2)
+        found = t(f"nessun marker in comune, e la correlazione di fase delle ortofoto è troppo debole ({response}; "
+                  f"minimo {limit}).",
+                  f"no marker in common, and the phase correlation of the orthophotos is too weak ({response}; least "
+                  f"{limit}).")
+    else:
+        px, cm, limit = num(a["shift_px"], 1), num(a["shift_m"] * 100, 1), num(PHASE_TOLERANCE, 0)
+        found = t(f"nessun marker in comune, e per correlazione di fase le ortofoto sono spostate di {px} pixel, {cm} cm, "
+                  f"oltre il limite di {limit} pixel.",
+                  f"no marker in common, and by phase correlation the orthophotos are {px} pixels, {cm} cm apart, over "
+                  f"the limit of {limit} pixels.")
+    text = t("L'allineamento dei due rilievi NON è stato verificato: il confronto è stato accettato dall'operatore. Esito "
+             "della verifica: ",
+             "The alignment of the two surveys was NOT verified: the comparison was accepted by the operator. Outcome of "
+             "the check: ") + found + " "
+    near = num(NEAR_CM, 0)
+    if measured.get("median_cm") is not None:
+        median, spread = num(measured["median_cm"], 1), num(measured["spread_cm"], 1)
+        share = num(100 * measured["share"], 0)
+        text += t(f"Nelle celle rilevate da entrambi e distanti meno di {near} cm ({share} % di quelle in comune) la "
+                  f"faccia successiva è a {median} cm dalla precedente (mediana; positivo verso chi guarda), con una "
+                  f"dispersione di {spread} cm (1,4826 volte lo scarto assoluto mediano). ",
+                  f"In the cells both surveyed and less than {near} cm apart ({share} % of those in common) the later "
+                  f"face is {median} cm from the earlier one (median; positive towards the viewer), with a spread of "
+                  f"{spread} cm (1.4826 times the median absolute deviation). ")
+    elif measured:
+        text += t(f"Nessuna cella rilevata da entrambi è distante meno di {near} cm. ",
+                  f"No cell both surveyed is less than {near} cm apart. ")
+    cm = _exact(run["threshold_cm"], 1)
+    return text + t(f"I rilievi non sono stati spostati. Soglia usata: {cm} cm.",
+                    f"The surveys were not moved. Threshold used: {cm} cm.")
+
+
 def _method(chunk, cid: str, names: dict) -> list[str]:
     """The paragraphs of the method: each comparison recorded, with its settings, and where the accepted parts come
     from; ``names``: the earlier campaigns by id."""
@@ -170,7 +218,7 @@ def _method(chunk, cid: str, names: dict) -> list[str]:
             f"before (or was not surveyed), is proposed as restored; what lies at least {cm} cm further back, or is no "
             f"longer there (or not surveyed), as lost. Least area of a part: {_exact(run['min_area_m2'], 2)} "
             f"m²{narrow}."))
-        out.append(_alignment(run["alignment"]))
+        out.append(_accepted(run) if run["alignment"].get("ok") is False else _alignment(run["alignment"]))
         if count(own):
             out.append(plural(count(own), ("parte proposta da questo confronto e accettata.",
                                            "parti proposte da questo confronto e accettate."),

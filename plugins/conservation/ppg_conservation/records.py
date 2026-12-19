@@ -171,7 +171,9 @@ def remove_campaign(chunk, cid: str, files: bool = True) -> None:
 def restoration_runs(chunk, cid: str) -> list[dict]:
     """The comparisons the restored and lost parts of the campaign ``cid`` were proposed from, the last of each pair of
     campaigns: ``{"pair", "threshold_cm", "min_area_m2", "fill_holes_m2", "min_width_m", "resolution" (m), "alignment"
-    (what check_alignment gave, but its message), "date", "proposals" (the ids of the features)}``; [] in a project older than this record."""
+    (what check_alignment gave, but its message; ``ok`` False: not verified, accepted by the operator), "agreement" (how
+    far the two reliefs agree, :func:`.restoration.agreement`; missing in older records), "date", "proposals" (the ids of
+    the features)}``; [] in a project older than this record."""
     found = (chunk.meta.get("conservation") or {}).get("restoration_runs") or []
     return [r for r in found if r["pair"][1] == cid]
 

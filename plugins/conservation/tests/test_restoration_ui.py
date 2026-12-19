@@ -16,6 +16,7 @@ import conservation_samples as S  # noqa: E402
 from ppg_conservation import compare, records, restoration  # noqa: E402
 from test_restoration_outputs import put_stones, stones  # noqa: E402
 from test_restoration_propose import _inside, _relief  # noqa: E402
+from test_restoration_unverified import repaint  # noqa: E402
 
 Z0 = S.Z0
 RAISED = (1.0, Z0 + 1.0, 2.0, Z0 + 1.6)
@@ -57,13 +58,13 @@ def bench(request, tmp_path, monkeypatch):
         S.put_marker(c, "T2", 3.0, Z0 + 2.5)
     plugin = ConservationPlugin()
     b = SimpleNamespace(w=w, doc=doc, ch=ch, entry=entry, other=other, built=built, errors=errors, plugin=plugin,
-                        said=[], asked=[], chosen=[], opened=[], fill=lambda dialog: None, answer=ACCEPTED,
-                        pick=lambda options: 0)
+                        patch=monkeypatch, said=[], asked=[], chosen=[], opened=[], fill=lambda dialog: None,
+                        answer=ACCEPTED, pick=lambda options: 0)
 
     def run_dialog(dialog):
         b.asked.append(dialog)
         b.fill(dialog)
-        return b.answer
+        return b.answer(dialog) if callable(b.answer) else b.answer
 
     def choose(text, options):
         b.chosen.append((text, options))
@@ -297,8 +298,9 @@ def test_errors_are_readable(bench, monkeypatch):
     _taller(b)
     before = copy.deepcopy((b.ch.meta, b.other.meta))
     b.ch.markers[0].position = b.ch.to_internal((S.WORLD + [1.2, 0.0, 0.5])[None])[0]  # 20 cm away
+    b.answer = lambda dialog: REJECTED if _is_question(dialog) else ACCEPTED
     b.request("restoration")
-    assert "Allinea chunk" in b.said[-1]
+    assert "Allinea chunk" in _text(b.asked[-1]) and b.said == []
     assert (b.ch.meta, b.other.meta) == before  # the elevations made for a refused work go too
     b.ch._drop_product("model")
     b.request("restoration")
@@ -318,6 +320,160 @@ def test_errors_are_readable(bench, monkeypatch):
     monkeypatch.setattr(restoration, "restoration_outputs", broken)
     b.request("restoration_outputs")
     assert b.said[-1] == "Il lavoro non è riuscito: singular matrix"
+
+
+def _is_question(dialog):
+    return "verificato" in dialog.windowTitle()
+
+
+def _text(dialog):
+    from PySide6.QtWidgets import QLabel
+
+    return "\n".join(x.text() for x in dialog.findChildren(QLabel))
+
+
+def _buttons(dialog):
+    from PySide6.QtWidgets import QPushButton
+
+    return {x.text(): x for x in dialog.findChildren(QPushButton)}
+
+
+def _years_apart(b):
+    """Two surveys nothing ties: the bounds of the elevations different, no marker, another face on the orthophoto, the
+    later one 3 cm back with a noise of 5 cm and a part 30 cm forward. The elevations built are counted in ``b.built_now``."""
+    from pyarchinit_photogrammetry.engine import elevation
+
+    first, second = _taller(b)
+    rng = np.random.default_rng(5)
+    plain = elevation.build_elevation
+    b.built_now = []
+
+    def build(chunk, *args, **kwargs):
+        entry = plain(chunk, *args, **kwargs)
+        b.built_now.append(entry["id"])
+        repaint(chunk, entry, seed=5)
+        if chunk is b.other:
+            _rebuilt(b.other, entry)
+        return entry
+
+    def _rebuilt(chunk, entry):
+        def change(d, u, v):
+            d += -0.03 + rng.normal(0.0, 0.05, d.shape)
+            d[_inside(u, v, RAISED)] += 0.30
+        _relief(chunk, entry, change)
+        repaint(chunk, entry)
+
+    b.ch.markers.clear()
+    b.other.markers.clear()
+    _rebuilt(b.other, next(e for e in b.other.meta["elevations"] if e["id"] == second["elevation"]))
+    b.patch.setattr(elevation, "build_elevation", build)
+    return first, second
+
+
+def _state(b):
+    return copy.deepcopy([(c.meta, _folders(c)) for c in (b.ch, b.other)])
+
+
+def test_unverified_is_asked_and_cancelled(bench):
+    b = bench
+    _years_apart(b)
+    before, entries, seen = _state(b), len(b.w.history.entries), []
+
+    def look(dialog):
+        if not _is_question(dialog):
+            return
+        dialog.show()
+        buttons = _buttons(dialog)
+        assert set(buttons) == {"Continua senza verifica", "Annulla"}
+        assert buttons["Annulla"].isDefault() and not buttons["Continua senza verifica"].isDefault()
+        assert not buttons["Continua senza verifica"].autoDefault()
+        dialog.hide()
+        seen.append([c.meta["elevations"] for c in (b.ch, b.other)] == [m["elevations"] for m, _f in before])
+
+    b.fill = look
+    b.answer = lambda dialog: REJECTED if _is_question(dialog) else ACCEPTED
+    b.request("restoration")
+    text = _text(b.asked[-1])
+    assert "troppo debole" in text and "-2,9 cm" in text and "5,1 cm" in text and "13," in text and "3,0 cm" in text
+    assert seen == [True]  # the project is as it was while the question waits too
+    assert b.said == [] and _state(b) == before and len(b.w.history.entries) == entries and len(b.built_now) == 1
+
+
+def test_unverified_accepted_with_the_advised_threshold(bench):
+    b = bench
+    _first, second = _years_apart(b)
+    before = _state(b)
+
+    def take(dialog):
+        if _is_question(dialog):
+            widget = dialog.widgets["threshold"][1]
+            assert widget.currentData() == 3.0 and widget.count() == 2
+            widget.setCurrentIndex(1)
+
+    b.fill = take
+    b.request("restoration")
+    assert len(b.built_now) == 1 and len(b.asked) == 2  # the elevation on the union built once, asked once
+    run, = records.restoration_runs(b.other, second["id"])
+    assert run["threshold_cm"] == pytest.approx(13.0, abs=0.5) and run["alignment"]["ok"] is False
+    f, = records.features(b.other, second["id"], status="proposed")
+    assert restoration.state_of(f) == "restored" and "1 parte restaurata" in b.said[-1]
+    assert [_folders(c) for c in (b.ch, b.other)] == [x for _m, x in before]
+    assert [c.meta["elevations"] for c in (b.ch, b.other)] == [m["elevations"] for m, _x in before]
+    b.w.history.undo()
+    assert records.features(b.other) == [] and _state(b)[0] == before[0]
+
+
+def test_a_threshold_high_enough_is_not_discussed(bench):
+    b = bench
+    _first, second = _years_apart(b)
+
+    def fill(dialog):
+        if _is_question(dialog):
+            assert not dialog.widgets and "20,0 cm" in _text(dialog)
+        else:
+            _set(dialog, "threshold", 20.0)
+
+    b.fill = fill
+    b.request("restoration")
+    run, = records.restoration_runs(b.other, second["id"])
+    assert run["threshold_cm"] == 20.0
+
+
+def test_the_accepted_work_cancelled_leaves_no_change(bench):
+    b = bench
+    _years_apart(b)
+    before = _state(b)
+    real = restoration.propose_restoration
+
+    def stopped(*args, unverified=False, **kwargs):
+        if unverified:
+            b.w.runner.task.cancel()
+        return real(*args, unverified=unverified, **kwargs)
+
+    b.patch.setattr(restoration, "propose_restoration", stopped)
+    b.request("restoration")
+    assert len(b.asked) == 2 and b.said == [] and _state(b) == before
+    run = b.plugin.context.run  # another work in the way of the second one
+    b.patch.setattr(b.plugin.context, "run", lambda *args: False if len(b.asked) == 4 else run(*args))
+    b.request("restoration")
+    assert len(b.asked) == 4 and _state(b) == before
+
+
+def test_the_question_in_english(bench, monkeypatch):
+    from ppg_conservation import restoration_ui, texts
+
+    monkeypatch.setattr(texts, "lang", lambda: "en")
+    b = bench
+    exc = restoration.Unverified("The check.", {"ok": False, "method": "phase"},
+                                 {"median_cm": -3.0, "spread_cm": 5.0, "share": 0.84})
+    assert restoration_ui.ask_unverified(b.plugin, exc, 3.0) == 3.0
+    dialog = b.asked[-1]
+    assert dialog.windowTitle() == "Alignment not verified" and "Continue without verification" in _buttons(dialog)
+    text = _text(dialog)
+    assert "The check." in text and "median" in text and "threshold of at least" in text
+    exc.agreement = {"median_cm": None, "spread_cm": None, "share": 0.0}
+    assert restoration_ui.ask_unverified(b.plugin, exc, 3.0) == 3.0
+    assert "None" not in _text(b.asked[-1]) and not b.asked[-1].widgets
 
 
 def test_outputs_cancelled_end_as_cancelled(bench, monkeypatch):

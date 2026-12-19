@@ -46,7 +46,10 @@ la mappatura del degrado sui prospetti del programma.
   *Murature*, sul rilievo precedente), le parti restaurate e quelle perse fra due rilievi in due chunk allineati, e le
   ipotesi ricostruttive come contorni tratteggiati (con le epoche da *Blender ed EMtools* 0.5.0). *Restauro: proponi*
   trova le parti restaurate e perse dai due rilievi, come proposte da accettare o scartare; *Prospetto di restauro*
-  scrive la tavola A3, un DXF con un layer per stato, la tabella delle aree e una relazione A4 con il metodo.
+  scrive la tavola A3, un DXF con un layer per stato, la tabella delle aree e una relazione A4 con il metodo. Se
+  l'allineamento dei due rilievi non si può verificare (a distanza di anni, senza marker in comune, il muro rifatto) il
+  plugin dice quanto i due rilievi concordano e quale soglia serve, e va avanti solo se l'operatore lo accetta: la
+  relazione lo scrive.
 
 * **Sito web** (0.2.0, programma 1.10.0 o successivo): quando il programma costruisce il sito web di un rilievo
   (*File > Esporta > Sito web*, `ppg web build`), il livello *Degrado* sulla pianta (le aree di degrado con i colori
