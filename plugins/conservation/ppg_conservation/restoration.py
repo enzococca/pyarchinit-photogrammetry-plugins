@@ -33,6 +33,8 @@ LOST = ("loss", "LOSS.MATERIAL")
 SNAP = 5  # decimals of the projected vertices (m): the two sides of a solid fall on one line
 MIN_OUTLINE = 1e-6  # m2: a smaller piece of an outline is the rounding
 AXIS = 1e-3  # of the radius of a cylinder: nearer than this to its axis a point has no place along the wall
+SAME = 1e-3  # m: two outlines this near everywhere are copies of one hypothesis
+SAME_AREA = 1e-3  # or differing by less than this share of their area
 MIN_WIDTH = 0.02  # m (at least 3 cells): a narrower strip is the two surveys a few mm apart along an edge
 
 
@@ -320,25 +322,84 @@ def _coords(frame, points: np.ndarray) -> np.ndarray:
     return uvd
 
 
-def _projected(frame, vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
-    """The triangles of a mesh on ``frame``, ``(N, 3, 3)`` of ``(u, v, d)``, without those that have no projection.
+def _heights(frame, points: np.ndarray) -> np.ndarray:
+    """``v`` of the points on a frame that wraps, also where they have no ``u``."""
+    return points[:, 2] if frame.kind == "path" else (points - frame.centre) @ frame.axis
+
+
+def _projected(frame, vertices: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The triangles of a mesh on ``frame``, ``(N, 3, 3)`` of ``(u, v, d)``, and the corners in the world, ``(M, 3, 3)``,
+    of those left out because they have no projection.
 
     On a frame that wraps, a straight edge may join two places far apart along the wall: across the seam of a cylinder,
     or half way between two walls of a room, where the nearest one changes. The middle of such an edge does not fall
     half way between its ends: when it misses by more than half the length of the edge the triangle is left out, else it
-    would draw a band over everything between the two places."""
+    would draw a band over everything between the two places. The triangles at one height are not counted as left out:
+    they are lines on the elevation."""
     tri = _coords(frame, vertices)[faces]
     ok = np.isfinite(tri).all(axis=(1, 2))
-    tri, faces = tri[ok], faces[ok]
-    if frame.kind == "plane" or not len(tri):
-        return tri
-    ok = np.ones(len(tri), bool)
-    for i, j in ((0, 1), (1, 2), (2, 0)):
-        a, b = vertices[faces[:, i]], vertices[faces[:, j]]
-        middle = _coords(frame, (a + b) / 2.0)[:, 0]
-        miss = np.abs(middle - (tri[:, i, 0] + tri[:, j, 0]) / 2.0)
-        ok &= miss <= np.linalg.norm(b - a, axis=1) / 2.0 + 1e-9  # False for NaN
-    return tri[ok]
+    if frame.kind != "plane":
+        for i, j in ((0, 1), (1, 2), (2, 0)):
+            a, b = vertices[faces[:, i]], vertices[faces[:, j]]
+            middle = _coords(frame, (a + b) / 2.0)[:, 0]
+            miss = np.abs(middle - (tri[:, i, 0] + tri[:, j, 0]) / 2.0)
+            ok &= miss <= np.linalg.norm(b - a, axis=1) / 2.0 + 1e-9  # False for NaN
+    lost = vertices[faces[~ok]]
+    lost = lost[np.isfinite(lost).all(axis=(1, 2))]
+    if frame.kind != "plane" and len(lost):
+        lost = lost[np.ptp(_heights(frame, lost.reshape(-1, 3)).reshape(-1, 3), axis=1) > 10.0 ** -SNAP]
+    return tri[ok], lost
+
+
+def _lost_here(frame, lost: np.ndarray, bounds) -> np.ndarray:
+    """The depths of the triangles ``lost`` (world corners) on the elevation, within ``u0``-``u1`` and above ``v0``, at
+    points spread over each; empty when none has a place there."""
+    if not len(lost):
+        return np.zeros(0)
+    u0, v0, u1, _v1 = bounds
+    n = 8 if len(lost) <= 20_000 else 2  # a triangle of a heavy mesh is small
+    w = np.array([(i, j, n - i - j) for i in range(n + 1) for j in range(n + 1 - i)], np.float64) / n
+    u, v, d = _coords(frame, np.einsum("pk,tkx->tpx", w, lost).reshape(-1, 3)).T
+    return d[(u > u0) & (u < u1) & (v > v0)]  # False for NaN
+
+
+def _cut(tri: np.ndarray, axis: int, limit: float, sign: float) -> np.ndarray:
+    """The triangles ``(N, 3, 3)`` cut at ``limit`` of the coordinate ``axis``: what is above it (``sign`` 1) or below
+    (-1), as triangles, the other coordinates interpolated along the edges."""
+    side = sign * (tri[..., axis] - limit)
+    inside = side >= 0
+    count = inside.sum(axis=1)
+    out = [tri[count == 3]]
+    for k in (1, 2):
+        rows = count == k
+        alone = (inside[rows] if k == 1 else ~inside[rows]).argmax(axis=1)  # the vertex on its own side
+        order = (alone[:, None] + np.arange(3)) % 3
+        p, q = np.take_along_axis(tri[rows], order[..., None], 1), np.take_along_axis(side[rows], order, 1)
+        a, b, c = p[:, 0], p[:, 1], p[:, 2]
+        ab = a + (q[:, 0] / (q[:, 0] - q[:, 1]))[:, None] * (b - a)
+        ac = a + (q[:, 0] / (q[:, 0] - q[:, 2]))[:, None] * (c - a)
+        out += [np.stack([a, ab, ac], 1)] if k == 1 else [np.stack([ab, b, c], 1), np.stack([ab, c, ac], 1)]
+    return np.concatenate(out)
+
+
+def _depths(tri: np.ndarray, bounds) -> np.ndarray:
+    """The depths at the corners of what of the triangles ``tri`` is within ``u0``-``u1`` and above ``v0`` of ``bounds``:
+    the least and the greatest are those of the surface there. What only touches a limit does not count."""
+    u0, v0, u1, _v1 = bounds
+    u, v, least = tri[..., 0], tri[..., 1], 10.0 ** -SNAP
+    tri = tri[(u.max(axis=1) > u0 + least) & (u.min(axis=1) < u1 - least) & (v.max(axis=1) > v0 + least)]
+    for axis, limit, sign in ((0, u0, 1.0), (0, u1, -1.0), (1, v0, 1.0)):
+        tri = _cut(tri, axis, limit, sign)
+    return tri[..., 2].ravel()
+
+
+def _same_outline(a, b) -> bool:
+    """Whether two outlines are of one hypothesis copied."""
+    import shapely
+
+    if shapely.equals_exact(a.normalize(), b.normalize(), SAME):
+        return True
+    return a.symmetric_difference(b).area < SAME_AREA * max(a.area, b.area)
 
 
 def _outline(tri: np.ndarray, bounds):
@@ -360,25 +421,35 @@ def _outline(tri: np.ndarray, bounds):
 
 
 def hypothesis_outlines(doc, chunk, entry: dict) -> list[dict]:
-    """The reconstructive hypotheses on the elevation ``entry`` of ``chunk``: ``{"name", "epoch", "colour", "outline"}``,
-    the outline a Polygon or a MultiPolygon in ``(u, v)`` metres.
+    """The reconstructive hypotheses on the elevation ``entry`` of ``chunk``: ``{"name", "epoch", "colour", "outline",
+    "chunk"}``, the outline a Polygon or a MultiPolygon in ``(u, v)`` metres, ``chunk`` the label of the chunk it is from.
 
-    They come from every chunk of ``doc`` in the same system as ``chunk`` (the others are left out); the epoch and its
-    colour are None without the blender-em plugin or an em.json. A hypothesis is of this wall when its mesh, where it
-    projects on the frame, meets the depth band of the elevation. The outline is cut at the two ends and at the foot of
-    the elevation, never above: what is rebuilt over the wall as it stands is the point of the drawing. A mesh that
-    cannot be read is left out, with a warning in the log."""
+    They come from ``chunk``, then from every other chunk of ``doc`` in the same system (the rest are left out; those of
+    another local chunk are said in the log, since nothing tells whether two local frames agree). One copied into several
+    chunks - the same name, epoch and outline - is given once. The epoch and its colour are None without the blender-em
+    plugin or an em.json.
+
+    A hypothesis is of this wall when its part within the two ends and above the foot of the elevation meets the depth
+    band. The outline is cut there too, never above: what is rebuilt over the wall as it stands is the point of the
+    drawing. A mesh that cannot be read is left out, and the triangles that have no projection (see :func:`_projected`)
+    are missing from the outline, with a warning in the log."""
     import trimesh
 
+    from pyarchinit_photogrammetry.core.crs import is_local
     from pyarchinit_photogrammetry.engine.elevation import bounds_of, frame_from_dict
 
     frame, bounds = frame_from_dict(entry["frame"]), bounds_of(chunk, entry)
     low, high = entry.get("depth") or (None, None)
     low, high = -np.inf if low is None else float(low), np.inf if high is None else float(high)
+
+    def in_band(d) -> bool:
+        return len(d) > 0 and d.min() <= high and d.max() >= low
+
     out = []
-    for c in doc.chunks:
+    for c in sorted(doc.chunks, key=lambda c: c is not chunk):  # the chunk's own first, the others in their order
         if not same_system(chunk, c):
             continue
+        names = []
         for h in _hypotheses(c):
             try:
                 mesh = trimesh.load(str(h["mesh"]), force="mesh", process=False)
@@ -389,10 +460,29 @@ def hypothesis_outlines(doc, chunk, entry: dict) -> list[dict]:
                 LOG.warning(t("ipotesi «%s» di «%s» saltata: %s non leggibile (%s)",
                               "hypothesis «%s» of «%s» left out: %s not readable (%s)"), h["name"], c.label, h["mesh"], exc)
                 continue
-            tri = _projected(frame, vertices, faces)
-            if not len(tri) or tri[..., 2].min() > high or tri[..., 2].max() < low:
+            tri, lost = _projected(frame, vertices, faces)
+            missing = _lost_here(frame, lost, bounds)
+            outline = _outline(tri, bounds) if in_band(_depths(tri, bounds)) else None
+            if outline is None:
+                if in_band(missing):
+                    LOG.warning(t("ipotesi «%s» di «%s»: non si disegna, le sue facce su questo prospetto non hanno una "
+                                  "proiezione (attraversano la giunzione dello sviluppo o toccano l'asse)",
+                                  "hypothesis «%s» of «%s»: not drawn, its faces on this elevation have no projection "
+                                  "(they cross the seam of the development or touch the axis)"), h["name"], c.label)
                 continue
-            outline = _outline(tri, bounds)
-            if outline is not None:
-                out.append({"name": h["name"], "epoch": h["epoch"], "colour": h["colour"], "outline": outline})
+            if any(o["name"] == h["name"] and o["epoch"] == h["epoch"] and _same_outline(o["outline"], outline)
+                   for o in out):
+                continue
+            if len(missing):
+                LOG.warning(t("ipotesi «%s» di «%s»: contorno incompleto, alcune facce non hanno una proiezione su questo "
+                              "prospetto (attraversano la giunzione dello sviluppo o toccano l'asse)",
+                              "hypothesis «%s» of «%s»: incomplete outline, some faces have no projection on this "
+                              "elevation (they cross the seam of the development or touch the axis)"), h["name"], c.label)
+            names.append(h["name"])
+            out.append({"name": h["name"], "epoch": h["epoch"], "colour": h["colour"], "outline": outline,
+                        "chunk": c.label})
+        if names and c is not chunk and is_local(c.crs):
+            LOG.warning(t("ipotesi dal chunk locale «%s», non verificato che il suo sistema sia quello di «%s»: %s",
+                          "hypotheses from the local chunk «%s», not checked that its frame is the one of «%s»: %s"),
+                        c.label, chunk.label, ", ".join(names))
     return out

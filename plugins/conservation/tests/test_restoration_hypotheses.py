@@ -56,8 +56,8 @@ def test_box_projects_to_rectangle(tmp_path):
     _put(ch, "USVs101", _box(1.0, Z0 + 1.0, 2.5, Z0 + 2.0))
     ch.meta["proxies"].append({**ch.meta["proxies"][0], "name": "US7", "tipo": "US", "virtual": False})  # measured
     found = hypothesis_outlines(doc, ch, entry)
-    assert len(found) == 1 and set(found[0]) == {"name", "epoch", "colour", "outline"}
-    assert found[0]["name"] == "USVs101"
+    assert len(found) == 1 and set(found[0]) == {"name", "epoch", "colour", "outline", "chunk"}
+    assert found[0]["name"] == "USVs101" and found[0]["chunk"] == ch.label
     _is(found[0]["outline"], (1.0, Z0 + 1.0, 2.5, Z0 + 2.0))
 
 
@@ -67,6 +67,33 @@ def test_hypothesis_of_another_wall_is_left_out(tmp_path):
     _put(ch, "USVs102", _box(1.0, Z0, 2.0, Z0 + 2.0, d0=2.0, d1=3.0))  # in front
     _put(ch, "USVs103", _box(1.0, Z0, 2.0, Z0 + 2.0, d0=-1.0, d1=-0.4))  # into the band from behind
     assert [h["name"] for h in hypothesis_outlines(doc, ch, entry)] == ["USVs103"]
+
+
+def _oblique(u0, d0, u1, d1, v0, v1):
+    """A wall seen from above as the line from ``(u0, d0)`` to ``(u1, d1)``: two triangles, coarse on purpose."""
+    x, y = S.WORLD[:2]
+    p = [[x + u0, y - d0, v0], [x + u1, y - d1, v0], [x + u1, y - d1, v1], [x + u0, y - d0, v1]]
+    return trimesh.Trimesh(p, [[0, 1, 2], [0, 2, 3]], process=False)
+
+
+def test_the_depth_is_that_of_the_part_on_the_elevation(tmp_path):
+    doc, ch, entry = S.face(tmp_path)  # u from 0 to 6, the depth band (-0.5, 0.5)
+    _put(ch, "USVs101", _oblique(-1.0, -4.7, 13.0, -0.2, Z0, Z0 + 2.0))  # in the band only past the end
+    _put(ch, "USVs102", _oblique(-8.0, 0.0, 14.0, -22.0, Z0, Z0 + 2.0))  # and only before the start
+    batter = _oblique(1.0, 0.0, 3.0, 0.0, Z0 - 4.0, Z0 + 2.0)  # leaning back: in the band only under the foot
+    batter.vertices[2:, 1] += 9.0
+    _put(ch, "USVs103", batter)
+    _put(ch, "USVs104", _oblique(-1.0, -1.0, 7.0, 1.0, Z0, Z0 + 2.0))  # through the face, no vertex in the band
+    (found,) = hypothesis_outlines(doc, ch, entry)
+    assert found["name"] == "USVs104"
+    _is(found["outline"], (0.0, Z0, S.WALL_LENGTH, Z0 + 2.0))
+
+
+def test_a_separate_part_at_the_very_end_does_not_count(tmp_path):
+    doc, ch, entry = S.face(tmp_path)
+    _put(ch, "USVs101", trimesh.util.concatenate([_box(1.0, Z0, 2.0, Z0 + 2.0, d0=-3.0, d1=-2.0),
+                                                  _box(6.0, Z0, 7.0, Z0 + 2.0)]))
+    assert hypothesis_outlines(doc, ch, entry) == []
 
 
 def test_not_clipped_above_top(tmp_path):
@@ -116,6 +143,45 @@ def test_chunks_of_the_same_system_only(tmp_path):
     assert [h["name"] for h in hypothesis_outlines(doc, ch, entry)] == ["USVs_stesso"]
 
 
+def test_a_copy_in_another_chunk_is_drawn_once(tmp_path):
+    doc, ch, entry = S.face(tmp_path)
+    other = doc.add_chunk("copia")
+    other.crs = S.CRS
+    doc.chunks.reverse()  # the copy comes first in the project: the chunk of the elevation wins all the same
+    _put(ch, "USVs101", _box(1.0, Z0 + 1.0, 2.0, Z0 + 2.0))
+    _put(other, "USVs101", _box(1.0, Z0 + 1.0, 2.0004, Z0 + 2.0))  # the same within a millimetre
+    _put(ch, "USVs102", _box(3.0, Z0 + 1.0, 4.0, Z0 + 2.0))
+    _put(other, "USVs102", _box(3.0, Z0 + 1.0, 4.5, Z0 + 2.0))  # another shape: another hypothesis
+    _put(other, "USVs103", _box(1.0, Z0 + 1.0, 2.0, Z0 + 2.0))  # another name
+    found = [(h["name"], h["chunk"]) for h in hypothesis_outlines(doc, ch, entry)]
+    assert found == [("USVs101", ch.label), ("USVs102", ch.label), ("USVs102", "copia"), ("USVs103", "copia")]
+
+
+def test_copies_of_two_epochs_stay(tmp_path, monkeypatch):
+    doc, ch, entry = S.face(tmp_path)
+    other = doc.add_chunk("copia")
+    other.crs = S.CRS
+    _put(ch, "USVs101", _box(1.0, Z0 + 1.0, 2.0, Z0 + 2.0))
+    mesh = ch.data_dir / "proxies" / "USVs101.ply"
+    monkeypatch.setattr(restoration, "_hypotheses", lambda c: [
+        {"name": "USVs101", "epoch": "I" if c is ch else "II", "colour": None, "mesh": mesh}])
+    assert [h["epoch"] for h in hypothesis_outlines(doc, ch, entry)] == ["I", "II"]
+
+
+def test_a_hypothesis_of_another_local_chunk_is_said(tmp_path, caplog):
+    doc, ch, entry = S.face(tmp_path)
+    other = doc.add_chunk("altro locale")
+    _put(other, "USVs101", _box(1.0, Z0 + 1.0, 2.0, Z0 + 2.0))
+    _put(ch, "USVs102", _box(3.0, Z0 + 1.0, 4.0, Z0 + 2.0))
+    ch.crs = other.crs = None
+    assert [h["chunk"] for h in hypothesis_outlines(doc, ch, entry)] == [ch.label, "altro locale"]
+    (said,) = _warnings(caplog)
+    assert "altro locale" in said and "USVs101" in said
+    caplog.clear()
+    ch.crs = other.crs = S.CRS
+    assert len(hypothesis_outlines(doc, ch, entry)) == 2 and not _warnings(caplog)
+
+
 @pytest.mark.parametrize("without", [False, True])
 def test_missing_or_unreadable_mesh_is_skipped(tmp_path, caplog, monkeypatch, without):
     doc, ch, entry = S.face(tmp_path)
@@ -152,7 +218,7 @@ def _cylinder(radius=3.0):
     return {"id": "x", "frame": frame.to_dict(), "depth": [-0.5, 0.5], "bounds": [-half, Z0, half, Z0 + 3.0]}, half
 
 
-def test_cylinder_seam_draws_no_band(tmp_path):
+def test_cylinder_seam_draws_no_band(tmp_path, caplog):
     doc, ch, _entry = S.face(tmp_path)
     entry, half = _cylinder()
     _put(ch, "USVs101", _ring(3.0, 152.0, 207.0, Z0 + 1.0, Z0 + 2.0))  # across the seam, at 180 degrees
@@ -161,9 +227,46 @@ def test_cylinder_seam_draws_no_band(tmp_path):
     assert g.is_valid and g.geom_type == "MultiPolygon" and len(g.geoms) == 2
     assert not g.intersects(S.box((-half + 1.6, Z0, half - 1.6, Z0 + 3.0)))  # nothing between the two ends
     assert g.area == pytest.approx(np.radians(50.0) * 3.0, abs=0.01)  # the cell of 5 degrees on the seam left out
+    (said,) = _warnings(caplog)
+    assert "USVs101" in said and "incompleto" in said
 
 
-def test_cone_on_the_axis_draws_no_band(tmp_path):
+def test_a_coarse_ring_says_what_it_lost(tmp_path, caplog):
+    doc, ch, _entry = S.face(tmp_path)
+    entry, half = _cylinder()
+    _put(ch, "USVs101", _ring(3.0, 22.5, 382.5, Z0 + 1.0, Z0 + 2.0, step=45.0))
+    (found,) = hypothesis_outlines(doc, ch, entry)
+    assert found["outline"].area == pytest.approx(2 * half - np.radians(45.0) * 3.0, abs=0.01)
+    assert len(_warnings(caplog)) == 1
+    caplog.clear()  # an elevation far from the seam lost nothing
+    (found,) = hypothesis_outlines(doc, ch, dict(entry, bounds=[-3.0, Z0, 3.0, Z0 + 3.0]))
+    _is(found["outline"], (-3.0, Z0 + 1.0, 3.0, Z0 + 2.0))
+    assert not _warnings(caplog)
+    # one inside the gap: no vertex of the lost triangles is on it, and nothing is left
+    assert hypothesis_outlines(doc, ch, dict(entry, bounds=[half - 0.9, Z0 + 1.1, half - 0.1, Z0 + 3.0])) == []
+    (said,) = _warnings(caplog)
+    assert "non si disegna" in said
+
+
+def test_flat_faces_lost_are_not_said(tmp_path, caplog):
+    """The floor of a round room, a disc with its centre on the axis, has no height on the elevation."""
+    doc, ch, _entry = S.face(tmp_path)
+    entry, _half = _cylinder()
+    drum = trimesh.creation.cylinder(radius=3.0, height=1.0, sections=72)  # its caps are fans round the axis
+    drum.apply_translation([S.WORLD[0], S.WORLD[1], Z0 + 1.5])
+    _put(ch, "USVs101", drum)
+    hypothesis_outlines(doc, ch, dict(entry, bounds=[-3.0, Z0, 3.0, Z0 + 3.0]))
+    assert not _warnings(caplog)
+
+
+def test_lost_out_of_the_band_is_not_said(tmp_path, caplog):
+    doc, ch, _entry = S.face(tmp_path)
+    entry, _half = _cylinder()
+    _put(ch, "USVs101", _ring(6.0, 152.0, 207.0, Z0 + 1.0, Z0 + 2.0))  # another wall, 3 m in front
+    assert hypothesis_outlines(doc, ch, entry) == [] and not _warnings(caplog)
+
+
+def test_cone_on_the_axis_draws_no_band(tmp_path, caplog):
     """A roof whose apex is on the axis, where ``u`` is not defined."""
     doc, ch, _entry = S.face(tmp_path)
     entry, half = _cylinder()
@@ -174,6 +277,8 @@ def test_cone_on_the_axis_draws_no_band(tmp_path):
                            np.column_stack([i, (i + 1) % len(a), np.full(len(a), len(a))]), process=False)
     _put(ch, "USVs101", cone)
     assert hypothesis_outlines(doc, ch, entry) == []
+    (said,) = _warnings(caplog)
+    assert "USVs101" in said and "non si disegna" in said
 
 
 def _path_entry(points):
@@ -227,7 +332,7 @@ def test_a_heavy_mesh_is_quick(tmp_path):
     _put(ch, "USVs101", box)
     start = time.perf_counter()
     (found,) = hypothesis_outlines(doc, ch, entry)
-    assert time.perf_counter() - start < 20.0  # about 1 s here: no union one triangle at a time
+    assert time.perf_counter() - start < 8.0  # about 1 s here: no union one triangle at a time
     _is(found["outline"], (1.0, Z0 + 1.0, 4.0, Z0 + 2.5))
 
 

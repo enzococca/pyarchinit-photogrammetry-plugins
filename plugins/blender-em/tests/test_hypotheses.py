@@ -82,6 +82,21 @@ def test_missing_mesh_is_skipped_with_a_warning(tmp_path, caplog):
     assert len(_warnings(caplog)) == 1
 
 
+def test_an_ambiguous_pairing_is_said(tmp_path, caplog):
+    import json
+
+    chunk, path, _ids = _project(tmp_path)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    nodes = doc["graphs"]["Scavo"]["nodes"]
+    twin = next(n for n in nodes if n["name"] == "1.USVs101")
+    nodes.append({**twin, "id": "twin", "name": "2.USVs101", "data": {**twin["data"], "node_uuid": "twin"}})
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    found = hypotheses(chunk)
+    assert [h["epoch"] for h in found] == [None, "Età romana"]
+    (said,) = _warnings(caplog)
+    assert "1.USVs101" in said and "2.USVs101" in said
+
+
 def test_no_proxies(tmp_path):
     chunk, _path, _ids = _project(tmp_path)
     chunk.meta["proxies"] = None
