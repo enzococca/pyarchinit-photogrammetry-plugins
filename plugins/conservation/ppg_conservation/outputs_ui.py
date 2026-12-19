@@ -245,16 +245,20 @@ def do_pyarchinit(plugin) -> None:
                        lambda out: plugin._guarded(done, out))
 
 
-def do_folder(plugin) -> None:
+def open_folder(folder) -> None:
     from PySide6.QtCore import QUrl
     from PySide6.QtGui import QDesktopServices
 
+    QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+
+def do_folder(plugin) -> None:
     from .records import campaign_folder
 
     chunk, entry, c = plugin._need_campaign()
     folder = campaign_folder(chunk, entry["id"], c["id"])
     folder.mkdir(parents=True, exist_ok=True)
-    QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+    open_folder(folder)
 
 
 def qgis_entries(plugin):
@@ -322,4 +326,4 @@ def export_ifc(plugin, chunk, path, progress=None):
 
 
 __all__ = ["ifc_done", "do_ifc", "output_folder", "done_files", "do_plate", "do_tables", "do_drawings", "do_qgis",
-           "do_pyarchinit", "do_folder", "qgis_entries", "export_plate", "export_ifc", "PLATE_FRAMES"]
+           "do_pyarchinit", "open_folder", "do_folder", "qgis_entries", "export_plate", "export_ifc", "PLATE_FRAMES"]

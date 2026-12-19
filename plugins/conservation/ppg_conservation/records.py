@@ -209,6 +209,9 @@ def _checked(chunk, kind: str, code: str, geometry):
         if term.kind == "treatment":
             raise ValueError(t(f"{term.code} è un intervento: serve il tipo 'treatment'",
                                f"{term.code} is a treatment: kind 'treatment' expected"))
+        if term.kind == "loss":
+            raise ValueError(t(f"{term.code} è un'area persa: serve il tipo 'loss', non una nota",
+                               f"{term.code} is a lost area: kind 'loss' expected, not a note"))
     elif term.kind != kind:
         raise ValueError(t(f"{term.code} è di tipo {term.kind!r}, non {kind!r}",
                            f"{term.code} is a {term.kind}: kind {term.kind!r} expected, not {kind!r}"))
