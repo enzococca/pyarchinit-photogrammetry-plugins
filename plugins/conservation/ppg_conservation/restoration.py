@@ -127,11 +127,16 @@ def restoration_grids(chunk, cid_a: str, cid_b: str, other=None, progress=None) 
                  entry_a=grid_a, entry_b=grid_b)
 
 
+def _window(resolution: float) -> int:
+    """The side of the opening's window in cells: ``MIN_WIDTH``, 3 cells at least, odd."""
+    return max(3, 2 * int(round(MIN_WIDTH / resolution / 2.0)) + 1)
+
+
 def _opened(mask: np.ndarray, resolution: float) -> np.ndarray:
-    """``mask`` without what is narrower than ``MIN_WIDTH`` (a morphological opening, its size in cells odd)."""
+    """``mask`` without what is narrower than ``MIN_WIDTH`` (a morphological opening)."""
     import cv2
 
-    n = max(3, 2 * int(round(MIN_WIDTH / resolution / 2.0)) + 1)
+    n = _window(resolution)
     return cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, np.ones((n, n), np.uint8),
                             borderType=cv2.BORDER_CONSTANT, borderValue=0).astype(bool)
 
@@ -164,7 +169,8 @@ def _parts(geoms) -> list:
 
 def _filled(polygons: list, limit: float, taken: list) -> list:
     """The polygons with their holes under ``limit`` m2 filled, but those where a polygon of ``taken`` lies (the other
-    state, or an accepted part: no state hides another)."""
+    state, or an accepted part: no state hides another). A part smaller than those holes together keeps them all: it is
+    a network of joints, and its holes are the stones."""
     import shapely
     from shapely.geometry import Polygon
     from shapely.ops import unary_union
@@ -172,9 +178,10 @@ def _filled(polygons: list, limit: float, taken: list) -> list:
     other = unary_union(taken)
     out = []
     for p in polygons:
-        holes = [h for h in p.interiors
-                 if Polygon(h).area >= limit or Polygon(h).intersection(other).area > 0]
-        out.append(Polygon(p.exterior, holes))
+        small = [h for h in map(Polygon, p.interiors) if h.area < limit and not h.intersection(other).area > 0]
+        if small and sum(h.area for h in small) <= p.area:
+            p = unary_union([p, *small])
+        out.append(p)
     return _parts(shapely.get_parts(unary_union(out)))  # an island in a filled hole joins the part around it
 
 
@@ -199,7 +206,8 @@ def propose_restoration(chunk, cid_a: str, cid_b: str, other=None, threshold_cm:
 
     Holes under ``fill_holes_m2`` are filled, unless a part of the other state or an accepted one is in them; strips
     and parts under ``min_area_m2`` are dropped. The narrowest part kept is 2 cm (``MIN_WIDTH``) or 3 cells, whichever
-    is more: 6 cm at 2 cm/px.
+    is more: 6 cm at 2 cm/px. Repointed (or emptied) joints: the thin ones are left out, the wide ones are proposed as
+    joints, without the stones between them.
 
     The proposals made before for the same pair are replaced: those discarded come back, and edits to a part still
     proposed are lost (accept it to keep them). The accepted ones stay, and what they cover is not proposed again; a
@@ -233,9 +241,10 @@ def propose_restoration(chunk, cid_a: str, cid_b: str, other=None, threshold_cm:
     for key in masks:
         if accepted[key]:
             masks[key] = masks[key] & geometry_mask(accepted[key], g.diff_cm.shape, transform)  # True outside them
-    # the holes first: every cell of noise under the threshold would take its surroundings away in the opening
+    # the holes of noise first: every cell under the threshold would take its surroundings away in the opening. No
+    # hole larger than the opening's window (n x n cells): the stones are the holes of a network of thin joints
     cell = g.resolution ** 2
-    limits = fill_holes_m2 / cell, min_area_m2 / cell
+    limits = min(fill_holes_m2 / cell, _window(g.resolution) ** 2 + 1), min_area_m2 / cell
     closed = {"restored": _closed(masks["restored"], limits[0], masks["lost"], limits[1], covered),
               "lost": _closed(masks["lost"], limits[0], masks["restored"], limits[1], covered)}
     closed["lost"] &= ~closed["restored"]  # a hole closed on both sides belongs to one

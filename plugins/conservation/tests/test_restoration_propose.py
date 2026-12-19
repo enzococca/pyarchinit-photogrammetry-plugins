@@ -164,6 +164,39 @@ def test_noisy_part_just_over_the_threshold_stays_whole(tmp_path):
     assert g.area == pytest.approx(0.6, abs=0.03) and _iou(g, BLOCK) > 0.95
 
 
+def _joints(u, v, width):
+    """The joints ``width`` metres wide of 3 m2 of wall built with stones of 20 x 15 cm."""
+    du, dv = u - 0.5, v - (Z0 + 0.5)
+    wall = (du > 0) & (du < 2.0) & (dv > 0) & (dv < 1.5)
+    return wall & ((du % (0.20 + width) < width) | (dv % (0.15 + width) < width))
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_thin_joints_propose_nothing(tmp_path, sign):
+    def change(d, u, v):
+        d[_joints(u, v, 0.015)] += sign * 0.04
+
+    ch, a, other, b = _pair(tmp_path, change_b=change)
+    assert restoration.propose_restoration(ch, a, b, other=other) == {"restored": [], "lost": []}
+
+
+@pytest.mark.parametrize("sign, state", [(1, "restored"), (-1, "lost")])
+def test_wide_joints_proposed_without_the_stones(tmp_path, sign, state):
+    cells = []
+
+    def change(d, u, v):
+        joints = _joints(u, v, 0.04)
+        cells.append(int(joints.sum()))
+        d[joints] += sign * 0.04
+
+    ch, a, other, b = _pair(tmp_path, change_b=change)
+    out = restoration.propose_restoration(ch, a, b, other=other)
+    area = cells[0] * S.RESOLUTION ** 2
+    assert area < 1.3  # of 3 m2
+    assert sum(_geom(other, fid).area for fid in out[state]) == pytest.approx(area, rel=0.05)
+    assert out["lost" if state == "restored" else "restored"] == []
+
+
 def test_holes_closed_on_the_grid():
     mask = np.zeros((60, 60), bool)
     mask[10:50, 10:50] = True
