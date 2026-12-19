@@ -340,7 +340,8 @@ def tables(chunk, cid: str, folder, stem: str = "tabelle") -> dict:
 
 
 # ---------------------------------------------------------------- the DXF
-DASH = 0.2  # of ezdxf's DASHED in a drawing in metres: 10 cm of line, 2 cm of gap
+DASH = 0.2  # of ezdxf's DASHED in a drawing in metres: 25 cm of line, 5 cm of gap
+TEXT_MM = 2.0  # on the plate: the texts of a restoration elevation
 
 
 def _rgb(colour: str) -> tuple[int, int, int]:
@@ -395,31 +396,45 @@ def _dxf_heights(doc, msp, window, left: float, height: float) -> None:
     doc.layers.add("QUOTE", color=8)
     values = marks(window[1], window[3])
     for v, text in zip(values, marks_text(values)):
-        msp.add_line((left - 10 * height, v), (left - 2 * height, v), dxfattribs={"layer": "QUOTE"})
+        msp.add_line((left - 4 * height, v), (left - height, v), dxfattribs={"layer": "QUOTE"})
         msp.add_text(text, height=height, dxfattribs={"layer": "QUOTE"}).set_placement(
-            (left - 11 * height, v), align=TextEntityAlignment.MIDDLE_RIGHT)
+            (left - 4.5 * height, v), align=TextEntityAlignment.MIDDLE_RIGHT)
 
 
-def dxf(chunk, cid: str, path, overlays=None) -> Path:
+def dxf(chunk, cid: str, path, overlays=None, scale: int | None = None) -> Path:
     """The campaign's drawing in the elevation's ``(u, v)`` metres (see the module): outlines, hatches with the
     legend's DXF patterns, a block per term inserted on every feature with its attributes. With the ``overlays`` of a
     restoration elevation (:func:`.restoration.overlays`) also the layers ``ORIGINALE_PIETRE`` (under the features) and
-    ``IPOTESI`` (dashed, over them), and ``QUOTE`` with the height marks when ``v`` is the height."""
+    ``IPOTESI`` (dashed, over them), and ``QUOTE`` with the height marks when ``v`` is the height; their texts are
+    ``TEXT_MM`` high at 1:``scale`` (that of the plate; by default the one that fits an A3). Every restored part is then
+    on ``RESTAURO`` with the colour and the hatch of the state, as on the plate."""
     import ezdxf
     from ezdxf import colors
     from shapely.geometry import box
 
     from pyarchinit_photogrammetry.engine.elevation import bounds_of
 
+    from .restoration import LOST, RESTORED, on_elevation, state_of
+
     ctx = _context(chunk, cid)
+    if overlays is not None:
+        ctx = on_elevation(ctx)
     entry, vocab, leg = ctx["entry"], ctx["vocab"], ctx["legend"]
+
+    def drawn_as(f):  # the layer, and the code whose colour and hatch it takes
+        state = state_of(f) if overlays is not None else None
+        if state:
+            return ("RESTAURO", RESTORED[1]) if state == "restored" else ("PERSO", LOST[1])
+        return dxf_layer(vocab, f), f["code"]
+
     doc = ezdxf.new("R2010", setup=True)
     doc.units = ezdxf.units.M
     msp = doc.modelspace()
     height = max(0.02, 4 * float(entry.get("resolution") or 0.005))
     layers: dict[str, str] = {}
     for f in _order(ctx):
-        layers.setdefault(dxf_layer(vocab, f), (leg.get(f["code"]) or {}).get("colour") or "#808080")
+        layer, code = drawn_as(f)
+        layers.setdefault(layer, (leg.get(code) or {}).get("colour") or "#808080")
     for name, colour in layers.items():
         doc.layers.add(name).rgb = _rgb(colour)
     doc.layers.add("BORDO", color=8)
@@ -429,15 +444,22 @@ def dxf(chunk, cid: str, path, overlays=None) -> Path:
         for i, tag in enumerate(("ID", "CODE", "NAME_IT", "NAME_EN")):
             blk.add_attdef(tag, insert=(height / 2, -i * height * 1.2), text="",
                            dxfattribs={"height": height, "flags": 0 if tag in ("CODE",) else 1})
+    if overlays is not None:
+        from .plate import choose_scale, frame
+
+        window = frame(chunk, cid, overlays=overlays)
+        paper = scale or choose_scale(window[2] - window[0], window[3] - window[1])
+        text_height = TEXT_MM * paper / 1000.0
     for overlay in overlays or []:
         if overlay.key != "hypotheses":
-            _dxf_overlay(doc, msp, overlay, height)
+            _dxf_overlay(doc, msp, overlay, text_height)
     for f in _order(ctx):
         g = _geom(f)
-        layer = dxf_layer(vocab, f)
-        style = leg.get(f["code"]) or {"colour": "#808080", "hatch": {"dxf": "ANSI31"}}
+        layer, code = drawn_as(f)
+        style = leg.get(code) or {"colour": "#808080", "hatch": {"dxf": "ANSI31"}}
         attribs = {"layer": layer, "true_color": colors.rgb2int(_rgb(style["colour"]))}
         dashed = f["kind"] == "treatment" and not (f.get("treatment") or {}).get("done")
+        dashed = dashed and (overlays is None or not state_of(f))  # dashed there would read as a hypothesis
         line_attribs = dict(attribs, **({"linetype": "DASHED"} if dashed else {}))
         for poly in _parts(g, "Polygon"):
             rings = [np.asarray(poly.exterior.coords)[:-1]] + [np.asarray(r.coords)[:-1] for r in poly.interiors]
@@ -466,14 +488,11 @@ def dxf(chunk, cid: str, path, overlays=None) -> Path:
     msp.add_lwpolyline([tuple(map(float, q)) for q in np.asarray(border.exterior.coords)[:-1]], close=True,
                        dxfattribs={"layer": "BORDO"})
     if overlays is not None:
-        from .plate import frame
-
         if entry.get("v_is_height"):
-            window = frame(chunk, cid, overlays=overlays)
-            _dxf_heights(doc, msp, window, min(window[0], border.bounds[0]), height)
+            _dxf_heights(doc, msp, window, min(window[0], border.bounds[0]), text_height)
         for overlay in overlays:
             if overlay.key == "hypotheses":
-                _dxf_overlay(doc, msp, overlay, height)
+                _dxf_overlay(doc, msp, overlay, text_height)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     doc.saveas(path)

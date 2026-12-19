@@ -30,7 +30,7 @@ import numpy as np
 from . import records
 from .compare import check_alignment, ensure_elevation, same_frame, same_system
 from .records import NotReady
-from .texts import num, t
+from .texts import num, plural, t
 
 LOG = logging.getLogger("ppg_conservation")
 SOURCE = "proposed:restoration"
@@ -523,10 +523,29 @@ class Overlay:
 
 
 def state_of(feature: dict) -> str | None:
-    """``"restored"`` for a treatment with the pair of campaigns it comes from, ``"lost"`` for a loss, else None."""
+    """The state of a feature on a restoration elevation: ``"lost"`` for a loss; ``"restored"`` for a treatment with the
+    pair of campaigns it comes from, whatever its term, and for a reintegration done (drawn by hand, it has no pair);
+    else None."""
     if feature["kind"] == "loss":
         return "lost"
-    return "restored" if feature["kind"] == "treatment" and feature.get("pair") else None
+    if feature["kind"] == "treatment" and (feature.get("pair") or (feature["code"] == RESTORED[1] and _done(feature))):
+        return "restored"
+    return None
+
+
+def _done(feature: dict) -> bool:
+    return bool((feature.get("treatment") or {}).get("done"))
+
+
+def _planned(feature: dict) -> bool:
+    """Whether the feature is a reintegration still to be done: work to come, no state of the wall."""
+    return feature["kind"] == "treatment" and feature["code"] == RESTORED[1] and state_of(feature) is None
+
+
+def on_elevation(ctx: dict) -> dict:
+    """The context of a campaign (``outputs._context``) with the features a restoration elevation draws: all but the
+    reintegrations still to be done, which would look like restored parts (:func:`overlays` says how many)."""
+    return dict(ctx, features=[f for f in ctx["features"] if not _planned(f)])
 
 
 def _state_polygons(features: list, state: str) -> list:
@@ -556,6 +575,19 @@ def _same_wall(chunk, entry: dict, other, other_entry: dict) -> bool:
     return same_system(chunk, other) and same_frame(dict(entry, bounds=anywhere), dict(other_entry, bounds=anywhere))
 
 
+def _stones_campaign(doc, chunk, cid: str, stones_eid: str | None) -> dict | None:
+    """The earlier campaign the original stones belong to: the most recent one of the pairs; with ``stones_eid`` the one
+    on that elevation (of the pairs if there is one, else the last before ``cid``). None when there is none."""
+    paired = [c for _chunk, c in earlier_campaigns(doc, chunk, cid)]
+    if stones_eid is None:
+        return paired[0] if paired else None
+    until = str(records.campaign(chunk, cid).get("date") or "")
+    others = [c for x in doc.chunks for c in records.campaigns(x)
+              if c["id"] != cid and str(c.get("date") or "") <= until]
+    others.sort(key=lambda c: str(c.get("date") or ""), reverse=True)
+    return next((c for c in paired + others if c["elevation"] == stones_eid), None)
+
+
 def _original_stones(doc, chunk, cid: str, entry: dict, stones_eid: str | None) -> list:
     """The stones of the earlier campaign's elevation (of ``stones_eid`` when given), [] with the reason in the log."""
     if stones_eid is not None:
@@ -583,8 +615,8 @@ def _original_stones(doc, chunk, cid: str, entry: dict, stones_eid: str | None) 
     if places and not fit:
         LOG.warning(t("pietre di «%s» non disegnate: il loro prospetto non ha lo stesso piano, la stessa risoluzione, la "
                       "stessa profondità e lo stesso sistema di «%s»",
-                      "stones of «%s» not drawn: their elevation does not have the plane, resolution, depth and system "
-                      "of «%s»"), name, entry.get("name") or entry["id"])
+                      "stones of «%s» not drawn: their elevation does not have the plane, resolution, depth and "
+                      "system of «%s»"), name, entry.get("name") or entry["id"])
         return []
     for c, e in fit:  # a chunk copied without its drawings has none
         stones = face_stones(c, e["id"])
@@ -628,12 +660,19 @@ def overlays(doc, chunk, cid: str, stones_eid: str | None = None) -> list[Overla
     of the restored and lost parts, the most recent when there are several - or with the elevation ``stones_eid`` of any
     chunk of ``doc``. They are drawn only when that elevation has the frame of the campaign's. No layer takes a colour
     the campaign's legend uses, or one that could be mistaken for it: an epoch's colour is then changed, said in the
-    log."""
+    log. So is the number of the reintegrations still to be done, which the restoration elevation leaves out."""
     from .vocabulary import legend
 
     entry = records._elevation(chunk, records.campaign(chunk, cid)["elevation"])
     leg = legend(chunk)
-    codes = {RESTORED[1], LOST[1], *(f["code"] for f in records.features(chunk, cid, status="accepted"))}
+    features = records.features(chunk, cid, status="accepted")
+    planned = sum(map(_planned, features))
+    if planned:
+        LOG.info(plural(planned, ("reintegrazione da eseguire lasciata fuori dal prospetto di restauro",
+                                  "reintegrazioni da eseguire lasciate fuori dal prospetto di restauro"),
+                        ("reintegration still to be done left out of the restoration elevation",
+                         "reintegrations still to be done left out of the restoration elevation")))
+    codes = {RESTORED[1], LOST[1], *(f["code"] for f in features)}
     taken = [leg[c]["colour"] for c in sorted(codes) if c in leg]
     out = []
     stones = _original_stones(doc, chunk, cid, entry, stones_eid)
@@ -659,9 +698,10 @@ def overlays(doc, chunk, cid: str, stones_eid: str | None = None) -> list[Overla
     return out
 
 
-def states_table(doc, chunk, cid: str, layers: list[Overlay]) -> dict:
+def states_table(doc, chunk, cid: str, layers: list[Overlay], stones_eid: str | None = None) -> dict:
     """The sheet of the areas, ``{"headers", "rows"}``: a row for each of the four states. The parts of a state that
-    overlap count once in its area; there is no total, the area of a hypothesis being hypothetical."""
+    overlap count once in its area; there is no total, the area of a hypothesis being hypothetical.
+    ``stones_eid`` as given to :func:`overlays`."""
     from shapely.ops import unary_union
 
     features = records.features(chunk, cid, status="accepted")
@@ -685,6 +725,9 @@ def states_table(doc, chunk, cid: str, layers: list[Overlay]) -> dict:
         if state in ("restored", "lost") and found:
             pairs = earlier_campaigns(doc, chunk, cid, [f for f in features if state_of(f) == state])
             before, after = list({c["id"]: c for _chunk, c in pairs}.values()), [later]
+        elif state == "original" and found:
+            first = _stones_campaign(doc, chunk, cid, stones_eid)
+            before = [first] if first else []
         rows.append([t(*names), len(found), len(found) if state == "original" else None,
                      round(float(unary_union(found).area), 4) if found else None,
                      *("; ".join(str(c.get(key) or "") for c in group) for group in (before, after)
@@ -696,10 +739,12 @@ def states_table(doc, chunk, cid: str, layers: list[Overlay]) -> dict:
                         t("Note", "Notes")], "rows": rows}
 
 
-def restoration_outputs(doc, chunk, cid: str, folder=None, scale: int | None = None) -> dict:
+def restoration_outputs(doc, chunk, cid: str, folder=None, scale: int | None = None,
+                        stones_eid: str | None = None) -> dict:
     """The restoration elevation of the later campaign ``cid`` in ``folder`` (default ``restauro`` in the campaign's
     folder): the A3 plate, the DXF and the table of the states. Returns the paths ``{"svg", "pdf", "dxf", "xlsx"}``
-    (``"png"`` for the plate when matplotlib cannot write vector files here)."""
+    (``"png"`` for the plate when matplotlib cannot write vector files here). ``stones_eid``: the elevation the original
+    stones are taken from, see :func:`overlays`."""
     from pyarchinit_photogrammetry.io.tables import write_xlsx
 
     from . import outputs
@@ -707,11 +752,11 @@ def restoration_outputs(doc, chunk, cid: str, folder=None, scale: int | None = N
     c = records.campaign(chunk, cid)
     folder = Path(folder) if folder else records.campaign_folder(chunk, c["elevation"], cid) / "restauro"
     folder.mkdir(parents=True, exist_ok=True)
-    layers = overlays(doc, chunk, cid)
+    layers = overlays(doc, chunk, cid, stones_eid)
     stem = f"{outputs._stem(outputs._context(chunk, cid))}_{t('restauro', 'restoration')}"
     made = outputs.plate(chunk, cid, folder, scale, stem=stem, overlays=layers)
     out = {k: made[k] for k in ("svg", "pdf", "png") if k in made}
-    out["dxf"] = outputs.dxf(chunk, cid, folder / f"{stem}.dxf", overlays=layers)
-    out["xlsx"] = write_xlsx(folder / f"{stem}.xlsx", {t("Stati", "States"): states_table(doc, chunk, cid, layers)},
-                             title=c["name"])
+    out["dxf"] = outputs.dxf(chunk, cid, folder / f"{stem}.dxf", overlays=layers, scale=made["scale"])
+    table = states_table(doc, chunk, cid, layers, stones_eid)
+    out["xlsx"] = write_xlsx(folder / f"{stem}.xlsx", {t("Stati", "States"): table}, title=c["name"])
     return out

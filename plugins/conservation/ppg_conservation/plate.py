@@ -72,7 +72,6 @@ def glossary_names(vocab, code, codes_iscs=None):
     return _o().glossary_names(vocab, code, codes_iscs)
 
 
-
 def marks(low: float, high: float) -> list[float]:
     """The round values marked along an axis of a restoration elevation between ``low`` and ``high`` (the heights of the
     DXF are the same)."""
@@ -185,7 +184,8 @@ def _text_mm(text: str, size: float, weight: str = "normal") -> float:
 
 def _legend_grid(texts: list[str], width_mm: float, height_mm: float) -> tuple[list[tuple], float]:
     """The rows of a legend in as few columns as fit in ``height_mm`` (up to three, two on a narrow block;
-    else those that need the least): ``[(x, y, lines)]``, mm from the top left corner to the middle of the row, and the height they need."""
+    else those that need the least): ``[(x, y, lines)]``, mm from the top left corner to the middle of the row, and the
+    height they need."""
     best = None
     for cols in (1, 2, 3) if width_mm >= 150.0 else (1, 2):
         col = width_mm / cols
@@ -257,7 +257,11 @@ def frame(chunk, cid: str, bounds=None, overlays=None) -> tuple:
 
     from pyarchinit_photogrammetry.engine.elevation import bounds_of
 
+    from .restoration import on_elevation
+
     ctx = _context(chunk, cid)
+    if overlays is not None:
+        ctx = on_elevation(ctx)
     drawn = [g for o in overlays or [] for g in o.geoms]
     beyond = [_geom(f) for f in ctx["features"] if overlays is not None or f["kind"] == "loss"] + drawn
     face = _reach(bounds_of(chunk, ctx["entry"]), beyond, overlays is not None)
@@ -301,6 +305,12 @@ def _ortho_window(path, bounds, pixel: float):
         b = rasterio.windows.bounds(w, src.transform)
     rgba = np.moveaxis(img[:4], 0, -1) if img.shape[0] >= 3 else np.repeat(np.moveaxis(img[:1], 0, -1), 3, -1)
     return rgba, (b[0], b[2], b[1], b[3])
+
+
+def stone_width(scale: float) -> float:
+    """The line width (pt) of the stones at 1:``scale``: 0.45 down to 1:100, then thinner - 0.15 at 1:500 -, for the
+    small stones not to become a black mass."""
+    return 0.45 * min(1.0, (100.0 / scale) ** 0.68)
 
 
 def _flat(geoms) -> list:
@@ -446,13 +456,15 @@ def plate(chunk, cid: str, folder=None, scale: int | None = None, formats=("svg"
 
     from pyarchinit_photogrammetry.engine.elevation import elevation_paths
 
-    from .restoration import LOST, RESTORED, state_of
+    from .restoration import LOST, RESTORED, on_elevation, state_of
 
     if paper not in PAPERS:
         raise ValueError(t(f"il foglio è uno fra {', '.join(PAPERS)}, non {paper!r}",
                            f"the paper is one of {', '.join(PAPERS)}, not {paper!r}"))
     states, compact = overlays is not None, overlays is not None or paper != "A3"
     ctx = _context(chunk, cid)
+    if states:
+        ctx = on_elevation(ctx)
     c, entry, vocab, leg = ctx["campaign"], ctx["entry"], ctx["vocab"], ctx["legend"]
     u0, v0, u1, v1 = frame(chunk, cid, bounds, overlays)
     window = box(u0, v0, u1, v1)
@@ -506,7 +518,7 @@ def plate(chunk, cid: str, folder=None, scale: int | None = None, formats=("svg"
     for overlay in overlays or []:
         if overlay.key != "hypotheses":
             ax.add_patch(mpatches.PathPatch(_path(MultiPolygon(_flat(overlay.geoms))), fc="none", ec=overlay.colour,
-                                            lw=0.45, gid="state-original"))
+                                            lw=stone_width(n), gid="state-original"))
 
     notes = 0
     drawn = {"restored": 0, "lost": 0}
@@ -524,7 +536,7 @@ def plate(chunk, cid: str, folder=None, scale: int | None = None, formats=("svg"
                 patch = mpatches.PathPatch(path, fc=to_rgba(colour, 0.30), ec=to_rgba(colour, 1.0), lw=0.6,
                                            hatch=hatch)
             else:
-                done = bool((f.get("treatment") or {}).get("done") or (states and state))  # dashed: a hypothesis
+                done = bool((f.get("treatment") or {}).get("done") or (states and state))  # never as a hypothesis
                 patch = mpatches.PathPatch(path, fc="none", ec=colour, lw=1.0, hatch=hatch,
                                            ls="-" if done else "--")
             if state == "lost" or (states and state):
@@ -532,7 +544,7 @@ def plate(chunk, cid: str, folder=None, scale: int | None = None, formats=("svg"
                 drawn[state] += 1
             ax.add_patch(patch)
         elif f["kind"] in ("crack", "treatment"):
-            done = bool((f.get("treatment") or {}).get("done")) if f["kind"] == "treatment" else True
+            done = f["kind"] == "crack" or bool((f.get("treatment") or {}).get("done") or (states and state))
             for part in _parts(g, "LineString"):
                 xy = np.asarray(part.coords)
                 ax.plot(xy[:, 0], xy[:, 1], color=colour, lw=1.2 if f["kind"] == "crack" else 2.4,

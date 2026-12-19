@@ -175,7 +175,7 @@ def test_a_window_over_the_face_has_no_orthophoto(tmp_path, bounds):
 def test_epochs_in_the_legend_and_colours_of_their_own(tmp_path, monkeypatch):
     doc, ch, entry = S.face(tmp_path)
     b = records.new_campaign(ch, entry["id"], date="2024-05-14")
-    restored(ch, b["id"], S.box(LOST), None)  # no pair: an intervention, its colour is in use all the same
+    restored(ch, b["id"], S.box(LOST), None)  # its colour is in use
     taken = vocabulary.legend(ch)["INT.REINTEGRATION"]["colour"]
 
     def h(name, epoch, colour, u):
@@ -312,6 +312,9 @@ def test_areas_table(tmp_path):
         assert "2017-05-14" in by[name] and "2024-05-14" in by[name]
     assert by["Ipotesi"][at["Area (m²)"]] == pytest.approx(2.25, abs=1e-3)
     assert "ipotetica" in by["Ipotesi"][at["Note"]]
+    original = by["Originale"]
+    assert original[at["Campagna precedente"]] == "Rilievo 2017" and "2017-05-14" in original
+    assert original[at["Campagna successiva"]] is None
 
 
 def test_a4_is_portrait_and_cuts_nothing(tmp_path):
@@ -349,3 +352,102 @@ def test_without_overlays_nothing_changes(tmp_path):
     assert not any(x in svg for x in STATES) and "INT.REINTEGRATION" in svg
     names = {x.dxf.name for x in ezdxf.readfile(outputs.dxf(other, b["id"], tmp_path / "o.dxf")).layers}
     assert {"RESTAURO", "PERSO", "BORDO"} <= names and not {"QUOTE", "IPOTESI", "ORIGINALE_PIETRE"} & names
+
+
+def _by_hand(tmp_path, done):
+    """The wall with one more part drawn by hand, without a pair: a reintegration done, or planned."""
+    doc, ch, a, other, b = wall(tmp_path)
+    part = (2.0, Z0 + 1.0, 3.0, Z0 + 1.5)
+    records.add_feature(other, b["id"], "treatment", "INT.REINTEGRATION", S.box(part),
+                        treatment={"technique": "INT.REINTEGRATION", "done": done})
+    return doc, ch, a, other, b
+
+
+def _states(made) -> dict:
+    import openpyxl
+
+    head, *rows = openpyxl.load_workbook(made["xlsx"])["Stati"].iter_rows(values_only=True)
+    return {r[0]: dict(zip(head, r)) for r in rows}
+
+
+def test_a_part_restored_by_hand_is_restored_everywhere(tmp_path):
+    import ezdxf
+
+    doc, _ch, _a, other, b = _by_hand(tmp_path, done=True)
+    made = restoration.restoration_outputs(doc, other, b["id"], tmp_path / "out")
+    svg = svg_of(made)
+    assert svg.count("Restaurato / Restored") == 1 and "INT.REINTEGRATION" not in svg  # one swatch
+    assert 'id="state-restored-1"' in svg
+    d = ezdxf.readfile(made["dxf"])
+    assert "INTERVENTI" not in {x.dxf.name for x in d.layers}
+    assert len(d.modelspace().query('HATCH[layer=="RESTAURO"]')) == 2
+    row = _states(made)["Restaurato"]
+    assert row["Parti"] == 2 and row["Area (m²)"] == pytest.approx(3.5)
+    # the ordinary drawing keeps its layer: no pair, an intervention
+    plain = ezdxf.readfile(outputs.dxf(other, b["id"], tmp_path / "o.dxf"))
+    assert len(plain.modelspace().query('HATCH[layer=="INTERVENTI"]')) == 1
+
+
+def test_a_planned_reintegration_is_left_out(tmp_path, caplog):
+    import ezdxf
+
+    doc, ch, entry = S.face(tmp_path)
+    b = records.new_campaign(ch, entry["id"], date="2024-05-14")
+    lost(ch, b["id"], S.box(LOST), None)
+    records.add_feature(ch, b["id"], "treatment", "INT.REINTEGRATION", S.box((0.6, Z0 + 1.0, 1.0, Z0 + 1.5)),
+                        treatment={"technique": "INT.REINTEGRATION", "done": False})
+    with caplog.at_level(logging.INFO, "ppg_conservation"):
+        made = restoration.restoration_outputs(doc, ch, b["id"], tmp_path / "out")
+    assert "1 reintegrazion" in caplog.text
+    svg = svg_of(made)
+    assert "Restaurato" not in svg and "INT.REINTEGRATION" not in svg and "Interventi:" not in svg
+    assert {"RESTAURO", "INTERVENTI"}.isdisjoint(x.dxf.name for x in ezdxf.readfile(made["dxf"]).layers)
+    assert _states(made)["Restaurato"]["Parti"] == 0
+    assert plate_mod.frame(ch, b["id"], overlays=[])[0] > 2.0  # nor does it count in the frame
+    assert "INT.REINTEGRATION" in svg_of(outputs.plate(ch, b["id"], tmp_path / "o", formats=("svg",)))
+
+
+@pytest.mark.parametrize("code, done", [("INT.REINTEGRATION", False), ("INT.REPOINTING", True)])
+def test_dxf_draws_every_restored_part_as_the_state(tmp_path, code, done):
+    import ezdxf
+
+    doc, _ch, a, other, b = wall(tmp_path)
+    records.add_feature(other, b["id"], "treatment", code, S.box((2.0, Z0 + 1.0, 3.0, Z0 + 1.5)),
+                        treatment={"technique": code, "done": done}, pair=[a["id"], b["id"]])
+    made = restoration.restoration_outputs(doc, other, b["id"], tmp_path / "out")
+    msp = ezdxf.readfile(made["dxf"]).modelspace()
+    lines, hatches = msp.query('LWPOLYLINE[layer=="RESTAURO"]'), msp.query('HATCH[layer=="RESTAURO"]')
+    assert len(lines) == len(hatches) == 2
+    leg = vocabulary.legend(other)["INT.REINTEGRATION"]
+    assert {h.dxf.pattern_name for h in hatches} == {leg["hatch"]["dxf"]}
+    assert {outputs._rgb(leg["colour"])} == {e.rgb for e in (*lines, *hatches)}
+    assert all(e.dxf.linetype.upper() != "DASHED" for e in lines)
+
+
+def test_dxf_texts_are_2_mm_on_the_plate(tmp_path):
+    import ezdxf
+
+    doc, _ch, _a, other, b = wall(tmp_path)
+    for scale in (50, 200):
+        made = restoration.restoration_outputs(doc, other, b["id"], tmp_path / str(scale), scale=scale)
+        msp = ezdxf.readfile(made["dxf"]).modelspace()
+        for layer in ("QUOTE", "IPOTESI"):
+            heights = [e.dxf.height for e in msp.query(f'TEXT[layer=="{layer}"]')]
+            assert heights and heights == pytest.approx([0.002 * scale] * len(heights))
+
+
+def test_stone_lines_thinner_at_small_scales():
+    widths = [plate_mod.stone_width(n) for n in (20, 100, 200, 500, 1000)]
+    assert widths[:2] == [0.45, 0.45] and widths[3] == pytest.approx(0.15, abs=0.005)
+    assert widths[1] > widths[2] > widths[3] >= widths[4] > 0
+
+
+def test_stones_of_a_chosen_elevation(tmp_path):
+    pytest.importorskip("ppg_masonry", reason="the stones are the masonry plugin's")
+    doc, _ch, _a, other, b = wall(tmp_path)
+    entry = other.meta["elevations"][0]
+    mid = records.new_campaign(other, entry["id"], date="2020-05-14", name="2020")
+    put_stones(other, entry["id"], stones()[:3])
+    made = restoration.restoration_outputs(doc, other, b["id"], tmp_path / "out", stones_eid=entry["id"])
+    row = _states(made)["Originale"]
+    assert row["Pietre"] == 3 and row["Campagna precedente"] == "2020" and row["Data precedente"] == mid["date"]
