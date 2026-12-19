@@ -82,7 +82,7 @@ OVERLAYS = (("", ("Nessuno", "None")), ("colour", ("Cambiamento di colore", "Col
 COLUMNS = (("Termine", "Term"), ("Tipo", "Kind"), ("Estensione", "Extent"), ("Intensità", "Intensity"),
            ("Stato", "Status"), ("Foto", "Photos"), ("Note", "Notes"))
 KIND_TITLES = {"decay": ("degrado", "decay"), "crack": ("lesione", "crack"), "treatment": ("intervento", "treatment"),
-               "note": ("nota", "note")}
+               "note": ("nota", "note"), "loss": ("perso", "lost")}
 STATUS_TITLES = {"accepted": ("accettato", "accepted"), "proposed": ("proposto", "proposed")}
 INTENSITY_TITLES = {"low": ("bassa", "low"), "medium": ("media", "medium"), "high": ("alta", "high")}
 ROLE_SEARCH = Qt.ItemDataRole.UserRole + 1

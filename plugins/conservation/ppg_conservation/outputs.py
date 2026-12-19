@@ -32,17 +32,21 @@ LOG = logging.getLogger("ppg_conservation")
 
 # the tables of the GeoPackages: (geometry type, geometry of the QGIS style, the feature kinds in it)
 TABLES = {"degrado": ("POLYGON", "area", ("decay",)), "lesioni": ("LINESTRING", "line", ("crack",)),
-          "interventi": ("POLYGON", "area", ("treatment",)), "note": ("POINT", "point", ("note",))}
+          "interventi": ("POLYGON", "area", ("treatment",)), "note": ("POINT", "point", ("note",)),
+          "perso": ("POLYGON", "area", ("loss",))}
+OPTIONAL_TABLES = ("perso",)  # written only when they have rows: a campaign without them exports as it always did
 TABLE_TITLES = {"degrado": ("Degrado", "Decay"), "lesioni": ("Lesioni", "Cracks"),
-                "interventi": ("Interventi", "Treatments"), "note": ("Note", "Notes")}
+                "interventi": ("Interventi", "Treatments"), "note": ("Note", "Notes"),
+                "perso": ("Perso", "Lost")}
 COLUMNS = {"id": "TEXT", "campaign": "TEXT", "date": "TEXT", "kind": "TEXT", "code": "TEXT", "code_iscs": "TEXT",
            "code_uni": "TEXT", "name_it": "TEXT", "name_en": "TEXT", "family": "TEXT", "extent": "REAL",
            "intensity": "TEXT", "width_mm": "REAL", "depth_mm": "REAL", "cause": "TEXT", "condition": "INTEGER",
            "urgency": "INTEGER", "status": "TEXT", "source": "TEXT", "photos": "TEXT", "us": "TEXT", "notes": "TEXT"}
 TREATMENT_COLUMNS = {"technique": "TEXT", "materials": "TEXT", "treatment_date": "TEXT", "done": "INTEGER",
                      "done_by": "TEXT", "shape": "TEXT"}
+LOSS_COLUMNS = {"pair": "TEXT"}  # the ids of the two campaigns, "earlier; later"
 KIND_WORDS = {"decay": ("degrado", "decay"), "crack": ("lesione", "crack"), "treatment": ("intervento", "treatment"),
-              "note": ("nota", "note")}
+              "note": ("nota", "note"), "loss": ("perso", "lost")}
 INTENSITY_WORDS = {"low": ("bassa", "low"), "medium": ("media", "medium"), "high": ("alta", "high")}
 STATUS_WORDS = {"accepted": ("accettato", "accepted"), "proposed": ("proposto", "proposed")}
 ELEVATION_TITLES_EN = {"unita": "Units", "quote": "Spot heights", "punti": "Measuring points", "pietre": "Stones",
@@ -128,8 +132,8 @@ def glossary_names(vocab, code: str, codes_iscs=None) -> dict:
 
 def _order(ctx: dict) -> list[dict]:
     """The features in the order they are drawn and listed: areas of decay (larger first, so the small ones stay on
-    top), treatments, cracks, notes."""
-    rank = {"decay": 0, "treatment": 1, "crack": 2, "note": 3}
+    top), losses, treatments, cracks, notes."""
+    rank = {"decay": 0, "loss": 0.5, "treatment": 1, "crack": 2, "note": 3}
     return sorted(ctx["features"], key=lambda f: (rank.get(f["kind"], 4), -(float(f.get("extent") or 0.0))))
 
 
@@ -145,7 +149,7 @@ def _codes_present(ctx: dict) -> list[str]:
 
     def key(f):
         fam = vocab.term(f["code"]).family if f["code"] in vocab else "masonry"
-        kind = {"decay": 0, "crack": 1, "treatment": 2, "note": 3}.get(f["kind"], 4)
+        kind = {"decay": 0, "crack": 1, "treatment": 2, "note": 3, "loss": 3.5}.get(f["kind"], 4)
         return kind, FAMILY_ORDER.index(fam) if fam in FAMILY_ORDER else 99, f["code"]
 
     return list(dict.fromkeys(f["code"] for f in sorted(ctx["features"], key=key)))
@@ -228,7 +232,8 @@ def table_data(chunk, cid: str) -> dict:
     rows = []
     for f in feats:
         g = glossary_names(vocab, f["code"], f.get("code_iscs"))
-        polygon = f["kind"] in ("decay", "treatment") and f["geometry"].startswith(("POLYGON", "MULTIPOLYGON"))
+        polygon = f["kind"] in ("decay", "treatment", "loss") and \
+            f["geometry"].startswith(("POLYGON", "MULTIPOLYGON"))
         unit = "m²" if polygon else ("m" if f["kind"] in ("crack", "treatment") else "")
         rows.append([f["id"], _word(KIND_WORDS, f["kind"]), f["code"], g["it"] if lang() == "it" else g["en"],
                      "; ".join(g["iscs"]), "; ".join(g["iscs_names"]), f.get("code_uni") or g["uni"] or "",
@@ -340,11 +345,15 @@ def _rgb(colour: str) -> tuple[int, int, int]:
 
 
 def dxf_layer(vocab, f: dict) -> str:
-    """The DXF layer of a feature: ``DEGRADO_<FAMILY>`` for decay, ``LESIONI``, ``INTERVENTI``, ``NOTE``."""
+    """The DXF layer of a feature: ``DEGRADO_<FAMILY>`` for decay, ``LESIONI``, ``INTERVENTI``, ``NOTE``; on a
+    restoration elevation ``PERSO`` for a loss and ``RESTAURO`` for a treatment with the pair of campaigns it comes
+    from (``pair``, missing in records saved before it)."""
     if f["kind"] == "crack":
         return "LESIONI"
+    if f["kind"] == "loss":
+        return "PERSO"
     if f["kind"] == "treatment":
-        return "INTERVENTI"
+        return "RESTAURO" if f.get("pair") else "INTERVENTI"
     if f["kind"] == "note":
         return "NOTE"
     family = vocab.term(f["code"]).family if f["code"] in vocab else "masonry"
@@ -473,6 +482,9 @@ def feature_rows(chunk, cid: str) -> dict:
             out["lesioni"] += [(p, values) for p in _parts(g, "LineString")]
         elif f["kind"] == "note":
             out["note"] += [(p, values) for p in _parts(g, "Point")]
+        elif f["kind"] == "loss":
+            extra = {"pair": "; ".join(f.get("pair") or ())}
+            out["perso"] += [(p, dict(values, **extra)) for p in _parts(g, "Polygon")]
         elif f["kind"] == "treatment":
             tr = f.get("treatment") or {}
             extra = {"technique": tr.get("technique") or f["code"], "materials": tr.get("materials") or "",
@@ -487,7 +499,12 @@ def feature_rows(chunk, cid: str) -> dict:
 
 
 def _columns(table: str) -> dict:
-    return dict(COLUMNS, **(TREATMENT_COLUMNS if table == "interventi" else {}))
+    return dict(COLUMNS, **{"interventi": TREATMENT_COLUMNS, "perso": LOSS_COLUMNS}.get(table, {}))
+
+
+def _written(rows: dict) -> list[str]:
+    """The tables a campaign's files hold: all but the optional ones without rows."""
+    return [table for table in TABLES if table not in OPTIONAL_TABLES or rows[table]]
 
 
 def _fresh(path: Path) -> None:
@@ -502,7 +519,7 @@ def geopackages(chunk, cid: str, folder, stem: str) -> dict:
     """``<stem>.gpkg`` (unfolded: ``(u, v)`` metres, srs -1, with ``geom_world``, the WKT of the geometry on the
     plane in the chunk's system) and ``<stem>_mondo.gpkg`` (3D in the chunk's system, through the program's
     ``write_world_tables``), tables ``degrado`` (POLYGON), ``lesioni`` (LINESTRING), ``interventi`` (POLYGON),
-    ``note`` (POINT). Returns ``{"gpkg", "gpkg_world"}``."""
+    ``note`` (POINT), and ``perso`` (POLYGON) when the campaign has losses. Returns ``{"gpkg", "gpkg_world"}``."""
     import shapely
 
     from pyarchinit_photogrammetry.engine.elevation import write_world_tables
@@ -521,7 +538,8 @@ def geopackages(chunk, cid: str, folder, stem: str) -> dict:
     try:
         con.execute("BEGIN IMMEDIATE")
         gpkg.create(con, gpkg.srs_of(None))
-        for table, (gtype, _style, _kinds) in TABLES.items():
+        for table in _written(rows):
+            gtype = TABLES[table][0]
             columns = dict(_columns(table), geom_world="TEXT")
             cols = gpkg.ensure_table(con, table, gtype, columns, -1, recreate=True)
             feats = [(g, dict(v, geom_world=shapely.to_wkt(place(g), rounding_precision=4))) for g, v in rows[table]]
@@ -538,8 +556,8 @@ def geopackages(chunk, cid: str, folder, stem: str) -> dict:
     try:
         con.execute("BEGIN IMMEDIATE")
         gpkg.create(con, srs)
-        write_world_tables(con, {table: (gtype, _columns(table), [(place(g), v) for g, v in rows[table]])
-                                 for table, (gtype, _s, _k) in TABLES.items()}, srs[0])
+        write_world_tables(con, {table: (TABLES[table][0], _columns(table), [(place(g), v) for g, v in rows[table]])
+                                 for table in _written(rows)}, srs[0])
         con.execute("COMMIT")
     except BaseException:
         if con.in_transaction:
@@ -562,7 +580,8 @@ def qgis_styles(folder, codes, legend: dict, chunk=None) -> dict:
     from .vocabulary import write_qml
 
     folder = Path(folder)
-    per_table = codes if isinstance(codes, dict) else {table: list(codes) for table in TABLES}
+    per_table = codes if isinstance(codes, dict) else {table: list(codes) for table in TABLES
+                                                       if table not in OPTIONAL_TABLES}
     out = {}
     for table, found in per_table.items():
         if table not in TABLES:
@@ -630,9 +649,10 @@ def qgis_project(chunk, cid: str, folder, open_it: bool = True) -> Path:
     stem = _stem(ctx)
     ours = geopackages(chunk, cid, folder, f"{stem}_conservazione")
     rows = feature_rows(chunk, cid)
-    codes = {table: list(dict.fromkeys(v["code"] for _g, v in rows[table])) for table in TABLES}
+    codes = {table: list(dict.fromkeys(v["code"] for _g, v in rows[table])) for table in _written(rows)}
     styles = qgis_styles(folder, codes, leg or legend(chunk), chunk=chunk)
-    for table, (gtype, _style, _kinds) in TABLES.items():
+    for table in _written(rows):
+        gtype = TABLES[table][0]
         first = codes[table][0] if codes[table] else None
         colour = (leg.get(first) or {}).get("colour") if first else None
         vectors.append({"name": f"{_tr(TABLE_TITLES[table])} - {c['name']}", "path": str(ours["gpkg"]),
@@ -668,7 +688,7 @@ def export_campaign(chunk, cid: str, folder=None, scale: int | None = None) -> d
     out.update(geopackages(chunk, cid, folder, f"{stem}_conservazione"))
     rows = feature_rows(chunk, cid)
     out["styles"] = qgis_styles(folder, {table: list(dict.fromkeys(v["code"] for _g, v in rows[table]))
-                                         for table in TABLES}, ctx["legend"], chunk=chunk)
+                                         for table in _written(rows)}, ctx["legend"], chunk=chunk)
     return out
 
 

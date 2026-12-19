@@ -154,7 +154,7 @@ def do_drawings(plugin) -> None:
         progress(0.5, "GeoPackage")
         made = outputs.geopackages(chunk, c["id"], folder, f"{stem}_conservazione")
         rows = outputs.feature_rows(chunk, c["id"])
-        codes = {k: list(dict.fromkeys(v["code"] for _g, v in rows[k])) for k in outputs.TABLES}
+        codes = {k: list(dict.fromkeys(v["code"] for _g, v in rows[k])) for k in outputs._written(rows)}
         styles = outputs.qgis_styles(folder, codes, outputs._context(chunk, c["id"])["legend"], chunk=chunk)
         return paths + list(made.values()) + list(styles.values())
 
@@ -280,6 +280,8 @@ def qgis_entries(plugin):
     vectors = []
     for table, (gtype, _style, _kinds) in outputs.TABLES.items():
         first = next((f["code"] for f in ctx["features"] if f["kind"] in outputs.TABLES[table][2]), None)
+        if first is None and table in outputs.OPTIONAL_TABLES:  # not in the GeoPackage
+            continue
         colour = (ctx["legend"].get(first) or {}).get("colour") if first else None
         vectors.append({"name": f"{t(*outputs.TABLE_TITLES[table])} - {ctx['campaign']['name']} (3D)",
                         "path": str(path), "table": table, "geometry": gtype, "color": colour or "#808080",
