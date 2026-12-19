@@ -206,6 +206,12 @@ def _result(ok, method, shift_px, shift_m, markers, message, **more) -> dict:
     return out
 
 
+def same_system(chunk, other) -> bool:
+    """Whether the two chunks are said to be in the same reference system (two local ones are: whether their worlds
+    agree is :func:`check_alignment`'s to measure)."""
+    return (other.crs or "LOCAL") == (chunk.crs or "LOCAL")
+
+
 def check_alignment(chunk, entry: dict, other, other_entry: dict | None = None) -> dict:
     """Whether the chunk ``other`` is in the same system as ``chunk`` on the face ``entry``: ``{"ok", "method":
     "same" | "markers" | "phase" | "system", "shift_px", "shift_m", "markers", "message"}`` (+ ``shift_uv`` in
@@ -225,7 +231,7 @@ def check_alignment(chunk, entry: dict, other, other_entry: dict | None = None) 
     if other is chunk and (other_entry is None or other_entry.get("id") == entry.get("id")):
         return _result(True, "same", 0.0, 0.0, 0, t("Stesso rilievo: nessun allineamento da verificare.",
                                                      "The same survey: no alignment to check."))
-    if (other.crs or "LOCAL") != (chunk.crs or "LOCAL"):
+    if not same_system(chunk, other):
         return _result(False, "system", None, None, 0,
                        t(f"I due rilievi sono in sistemi diversi ({chunk.crs or 'LOCAL'}, {other.crs or 'LOCAL'}). ",
                          f"The two surveys are in different systems ({chunk.crs or 'LOCAL'}, "

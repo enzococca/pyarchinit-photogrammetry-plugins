@@ -10,7 +10,10 @@ surveys must be in the same system: :func:`.compare.check_alignment` decides, on
 the work is refused as the comparison refuses it.
 
 :func:`propose_restoration` turns the grids into proposals of restored parts (treatments) and of losses, for the user
-to accept, correct or discard."""
+to accept, correct or discard.
+
+:func:`hypothesis_outlines` draws the reconstructive hypotheses (the virtual proxies, from the blender-em plugin when it
+is there) on an elevation, as outlines."""
 from __future__ import annotations
 
 import logging
@@ -19,7 +22,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import records
-from .compare import check_alignment, ensure_elevation, same_frame
+from .compare import check_alignment, ensure_elevation, same_frame, same_system
 from .records import NotReady
 from .texts import num, t
 
@@ -27,6 +30,9 @@ LOG = logging.getLogger("ppg_conservation")
 SOURCE = "proposed:restoration"
 RESTORED = ("treatment", "INT.REINTEGRATION")  # the kind and the term of a restored part
 LOST = ("loss", "LOSS.MATERIAL")
+SNAP = 5  # decimals of the projected vertices (m): the two sides of a solid fall on one line
+MIN_OUTLINE = 1e-6  # m2: a smaller piece of an outline is the rounding
+AXIS = 1e-3  # of the radius of a cylinder: nearer than this to its axis a point has no place along the wall
 MIN_WIDTH = 0.02  # m (at least 3 cells): a narrower strip is the two surveys a few mm apart along an edge
 
 
@@ -275,4 +281,118 @@ def propose_restoration(chunk, cid_a: str, cid_b: str, other=None, threshold_cm:
                                         notes=notes[key], treatment=done, pair=pair)["id"] for p in shapes[key]]
     LOG.info("conservation: %d restored and %d lost parts proposed from %s / %s", len(out["restored"]),
              len(out["lost"]), cid_a, cid_b)
+    return out
+
+
+def _hypotheses(chunk) -> list[dict]:
+    """The hypotheses of ``chunk`` (``name``, ``epoch``, ``colour``, ``mesh``) as the blender-em plugin gives them; without
+    it, the virtual proxies, with no epoch."""
+    try:
+        from ppg_blender_em import hypotheses
+    except ImportError:
+        pass
+    else:
+        return hypotheses(chunk)
+    try:
+        from pyarchinit_photogrammetry.archaeo.proxies import is_virtual, proxy_name
+        from pyarchinit_photogrammetry.io import site_volumes
+    except ImportError:  # a program older than the virtual proxies
+        return []
+    out = []
+    for e in site_volumes.entries(chunk):
+        if not is_virtual(e):
+            continue
+        name, mesh = str(e.get("name") or proxy_name(e.get("tipo"), e.get("us"))), site_volumes.path(chunk, e)
+        if mesh.is_file():
+            out.append({"name": name, "epoch": None, "colour": None, "mesh": mesh})
+        else:
+            LOG.warning(t("ipotesi «%s» di «%s» saltata: manca %s", "hypothesis «%s» of «%s» left out: %s is missing"),
+                        name, chunk.label, mesh)
+    return out
+
+
+def _coords(frame, points: np.ndarray) -> np.ndarray:
+    """``frame.coords`` with NaN also for the points on the axis of a cylinder, which are at no place along the wall."""
+    uvd = np.array(frame.coords(points), np.float64)
+    if frame.kind == "cylinder":
+        r = frame.radius + (-uvd[:, 2] if frame.inside else uvd[:, 2])
+        uvd[r < AXIS * frame.radius] = np.nan
+    return uvd
+
+
+def _projected(frame, vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """The triangles of a mesh on ``frame``, ``(N, 3, 3)`` of ``(u, v, d)``, without those that have no projection.
+
+    On a frame that wraps, a straight edge may join two places far apart along the wall: across the seam of a cylinder,
+    or half way between two walls of a room, where the nearest one changes. The middle of such an edge does not fall
+    half way between its ends: when it misses by more than half the length of the edge the triangle is left out, else it
+    would draw a band over everything between the two places."""
+    tri = _coords(frame, vertices)[faces]
+    ok = np.isfinite(tri).all(axis=(1, 2))
+    tri, faces = tri[ok], faces[ok]
+    if frame.kind == "plane" or not len(tri):
+        return tri
+    ok = np.ones(len(tri), bool)
+    for i, j in ((0, 1), (1, 2), (2, 0)):
+        a, b = vertices[faces[:, i]], vertices[faces[:, j]]
+        middle = _coords(frame, (a + b) / 2.0)[:, 0]
+        miss = np.abs(middle - (tri[:, i, 0] + tri[:, j, 0]) / 2.0)
+        ok &= miss <= np.linalg.norm(b - a, axis=1) / 2.0 + 1e-9  # False for NaN
+    return tri[ok]
+
+
+def _outline(tri: np.ndarray, bounds):
+    """The union of the triangles ``tri`` (N, 3, 2 or more) in ``(u, v)``, within ``u0``-``u1`` and above ``v0`` of
+    ``bounds``, never cut above; None when nothing is left."""
+    import shapely
+
+    u0, v0, u1, _v1 = bounds
+    q = np.round(tri[..., :2], SNAP)
+    e1, e2 = q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]
+    q = q[(np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) > 10.0 ** (-2 * SNAP))
+          & (q[..., 0].max(axis=1) > u0) & (q[..., 0].min(axis=1) < u1) & (q[..., 1].max(axis=1) > v0)]
+    if not len(q):
+        return None
+    union = shapely.union_all(shapely.polygons(q))
+    inside = shapely.intersection(union, shapely.box(u0, v0, u1, max(float(q[..., 1].max()), v0) + 1.0))
+    parts = [p for p in _parts([inside]) if p.area > MIN_OUTLINE]
+    return shapely.union_all(parts) if parts else None
+
+
+def hypothesis_outlines(doc, chunk, entry: dict) -> list[dict]:
+    """The reconstructive hypotheses on the elevation ``entry`` of ``chunk``: ``{"name", "epoch", "colour", "outline"}``,
+    the outline a Polygon or a MultiPolygon in ``(u, v)`` metres.
+
+    They come from every chunk of ``doc`` in the same system as ``chunk`` (the others are left out); the epoch and its
+    colour are None without the blender-em plugin or an em.json. A hypothesis is of this wall when its mesh, where it
+    projects on the frame, meets the depth band of the elevation. The outline is cut at the two ends and at the foot of
+    the elevation, never above: what is rebuilt over the wall as it stands is the point of the drawing. A mesh that
+    cannot be read is left out, with a warning in the log."""
+    import trimesh
+
+    from pyarchinit_photogrammetry.engine.elevation import bounds_of, frame_from_dict
+
+    frame, bounds = frame_from_dict(entry["frame"]), bounds_of(chunk, entry)
+    low, high = entry.get("depth") or (None, None)
+    low, high = -np.inf if low is None else float(low), np.inf if high is None else float(high)
+    out = []
+    for c in doc.chunks:
+        if not same_system(chunk, c):
+            continue
+        for h in _hypotheses(c):
+            try:
+                mesh = trimesh.load(str(h["mesh"]), force="mesh", process=False)
+                vertices, faces = np.asarray(mesh.vertices, np.float64), np.asarray(mesh.faces, np.int64)
+                if not len(faces):
+                    raise ValueError(t("nessuna faccia", "no faces"))
+            except Exception as exc:  # noqa: BLE001 - a broken file leaves its hypothesis out, not the others
+                LOG.warning(t("ipotesi «%s» di «%s» saltata: %s non leggibile (%s)",
+                              "hypothesis «%s» of «%s» left out: %s not readable (%s)"), h["name"], c.label, h["mesh"], exc)
+                continue
+            tri = _projected(frame, vertices, faces)
+            if not len(tri) or tri[..., 2].min() > high or tri[..., 2].max() < low:
+                continue
+            outline = _outline(tri, bounds)
+            if outline is not None:
+                out.append({"name": h["name"], "epoch": h["epoch"], "colour": h["colour"], "outline": outline})
     return out
