@@ -292,6 +292,9 @@ real ones. The first time it takes about ten seconds for each unit on a model of
 form, the IFC and the 3D view of the program stay those of the hypothesis; the web site shows the look only of the hypotheses
 whose look was prepared for it ([On the web site](#the-looks-of-the-hypotheses)).
 
+You can also ask the assistant: "show the reconstructions with a realistic look", "go back to the plain colours". It turns the same switch, for what is already
+proposed or accepted, and says which reconstructions have no good photographs and stay as they were.
+
 * **Material**, on the card, while *Realistic* is on: *As 1.USM2* for each unit it completes or rests on, then plaster, mud brick, wood, palm
   leaves, ground, water. The masonry of a unit it only rests on - a stair or a ramp that completes nothing - is never taken by itself: you
   choose it, or the request asks for it. A unit without suitable photographs is listed but cannot be chosen, and the reason is below. The plugin starts from the first

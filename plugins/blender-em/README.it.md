@@ -289,6 +289,9 @@ veri. La prima volta servono una decina di secondi per unità su un modello di u
 US, l'IFC e la vista 3D del programma restano quelli dell'ipotesi; il sito web mostra l'aspetto solo delle ipotesi
 il cui aspetto è stato preparato per lui ([Sul sito web](#gli-aspetti-delle-ipotesi)).
 
+Puoi anche chiederlo all'assistente: «mostra le ricostruzioni con un aspetto realistico», «torna ai colori semplici». Gira lo stesso interruttore, per ciò che è già
+proposto o accettato, e dice quali ricostruzioni non hanno fotografie buone e restano com'erano.
+
 * **Materiale**, sulla scheda, con *Realistico* acceso: *Come 1.USM2* per ogni unità completata o su cui poggia, poi intonaco, terra cruda, legno, foglie di
   palma, terreno, acqua. La muratura di un'unità su cui soltanto poggia - una scala o una rampa che non completa nulla - non si prende da sola:
   la scegli tu, o la chiede la richiesta. Un'unità senza fotografie adatte è in elenco ma non si può scegliere, e sotto c'è il motivo. Il plugin parte dalla prima muratura

@@ -1121,6 +1121,40 @@ def test_the_tools_offered(blender, built):
     assert "delete and create the same name in one batch" in by_name["build"].spec.description
 
 
+def test_each_tool_says_what_it_changed(blender, built):
+    plugin_tools = pytest.importorskip("pyarchinit_photogrammetry.assistant.plugin_tools")
+    if "changes" not in plugin_tools.PluginTool.__dataclass_fields__:
+        pytest.skip("a program before 2.5.4")
+    by_name = {x.spec.name: x for x in rt.assistant_tools(built)}
+    assert all(x.where == "Blender" for x in by_name.values())
+    assert [n for n, x in by_name.items() if x.changes is False] == ["scene", "measure", "look"]
+    said = by_name["build"].changes
+    steps = [{"op": "object", "args": {"action": "delete", "objects": ["A"]}}, {"op": "measure", "args": {"action": "bounds", "objects": ["Z"]}},
+             {"op": "solid", "args": {"name": "B"}}, {"op": "material", "args": {"action": "assign", "name": "Pietra", "objects": ["C"]}}]
+    text = said({"tool": "batch", "arguments": {"steps": steps}}, {"done": True, "created": ["B"]})
+    assert "costruito in Blender «B»" in text and "tolto «A»" in text and "«C»" in text and "Z" not in text
+    assert said({"tool": "solid", "arguments": {"name": "B", "epoch": "x"}}, {"done": True, "created": ["B"]}) == "costruito in Blender «B»"
+    assert said({"tool": "batch", "arguments": '{"steps": []}'}, {"done": True, "created": []})  # whatever the form, something is said
+    assert by_name["undo"].changes({}, {"undone": 2, "left": 0}) == "annullate 2 costruzioni in Blender"
+    assert by_name["recon_propose"].changes({"name": "Muro"}, {"name": "Muro"}) == "proposta la ricostruzione «Muro»"
+
+
+def test_an_older_program_gets_the_tools_without_it(blender, built, monkeypatch):
+    from dataclasses import dataclass
+
+    plugin_tools = pytest.importorskip("pyarchinit_photogrammetry.assistant.plugin_tools")
+
+    @dataclass
+    class Old:
+        spec: object
+        run: object
+        local_frame: bool = False
+        rounds: int = 0
+
+    monkeypatch.setattr(plugin_tools, "PluginTool", Old)
+    assert len(rt.assistant_tools(built)) == 6
+
+
 def test_the_privacy_filter_leaves_the_tools_their_measures(blender, built):
     privacy = pytest.importorskip("pyarchinit_photogrammetry.assistant.privacy")
     pytest.importorskip("pyarchinit_photogrammetry.assistant.plugin_tools")

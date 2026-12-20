@@ -356,6 +356,63 @@ def test_what_the_assistant_gives_the_environment_reaches_blender(dig):
     assert _wait(dig.qapp, lambda: dig.looks().get("context") == {"Palma": "palm"})
 
 
+def aspect(dig, on):
+    (tool,) = [x for x in dig.steps.tools(dig.w.doc) if x.spec.name == "aspect"]
+    return tool, tool.run({"on": on})
+
+
+def test_the_assistant_turns_the_switch(dig):
+    dig.opened()
+    a, b = dig.propose("Muro"), dig.propose("Tetto", name="Tetto", unit="1")
+    tool, told = aspect(dig, "realistic")
+    looks = dig.looks()
+    assert looks["on"] == "realistic" and {r["proposal"] for r in looks["proposals"]} == {a, b} and dig.asks[0] == "look"
+    assert told["on"] == "realistic" and {r["name"] for r in told["reconstructions"]} == {"Muro nord", "Tetto"} and "warning" not in told
+    dig.settle()
+    assert _wait(dig.qapp, lambda: dig.section.b_realistic.isChecked())  # the pane follows
+    asked = len(dig.asks)
+    again = tool.run({"on": "realistic"})
+    assert again["already"] is True and len(dig.asks) == asked
+    assert aspect(dig, "hypothesis")[1]["on"] == "hypothesis" and dig.looks() == {}
+
+
+def test_the_assistant_is_told_what_blender_does_not_show(dig):
+    dig.opened()
+    dig.propose("Muro")
+    dig.reply = {"error": "off"}
+    told = aspect(dig, "realistic")[1]
+    assert "Dal vivo" in told["warning"] and dig.steps.realistic
+
+
+@pytest.mark.parametrize("given, says", [({}, "on"), ({"on": "bello"}, "realistic"), ({"on": "realistic", "units": ["1"]}, "units")])
+def test_a_call_that_says_no_aspect(dig, given, says):
+    dig.opened()
+    dig.propose("Muro")
+    (tool,) = [x for x in dig.steps.tools(dig.w.doc) if x.spec.name == "aspect"]
+    assert says in tool.run(given)["error"] and not dig.steps.realistic
+
+
+def test_without_a_reconstruction_there_is_nothing_to_show(dig):
+    dig.opened()
+    assert "recon_propose" in aspect(dig, "realistic")[1]["error"] and not dig.steps.realistic
+
+
+def test_one_that_takes_too_long_is_given_up(dig, monkeypatch):
+    from ppg_blender_em import recon_steps
+
+    monkeypatch.setattr(recon_steps, "ASPECT_SECONDS", 0.2)
+
+    def slow(progress):
+        for _ in range(300):
+            time.sleep(0.01)
+            progress.check()
+
+    dig.opened()
+    dig.propose("Muro")
+    dig.slow = slow
+    assert "Realistico" in aspect(dig, "realistic")[1]["error"] and not dig.steps.realistic
+
+
 # -- the picture -------------------------------------------------------------------------------------------------------------------
 
 @pytest.fixture

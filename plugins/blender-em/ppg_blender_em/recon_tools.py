@@ -1633,19 +1633,56 @@ def _offered() -> list[tuple[str, str, dict]]:
     ]
 
 
+def _quoted(names: Iterable) -> str:
+    return ", ".join(f"«{n}»" for n in dict.fromkeys(map(str, names)))
+
+
+def _built_words(arguments: dict, answer: dict) -> str:
+    """What a build changed, for the user: what it made, took away, and touched otherwise."""
+    call = arguments.get("arguments")
+    steps = call.get("steps") if isinstance(call, dict) and arguments.get("tool") == "batch" else [{"op": arguments.get("tool"), "args": call}]
+    gone, touched = [], []
+    for s in steps if isinstance(steps, list) else ():
+        args = s.get("args") if isinstance(s, dict) else None
+        if not isinstance(args, dict) or s.get("op") in ("solid", "surface", "measure") or args.get("action") == "create":
+            continue
+        names = args.get("objects") or args.get("target") or args.get("name") or []
+        (gone if args.get("action") == "delete" else touched).extend(names if isinstance(names, list) else [names])
+    made = answer.get("created") or []
+    touched = [n for n in touched if n not in made]
+    return "; ".join(text.format(_quoted(names)) for text, names in (
+        (t("costruito in Blender {0}", "built {0} in Blender"), made), (t("tolto {0}", "removed {0}"), gone), (t("cambiato {0}", "changed {0}"), touched)) if names) \
+        or t("una modifica in Blender", "a change in Blender")
+
+
+# what each of the tools changed, for the line the program writes under the answer (its ``PluginTool.changes``); False: nothing, it reads
+_CHANGES: dict[str, Callable[[dict, dict], str | None] | bool] = {
+    "scene": False, "measure": False, "look": False, "build": _built_words,
+    "undo": lambda arguments, answer: (t("annullata 1 costruzione in Blender", "undid 1 build in Blender") if answer.get("undone") == 1 else
+                                       t("annullate {0} costruzioni in Blender", "undid {0} builds in Blender").format(answer.get("undone"))),
+    "recon_propose": lambda arguments, answer: t("proposta la ricostruzione {0}", "proposed the reconstruction {0}").format(_quoted([answer.get("name") or arguments.get("name")]))}
+
+
+def plugin_tool(name: str, description: str, parameters: dict, run: Callable[[dict], dict], changes):
+    """A tool for the assistant of the program; what it ``changes`` is told to a program that asks (2.5.4, ``assistant_hook`` 2)."""
+    from pyarchinit_photogrammetry.assistant.plugin_tools import PluginTool
+    from pyarchinit_photogrammetry.assistant.providers import ToolSpec
+
+    more = {"changes": changes, "where": "Blender"} if "changes" in PluginTool.__dataclass_fields__ else {}
+    return PluginTool(ToolSpec(name, description, parameters), run, local_frame=True, rounds=ROUNDS, **more)
+
+
 def assistant_tools(session: LiveSession) -> list:
     """The tools of ``session`` for the assistant of the program, which asks for them at every request of the user:
     each call begins a new turn. Raises ``ImportError`` on a program without tools of plugins."""
-    from pyarchinit_photogrammetry.assistant.plugin_tools import PluginTool
-    from pyarchinit_photogrammetry.assistant.providers import ToolSpec
+    from pyarchinit_photogrammetry.assistant.plugin_tools import PluginTool  # noqa: F401 - without it there is nothing to give
 
     session.new_turn()
 
     def run(name: str) -> Callable[[dict], dict]:
         return lambda arguments: session.run(name, arguments)
 
-    return [PluginTool(ToolSpec(name, description, parameters), run(name), local_frame=True, rounds=ROUNDS)
-            for name, description, parameters in _offered()]
+    return [plugin_tool(name, description, parameters, run(name), _CHANGES[name]) for name, description, parameters in _offered()]
 
 
-__all__ = ["LiveSession", "assistant_tools", "guard", "ANSWER", "ROUNDS", "TYPES"]
+__all__ = ["LiveSession", "assistant_tools", "plugin_tool", "guard", "ANSWER", "ROUNDS", "TYPES"]
