@@ -133,7 +133,7 @@ def _unwrap(obj, window, scene, layer, side: int, unseen=None) -> None:
     def pack():
         bpy.ops.object.mode_set(mode="EDIT")
         bpy.ops.uv.select_all(action="SELECT")
-        bpy.ops.uv.pack_islands(rotate=True, scale=True, margin_method="FRACTION", margin=4 / side)
+        bpy.ops.uv.pack_islands(rotate=True, scale=True, margin_method="FRACTION", margin=4 / side, shape_method="AABB")  # the others take a minute
         bpy.ops.object.mode_set(mode="OBJECT")
 
     for kind in (obj.data.vertices, obj.data.edges, obj.data.polygons):  # all of it, before edit mode

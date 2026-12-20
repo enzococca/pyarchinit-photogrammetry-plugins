@@ -321,6 +321,34 @@ def test_a_large_texture_and_an_underside_that_is_not_seen(dig):
     assert under < 0.1 and sharper > sharp
 
 
+def test_the_islands_are_packed_at_once_and_fill_the_texture(dig):
+    """By their boxes: packed by their outlines, a few islands on a large texture kept Blender still for almost a minute."""
+    import trimesh
+
+    took = dig.run(textwrap.dedent("""
+        import time
+        bake, took = live['BAKE'], []
+        inner = bake._unwrap
+        def unwrap(*a, **k):
+            start = time.perf_counter()
+            inner(*a, **k)
+            took.append(time.perf_counter() - start)
+        bake._unwrap = unwrap
+        try:
+            said = bake.bake(["Muro di Livia"], glb, png, side=4096)
+        finally:
+            bake._unwrap = inner
+        assert "error" not in said, said
+        out = took[0]
+    """), glb=str(dig.tmp / "look.glb"), png=str(dig.tmp / "look.png"))
+    assert took < 10
+    gltf, blob = parse(dig.tmp / "look.glb")
+    mesh = trimesh.load(io.BytesIO(_glb(gltf, blob)), file_type="glb", force="mesh")
+    uv = np.asarray(mesh.visual.uv, float)[np.asarray(mesh.faces)]
+    a, b = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
+    assert np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2 > 0.45
+
+
 def test_a_wall_that_goes_round_fills_its_texture(dig):
     """The top of a wall round a place is cut into pieces: in one it would leave the texture empty."""
     import trimesh
