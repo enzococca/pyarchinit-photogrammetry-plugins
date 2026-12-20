@@ -15,7 +15,8 @@ log = logging.getLogger(__name__)
 OWNER = "terrain"
 # the colours of the overlay (overlay.PALETTES) as ramps of the register
 RAMPS = {"diverging": "diverging", "grey": "greys", "log": "water", "other": "greys"}
-UNITS = {"depth": "m", "mound_height": "m"}
+UNITS = {"depth": "m", "mound_height": "m", "lrm_hesse": "m", "local_dominance": "°",
+         "openness_diff": "°"}
 FORM_NAMES = {1: ("Piano", "Flat"), 2: ("Picco", "Peak"), 3: ("Cresta", "Ridge"), 4: ("Spalla", "Shoulder"),
               5: ("Sperone", "Spur"), 6: ("Versante", "Slope"), 7: ("Impluvio", "Hollow"),
               8: ("Piede del versante", "Footslope"), 9: ("Valle", "Valley"), 10: ("Fossa", "Pit")}
@@ -46,7 +47,9 @@ def record(entry: dict) -> dict:
     rec = {"id": f"{OWNER}:{pid}", "owner": OWNER, "name": {"it": name_it, "en": name_en},
            "path": entry["file"], "band": 1, "heights": False}  # relative values, never true heights
     stats = entry.get("stats") or {}
-    if kind == "forms":
+    if kind == "rgb":  # a picture: its three bands as they are
+        rec.update(kind="rgb", band=None)
+    elif kind == "forms":
         rec["kind"] = "categorical"
         rec["legend"] = [{"value": k, "title": {"it": FORM_NAMES[k][0], "en": FORM_NAMES[k][1]},
                           "colour": _hex(FORM_COLOURS[k])} for k in sorted(FORM_NAMES)]
@@ -63,8 +66,10 @@ def record(entry: dict) -> dict:
         elif "p2" in stats and "p98" in stats and stats["p98"] > stats["p2"]:
             legend.update(min=float(stats["p2"]), max=float(stats["p98"]))
         rec["legend"] = legend
-    if pid in UNITS:
-        rec["units"] = UNITS[pid]
+    relief = (entry.get("params") or {}).get("relief")
+    if pid in UNITS or relief in UNITS:
+        unit = UNITS.get(pid) or UNITS[relief]
+        rec["units"] = str(entry.get("unit") or unit) if unit == "m" else unit
     return rec
 
 

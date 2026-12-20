@@ -10,7 +10,7 @@ I plugin di [pyarchinit-photogrammetry](https://github.com/enzococca/pyarchinit-
 |---|---|
 | [`geoarchaeology`](plugins/geoarchaeology) - Geoarcheologia | Sondaggi, carote e sezioni di scavo (CSV di collari e intervalli) sul rilievo: colonne stratigrafiche, superfici di contatto e spessori per kriging (variogramma adattato ai minimi quadrati pesati, kriging ordinario o universale, la varianza di kriging; IDW con pochi sondaggi), sotto il DEM e in ordine; sezioni disegnate sulla vista o per i sondaggi, con i log proiettati; modello 3D delle unità con i volumi, ritagliato sulle US disegnate; GeoPackage, GeoTIFF, DXF, PLY/OBJ, CSV, nel progetto QGIS |
 | [`geophysics`](plugins/geophysics) - Geofisica | Griglie geofisiche - magnetometria, resistività, time slice GPR, EM - importate da Surfer GRD, XYZ/CSV, GeoTIFF o cartelle di slice, georeferenziate con i marker o le coordinate dei picchetti, filtrate (despike, destripe, passa-alto, clip, riempimento), sovrapposte a ortofoto e DEM con opacità, esportate in GeoTIFF, Surfer GRD e GeoPackage, nel progetto QGIS |
-| [`terrain`](plugins/terrain) - Terreno | Analisi del terreno sul DEM con WhiteboxTools (scaricato una volta): reticolo e bacini, posizione topografica, geomorphons, curvature, rugosità e ore di luce, depressioni e rilievi annidati con profondità e volume, visibilità; sovrapposti a ortofoto e DEM, esportati in GeoTIFF e GeoPackage, nel progetto QGIS |
+| [`terrain`](plugins/terrain) - Terreno | Analisi del terreno sul DEM con WhiteboxTools (scaricato una volta): reticolo e bacini, posizione topografica, geomorphons, curvature, rugosità e ore di luce, depressioni e rilievi annidati con profondità e volume, visibilità; mappe di microrilievo per muri bassi, dossi e fossi (moduli di MorphoDEM; distribuito sotto GPL-3.0-or-later); sovrapposti a ortofoto e DEM, esportati in GeoTIFF e GeoPackage, nel progetto QGIS |
 | [`gis-archive`](plugins/gis-archive) - Archivio GIS | Il rilievo del progetto - quote, curve di livello, US disegnate, sezioni, pietre, marker, DEM e ortofoto - in un database GIS diverso da PyArchInit: GeoPackage, PostgreSQL/PostGIS o SpatiaLite |
 | [`powerlines`](plugins/powerlines) - Linee elettriche | Linee elettriche aeree nella nuvola densa: ogni conduttore come catenaria con lunghezza, freccia, franco dal suolo e distanza dall'ostacolo più vicino, i pali, i punti di cavi e pali classificati (14, 15); esportazioni GeoPackage, DXF e CSV |
 | [`spirula`](plugins/spirula) - Spirula | Gaussian splatting 3D delle foto allineate con [Spirula Studio](https://github.com/harry7557558/spirula-studio) (Vulkan: GPU NVIDIA, AMD, Intel e Apple): lo splat come prodotto del chunk, una mesh da esso, il visualizzatore |
@@ -84,6 +84,7 @@ python scripts/check_index.py --load        # con pyarchinit-photogrammetry inst
 ```
 
 I plugin devono avere una licenza compatibile con la GPL (girano dentro un programma GPL); quelli di
-questo repository sono GPL-2.0-or-later.
+questo repository sono GPL-2.0-or-later, tranne `landscape`, `mesh-tools` e `terrain`, che contengono o usano codice GPL-3 e
+sono GPL-3.0-or-later.
 
-Licenza: GPL-2.0-or-later. Autore: Enzo Cocca.
+Licenza: GPL-2.0-or-later (`landscape`, `mesh-tools` e `terrain`: GPL-3.0-or-later, vedi i loro README). Autore: Enzo Cocca.

@@ -82,6 +82,10 @@ def qgis_entries(chunk) -> tuple[list[dict], list[dict]]:
             continue
         st = e.get("stats") or {}
         kind = e.get("kind", "other")
+        if kind == "rgb":  # no ramp and no stretch: QGIS shows the three bands as they are
+            rasters.append({"name": f"{t('Terreno', 'Terrain')}: {terrain.display_name(e)}", "path": str(p), "opacity": 0.8,
+                            "hidden": True})
+            continue
         if kind == "diverging":
             m = max(abs(st.get("p2", 0.0)), abs(st.get("p98", 0.0)), 1e-9)
             lims = [-m, m]
@@ -100,6 +104,8 @@ def qgis_entries(chunk) -> tuple[list[dict], list[dict]]:
 
 def limits_text(e: dict, lo: float, hi: float) -> str:
     kind = e.get("kind", "other")
+    if kind == "rgb":
+        return terrain.display_name(e)
     if kind == "classes":
         return f"{terrain.display_name(e)}: {int(lo)} - {int(hi)}"
     return f"{terrain.display_name(e)}: {lo:.3g} - {hi:.3g}"
