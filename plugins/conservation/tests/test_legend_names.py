@@ -3,6 +3,10 @@
 shown by a tick. With an older program the layers are those of before."""
 from __future__ import annotations
 
+import logging
+import sys
+from types import SimpleNamespace
+
 import pytest
 
 pytest.importorskip("pyarchinit_photogrammetry", reason="the view is the program's")
@@ -120,15 +124,28 @@ def test_original_and_hypotheses_shown_by_a_tick(b):
 
 
 def test_the_meshes_are_read_again_only_when_something_changed(b, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+
     pytest.importorskip("trimesh")
-    _campaigns(b)
+    pair = _campaigns(b)
     put_hypothesis(b.other, "USVs101", (1.0, Z0 + 2.0, 4.0, Z0 + 3.5))
-    count, plain = [], restoration.overlays
-    monkeypatch.setattr(restoration, "overlays", lambda *a, **k: count.append(1) or plain(*a, **k))
+    count, plain = [], restoration.hypothesis_outlines
+
+    def read(*a, **k):
+        count.append(QApplication.overrideCursor())
+        return plain(*a, **k)
+
+    monkeypatch.setattr(restoration, "hypothesis_outlines", read)
     b.pane.states.setChecked(True)
     b.plugin.refresh_pane()
     b.plugin.refresh_pane()
-    assert len(count) == 1
+    assert len(count) == 1 and count[0].shape() == Qt.CursorShape.WaitCursor and QApplication.overrideCursor() is None
+    made = _features(b, pair)  # the features do not change the hypotheses: the meshes are not read again
+    b.plugin.refresh_pane()
+    records.accept(b.other, [made["guess"]["id"]])
+    b.plugin.refresh_pane()
+    assert len(count) == 1 and len(b.w.ortho_view.layers[EXTRA[1]]["features"]) == 1
     put_hypothesis(b.other, "USVs102", (0.2, Z0 + 2.0, 0.8, Z0 + 3.0))
     b.plugin.refresh_pane()
     assert len(count) == 2 and len(b.w.ortho_view.layers[EXTRA[1]]["features"]) == 2
@@ -143,13 +160,77 @@ def test_nothing_to_show_is_said_and_a_failure_does_not_stop_the_view(b, monkeyp
     b.plugin.refresh_pane()
     assert len(b.said) == said  # once, at the tick
 
+    tries, logged, plain = [], [], restoration.hypothesis_outlines
+
     def broken(*_a, **_k):
+        tries.append(1)
         raise OSError("disk gone")
 
-    monkeypatch.setattr(restoration, "overlays", broken)
+    monkeypatch.setattr(restoration, "hypothesis_outlines", broken)
+    monkeypatch.setattr(b.plugin.context.log, "warning", lambda text, *a: logged.append(text % a))
     put_hypothesis(b.other, "USVs101", (1.0, Z0 + 2.0, 4.0, Z0 + 3.5))
+    for _ in range(3):
+        b.plugin.refresh_pane()
+    records.add_feature(b.other, b.pane.campaign_id(), "decay", "ISCS.CRUST", S.box((4.0, Z0 + 0.1, 4.2, Z0 + 0.4)))
     b.plugin.refresh_pane()
+    assert len(tries) == 1 and len(logged) == 1 and "disk gone" in logged[0]  # kept, also when a feature is added
     assert _attrs(b, made["crust"]["id"]) and not set(EXTRA) & set(b.w.ortho_view.layers)
+    assert "non si sono potut" in b.pane.l_state.text() and len(b.said) == said
+    b.pane.states.setChecked(False)
+    b.plugin.refresh_pane()
+    assert "non si sono potut" not in b.pane.l_state.text()
+    b.pane.states.setChecked(True)  # asked again: tried again, and told, not as "nothing to show"
+    assert len(tries) == 2 and "disk gone" in b.said[-1] and "niente da mostrare" not in b.said[-1]
+    monkeypatch.setattr(restoration, "hypothesis_outlines", plain)
+    b.pane.states.setChecked(False)
+    b.pane.states.setChecked(True)  # it can be read now
+    assert EXTRA[1] in b.w.ortho_view.layers and "non si sono potut" not in b.pane.l_state.text()
+
+
+def _without_blender_em(monkeypatch):
+    monkeypatch.setitem(sys.modules, "ppg_blender_em", None)
+
+
+def _with_blender_em(monkeypatch):
+    """A stand-in that says what is missing at every call, in its own log, as the real one."""
+    def hypotheses(chunk):
+        out = []
+        for e in chunk.meta.get("proxies") or []:
+            mesh = chunk.data_dir / e["file"]
+            if mesh.is_file():
+                out.append({"name": e["name"], "epoch": None, "colour": None, "mesh": mesh})
+            else:
+                logging.getLogger("ppg_blender_em.hypotheses").warning("%s is missing", mesh)
+        return out
+
+    monkeypatch.setitem(sys.modules, "ppg_blender_em", SimpleNamespace(hypotheses=hypotheses))
+
+
+@pytest.mark.parametrize("program", [_without_blender_em, _with_blender_em])
+def test_a_missing_mesh_is_logged_once(b, monkeypatch, caplog, program):
+    pytest.importorskip("trimesh")
+    program(monkeypatch)
+    _campaigns(b)
+    put_hypothesis(b.other, "USVs101", (1.0, Z0 + 2.0, 4.0, Z0 + 3.5))
+    put_hypothesis(b.other, "USVs102", (0.2, Z0 + 2.0, 0.8, Z0 + 3.0))
+    gone = b.other.data_dir / "proxies" / "USVs102.ply"
+    data = gone.read_bytes()
+    gone.unlink()
+
+    def said():
+        return sum("USVs102.ply" in r.getMessage() for r in caplog.records)
+
+    b.pane.states.setChecked(True)
+    for _ in range(3):
+        b.plugin.refresh_pane()
+    assert said() == 1 and len(b.w.ortho_view.layers[EXTRA[1]]["features"]) == 1
+    gone.write_bytes(data)
+    b.plugin.refresh_pane()
+    assert said() == 1 and len(b.w.ortho_view.layers[EXTRA[1]]["features"]) == 2
+    gone.unlink()  # gone again: said again
+    b.plugin.refresh_pane()
+    b.plugin.refresh_pane()
+    assert said() == 2
 
 
 def test_a_printed_view_has_the_four_states(b):
