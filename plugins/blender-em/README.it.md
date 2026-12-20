@@ -217,6 +217,11 @@ punti, fuori e dentro, e se il solido è entro 80 cm davanti a loro - e avverte 
 I resti più bassi di 30 cm non hanno facce da guardare: la risposta dice che non sono stati misurati. Una rampa o una scala contro
 un muro ne nasconde una parte: sta a te dire se è giusto.
 
+Se la proposta della parte mancante, fatta di un solo solido, ne nasconde più del 15 %, il plugin prova per conto suo, senza costruire niente, lo stesso solido da altre quote di partenza, sulla testa dei resti, e con la pianta ricalcata sul
+bordo conservato. Se uno di questi ne nasconde la metà o meno, la proposta è rifiutata una volta e l'assistente riceve quella costruzione già pronta, con le due percentuali. Lo stesso vale per un solido che
+non copre niente perché resta sospeso sopra i resti per più del 35 % della sua pianta. Un solido che parte più in alto può restare
+sopra il terreno dove i resti sono più bassi: la risposta dice per quanti metri. Se vuoi proprio che i resti siano coperti, dillo, e la proposta è presa com'è.
+
 **Piante regolari.** Il contorno che un rilievo dà di un muro è irregolare, e alzato com'è disegnerebbe scanalature per tutta l'altezza. I muri sono
 regolari: la pianta presa da un'unità diventa, contorno per contorno, lati dritti con spigoli vivi, un cerchio o un'ellisse, o una curva liscia se nessuno di
 questi va bene e il contorno non ha lati dritti, ogni vano con la sua forma; i lati quasi paralleli o quasi in squadra lo diventano. Senza che tu lo chieda si fa solo se nessun

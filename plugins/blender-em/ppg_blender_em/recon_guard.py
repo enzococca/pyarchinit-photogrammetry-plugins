@@ -633,6 +633,8 @@ class Plan:
     renamed: dict[str, str] = field(default_factory=dict)  # new name -> the one in the listing
     objects: dict[str, dict] = field(default_factory=dict)  # after the steps
     notes: list[str] = field(default_factory=list)  # what is not as it was asked, for the model and the user
+    hangs: float = 0.0  # metres along which the solids that stand on remains have the ground below their bottom
+    amiss: bool = False  # one of those is far from what is missing on its plan
 
 
 def with_shapes() -> None:
@@ -1343,6 +1345,7 @@ class _Judge:
                 self.rests["behind_m"] = list(max(behind))
         if abs(built - due) > max(AMISS * due, 0.3):
             self.rests["amiss_m3"] = [round(built, 1), round(due, 1)]
+            self.plan.amiss = True
         if trace:
             self.rests["traced_m"] = round(moved, 3)
             if thick := [w["thick"] for w in traces if w["thick"]]:
@@ -1358,8 +1361,10 @@ class _Judge:
         if high or short > 0.5:
             said_.append(t("i resti arrivano alla sommità data, o la superano, per {0} m del contorno", "the remains reach the top given, or pass it, along {0} m of the outline").format(written(short, 1))
                          + (t(" e {0} tratti interi non sono stati fatti", " and {0} whole stretches were not made").format(high) if high else ""))
+        self.plan.hangs += floats
         if floats > 0.5:
-            said_.append(t("per {0} m la base data è sopra il terreno e il muro resta sospeso: abbassala", "along {0} m the bottom given is above the ground and the wall hangs: lower it").format(written(floats, 1)))
+            said_.append(t("per {0} m la base data è sopra il terreno e il muro resta sospeso: abbassala, se non copre così i resti", "along {0} m the bottom given is above the ground and the wall hangs: "
+                           "lower it, unless it then covers the remains").format(written(floats, 1)))
         self.plan.notes.append(t("«{0}»: {1}. Dillo all'utente", "'{0}': {1}. Tell the user").format(name, "; ".join(said_)))
         return shape
 

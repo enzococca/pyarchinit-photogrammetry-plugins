@@ -219,6 +219,11 @@ places, outside and inside, and whether the solid is within 80 cm before them - 
 do not count. Remains lower than 30 cm have no faces to look at: the answer says that they were not measured. A
 ramp or a stair against a wall does hide some, and it is for you to say whether that is right.
 
+When a proposal of the missing part, made of one solid, hides more than 15 % of them, the plugin works out, without building anything, the same solid from other starting heights, on the head of the remains, and with its plan traced on
+the preserved edge. If one of them hides half as much or less, the proposal is refused once and the assistant is given that build, ready, with the two percentages. The same is done for a solid that covers
+nothing because it hangs above the remains along more than 35 % of its plan. A solid that starts higher may stay
+above the ground where the remains are lower: the answer says for how many metres. When you do want the remains covered, say so, and the proposal is taken as it is.
+
 **Regular plans.** The outline a survey gives of a wall is uneven, and raised as it is it would draw flutes up the whole height. Walls are
 regular: the plan taken from a unit becomes, ring by ring, straight sides with sharp corners, a circle or an ellipse, or a smooth curve when none of
 them fits and the ring has no straight sides, each room with its own shape; sides nearly parallel or square are made so. This is done without asking only when no
