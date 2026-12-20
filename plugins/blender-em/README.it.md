@@ -180,23 +180,32 @@ un'unità*: dillo all'assistente («rialza il muro USM 12 fino a 4 m partendo da
 si usano gli stessi strumenti). Il solido è allora solo ciò che manca:
 
 * la sua base è la testa dei resti, pietra per pietra, letta dal modello del rilievo ogni 2,5 cm (dal proxy quando in Blender non c'è il
-  rilievo) dopo avere tolto piante e punte più sottili di 25 cm, e vi entra di 2,5 cm, perché non passi luce;
+  rilievo) dopo avere tolto piante e punte più sottili di 25 cm, o di metà di un muro più sottile, e vi entra di 2,5 cm, perché non passi luce. Giunti
+  e buchi più stretti di 25 cm sono scavalcati, non riempiti;
 * le sue facce sono verticali, sulla pianta che hai dato. Dove i resti sono più in fuori ne resta in vista una risega; dove sono più in dentro la
   pianta rientra con loro in un metro circa di muro, per tutta l'altezza, perché non sporga mai da loro più di 5 cm;
 * dove il muro non c'è più - una breccia, un tratto intero - parte dal terreno. `z` è la quota più bassa a cui può scendere e la sommità.
 
 Un muro che segue una linea si dà con `path`: i suoi punti, lo spessore, chiuso o no. Un solo percorso attraverso i tratti e le lacune di un recinto fa
 un muro solo. Il proxy dell'unità resta com'è; l'ipotesi lo completa nella parte *mancante*, e il suo volume è solo quella. Sulla scheda: per quanto
-del contorno c'è sotto una faccia conservata, la luce al piede e quanto il solido entra. Non vale per archi, muri a scarpa, inclinati o con
-la sommità in pendenza.
+del contorno c'è sotto una faccia conservata, la luce al piede e quanto il solido entra (95 % e massimo, sul rilievo com'è, giunti compresi). Non vale per archi, muri a scarpa,
+inclinati o con la sommità in pendenza. Le sue misure sono in metri: anche il progetto deve esserlo. Ciò che il rilievo ha tra i resti e supera la sommità data resta dentro il solido.
 
 Verticale è la scelta se non dici altro: i resti pendono e si gonfiano perché si sono mossi, o perché il muro era a scarpa, e il plugin non può
 sapere quale dei due, quindi non porta la loro pendenza nell'ipotesi. Scegli la pianta che meglio si adatta alla testa, perché risega e sporgenza siano piccole: la scheda dà tutte e due
 (mediana, 95 % e massimo). Chiedi facce che *seguono i resti* (`faces: "follow"`) quando la loro pendenza è quella dell'edificio: partono dal bordo
 delle facce conservate e vanno alla pianta un centimetro ogni quattro di altezza, senza gradini.
 
+Chiedi la pianta *ricalcata sui resti* (`faces: "trace"`: «rialza il muro sul suo bordo vero, non su un anello regolare») quando il muro non è mai stato regolare come la pianta che
+disegni. La pianta fa allora da guida, entro 90 cm: è spostata sul bordo conservato come una curva regolare, senza le singole pietre, e le facce vi sono verticali. Di un muro che
+gira attorno a un luogo si ricalcano **tutte e due le facce**, così è spesso quanto lo mostra il rilievo, dove è sottile e dove è grosso (da due terzi dello spessore dato a 40 cm in più). La faccia interna si
+legge dove la superficie scende al riempimento: una testa più sottile di due terzi del muro è una sola faccia rimasta in piedi, e lì, come dove la faccia interna è sepolta o
+scomparsa, la nuova va da ciò che è conservato prima a ciò che è conservato dopo. La scheda dice di quanto si è spostata la pianta, lo spessore minimo, mediano e massimo, e per quanti
+metri la faccia interna non è conservata. Dove lungo il muro corre un gradino più basso, disegna la guida vicino al bordo giusto: se gli sta tutta entro 35 cm non passa al gradino.
+
 **Quanto copre.** A ogni proposta il plugin guarda le facce conservate delle unità che l'ipotesi completa o su cui poggia - linee in piano da 360
-punti, fuori e dentro, e se il solido è entro 80 cm davanti a loro - e avverte quando ne nasconde più del 2 %. Una rampa o una scala contro
+punti, fuori e dentro, e se il solido è entro 80 cm davanti a loro - e avverte quando ne nasconde più del 2 %. Le estremità rotte di un muro, contro cui va ciò che manca, non contano.
+I resti più bassi di 30 cm non hanno facce da guardare: la risposta dice che non sono stati misurati. Una rampa o una scala contro
 un muro ne nasconde una parte: sta a te dire se è giusto.
 
 **Piante regolari.** Il contorno che un rilievo dà di un muro è irregolare, e alzato com'è disegnerebbe scanalature per tutta l'altezza. I muri sono

@@ -181,23 +181,33 @@ unit*: tell the assistant so ("raise the wall of USM 12 to 4 m on the head of it
 the same tools are used). The solid is then only what is missing:
 
 * its underside is the head of the remains, stone by stone, read from the model of the survey every 2.5 cm (from the proxy when Blender has no
-  survey) after plants and spikes thinner than 25 cm are taken off, and goes 2.5 cm into it, so that no light passes;
+  survey) after plants and spikes thinner than 25 cm, or than half a thinner wall, are taken off, and goes 2.5 cm into it, so that no light passes. Joints
+  and holes narrower than 25 cm are bridged, not filled;
 * its faces are upright, on the plan you gave. Where the remains are further out, a ledge of them stays in sight; where they are further in, the
   plan comes in with them over a metre or so of wall, all its height, so that it never hangs out of them by more than 5 cm;
 * where the wall is gone - a breach, a whole stretch - it starts from the ground. `z` is the lowest it may go and its top.
 
 A wall that follows a line is given by `path`: its points, its thickness, closed or not. One path through the stretches and the gaps of an enclosure
 makes one wall. The proxy of the unit stays as it is; the hypothesis completes it with the part *missing*, and its volume is that part alone. On
-the card: how much of the outline has a preserved face under it, the gap at the foot and how deep the solid goes in. It is not for arches, battered,
-leaning or sloping walls.
+the card: how much of the outline has a preserved face under it, the gap at the foot and how deep the solid goes in (95 % and the most, on the survey as it is, joints included).
+It is not for arches, battered, leaning or sloping walls. Its sizes are in metres: the project is to be in metres too. What the survey has between the remains and lies higher than
+the top given stays inside the solid.
 
 Upright is what is done unless you say otherwise: remains lean and bulge because they have moved, or because the wall had a batter, and the plugin
 cannot tell which, so it does not carry their lean up into the hypothesis. Choose the plan that fits the head best, for the ledge and the overhang to be small: the card gives both
 (median, 95 % and the most). Ask for faces that *follow the remains* (`faces: "follow"`) when their lean is the one of the building: they begin on the
 edge of the preserved faces and go to the plan a centimetre for each four of height, with no step.
 
+Ask for the plan to be *traced on the remains* (`faces: "trace"`: "raise the wall on its real edge, not on a regular ring") when the wall was never as regular as the plan
+you draw. The plan is a guide then, within 90 cm: it is moved onto the preserved edge as an even curve, without the single stones, and the faces are upright on it. Of a wall
+that goes round a place **both faces** are traced, so that it is as thick as the survey shows it, where it is thin and where it is thick (from two thirds of the thickness given to 40 cm more). The inner face is
+read where the surface comes down to the fill: a head that is thinner than two thirds of the wall is one face left alone, and there, as where the inner face is buried or
+gone, the new one goes from what is preserved before to what is preserved after. The card says how far the plan was moved, the least, median and largest thickness, and for how
+many metres the inner face is not preserved. Where a lower step runs along the wall, draw the guide near the right edge: one within 35 cm of it all round is not taken to the step.
+
 **How much it covers.** At each proposal the plugin looks at the preserved faces of the units it completes or rests on - level lines from 360
-places, outside and inside, and whether the solid is within 80 cm before them - and warns when it hides more than 2 % of them. A
+places, outside and inside, and whether the solid is within 80 cm before them - and warns when it hides more than 2 % of them. The broken ends of a wall, which what is missing goes against,
+do not count. Remains lower than 30 cm have no faces to look at: the answer says that they were not measured. A
 ramp or a stair against a wall does hide some, and it is for you to say whether that is right.
 
 **Regular plans.** The outline a survey gives of a wall is uneven, and raised as it is it would draw flutes up the whole height. Walls are
