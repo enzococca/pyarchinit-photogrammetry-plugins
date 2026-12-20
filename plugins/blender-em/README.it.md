@@ -174,6 +174,25 @@ Un muro ovale si dà con il centro, i due semiassi esterni, l'azimut di quello l
 seguire l'altezza del rilievo, di un proxy o di un terreno fatto prima, tanti metri più su (un recinto 2 m sopra il terreno); non insieme a una
 scarpa. Quando un taglio lascia aperto un solido la risposta lo dice subito, con l'altro modo di tagliare da provare.
 
+**Sulla testa dei resti.** Ciò che si ricostruisce non copre ciò che esiste. Un muro, un anello o un ovale può *poggiare sui resti di
+un'unità*: dillo all'assistente («rialza il muro USM 12 fino a 4 m partendo dalla testa dei resti»; il campo è `on` dello strumento `solid`, e a mano
+si usano gli stessi strumenti). Il solido è allora solo ciò che manca:
+
+* la sua base è la testa dei resti, pietra per pietra, letta dal modello del rilievo ogni 2,5 cm (dal proxy quando in Blender non c'è il
+  rilievo) dopo avere tolto piante e punte più sottili di 25 cm, e vi entra di 2,5 cm, perché non passi luce;
+* le sue facce partono dal bordo di quelle conservate, poi tornano alla pianta che hai dato, un centimetro ogni quattro di altezza, senza
+  gradini e mai più in fuori delle pietre sottostanti;
+* dove il muro non c'è più - una breccia, un tratto intero - parte dal terreno. `z` è la quota più bassa a cui può scendere e la sommità.
+
+Un muro che segue una linea si dà con `path`: i suoi punti, lo spessore, chiuso o no. Un solo percorso attraverso i tratti e le lacune di un recinto fa
+un muro solo. Il proxy dell'unità resta com'è; l'ipotesi lo completa nella parte *mancante*, e il suo volume è solo quella. Sulla scheda: per quanto
+del contorno c'è sotto una faccia conservata, la luce al piede e quanto il solido entra. Non vale per archi, muri a scarpa, inclinati o con
+la sommità in pendenza.
+
+**Quanto copre.** A ogni proposta il plugin guarda le facce conservate delle unità che l'ipotesi completa o su cui poggia - linee in piano da 360
+punti, fuori e dentro, e se il solido è entro 80 cm davanti a loro - e avverte quando ne nasconde più del 2 %. Una rampa o una scala contro
+un muro ne nasconde una parte: sta a te dire se è giusto.
+
 **Piante regolari.** Il contorno che un rilievo dà di un muro è irregolare, e alzato com'è disegnerebbe scanalature per tutta l'altezza. I muri sono
 regolari: la pianta presa da un'unità diventa, contorno per contorno, lati dritti con spigoli vivi, un cerchio o un'ellisse, o una curva liscia se nessuno di
 questi va bene e il contorno non ha lati dritti, ogni vano con la sua forma; i lati quasi paralleli o quasi in squadra lo diventano. Senza che tu lo chieda si fa solo se nessun
@@ -351,7 +370,7 @@ Serve Blender collegato; una scheda dice *Ha il suo aspetto per il sito web* qua
 
 Che cosa fa Blender degli oggetti dell'ipotesi:
 
-* **una texture** di al massimo 1024 pixel per lato, JPEG, del **colore di base** dei materiali di *Realistico* - la
+* **una texture** da 512 a 4096 pixel per lato (circa 7 mm per pixel, meno fitta quando gli aspetti di un chunk insieme sarebbero troppi), JPEG, del **colore di base** dei materiali di *Realistico* - la
   chiarezza e la linea di stacco comprese, non il rilievo delle pietre;
 * **la forma alleggerita** ad al massimo 20.000 facce (il plugin punta a 19.000), un binario glTF con la texture dentro;
 * **un'immagine della pianta**, l'ipotesi vista dall'alto, trasparente attorno, con i limiti che copre.

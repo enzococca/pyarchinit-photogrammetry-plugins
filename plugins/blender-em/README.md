@@ -175,6 +175,25 @@ wall is level unless the request says otherwise: it may rise from one point to a
 points, or follow the height of the survey, of a proxy or of a ground made before, so many metres above it (an enclosure 2 m above the ground);
 not together with a batter. When a cut leaves a solid open, the answer says so at once, with the other way of cutting to try.
 
+**On the head of the remains.** What is reconstructed does not cover what exists. A wall, a ring or an oval can *stand on the remains of a
+unit*: tell the assistant so ("raise the wall of USM 12 to 4 m on the head of its remains"; the field is `on` of the tool `solid`, and by hand
+the same tools are used). The solid is then only what is missing:
+
+* its underside is the head of the remains, stone by stone, read from the model of the survey every 2.5 cm (from the proxy when Blender has no
+  survey) after plants and spikes thinner than 25 cm are taken off, and goes 2.5 cm into it, so that no light passes;
+* its faces start on the edge of the preserved ones, then go back to the plan you gave, a centimetre for each four of height, with no step and
+  never further out than the stones below;
+* where the wall is gone - a breach, a whole stretch - it starts from the ground. `z` is the lowest it may go and its top.
+
+A wall that follows a line is given by `path`: its points, its thickness, closed or not. One path through the stretches and the gaps of an enclosure
+makes one wall. The proxy of the unit stays as it is; the hypothesis completes it with the part *missing*, and its volume is that part alone. On
+the card: how much of the outline has a preserved face under it, the gap at the foot and how deep the solid goes in. It is not for arches, battered,
+leaning or sloping walls.
+
+**How much it covers.** At each proposal the plugin looks at the preserved faces of the units it completes or rests on - level lines from 360
+places, outside and inside, and whether the solid is within 80 cm before them - and warns when it hides more than 2 % of them. A
+ramp or a stair against a wall does hide some, and it is for you to say whether that is right.
+
 **Regular plans.** The outline a survey gives of a wall is uneven, and raised as it is it would draw flutes up the whole height. Walls are
 regular: the plan taken from a unit becomes, ring by ring, straight sides with sharp corners, a circle or an ellipse, or a smooth curve when none of
 them fits and the ring has no straight sides, each room with its own shape; sides nearly parallel or square are made so. This is done without asking only when no
@@ -352,7 +371,7 @@ hypothesis in the chunk. Blender has to be connected; a card says *It has its lo
 
 What is made, by Blender, of the objects of the hypothesis:
 
-* **one texture** of at most 1024 pixels a side, JPEG, of the **base colour** of the *Realistic* materials - the paleness
+* **one texture** of 512 to 4096 pixels a side (about 7 mm a pixel, coarser when the looks of a chunk together would be too many), JPEG, of the **base colour** of the *Realistic* materials - the paleness
   and the line of detachment included, not the relief of the stones;
 * **the shape thinned** to at most 20,000 faces (the plugin aims at 19,000), a glTF binary with the texture inside it;
 * **a plan picture**, the hypothesis seen from above, transparent around it, with the bounds it covers.
