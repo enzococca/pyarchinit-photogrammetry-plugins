@@ -1813,3 +1813,46 @@ def test_one_that_cannot_be_accepted_does_not_stop_the_others(pane):
     pane.section.b_all.click()
     pane.settle()
     assert len(pane.proxies()) >= 1 and pane.messages[-1][0] == "warning" and "Non tutto" in pane.messages[-1][1]
+
+
+def _many(pane, monkeypatch, second):
+    """Three ready hypotheses accepted together, ``second`` done in place of the delivery of the second one; the looks that were asked for."""
+    from ppg_blender_em import recon_aspect
+
+    pane.opened()
+    keys = [pane.propose(name) for name in ("Muro", "Scala", "Tetto")]
+    recon_aspect.set_aspect(pane.plugin.folders(pane.chunk), recon_aspect.REALISTIC)
+    pane.section.refresh()
+    baked, deliver, calls = [], pane.steps.deliver, []
+    monkeypatch.setattr(pane.steps, "bake_looks", lambda keys, check=None, now=None: baked.append(keys) or {"baked": keys, "refused": {}})
+
+    def delivered(key, **more):
+        calls.append(key)
+        return second() if len(calls) == 2 else deliver(key, **more)
+
+    monkeypatch.setattr(pane.steps, "deliver", delivered)
+    pane.section.b_all.click()
+    pane.settle()
+    return keys, baked
+
+
+def test_given_up_while_one_is_delivered_says_how_far_it_got_and_bakes_nothing(pane, monkeypatch):
+    from pyarchinit_photogrammetry.core.progress import Cancelled
+
+    def given_up():
+        raise Cancelled("stop")
+
+    keys, baked = _many(pane, monkeypatch, given_up)
+    assert [pane.card(k).row.accepted for k in keys].count(True) == 2 and not baked
+    kind, text = pane.messages[-1]
+    assert kind == "warning" and "accettate 2 di 3" in text and "Riprova" in text
+
+
+def test_an_error_on_one_does_not_stop_the_others_and_is_said_by_its_name(pane, monkeypatch):
+    def full():
+        raise OSError("no space left")
+
+    keys, baked = _many(pane, monkeypatch, full)
+    assert all(pane.card(k).row.accepted for k in keys) and len(pane.proxies()) >= 2
+    assert any(kind == "warning" and "OSError" in text and "Non tutto" in text for kind, text in pane.messages)
+    assert len(baked) == 1

@@ -414,8 +414,15 @@ class Steps:
 
     def accept_all(self, keys: list[str], forms=(), check=None, now: Project | None = None) -> dict:
         """:meth:`accept` of each of ``keys``, with no look baked: :meth:`bake_looks` does them together once their proxies are in the chunk, so that
-        all share the room and none is baked twice. One that is refused does not stop the others; given up, it ends after the one it is at. Returns ``accepted``, the ids, and ``why``, what went wrong by name."""
-        now, accepted, why = self._now(now), [], {}
+        all share the room and none is baked twice. One that goes wrong does not stop the others; given up, it ends with the one it is at, and no look is to be baked then. Returns ``accepted``, the ids, ``why``,
+        what went wrong by name, and whether it was ``stopped``."""
+        now, accepted, why, stopped = self._now(now), [], {}, False
+
+        def taken(key: str) -> bool:  # into the matrix before it went wrong: its objects are still to come
+            p = next((p for p in Ledger(now.folders).all() if p.id == key), None)
+            return p is not None and p.state == ACCEPTED
+
+        later = t("Accettata, ma i suoi oggetti non sono arrivati: «Riprova» sulla sua scheda", "Accepted, but its objects did not come: 'Retry' on its card")
         for key in keys:
             name = key
             try:
@@ -426,10 +433,20 @@ class Steps:
                     why[name] = said
                 accepted.append(key)
             except Cancelled:
+                stopped = True
+                if taken(key):
+                    accepted.append(key)
+                    why[name] = later
                 break
             except Refused as exc:
                 why[name] = str(exc)
-        return {"accepted": accepted, "why": why}
+            except Exception as exc:  # a disk that is full, a file in use: said of this one, and the others go on
+                log.exception("%s not accepted as it should", name)
+                why[name] = t("errore imprevisto ({0}): i particolari sono nel registro", "unexpected error ({0}): the details are in the log").format(type(exc).__name__)
+                if taken(key):
+                    accepted.append(key)
+                    why[name] += ". " + later
+        return {"accepted": accepted, "why": why, "stopped": stopped}
 
     def accept(self, key: str, form: bool = False, check=None, now: Project | None = None, look: bool | None = None) -> str:
         """The proposal into the matrix, then its objects into the inbox of the project, from where the chunk takes them;

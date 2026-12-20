@@ -863,9 +863,13 @@ class ReconSection(QWidget):
             accepted, why = result["accepted"], result["why"]
             self.forms.difference_update(accepted)  # each is due on its card
             self.plugin.take_from_blender(quiet=True, project=now)
-            if why:
+            if result["stopped"]:
+                self._say("warning" if why else "info", t("Interrotto: accettate {0} di {1}. Gli aspetti per il sito non sono stati preparati",
+                                                          "Stopped: {0} of {1} accepted. The looks for the web site were not prepared").format(len(accepted), len(keys))
+                          + "".join(f"\n- {n}: {w}" for n, w in why.items()), now)
+            elif why:
                 self._say("warning", t("Non tutto è andato:", "Not everything went:") + "\n" + "\n".join(f"- {n}: {w}" for n, w in why.items()), now)
-            if accepted and self.steps.realistic:  # the step before is still ending: one at a time
+            if accepted and self.steps.realistic and not result["stopped"]:  # the step before is still ending: one at a time
                 QTimer.singleShot(0, self.plugin.context.window, lambda: self.bake_looks(accepted) if self.open_on(now) else None)
 
         self._run(t("Ricostruzioni accettate", "Reconstructions accepted"), lambda p: self.steps.accept_all(keys, forms, p.check, now), done, now)
