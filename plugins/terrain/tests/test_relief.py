@@ -122,6 +122,31 @@ def _hesse(z, residual, radius):
     return out, lone
 
 
+def test_the_tiles_of_hesse_read_farther_only_where_they_must(tmp_path, monkeypatch):
+    import rasterio
+    from pyarchinit_photogrammetry.core.progress import Progress
+
+    y, x = np.mgrid[:300, :300].astype(float)
+    z = 100 + np.random.default_rng(3).normal(0, 0.01, (300, 300))
+    z += 3 * np.clip(1 - ((x - 80) ** 2 + (y - 80) ** 2) / 45 ** 2, 0, 1)
+    _doc, ch = _chunk(tmp_path, z)
+    plan = relief.Plan("lrm_hesse", 2.0, (0.25, 0.25))
+    asked, real = [], relief_filters.local_relief_hesse
+    monkeypatch.setattr(relief_filters, "local_relief_hesse",
+                        lambda *a, **k: asked.append(k.get("fill", True)) or real(*a, **k))
+    got = np.full(z.shape, np.nan, np.float32)
+    with rasterio.open(ch.dem_path) as src:
+        stored = src.read(1).astype(float)
+
+        def take(box, values):
+            c, r, w, h = box
+            got[r:r + h, c:c + w] = values
+
+        relief._by_tiles(src, plan, Progress(), "", take, tile=75, workers=1)
+    assert asked.count(False) == 16 and 0 < asked.count(True) < 16
+    np.testing.assert_allclose(got, real(stored, plan.radius), atol=1e-5)
+
+
 def test_hesse_local_relief():
     z = _rough(70, 80)
     for radius in (4, 11):

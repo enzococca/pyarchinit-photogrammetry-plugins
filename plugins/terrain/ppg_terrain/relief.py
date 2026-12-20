@@ -200,7 +200,7 @@ class Plan:
     def prepared(self, z: np.ndarray) -> np.ndarray:
         return filters.smoothed(z, self.sigma, self.reach) if self.reach else z
 
-    def compute(self, z: np.ndarray) -> np.ndarray:
+    def compute(self, z: np.ndarray, **how) -> np.ndarray:
         """The map of ``z`` (float64, NaN without data). The red relief gives the two layers its colours come from,
         the hillshade PCA its sixteen hillshades, the topographic position its three deviations."""
         from .morphodem import rvt, terrain
@@ -210,7 +210,7 @@ class Plan:
         if key == "slrm":
             return filters.local_relief(z, r, cell)
         if key == "lrm_hesse":
-            return filters.local_relief_hesse(z, r, cell)
+            return filters.local_relief_hesse(z, r, cell, **how)
         if key == "msrm":
             return rvt.msrm(z, scales=self.windows)
         if key == "mstp":
@@ -300,6 +300,14 @@ def _by_tiles(src, plan: Plan, progress, message: str, take, tile: int | None = 
     lock, stop = threading.Lock(), threading.Event()
 
     def work(box):
+        if plan.key == "lrm_hesse" and 3 * m > tile:  # a wide margin costs: half of it, if every cell has a crossing in reach
+            found = piece(box, 2 * plan.radius + 3, fill=False)
+            if found is None or not (np.isnan(found[0]) & found[1]).any():
+                return found and found[0]
+        found = piece(box, m)
+        return found and found[0]
+
+    def piece(box, m, **how):
         c, r, w, h = box
         c0, r0, c1, r1 = max(0, c - m), max(0, r - m), min(src.width, c + w + m), min(src.height, r + h + m)
         with lock:  # a rasterio dataset is not for several threads at once
@@ -309,7 +317,7 @@ def _by_tiles(src, plan: Plan, progress, message: str, take, tile: int | None = 
         if not np.isfinite(z[inside]).any():
             return None
         with execution_scope(lambda: stop.is_set() or progress.cancel_requested), np.errstate(invalid="ignore"):
-            return plan.compute(z)[(..., *inside)].copy()
+            return plan.compute(z, **how)[(..., *inside)].copy(), np.isfinite(z[inside])
 
     boxes = _tiles(src.width, src.height, tile)
     waiting: deque = deque()

@@ -75,7 +75,7 @@ def _shifted(a: np.ndarray, dr: int, dc: int) -> np.ndarray:
     return out
 
 
-def local_relief_hesse(z: np.ndarray, radius: int, cell_size=CELL) -> np.ndarray:
+def local_relief_hesse(z: np.ndarray, radius: int, cell_size=CELL, fill: bool = True) -> np.ndarray:
     """The local relief of Hesse (2010) as ``local_models.lrm_hesse``: where the simple local relief is zero the ground
     is taken as undisturbed; the trend is the mean of the heights there, weighed by the inverse of the square of the
     distance, within the radius; the map is the DEM minus that trend, so a mound keeps its height. The crossings near
@@ -87,7 +87,7 @@ def local_relief_hesse(z: np.ndarray, radius: int, cell_size=CELL) -> np.ndarray
     On a feature wider than the circle some cells have no crossing within the radius. MorphoDEM gives them the simple
     local relief, a step as high as the feature in the middle of a mound; here their trend comes from the cells around
     that have one, up to twice the radius away (the same inverse of the squared distance), and only past that is the
-    simple relief left."""
+    simple relief left. With ``fill`` off those cells are NaN: they alone need the DEM farther than two radii away."""
     z = np.asarray(z, dtype=np.float64)
     radius = int(radius)
     valid = np.isfinite(z)
@@ -128,7 +128,7 @@ def local_relief_hesse(z: np.ndarray, radius: int, cell_size=CELL) -> np.ndarray
             sums[0] = sums[0] + corr.signal(part) * kernel
             sums[1] = sums[1] + corr.signal(part * h0) * kernel
     if isinstance(sums[0], float):
-        return np.where(valid, residual, np.nan).astype(np.float32)
+        return np.where(valid & fill, residual, np.nan).astype(np.float32)
     weight, total = corr.back(sums[0]), corr.back(sums[1])
     least_weight = 0.5 / (radius + 1) ** 2  # of one crossing at the edge of the circle: less is rounding
     noise = weight < least_weight
@@ -147,7 +147,7 @@ def local_relief_hesse(z: np.ndarray, radius: int, cell_size=CELL) -> np.ndarray
     known = (weight > 0) & valid
     trend = np.where(known, total / np.where(known, weight, 1.0), 0.0)
     lone = valid & ~known
-    if lone.any() and known.any():
+    if fill and lone.any() and known.any():
         reach = FILL * radius
         corr = _Correlation(z.shape, reach)
         k = np.arange(-reach, reach + 1, dtype=float)
@@ -157,7 +157,7 @@ def local_relief_hesse(z: np.ndarray, radius: int, cell_size=CELL) -> np.ndarray
         near = lone & (weight >= 0.5 / reach ** 2)
         trend[near] = (corr.back(corr.signal(trend) * kernel) / np.where(near, weight, 1.0))[near]
         known |= near
-    out = np.where(known, z - trend, residual)
+    out = np.where(known, z - trend, residual if fill else np.nan)
     out[residual == 0] = 0.0
     out[~valid] = np.nan
     return out.astype(np.float32)
