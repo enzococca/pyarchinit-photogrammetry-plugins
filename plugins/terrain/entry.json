@@ -7,6 +7,6 @@
       "description": "Analisi del terreno sul DEM con WhiteboxTools (scaricato una volta): reticolo e bacini, posizione topografica, geomorphons, curvature, ore di luce, depressioni e rilievi annidati, visibilità; mappe di microrilievo per muri bassi, dossi e fossi (moduli di MorphoDEM); sovrapposizioni, GeoTIFF, GeoPackage, QGIS, sito web. Distribuito sotto GPL-3.0-or-later"
     }
   },
-  "min_app": "1.2.2",
+  "min_app": "1.3.4",
   "requires": []
 }
