@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+from pathlib import Path
 
 from .compare_ui import chunk_by_key, document
 from .texts import num, plural, t
@@ -338,6 +339,34 @@ def stones_choices(plugin, chunk, entry: dict, c: dict) -> list[tuple]:
     return sorted(out.values(), key=lambda x: (paired.index(x[0]) if x[0] in paired else len(paired), not x[2]))
 
 
+def states_shown(plugin, chunk, entry: dict, c: dict) -> list:
+    """The :func:`.restoration.overlays` of the campaign ``c`` for the view, with the stones *Prospetto di restauro*
+    proposes first; kept until something they are made from changes (the meshes are not read at every refresh)."""
+    import json
+
+    from . import records, restoration
+    from .vocabulary import legend
+
+    doc = document(plugin)
+    found = stones_choices(plugin, chunk, entry, c)
+    eid = found[0][0] if found and found[0][2] else None
+
+    def mesh(h):
+        stat = Path(h["mesh"]).stat()
+        return h["name"], h["epoch"], h["colour"], str(h["mesh"]), stat.st_mtime_ns, stat.st_size
+
+    stamp = json.dumps([
+        id(doc), c["id"], eid, entry, legend(chunk), [(f["id"], f["status"], f["code"], f.get("pair"))
+                                                      for f in records.features(chunk, c["id"])],
+        [(x.label, str(x.crs), str(getattr(x, "transform", None)), [mesh(h) for h in restoration._hypotheses(x)],
+          [f.get("stones") for f in ((x.meta.get("drawings") or {}).get("frames") or {}).values()])
+         for x in doc.chunks]], default=str)
+    kept = getattr(plugin, "_states_kept", None)
+    if kept is None or kept[0] != stamp:
+        kept = plugin._states_kept = stamp, restoration.overlays(doc, chunk, c["id"], eid)
+    return kept[1]
+
+
 def do_outputs(plugin) -> None:
     """*Prospetto di restauro* of the campaign chosen, the later one: whose stones to draw when there is a choice, the
     proposals left out said, the files in the background and their folder opened."""
@@ -430,4 +459,4 @@ def written(plugin, out: dict, note: str) -> None:
     done_files(plugin, t("Prospetto di restauro:", "Restoration elevation:"), files, note)
 
 
-__all__ = ["campaigns_of", "can_propose", "do_propose", "proposed", "show", "stones_choices", "do_outputs", "written"]
+__all__ = ["campaigns_of", "can_propose", "do_propose", "proposed", "show", "stones_choices", "do_outputs", "states_shown", "written"]

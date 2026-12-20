@@ -46,6 +46,11 @@ decay mapping on the program's elevations.
   When the alignment of the two surveys cannot be verified (years apart, no marker in common, the wall rebuilt) the plugin
   says how far the two reliefs agree and the threshold that takes, and goes on only if the operator accepts it: the report
   states it.
+* **Legend of a printed view** (program after 2.5.1): on a plate of *Print view...* the areas, the cracks and the treatments have
+  the name of their term, not its code, and the parts restored and lost are among the states of the restoration. The tick
+  *Show original and hypotheses on the elevation* (off at first) also shows in the view the original stones and the
+  reconstructive hypotheses, so that the plate has the four states. The stones are those that *Restoration elevation*
+  proposes first. With an older program the tick is not there and nothing changes.
 
 * **Web site** (0.2.0, program 1.10.0 or later): when the program builds the web site of a survey (*File > Export >
   Web site*, `ppg web build`), the layer *Decay* on the plan (the areas of decay coloured with the project's legend, a

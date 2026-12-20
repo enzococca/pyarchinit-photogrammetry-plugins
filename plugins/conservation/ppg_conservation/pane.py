@@ -7,7 +7,7 @@ from __future__ import annotations
 import unicodedata
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QPlainTextEdit, QPushButton, QSlider, QTableWidget, QTableWidgetItem, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -123,6 +123,7 @@ class ConservationPane(QWidget):
     requested = Signal(str)  # an action of the tuples above
     elevation_changed = Signal(str)
     campaign_changed = Signal(str)
+    states_changed = Signal(bool)  # the original stones and the hypotheses shown on the elevation, or not
     overlay_changed = Signal(str)  # "" | "colour" | "relief": the raster of the last comparison shown over the view
     opacity_changed = Signal(float)
 
@@ -182,6 +183,13 @@ class ConservationPane(QWidget):
         lay.addWidget(self._flow(ASSESS_ACTIONS))
         lay.addWidget(QLabel(f"<b>{t('Esiti', 'Outputs')}</b>"))
         lay.addWidget(self._flow(OUTPUT_ACTIONS))
+        self.states = QCheckBox(t("Mostra originale e ipotesi sul prospetto", "Show original and hypotheses on the elevation"))
+        self.states.setToolTip(t("Le pietre originali e le ipotesi ricostruttive del prospetto di restauro anche nella "
+                                 "vista: con le parti restaurate e perse, una vista stampata ha i quattro stati",
+                                 "The original stones and the reconstructive hypotheses of the restoration elevation in "
+                                 "the view too: with the restored and lost parts, a printed view has the four states"))
+        self.states.toggled.connect(self.states_changed)
+        lay.addWidget(self.states)
         lay.addWidget(self._comparison_row())
         self.summary = QPlainTextEdit()
         self.summary.setReadOnly(True)
@@ -298,6 +306,7 @@ class ConservationPane(QWidget):
             ["edit_campaign", "remove_campaign"]
         for name in names:
             self.buttons[name].setEnabled(bool(rows))
+        self.states.setEnabled(bool(rows))
 
     def campaign_id(self) -> str | None:
         i = self.campaigns.currentIndex()
