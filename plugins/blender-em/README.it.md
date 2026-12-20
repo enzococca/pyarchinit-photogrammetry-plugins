@@ -164,7 +164,8 @@ rust-blender-mcp non c'è per quel sistema; lì le ricostruzioni fatte su un alt
    **Ritocca in Blender** seleziona i suoi oggetti perché tu ci lavori; **Aggiorna da Blender** porta nel chunk la nuova forma.
    **Scarta** toglie i suoi oggetti da Blender, e lì un Ctrl+Z li rimette. **Ritira** toglie un'ipotesi accettata dalla matrice e
    dal chunk. Quando più ipotesi non hanno altro da scegliere, **Accetta le N pronte...** le accetta insieme dopo averne mostrato i nomi: con
-   *Realistico* acceso gli aspetti per il sito si preparano una volta sola alla fine, e si dividono lo spazio che il sito concede.
+   *Realistico* acceso gli aspetti per il sito si preparano una volta sola alla fine, e si dividono lo spazio che il sito concede. Ciò che va storto con una non
+   ferma le altre ed è detto con il suo nome; dopo *Annulla* leggi quante sono state accettate, e nessun aspetto viene preparato.
 
 Chiedere di nuovo di un'ipotesi non ancora accettata («falla più alta») la sostituisce, e tiene ciò che avevi scelto.
 
@@ -184,12 +185,15 @@ si usano gli stessi strumenti). Il solido è allora solo ciò che manca:
   rilievo) dopo avere tolto piante e punte più sottili di 25 cm, o di metà di un muro più sottile, e vi entra di 2,5 cm, perché non passi luce. Giunti
   e buchi più stretti di 25 cm sono scavalcati, non riempiti;
 * le sue facce sono verticali, sulla pianta che hai dato. Dove i resti sono più in fuori ne resta in vista una risega; dove sono più in dentro la
-  pianta rientra con loro in un metro circa di muro, per tutta l'altezza, perché non sporga mai da loro più di 5 cm;
+  pianta rientra con loro in un metro circa di muro, per tutta l'altezza, perché non sporga mai da loro più di 5 cm. Un paramento sulla pianta che hai
+  disegnato resta la faccia del muro anche se il nucleo dietro è più alto, purché il paramento sia conservato per più di quanto il nucleo lo supera;
+  su resti più bassi di così - una fondazione, uno zoccolo - il muro va con la faccia più alta, e quelli restano in vista;
 * dove il muro non c'è più - una breccia, un tratto intero - parte dal terreno. `z` è la quota più bassa a cui può scendere e la sommità.
 
 Un muro che segue una linea si dà con `path`: i suoi punti, lo spessore, chiuso o no. Un solo percorso attraverso i tratti e le lacune di un recinto fa
 un muro solo. Il proxy dell'unità resta com'è; l'ipotesi lo completa nella parte *mancante*, e il suo volume è solo quella. Sulla scheda: per quanto
-del contorno c'è sotto una faccia conservata, la luce al piede e quanto il solido entra (95 % e massimo, sul rilievo com'è, giunti compresi). Non vale per archi, muri a scarpa,
+del contorno c'è sotto una faccia conservata, la luce al piede e quanto il solido entra (95 % e massimo, letti ogni centimetro e mezzo lungo il suo piede finito, sul rilievo com'è, giunti compresi; esclusi estremità rotte e angoli).
+La risega è contata fino alla faccia conservata più esterna, anche un paramento più basso quando è conservato per più di quanto è sotto la testa. Non vale per archi, muri a scarpa,
 inclinati o con la sommità in pendenza. Le sue misure sono in metri: anche il progetto deve esserlo. Ciò che il rilievo ha tra i resti e supera la sommità data resta dentro il solido.
 
 Verticale è la scelta se non dici altro: i resti pendono e si gonfiano perché si sono mossi, o perché il muro era a scarpa, e il plugin non può
@@ -200,9 +204,10 @@ delle facce conservate e vanno alla pianta un centimetro ogni quattro di altezza
 Chiedi la pianta *ricalcata sui resti* (`faces: "trace"`: «rialza il muro sul suo bordo vero, non su un anello regolare») quando il muro non è mai stato regolare come la pianta che
 disegni. La pianta fa allora da guida, entro 90 cm: è spostata sul bordo conservato come una curva regolare, senza le singole pietre, e le facce vi sono verticali. Di un muro che
 gira attorno a un luogo si ricalcano **tutte e due le facce**, così è spesso quanto lo mostra il rilievo, dove è sottile e dove è grosso (da due terzi dello spessore dato a 40 cm in più). La faccia interna si
-legge dove la superficie scende al riempimento: una testa più sottile di due terzi del muro è una sola faccia rimasta in piedi, e lì, come dove la faccia interna è sepolta o
-scomparsa, la nuova va da ciò che è conservato prima a ciò che è conservato dopo. La scheda dice di quanto si è spostata la pianta, lo spessore minimo, mediano e massimo, e per quanti
-metri la faccia interna non è conservata. Dove lungo il muro corre un gradino più basso, disegna la guida vicino al bordo giusto: se gli sta tutta entro 35 cm non passa al gradino.
+legge dove la superficie scende al riempimento; una testa più sottile di due terzi del muro è una sola faccia rimasta in piedi, e lì, come dove la faccia interna è sepolta o
+scomparsa, la nuova va da ciò che è conservato prima a ciò che è conservato dopo. Dove è caduta la metà esterna, la faccia esterna è
+rimessa alla distanza da quella interna che ha accanto alla rottura. La scheda dice di quanto si è spostata la pianta, lo spessore minimo, mediano e massimo (lontano da estremità,
+angoli e bracci), per quanti metri la faccia interna non è stata letta e per quanti quella esterna è caduta. Una pianta che si sposterebbe più di 1,3 m, o cambierebbe molto una stanza, è rifiutata: disegnala più vicina. Dove lungo il muro corre un gradino più basso, disegna la guida vicino al bordo giusto: se gli sta tutta entro 35 cm non passa al gradino.
 
 **Quanto copre.** A ogni proposta il plugin guarda le facce conservate delle unità che l'ipotesi completa o su cui poggia - linee in piano da 360
 punti, fuori e dentro, e se il solido è entro 80 cm davanti a loro - e avverte quando ne nasconde più del 2 %. Le estremità rotte di un muro, contro cui va ciò che manca, non contano.
@@ -338,6 +343,7 @@ Limiti dell'aspetto realistico:
   brevi, con i numeri.
 * Per una richiesta: al massimo 40 giri di strumenti, 100 passi in una costruzione (circa 45 se sono muri, torri e archi)
   e circa due milioni di facce aggiunte.
+* Un muro le cui facce *seguono i resti* può incrociare sé stesso per qualche centimetro quadrato appena sopra la testa, dove un angolo dei resti è rotto.
 * Un oggetto con una scala obliqua (figlio ruotato di un oggetto stirato) non si può esportare com'è: applica prima la scala.
 * Ciò che il programma aggiorna in Blender azzera il suo *ripeti* (Ctrl+Shift+Z), non il suo *annulla*.
 * Chiudere il programma chiude il collegamento, mai Blender.
@@ -372,8 +378,8 @@ Un chunk senza em.json collegato (o con uno illeggibile) si pubblica come prima;
 dal vivo non viene usato. Con un programma più vecchio il plugin funziona come la 0.1.3.
 
 Con un programma successivo alla 2.5.1 ogni ipotesi accettata ha anche il suo nome nell'elenco della vista 3D - quello con cui è stata accettata, com'è scritto - e
-sta con quelle della stessa unità (*Completa USM 12 - ...*, *Poggia su USM 12 - ...*): un muro, un tetto o una scala si nasconde da solo o con quelli del suo genere.
-Un nome in cui c'è una persona nota al progetto, una cartella o una posizione non viene dato.
+sta con quelle della stessa unità (*Completa USM 12*, *Poggia su USM 12*: solo tipo e numero, perché che cosa sia l'unità resta nella sua scheda, che puoi non pubblicare): un muro, un tetto o una scala si nasconde da solo o con quelli del suo genere.
+Un nome in cui c'è una persona nota al progetto, una cartella o una posizione non viene dato, e quando si prepara il sito il registro dice per quale ipotesi.
 
 ### Sui prospetti di restauro
 

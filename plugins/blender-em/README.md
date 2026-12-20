@@ -165,7 +165,8 @@ build for it; the reconstructions made on another computer can be reviewed and a
    **Retouch in Blender** selects its objects for you to work on; **Update from Blender** brings the new shape into the chunk.
    **Discard** takes its objects out of Blender, and one Ctrl+Z there brings them back. **Withdraw** takes an accepted one out of the
    matrix and of the chunk. When several hypotheses have nothing left to choose, **Accept the N that are ready...** accepts them together after showing their
-   names: with *Realistic* on, the looks for the web site are prepared once at the end, and share the room the site gives.
+   names: with *Realistic* on, the looks for the web site are prepared once at the end, and share the room the site gives. What goes wrong with one does not
+   stop the others and is said by its name; after *Cancel* you are told how many were accepted, and no look is prepared.
 
 Asking again about a hypothesis not accepted yet ("make it higher") replaces it, and keeps what you had chosen.
 
@@ -185,12 +186,15 @@ the same tools are used). The solid is then only what is missing:
   survey) after plants and spikes thinner than 25 cm, or than half a thinner wall, are taken off, and goes 2.5 cm into it, so that no light passes. Joints
   and holes narrower than 25 cm are bridged, not filled;
 * its faces are upright, on the plan you gave. Where the remains are further out, a ledge of them stays in sight; where they are further in, the
-  plan comes in with them over a metre or so of wall, all its height, so that it never hangs out of them by more than 5 cm;
+  plan comes in with them over a metre or so of wall, all its height, so that it never hangs out of them by more than 5 cm. A facing on the plan you drew
+  stays the face of the wall though the core behind it stands higher, as long as the facing is preserved for more than the core rises above it;
+  on lower remains than that - a foundation, a plinth - the wall goes with the taller face, and they stay in sight;
 * where the wall is gone - a breach, a whole stretch - it starts from the ground. `z` is the lowest it may go and its top.
 
 A wall that follows a line is given by `path`: its points, its thickness, closed or not. One path through the stretches and the gaps of an enclosure
 makes one wall. The proxy of the unit stays as it is; the hypothesis completes it with the part *missing*, and its volume is that part alone. On
-the card: how much of the outline has a preserved face under it, the gap at the foot and how deep the solid goes in (95 % and the most, on the survey as it is, joints included).
+the card: how much of the outline has a preserved face under it, the gap at the foot and how deep the solid goes in (95 % and the most, read every centimetre and a half along its finished foot, on the survey as it is, joints included; broken ends and corners apart).
+The ledge is counted to the outermost preserved face, a lower facing too when it is preserved for more than it is lower than the head.
 It is not for arches, battered, leaning or sloping walls. Its sizes are in metres: the project is to be in metres too. What the survey has between the remains and lies higher than
 the top given stays inside the solid.
 
@@ -202,9 +206,10 @@ edge of the preserved faces and go to the plan a centimetre for each four of hei
 Ask for the plan to be *traced on the remains* (`faces: "trace"`: "raise the wall on its real edge, not on a regular ring") when the wall was never as regular as the plan
 you draw. The plan is a guide then, within 90 cm: it is moved onto the preserved edge as an even curve, without the single stones, and the faces are upright on it. Of a wall
 that goes round a place **both faces** are traced, so that it is as thick as the survey shows it, where it is thin and where it is thick (from two thirds of the thickness given to 40 cm more). The inner face is
-read where the surface comes down to the fill: a head that is thinner than two thirds of the wall is one face left alone, and there, as where the inner face is buried or
-gone, the new one goes from what is preserved before to what is preserved after. The card says how far the plan was moved, the least, median and largest thickness, and for how
-many metres the inner face is not preserved. Where a lower step runs along the wall, draw the guide near the right edge: one within 35 cm of it all round is not taken to the step.
+read where the surface comes down to the fill; a head that is thinner than two thirds of the wall is one face left alone, and there, as where the inner face is buried or
+gone, the new one goes from what is preserved before to what is preserved after. Where it is the outer half that fell, the outer face is put back
+as far from the inner one as it is beside the break. The card says how far the plan was moved, the least, median and largest thickness (away from ends, corners and
+arms), for how many metres the inner face was not read, and for how many the outer one is fallen. A plan that would move more than 1.3 m, or change a room by much, is refused: draw it nearer. Where a lower step runs along the wall, draw the guide near the right edge: one within 35 cm of it all round is not taken to the step.
 
 **How much it covers.** At each proposal the plugin looks at the preserved faces of the units it completes or rests on - level lines from 360
 places, outside and inside, and whether the solid is within 80 cm before them - and warns when it hides more than 2 % of them. The broken ends of a wall, which what is missing goes against,
@@ -340,6 +345,7 @@ Limits of the realistic look:
 * The models differ a lot, and the same request may come out differently twice: short requests, with numbers, come out best.
 * For one request: at most 40 rounds of tools, 100 steps in a build (about 45 when they are walls, towers and arches), and
   about two million faces added by it.
+* A wall whose faces *follow the remains* may cross itself by some square centimetres just above the head, where a corner of the remains is broken.
 * An object with a sheared scale (a turned child of a stretched parent) cannot be exported as it is: apply the scale first.
 * What the program updates in Blender clears its redo (Ctrl+Shift+Z), not its undo.
 * Closing the program closes the link, never Blender.
@@ -374,8 +380,8 @@ with no em.json linked (or one that cannot be read) is published as before; what
 used. On an older program the plugin works as 0.1.3 did.
 
 With a program after 2.5.1 each accepted hypothesis also has its name in the list of the 3D view - the one it was accepted with, as it was written - and
-stands with those of the same unit (*Completes USM 12 - ...*, *Rests on USM 12 - ...*), so that a wall, a roof or a stair can be hidden by itself or with its kind.
-A name in which there is a person known to the project, a folder or a position is not given.
+stands with those of the same unit (*Completes USM 12*, *Rests on USM 12*: the type and the number only, since what the unit is stays in its record, which you may not publish), so that a wall, a roof or a stair can be hidden by itself or with its kind.
+A name in which there is a person known to the project, a folder or a position is not given, and the log says for which hypothesis when the site is made.
 
 ### On the restoration elevations
 
