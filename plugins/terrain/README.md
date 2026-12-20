@@ -31,7 +31,7 @@ folder at the first analysis, about 40 MB; `PPG_WBT` names a binary of your own.
   in `terrain/depressioni.gpkg` / `terrain/rilievi.gpkg`. Written in NumPy and SciPy: no GDAL
   bindings needed.
 * **Viewshed** from a point of the DEM with the height of the eye.
-* **Micro-relief** (*Microrilievo*, *Micro-relief*): fourteen maps that bring out low walls, banks, ditches and
+* **Micro-relief** (*Microrilievo*, *Micro-relief*): eight maps that bring out low walls, banks, ditches and
   mounds, with the numerical modules of [MorphoDEM](https://github.com/jordan-zav/MorphoDEM) by Jordan Zavaleta; they
   need neither WhiteboxTools nor the internet. See [below](#micro-relief).
 * The products in the *Terreno* (*Terrain*) pane (with the program 1.3.4 a pane of its own beside the workspace, from *Vista > Pannelli*; before, a tab of the project dock), named in the language of the
@@ -62,36 +62,46 @@ ppg plugin terrain export scavo.ppg terreno.gpkg
 
 ## Micro-relief
 
+The program makes the sky-view factor, the positive and negative openness, the local (SLRM) and multi-scale (MSRM) relief and
+the multidirectional hillshade: *Tools > DEM and terrain > Relief visualisations...*, `ppg relief`. The plugin adds the
+eight maps below, and two first choices that take the best of both.
+
 One size is asked for, in metres: the width of the features sought. The search radius (2.5 times the size), the windows
-and the light smoothing come from it. Two first choices make three maps each: **walls** (2 m: local relief, multi-scale
-relief, local dominance) and **mounds and ditches** (15 m: local relief, difference of the opennesses, red relief).
+and the light smoothing come from it. The first choices make three maps each:
+
+| First choice | The program's maps | The plugin's |
+|---|---|---|
+| `walls` - low walls and structures, 2 m | local relief, multi-scale relief | local dominance |
+| `mounds` - mounds and ditches, 15 m | local relief | difference of the opennesses, red relief |
+
+The program's land among its own products, in the workspace: the local relief with a radius of 2.5 times the size, the
+multi-scale one for features from the size to ten times it. One made already with the same sizes from the same DEM is taken as
+it is. The project holds one of each, so **one made with other sizes is never overwritten**: the plugin makes Hesse's local
+relief in place of the local relief, skips the multi-scale one, and says so. The same when the DEM is too fine for the 400
+cells the program searches.
 
 | Map | `relief ...` | What it shows |
 |---|---|---|
-| Local relief (SLRM) | `slrm` | the DEM without the slope of the land, in metres: the first map for walls, banks, ditches |
-| Local relief of Hesse (LRM) | `lrm_hesse` | the same with the ground taken where nothing stands out: better heights on features wider than the size |
-| Multi-scale relief | `msrm` | the mean of the local relief on windows of 2, 6 and 18 times the size: walls and large mounds together |
+| Local relief of Hesse (LRM) | `lrm_hesse` | the DEM without the slope of the land, in metres, as the program's local relief, but with the ground taken where nothing stands out: better heights |
+| Difference of the opennesses | `openness_diff` | positive minus negative: ridges light and hollows dark, with no light |
+| Anisotropic sky-view factor | `svf_anisotropic` | the share of sky seen, weighed along an axis (`--azimuth`) |
+| Hillshade PCA | `hillshade_pca` | what most sets sixteen lights apart, in one map |
 | Local dominance | `local_dominance` | how far a point looks down on its surroundings: what stands out is light |
-| Positive, negative openness, their difference | `openness_pos`, `openness_neg`, `openness_diff` | edges and ridges, ditches and pits, with no light |
-| Sky-view factor, along an axis | `svf`, `svf_anisotropic` | the share of sky seen; `--azimuth` for the axis |
-| Multidirectional hillshade, hillshade PCA | `multi_hillshade`, `hillshade_pca` | lights from several sides in one map |
 | Multi-scale topographic position | `mstp` | in colours: what stands out at a small (blue), middle (green), large (red) scale |
 | Red relief (RRIM) | `rrim` | in colours: red where steep, light on ridges, dark in ditches |
 | Archaeological blend | `vat` | hillshade, slope, openness and sky-view factor in equal parts: a simplified VAT |
 
 * `--cell` computes on the mean of the DEM over larger cells, as for the other metrics; the first choices take one by
   themselves when the DEM is finer than they need.
-* `--smooth`: the maps that read single cells (opennesses, sky-view factors, hillshades, `mstp`, `rrim`, `vat`) smooth the
-  grain of the DEM first, by a sixth of the size; 0 for none.
+* `--smooth`: the maps that read single cells (all but `lrm_hesse` and `local_dominance`) smooth the grain of the
+  DEM first, by a sixth of the size; 0 for none.
 * The DEM is worked in tiles, without seams. Holes stay holes; the maps made of slopes and horizons also lose the ring of
   cells around them. Within a search radius of the edge of the DEM the maps see one side only: on sloping ground the local
   relief there shows part of the slope.
 * The maps in colours are GeoTIFFs of three bands of bytes (0: no data): the pane, QGIS and the web site show their own
   colours, without a palette.
-* The program has relief maps of its own (sky-view factor, openness, local and multi-scale relief, multidirectional
-  hillshade); these are separate products, named `relief_...`, and do not replace them.
 * What differs from MorphoDEM, and why, is in [NOTICE.md](ppg_terrain/morphodem/NOTICE.md): the sign of the local
-  dominance, the multidirectional hillshade, windows that do not lose the ground around a hole.
+  dominance, windows that do not lose the ground around a hole.
 
 The products live in `<chunk data>/terrain/` on the grid and in the frame of the DEM (a local
 project stays local: the tools read a copy with a stand-in CRS) and in `chunk.meta["terrain"]`.

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ppg-terrain"
 version = "0.2.0"
-description = "pyarchinit-photogrammetry plugin: terrain analysis of the DEM with WhiteboxTools - hydrology (streams and basins), geomorphometry (TPI, geomorphons, curvature, ruggedness, daylight), nested depressions and mounds, viewshed - and micro-relief maps (local relief, local dominance, openness, sky-view factor, red relief) with the modules of MorphoDEM"
+description = "pyarchinit-photogrammetry plugin: terrain analysis of the DEM with WhiteboxTools - hydrology (streams and basins), geomorphometry (TPI, geomorphons, curvature, ruggedness, daylight), nested depressions and mounds, viewshed - and micro-relief maps (local dominance, local relief of Hesse, difference of the opennesses, red relief) with the modules of MorphoDEM"
 readme = "README.md"
 # the plugin's own files are GPL-2.0-or-later (LICENSE); ppg_terrain/morphodem is MorphoDEM, GPL-3.0-or-later (its LICENSE
 # and NOTICE.md): the plugin as distributed is under GPL-3.0-or-later
