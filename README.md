@@ -104,7 +104,8 @@ python scripts/check_index.py --load        # with pyarchinit-photogrammetry ins
 ```
 
 The plugins must be under a licence compatible with the GPL (they run inside a GPL program); those
-of this repository are GPL-2.0-or-later.
+of this repository are GPL-2.0-or-later, but for `landscape`, `mesh-tools` and `terrain`, which carry or use GPL-3 code and
+are GPL-3.0-or-later.
 
 ## Layout
 
@@ -118,4 +119,4 @@ scripts/make_entry.py      the entry of a wheel
 .github/workflows/         checks (pull requests), release (wheels of the plugins of this repository)
 ```
 
-Licence: GPL-2.0-or-later (`terrain` as distributed: GPL-3.0-or-later, see its README). Author: Enzo Cocca.
+Licence: GPL-2.0-or-later (`landscape`, `mesh-tools` and `terrain`: GPL-3.0-or-later, see their READMEs). Author: Enzo Cocca.

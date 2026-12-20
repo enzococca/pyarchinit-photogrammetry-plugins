@@ -84,6 +84,7 @@ python scripts/check_index.py --load        # con pyarchinit-photogrammetry inst
 ```
 
 I plugin devono avere una licenza compatibile con la GPL (girano dentro un programma GPL); quelli di
-questo repository sono GPL-2.0-or-later.
+questo repository sono GPL-2.0-or-later, tranne `landscape`, `mesh-tools` e `terrain`, che contengono o usano codice GPL-3 e
+sono GPL-3.0-or-later.
 
-Licenza: GPL-2.0-or-later (`terrain` come distribuito: GPL-3.0-or-later, vedi il suo README). Autore: Enzo Cocca.
+Licenza: GPL-2.0-or-later (`landscape`, `mesh-tools` e `terrain`: GPL-3.0-or-later, vedi i loro README). Autore: Enzo Cocca.
