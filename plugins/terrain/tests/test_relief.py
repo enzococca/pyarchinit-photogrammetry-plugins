@@ -110,37 +110,13 @@ def _hesse(z, residual, radius):
     return out, lone
 
 
-def test_the_tiles_of_hesse_read_farther_only_where_they_must(tmp_path, monkeypatch):
-    import rasterio
-    from pyarchinit_photogrammetry.core.progress import Progress
-
-    y, x = np.mgrid[:300, :300].astype(float)
-    z = 100 + np.random.default_rng(3).normal(0, 0.01, (300, 300))
-    z += 3 * np.clip(1 - ((x - 80) ** 2 + (y - 80) ** 2) / 45 ** 2, 0, 1)
-    _doc, ch = _chunk(tmp_path, z)
-    plan = relief.Plan("lrm_hesse", 2.0, (0.25, 0.25))
-    asked, real = [], relief_filters.local_relief_hesse
-    monkeypatch.setattr(relief_filters, "local_relief_hesse",
-                        lambda *a, **k: asked.append(k.get("fill", True)) or real(*a, **k))
-    got = np.full(z.shape, np.nan, np.float32)
-    with rasterio.open(ch.dem_path) as src:
-        stored = src.read(1).astype(float)
-
-        def take(box, values):
-            c, r, w, h = box
-            got[r:r + h, c:c + w] = values
-
-        relief._by_tiles(src, plan, Progress(), "", take, tile=75, workers=1)
-    assert asked.count(False) == 16 and 0 < asked.count(True) < 16
-    np.testing.assert_allclose(got, real(stored, plan.radius), atol=1e-5)
-
-
 def test_hesse_local_relief():
     z = _rough(70, 80)
     for radius in (4, 11):
         got = relief_filters.local_relief_hesse(z, radius)
         want, lone = _hesse(z, relief_filters._residual(z, radius, (1, 1)), radius)
-        np.testing.assert_allclose(got[~lone], want[~lone], atol=2e-4)
+        np.testing.assert_allclose(got, want, atol=2e-4)
+        assert not lone[35, 40]
         assert (np.isnan(got) == np.isnan(z)).all()
     # a mound wider than the size keeps more of its height than in the simple relief
     x, y = _xy(200, 200, 0.5)
@@ -148,12 +124,31 @@ def test_hesse_local_relief():
     simple = relief_filters._residual(mound, 20, (1, 1))[100, 100]
     hesse = relief_filters.local_relief_hesse(mound, 20)[100, 100]
     assert simple < hesse - 0.05 and hesse < 1.0
-    # in the middle of a mound wider than the circle no crossing is in reach: no step there, as the simple relief would leave
-    wide = 100 + np.clip(1 - ((x - 50) ** 2 + (y - 50) ** 2) / 16 ** 2, 0, 1)
-    ours, plain = relief_filters.local_relief_hesse(wide, 12), relief_filters._residual(wide, 12, (1, 1))
-    row = slice(60, 141)
-    assert np.abs(np.diff(ours[100, row])).max() < 0.1 and ours[100, 100] > 0.6 > 0.2 > plain[100, 100]
     assert np.abs(relief_filters.local_relief_hesse(np.full((40, 40), 7.0), 5)).max() == 0.0
+
+
+def test_hesse_invents_no_more_than_its_own_rule_on_smooth_sloping_ground():
+    """Where no crossing is in reach the map is the simple relief: the height of the ground far away, on ground that
+    slopes and bends, would be relief that is not there (over a metre here)."""
+    x, y = _xy(300, 300, 0.5)
+    z = 100 + 0.15 * x + 3 * np.sin(x / 25) + 2 * np.cos(y / 30)
+    inside = (slice(50, -50), slice(50, -50))
+    simple = relief_filters._residual(z, 10, (0.5, 0.5))
+    got = relief_filters.local_relief_hesse(z, 10, (0.5, 0.5))
+    same = np.abs(got - simple)[inside] < 1e-5
+    assert same.mean() > 0.6 and np.abs(simple[inside]).max() < 0.05
+    assert (np.abs(got[inside]) > 0.05).mean() < 0.2
+
+
+def test_every_local_relief_gives_less_than_the_height():
+    """What the texts say: about 70 % of a wall as wide as the size with Hesse's, 80 % with the program's."""
+    from pyarchinit_photogrammetry.archaeo import relief as own
+
+    x, _y = _xy(400, 400, 0.1)
+    z = 100 + 0.03 * x + 0.5 * (abs(x - 20) < 1.0) + np.random.default_rng(2).normal(0, 0.01, x.shape)
+    on = (slice(190, 210), slice(196, 204))
+    assert _compute("lrm_hesse", z, 2, 0.1)[on].mean() / 0.5 == pytest.approx(0.71, abs=0.04)
+    assert own.compute(z, 0.1, "slrm", 5.0)[on].mean() / 0.5 == pytest.approx(0.81, abs=0.04)
 
 
 @pytest.mark.parametrize("whole", [True, False])

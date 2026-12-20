@@ -1,6 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Adapted from core_py/morphodem_core/local_models.py of MorphoDEM 1.0.1, by Jordan Zavaleta (see morphodem/NOTICE.md)
 """The local relief of Hesse (2010), computed with Fourier transforms over the simple local relief, and the light smoothing before the maps that read single cells.
 
-The formulas are MorphoDEM's (its ``local_models.py``, with which the numbers were compared; not copied here): a circular Gaussian of radius
+The method and the formulas are those of MorphoDEM's ``local_models.py``, with which the numbers were compared: a circular Gaussian of radius
 ``r`` and deviation ``r / 2``, its weights normalised over the cells that have data. The circle is not the product of
 a filter along the rows and one along the columns, so a separable filter gives other numbers; a convolution by FFT
 gives the same ones, in a time that hardly grows with the radius.
@@ -13,7 +15,6 @@ import numpy as np
 
 CELL = (1.0, 1.0)
 NODES = 0.5 - 0.5 * np.cos((2 * np.arange(4) + 1) * np.pi / 8)  # Chebyshev nodes of the place of a crossing on its edge
-FILL = 2  # times the radius: how far the trend is taken from where no crossing is in reach
 NEAR = 2  # crossings within these cells of the centre are weighed one by one
 
 
@@ -68,7 +69,7 @@ def _shifted(a: np.ndarray, dr: int, dc: int) -> np.ndarray:
     return out
 
 
-def local_relief_hesse(z: np.ndarray, radius: int, cell_size=CELL, fill: bool = True) -> np.ndarray:
+def local_relief_hesse(z: np.ndarray, radius: int, cell_size=CELL) -> np.ndarray:
     """The local relief of Hesse (2010), the method of MorphoDEM's ``lrm_hesse``: where the simple local relief is zero the ground
     is taken as undisturbed; the trend is the mean of the heights there, weighed by the inverse of the square of the
     distance, within the radius; the map is the DEM minus that trend, so a mound keeps its height. The crossings near
@@ -77,10 +78,9 @@ def local_relief_hesse(z: np.ndarray, radius: int, cell_size=CELL, fill: bool = 
     within the radius when the middle of its edge is, not when the crossing itself is (at most half a cell of
     difference on the rim of the circle, where the weights are least).
 
-    On a feature wider than the circle some cells have no crossing within the radius. MorphoDEM gives them the simple
-    local relief, a step as high as the feature in the middle of a mound; here their trend comes from the cells around
-    that have one, up to twice the radius away (the same inverse of the squared distance), and only past that is the
-    simple relief left. With ``fill`` off those cells are NaN: they alone need the DEM farther than two radii away."""
+    A cell with no crossing within the radius - the middle of a feature wider than the circle, smooth ground - keeps the
+    simple local relief, as in MorphoDEM: the heights of crossings farther away would be relief that is not there
+    wherever the ground slopes."""
     z = np.asarray(z, dtype=np.float64)
     radius = int(radius)
     valid = np.isfinite(z)
@@ -121,7 +121,7 @@ def local_relief_hesse(z: np.ndarray, radius: int, cell_size=CELL, fill: bool = 
             sums[0] = sums[0] + corr.signal(part) * kernel
             sums[1] = sums[1] + corr.signal(part * h0) * kernel
     if isinstance(sums[0], float):
-        return np.where(valid & fill, residual, np.nan).astype(np.float32)
+        return np.where(valid, residual, np.nan).astype(np.float32)
     weight, total = corr.back(sums[0]), corr.back(sums[1])
     least_weight = 0.5 / (radius + 1) ** 2  # of one crossing at the edge of the circle: less is rounding
     noise = weight < least_weight
@@ -138,19 +138,7 @@ def local_relief_hesse(z: np.ndarray, radius: int, cell_size=CELL, fill: bool = 
                 weight += w
                 total += np.where(w > 0, w * np.where(np.isfinite(hs), hs, 0.0), 0.0)
     known = (weight > 0) & valid
-    trend = np.where(known, total / np.where(known, weight, 1.0), 0.0)
-    lone = valid & ~known
-    if fill and lone.any() and known.any():
-        reach = FILL * radius
-        corr = _Correlation(z.shape, reach)
-        k = np.arange(-reach, reach + 1, dtype=float)
-        d2 = (k[:, None] * dy) ** 2 + (k[None, :] * dx) ** 2
-        kernel = corr.kernel(np.where((d2 > 0) & (d2 <= reach ** 2), 1.0 / np.maximum(d2, 1e-12), 0.0))
-        weight = corr.back(corr.signal(known.astype(float)) * kernel)
-        near = lone & (weight >= 0.5 / reach ** 2)
-        trend[near] = (corr.back(corr.signal(trend) * kernel) / np.where(near, weight, 1.0))[near]
-        known |= near
-    out = np.where(known, z - trend, residual if fill else np.nan)
+    out = np.where(known, z - total / np.where(known, weight, 1.0), residual)
     out[residual == 0] = 0.0
     out[~valid] = np.nan
     return out.astype(np.float32)

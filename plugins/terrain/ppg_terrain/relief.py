@@ -38,10 +38,10 @@ HEAVY = ("lrm_hesse", "hillshade_pca", "svf_anisotropic", "vat")  # many arrays 
 MAPS = {
     # key: (name it, name en, kind of the values, smoothed, what it shows it, en)
     "lrm_hesse": ("Rilievo locale di Hesse (LRM)", "Local relief of Hesse (LRM)", "diverging", False,
-                  "In metri, rosso ciò che sporge e blu ciò che è incavato, come il rilievo locale del programma; ma la "
-                  "quota del terreno è presa dove non c'è rilievo: le altezze sono più vicine al vero.",
-                  "In metres, red what stands out and blue what is sunk, as the local relief of the program; but the "
-                  "ground is taken where nothing stands out: the heights are closer to the true ones."),
+                  "Rosso ciò che sporge, blu ciò che è incavato; il terreno è preso dove il rilievo è nullo. Altezze minori del vero "
+                  "(circa il 70 % per un muro). Su pendii molto lisci mostra rilievi che non ci sono: lì usa quello del programma.",
+                  "Red what stands out, blue what is sunk; the ground is taken where the relief is nil. Heights below the true "
+                  "ones (about 70 % for a wall). On very smooth slopes it shows relief that is not there: use the program's."),
     "local_dominance": ("Dominanza locale", "Local dominance", "grey", False,
                         "Quanto ogni punto guarda dall'alto ciò che ha intorno: chiari muri e dossi, scuri fossi e "
                         "conche. Buona su terreni quasi piani.",
@@ -169,7 +169,7 @@ class Plan:
         self.reach = filters.reach_of(max(self.sigma))
         if key in HORIZONS and self.radius > MAX_RADIUS:
             raise ValueError(self._too_many(self.radius))
-        own = {"lrm_hesse": (2 + filters.FILL) * self.radius + 3, "hillshade_pca": 2}.get(
+        own = {"lrm_hesse": 2 * self.radius + 3, "hillshade_pca": 2}.get(
             key, self.windows[-1] // 2 + 1 if scales else self.radius + 2)
         self.margin = own + self.reach
         if self.margin > MAX_MARGIN:
@@ -184,7 +184,7 @@ class Plan:
     def prepared(self, z: np.ndarray) -> np.ndarray:
         return filters.smoothed(z, self.sigma, self.reach) if self.reach else z
 
-    def compute(self, z: np.ndarray, **how) -> np.ndarray:
+    def compute(self, z: np.ndarray) -> np.ndarray:
         """The map of ``z`` (float64, NaN without data). The red relief gives the two layers its colours come from,
         the hillshade PCA its sixteen hillshades, the topographic position its three deviations."""
         from .morphodem import rvt, terrain
@@ -192,7 +192,7 @@ class Plan:
         z = self.prepared(z)
         key, r, cell = self.key, self.radius, self.cell
         if key == "lrm_hesse":
-            return filters.local_relief_hesse(z, r, cell, **how)
+            return filters.local_relief_hesse(z, r, cell)
         if key == "mstp":
             return np.stack([terrain.dev(z, window=w) for w in self.windows])
         valid = np.isfinite(z)
@@ -257,14 +257,6 @@ def _by_tiles(src, plan: Plan, progress, message: str, take, tile: int | None = 
     lock, stop = threading.Lock(), threading.Event()
 
     def work(box):
-        if plan.key == "lrm_hesse" and 3 * m > tile:  # a wide margin costs: half of it, if every cell has a crossing in reach
-            found = piece(box, 2 * plan.radius + 3, fill=False)
-            if found is None or not (np.isnan(found[0]) & found[1]).any():
-                return found and found[0]
-        found = piece(box, m)
-        return found and found[0]
-
-    def piece(box, m, **how):
         c, r, w, h = box
         c0, r0, c1, r1 = max(0, c - m), max(0, r - m), min(src.width, c + w + m), min(src.height, r + h + m)
         with lock:  # a rasterio dataset is not for several threads at once
@@ -274,7 +266,7 @@ def _by_tiles(src, plan: Plan, progress, message: str, take, tile: int | None = 
         if not np.isfinite(z[inside]).any():
             return None
         with execution_scope(lambda: stop.is_set() or progress.cancel_requested), np.errstate(invalid="ignore"):
-            return plan.compute(z, **how)[(..., *inside)].copy(), np.isfinite(z[inside])
+            return plan.compute(z)[(..., *inside)].copy()
 
     boxes = _tiles(src.width, src.height, tile)
     waiting: deque = deque()
