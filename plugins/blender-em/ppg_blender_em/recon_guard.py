@@ -514,7 +514,7 @@ _BATTER = said(lambda v: _LEAN(v) or _list(_LEAN, 2, 2)(v), "i gradi dalla verti
 _TILT = _ANY  # the user's, never the model's: see _Judge.aside
 # the shapes of the plugin, made of an object and its mesh: what takes the model many tries to list corner by corner
 SHAPES = {"solid": {"name": _ANY, "outline": _OUTLINE, "ring": _ANY, "arch": _ANY, "oval": _ANY, "path": _ANY, "on": said(_text, "il nome del proxy di un'unità", "the name of the proxy of a unit"),
-                    "faces": said(lambda v: v in ("upright", "follow"), "upright o follow", "upright or follow"), "top": _ANY, "z": said(_list(NUM, 2, 2), "[base, sommità]", "[bottom, top]"), "batter": _BATTER,
+                    "faces": said(lambda v: v in ("upright", "trace", "follow"), "upright, trace o follow", "upright, trace or follow"), "top": _ANY, "z": said(_list(NUM, 2, 2), "[base, sommità]", "[bottom, top]"), "batter": _BATTER,
                     "lean": _TILT, "regular": said(_bool, "true o false", "true or false")},
           "surface": {"name": _ANY, "outline": _OUTLINE, "offset": NUM, "over": NAMES, "spacing": _number(0.01, 10)}}
 _SURFACE = {"base_color": COLOR, "metallic": UNIT, "roughness": UNIT, "emission": COLOR, "emission_strength": _number(0, 1000),
@@ -755,6 +755,9 @@ def standing_on(mark: dict) -> str:
     if not mark.get("upright"):
         return said_
     cm = lambda values: " / ".join(written(100 * v, 0) for v in values)  # noqa: E731
+    if mark.get("traced_m") is not None:
+        said_ += t("; pianta ricalcata sul bordo conservato, spostata al più di {0} cm da quella data",
+                   "; plan traced on the preserved edge, moved by {0} cm at most from the one given").format(written(100 * mark["traced_m"], 0))
     return said_ + t("; facce verticali: risega dei resti in vista {0} cm, sporgenza sui resti {1} cm (mediana / 95% / massimo), pianta rientrata al più di {2} cm per non sporgere",
                      "; upright faces: ledge of the remains in sight {0} cm, overhang {1} cm (median / 95% / most), plan brought in by {2} cm at most so as not to hang").format(
         cm(mark["ledge_m"]), cm(mark["hang_m"]), written(100 * mark["into_m"], 0))
@@ -769,7 +772,7 @@ def a_standing(mark) -> bool:
         three = [mark.get(k) for k in ("ledge_m", "hang_m")]
         if not all(isinstance(v, list) and len(v) == 3 for v in three):
             return False
-        numbers += [mark.get("into_m"), *three[0], *three[1]]
+        numbers += [mark.get("into_m"), *three[0], *three[1], *([mark["traced_m"]] if "traced_m" in mark else [])]
     return all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in numbers)
 
 
@@ -1263,7 +1266,7 @@ class _Judge:
     def standing(self, args: dict, flat, z: list):
         """The solid on the plan ``flat`` that stands on the head of the remains of the unit ``on``: see :func:`.recon_head.standing`. The foot of
         ``z`` is the lowest it goes where the wall is gone."""
-        name, unit, upright = args.get("name"), args["on"], args.get("faces", "upright") == "upright"
+        name, unit, upright, trace = args.get("name"), args["on"], args.get("faces", "upright") != "follow", args.get("faces") == "trace"
         if self.head is None:
             raise Refused(t("solid on: la testa dei resti di «{0}» non si legge", "solid on: the head of the remains of '{0}' cannot be read").format(unit[:80]))
         reach = recon_head.REACH + 0.5
@@ -1272,11 +1275,14 @@ class _Judge:
         if isinstance(args.get("outline"), str) and not (self.off and self.off["made"]):  # the plan of a proxy goes round its cells
             flat = recon_shapes.tidy(flat.simplify(0.1))
         parts = [p for p in shapely.get_parts(flat) if recon_shapes.thick(p)]
-        whole, shape, joints, high = sum(p.length for p in parts), ([], []), [], 0
+        whole, shape, joints, high, moved = sum(p.length for p in parts), ([], []), [], 0, 0.0
         for part in parts:
+            near = 0.3 if isinstance(args.get("outline"), str) else recon_head.REACH  # drawn on the remains, it is near their faces
             try:
-                made, joint, _ = recon_head.standing(part, z[1], head, z[0], most=max(1500, int(recon_head.FACES * part.length / whole)),
-                                                    reach=0.3 if isinstance(args.get("outline"), str) else recon_head.REACH, upright=upright)  # drawn on the remains, it is near their faces
+                if trace:
+                    given, part = part, recon_head.followed(part, head, near)
+                    moved, near = max(moved, shapely.hausdorff_distance(given.exterior, part.exterior, densify=0.05)), min(near, recon_head.TRACED)
+                made, joint, _ = recon_head.standing(part, z[1], head, z[0], most=max(1500, int(recon_head.FACES * part.length / whole)), reach=near, upright=upright, hold=trace)
             except recon_head.Covered:
                 high += 1
                 continue
@@ -1295,6 +1301,8 @@ class _Judge:
         if upright:  # the middle one by the length of each part, the others the worst
             self.rests |= {f"{k}_m": [round(sum(n * getattr(j, k)[0] for n, j in joints) / of, 4), *(max(getattr(j, k)[q] for _, j in joints) for q in (1, 2))] for k in ("ledge", "hang")}
             self.rests["into_m"] = max(j.into for _, j in joints)
+        if trace:
+            self.rests["traced_m"] = round(moved, 3)
         self.stood = None
         said_ = [_lower(standing_on(self.rests))]
         short, floats = sum(j.short for _, j in joints), sum(j.floats for _, j in joints)

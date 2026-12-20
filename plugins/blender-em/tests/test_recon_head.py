@@ -236,3 +236,60 @@ def test_a_room_that_touches_the_outside_at_a_corner(upright):
     assert plan.is_valid
     head = ground(lambda x, y: np.where(shapely.contains_xy(plan, x, y), 1.5, 0.0), (-2, -2, 8, 6)).cleaned()
     solid(rh.standing(plan, 3.0, head, upright=upright)[0])
+
+
+def bent(a):
+    """The radius of the outer face of an old tower that is no circle: up to 45 cm out of one of 5 m, over some metres."""
+    return 5 + 0.3 * np.sin(2 * a) + 0.15 * np.cos(3 * a)
+
+
+def test_the_plan_goes_with_the_preserved_face_all_round():
+    """The round plan given is moved onto the real edge, gaps included, without the zigzag of the stones, and a metre thick."""
+    def height(x, y):
+        r, a = np.hypot(x, y), np.arctan2(y, x)
+        stones = 0.04 * np.sign(np.sin(40 * a))
+        there = (r < bent(a) + stones) & (r > bent(a) - 1) & ~((a > 1.0) & (a < 1.3))
+        return np.where(there, 2 + 0.2 * np.sin(7 * a), 0.0)
+    head, given = ground(height, (-7, -7, 7, 7)).cleaned(), recon_shapes.oval((0, 0), (5, 5), 0, 1.0)
+    plan = rh.followed(given, head)
+    shape, joint, _ = rh.standing(plan, TOP, head, reach=rh.TRACED, hold=True)
+    solid(shape)
+    ring = np.array(plan.exterior.segmentize(0.1).coords)
+    off = np.hypot(*ring.T) - bent(np.arctan2(*ring.T[::-1]))
+    gone = np.abs(np.arctan2(*ring.T[::-1]) - 1.15) < 0.3  # there it goes from one end to the other
+    assert np.median(np.abs(off)) < 0.04 and np.abs(off[~gone]).max() < 0.12 and np.abs(off).max() < 0.2
+    assert joint.ledge[0] < 0.08 and joint.hang[1] < 0.1
+    inner = np.array(plan.interiors[0].segmentize(0.1).coords)
+    thick = shapely.distance(shapely.points(inner), plan.exterior)
+    assert thick.min() > 0.93 and thick.max() < 1.15
+    bend = np.diff(np.unwrap(np.arctan2(*np.diff(np.array(plan.exterior.coords), axis=0).T[::-1])))
+    assert np.abs(bend).max() < np.radians(25)  # no corner
+
+
+def test_the_wall_is_thicker_where_its_preserved_inner_face_is_further_in():
+    def height(x, y):
+        r, a = np.hypot(x, y), np.arctan2(y, x)
+        return np.where((r < 5) & (r > np.where(np.abs(a) < 0.6, 3.75, 4.0)), 2.0, 0.0)
+    plan = rh.followed(recon_shapes.oval((0, 0), (5, 5), 0, 1.0), ground(height, (-7, -7, 7, 7)).cleaned())
+    cut = lambda a: LineString([(2 * np.cos(a), 2 * np.sin(a)), (7 * np.cos(a), 7 * np.sin(a))]).intersection(plan).length  # noqa: E731
+    assert cut(0.0) == pytest.approx(1.25, abs=0.06) and cut(2.5) == pytest.approx(1.0, abs=0.05)
+
+
+def test_a_plan_on_the_edge_does_not_go_to_the_step_below():
+    """A lower step 50 cm before the wall is no face of its head."""
+    def height(x, y):
+        r = np.hypot(x, y)
+        return np.where((r < 5) & (r > 4), 2.0, np.where((r >= 5) & (r < 5.5), 1.3, 0.0))
+    plan = rh.followed(recon_shapes.oval((0, 0), (5.1, 5.1), 0, 1.0), ground(height, (-7, -7, 7, 7)).cleaned())
+    assert np.hypot(*np.array(plan.exterior.coords).T).max() < 5.06
+
+
+def test_a_lip_over_the_air_is_no_wall():
+    """The rim of a model goes out of the face, over the ground: the face is under it."""
+    v = np.array([[0, 0, 0], [4, 0, 0], [4, 0, 2], [0, 0, 2], [0, 1, 0], [4, 1, 0], [4, 1, 2], [0, 1, 2], [0, -0.2, 2], [4, -0.2, 2],
+                  [-1, -1, 0], [5, -1, 0], [5, 0, 0], [-1, 0, 0]], float)
+    f = np.array([[0, 1, 2], [0, 2, 3], [4, 6, 5], [4, 7, 6], [3, 2, 6], [3, 6, 7], [0, 3, 7], [0, 7, 4], [1, 5, 6], [1, 6, 2], [8, 9, 2], [8, 2, 3], [10, 11, 12], [10, 12, 13]])
+    head = rh.raster(v, f, (-1, -1, 5, 2)).cleaned()
+    side = rh.traced(box(0, 0, 4, 1), head)[0]
+    front = side.found & (side.n[:, 1] < -0.9) & (np.abs(side.p[:, 0] - 2) < 1)
+    assert front.sum() > 10 and np.abs(side.edge[front]).max() < 0.05

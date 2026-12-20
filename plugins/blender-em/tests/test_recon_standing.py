@@ -130,3 +130,13 @@ def test_a_mark_moved_is_gone(session, blender):  # noqa: F811
     run(session, "build", tool="object", arguments={"action": "transform", "objects": ["Alzata"], "relative": True, "location": [1, 0, 0]}, epoch="Fase II")
     assert STANDS not in blender.objects["Alzata"]["props"]
     assert recon_tools.shapes({"Alzata": blender.objects["Alzata"]["props"]}).get("stands") is None
+
+
+def test_the_plan_is_traced_on_the_remains(session, blender):  # noqa: F811
+    """The plan given is 15 cm out of the preserved wall on both sides of it: it is moved onto it, and the answer says so."""
+    surveyed(blender)
+    said = run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": [[0, 0.15], [8, 0.15], [8, 1.15], [0, 1.15]], "z": [-0.2, 4], "on": "US12", "faces": "trace"}, epoch="Fase II")
+    mark = json.loads(blender.objects["Alzata"]["props"][STANDS])
+    assert mark["upright"] is True and 0.05 < mark["traced_m"] < 0.3 and recon_guard.a_standing(mark) and "ricalcata" in recon_guard.standing_on(mark)
+    assert "ricalcata" in json.dumps(said, ensure_ascii=False)
+    assert not recon_guard.a_standing({**mark, "traced_m": "x"})

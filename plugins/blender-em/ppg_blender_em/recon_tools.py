@@ -670,8 +670,8 @@ class LiveSession:
         if small:
             i0, j0 = (max(0, int((b - a) / head.cell)) for a, b in zip((head.x0, head.y0), box[:2]))
             i1, j1 = (int(math.ceil((b - a) / head.cell)) for a, b in zip((head.x0, head.y0), box[2:]))
-            z = head.z[j0:max(j1, 0), i0:max(i1, 0)]
-            head = recon_head.Head(z, head.x0 + i0 * head.cell, head.y0 + j0 * head.cell, head.cell)
+            z, low = (q[j0:max(j1, 0), i0:max(i1, 0)] for q in (head.z, head.low))
+            head = recon_head.Head(z, head.x0 + i0 * head.cell, head.y0 + j0 * head.cell, head.cell, low)
         return head.cleaned() if min(head.z.shape) > 1 and np.isfinite(head.z).any() else None
 
     def _hides(self, names: list[str], units: list[dict], known: dict) -> dict[str, dict]:
@@ -1457,7 +1457,8 @@ def _offered() -> list[tuple[str, str, dict]]:
          "on, for outline, ring, oval and path: the name of the proxy of the unit whose remains it stands on. Always give it when a wall that still stands in part is completed: what exists is "
          "never covered by what is reconstructed. Give the plan of the whole wall, gaps included, and z [lowest, top]: the solid has only what is missing - its underside follows the head of the remains stone by "
          "stone and goes down to the ground where the wall is gone, no lower than z says. Its faces are upright on the plan given: a ledge of the remains stays in sight where they are further out, and the "
-         "plan comes in where they are further in. With faces: \"follow\" they start on the preserved ones, as those lean, and then go to the plan; only when the user asks for it. "
+         "plan comes in where they are further in. With faces: \"trace\" they are upright too, but the plan itself is moved onto the preserved outer edge as a regular curve, its "
+         "thickness kept and the plan given held where nothing is preserved: for a wall whose preserved face is the original one, and is not as regular as the plan. With faces: \"follow\" they start on the preserved ones, as those lean, and then go to the plan; only when the user asks for it. "
          "The answer says how well it fits. part is then missing. Not with batter, lean or top. top, for outline, ring and oval, when the top is not level: {along: [[x, y, z], [x, y, z]]} rises or falls from one point "
          "to the other, level across (a ramp, a stair string); {plane: [[x, y, z], [x, y, z], [x, y, z]]}; {over: [objects], offset} follows the "
          "height of the objects below (the survey, a proxy, a ground you made) plus offset metres, a corner every spacing metres (default half a metre): "
