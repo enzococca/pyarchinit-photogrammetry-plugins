@@ -299,8 +299,8 @@ class Sentinel2Plugin(Plugin):
         self._draw_area_layer()
         self._status(self._area_text(chunk) + " " + t("Ora cerca le immagini.", "Now search the images."))
 
-    def _area_rings(self, chunk) -> list[tuple[list, str, str]]:
-        """The area and its read window as rings in the chunk's coordinates: (ring, label, colour)."""
+    def _area_rings(self, chunk) -> list[tuple[list, tuple[str, str], str]]:
+        """The area and its read window as rings in the chunk's coordinates: (ring, (Italian, English) label, colour)."""
         from rasterio.warp import transform_geom
 
         from . import area as area_mod
@@ -317,9 +317,9 @@ class Sentinel2Plugin(Plugin):
         x0, y0, x1, y1 = grid.bounds
         box = {"type": "Polygon", "coordinates": [[(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]]}
         frame = transform_geom(grid.crs, crs, box, precision=-1)
-        return [([list(p) for p in list(poly.exterior.coords)[:-1]], t("area di Sentinel-2", "Sentinel-2 area"), "#ffd000"),
+        return [([list(p) for p in list(poly.exterior.coords)[:-1]], ("area di Sentinel-2", "Sentinel-2 area"), "#ffd000"),
                 ([list(p) for p in frame["coordinates"][0][:-1]],
-                 t("finestra letta (area e margine)", "window read (area and margin)"), "#9e9e9e")]
+                 ("finestra letta (area e margine)", "window read (area and margin)"), "#9e9e9e")]
 
     def _draw_area_layer(self) -> None:
         window = self.context.window if self.context else None
@@ -333,9 +333,11 @@ class Sentinel2Plugin(Plugin):
         rings = self._area_rings(chunk)
         if not rings:
             return
+        named = getattr(self.context, "supports", lambda _f: False)("plate-legend")  # the legend of a printed view
         with view.batch():  # no labels on the map: both would sit in the middle of the view
             for ring, label, colour in rings:
-                view.add_polygon(ring, label="", color=colour, fill_alpha=0, layer=name, attrs={"descrizione": label})
+                view.add_polygon(ring, label="", color=colour, fill_alpha=0, layer=name,
+                                 attrs={"descrizione": t(*label), **({"_legend": label} if named else {})})
 
     def _raster_loaded(self) -> None:
         """Another raster (or a frame) in the view: the area and the overlay drawn again on it."""

@@ -770,7 +770,7 @@ def _own_colour(wanted: str, taken: list) -> str:
     return colour
 
 
-def overlays(doc, chunk, cid: str, stones_eid: str | None = None) -> list[Overlay]:
+def overlays(doc, chunk, cid: str, stones_eid: str | None = None, outlines: list[dict] | None = None) -> list[Overlay]:
     """What the restoration elevation of ``cid``, the later campaign, draws beside its accepted features: the original
     stones, then the hypotheses (see :func:`hypothesis_outlines`), one layer for each epoch with a colour and one for
     the rest. A layer with nothing in it is left out.
@@ -779,7 +779,9 @@ def overlays(doc, chunk, cid: str, stones_eid: str | None = None) -> list[Overla
     of the restored and lost parts, the most recent when there are several - or with the elevation ``stones_eid`` of any
     chunk of ``doc``. They are drawn only when that elevation has the frame of the campaign's. No layer takes a colour
     the campaign's legend uses, or one that could be mistaken for it: an epoch's colour is then changed, said in the
-    log. So is the number of the reintegrations still to be done, which the restoration elevation leaves out."""
+    log. So is the number of the reintegrations still to be done, which the restoration elevation leaves out.
+
+    ``outlines``: what :func:`hypothesis_outlines` gives for this elevation, for who has it already."""
     from .vocabulary import legend
 
     entry = records._elevation(chunk, records.campaign(chunk, cid)["elevation"])
@@ -799,7 +801,7 @@ def overlays(doc, chunk, cid: str, stones_eid: str | None = None) -> list[Overla
         out.append(Overlay("stones", stones, None, _own_colour(STONE_COLOUR, taken), "solid", "ORIGINALE_PIETRE",
                            f"{STATES['original'][0]} (pietre)", f"{STATES['original'][1]} (stones)"))
     groups: dict = {}  # the epochs with a colour; None the rest
-    for h in hypothesis_outlines(doc, chunk, entry):
+    for h in hypothesis_outlines(doc, chunk, entry) if outlines is None else outlines:
         colour = _hex(h["colour"]) if h["epoch"] else None
         groups.setdefault(h["epoch"] if colour else None, {"colour": colour, "found": []})["found"].append(h)
     it, en = STATES["hypothesis"]

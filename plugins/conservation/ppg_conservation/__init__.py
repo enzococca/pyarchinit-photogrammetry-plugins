@@ -72,6 +72,7 @@ class ConservationPlugin(Plugin):
                              "classi EN 16096, interventi", "Decay mapping on elevations: ICOMOS-ISCS and UNI 11182 "
                              "vocabulary, campaigns, EN 16096 classes, interventions")
         self.context = None
+        self._states_failed = ""  # why the original and the hypotheses are not on the view, when they were asked for
         self.pane = None
         self.drawn: tuple[str, str] | None = None  # (eid, cid) whose features are on the view
         self._terms_key: str | None = None  # what the term chooser was filled with
@@ -114,6 +115,7 @@ class ConservationPlugin(Plugin):
             self.pane.search.returnPressed.connect(self._first_found)
             self.pane.overlay_changed.connect(lambda kind: self._guarded(self._show_overlay, kind))
             self.pane.opacity_changed.connect(self._opacity_changed)
+            self.pane.states_changed.connect(lambda on: self._guarded(self._states_changed, on))
             context.on_refresh(self.refresh_pane)
             context.on_raster_loaded(self._raster_loaded)
             for layer in LAYERS.values():
@@ -311,8 +313,59 @@ class ConservationPlugin(Plugin):
         """The layers of the campaign ``cid`` on the view, which shows ``entry`` (see :mod:`.layers`)."""
         from .layers import draw
 
-        self.drawn = (entry["id"], cid) if draw(getattr(self.context.window, "ortho_view", None), chunk, cid) \
-            else None
+        named = self._names_drawings()
+        wanted, failed = named and self.pane is not None and self.pane.states.isChecked(), self._states_failed
+        states = self._states(chunk, entry, cid) if wanted else []
+        if not wanted:
+            self._states_failed = ""
+        if self.pane is not None and (self._states_failed or (failed and self.pane.l_state.text() == failed)):
+            self.pane.set_state(self._states_failed)
+        self.drawn = (entry["id"], cid) if draw(getattr(self.context.window, "ortho_view", None), chunk, cid, named,
+                                                states) else None
+
+    def _names_drawings(self) -> bool:
+        """Whether the program has the legend of the drawings on a printed view (after 2.5.1)."""
+        supports = getattr(self.context, "supports", None)
+        return supports is not None and bool(supports("plate-legend"))
+
+    def _states(self, chunk, entry: dict, cid: str) -> list:
+        """The original stones and the hypotheses on the elevation, as the restoration elevation has them when there is
+        nothing to ask (:func:`.restoration_ui.states_shown`); none when they cannot be read: said in the pane, and once
+        in the log."""
+        from . import records
+        from .restoration_ui import states_shown
+
+        before, self._states_failed = self._states_failed, ""
+        try:
+            return states_shown(self, chunk, entry, records.campaign(chunk, cid))
+        except Exception as exc:  # noqa: BLE001 - the view and the features are shown all the same
+            self._states_failed = t("L'originale e le ipotesi non si sono potuti leggere: {}",
+                                    "The original and the hypotheses could not be read: {}").format(exc or type(exc).__name__)
+            if self._states_failed != before:
+                self.context.log.warning("conservation: original and hypotheses not shown: %s", exc)
+            return []
+
+    def _states_changed(self, on: bool) -> None:
+        """The tick *Mostra originale e ipotesi sul prospetto*."""
+        if not self._names_drawings():
+            return
+        if not on:
+            self._redraw()
+            return
+        from .restoration_ui import forget_failures
+
+        chunk, entry, c = self._need_campaign()
+        forget_failures(self)
+        self._show(entry)
+        states = self._states(chunk, entry, c["id"])
+        if self._states_failed:
+            self._message("warning", self._states_failed)
+        elif not states:
+            self._message("information", t(
+                "Su questo prospetto non c'è niente da mostrare: servono le pietre disegnate di un rilievo precedente (plugin "
+                "Murature) o ipotesi ricostruttive sul muro.",
+                "Nothing to show on this elevation: it takes the stones drawn on an earlier survey (Masonry plugin) or "
+                "reconstructive hypotheses on the wall."))
 
     # ------------------------------------------------------------------ the pane
     def refresh_pane(self, *_args) -> None:
@@ -331,6 +384,7 @@ class ConservationPlugin(Plugin):
         from .restoration_ui import can_propose
 
         self.pane.buttons["restoration"].setEnabled(bool(rows) and can_propose(self))
+        self.pane.states.setVisible(self._names_drawings())
         self._fill_terms(chunk)
         self._fill_features(chunk)
         if not entries:

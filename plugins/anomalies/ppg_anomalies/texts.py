@@ -21,8 +21,11 @@ def t(it: str, en: str) -> str:
     return en if lang() == "en" else it
 
 
+TARGETS = {"wall": ("muro", "wall"), "ditch": ("fossato", "ditch")}
+
+
 def target_name(target: str) -> str:
-    return {"wall": t("muro", "wall"), "ditch": t("fossato", "ditch")}.get(target, target)
+    return t(*TARGETS.get(target, (target, target)))
 
 
 def check_name(check: str) -> str:

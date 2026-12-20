@@ -175,6 +175,15 @@ def test_the_pane_in_the_window(tmp_path, monkeypatch):
         assert periods[:4] == ["2023-spring", "2023-summer", "2023-autumn", "all"] and "20230614_S2B" in periods
         assert plugin.overlay is not None and plugin.overlay.item is not None
         assert w_.ortho_view.tr is not None and "Sentinel-2: area" in w_.ortho_view.layers
+        for new in (True, False):  # the legend of a printed view, only for a program that has it
+            with monkeypatch.context() as m:
+                m.setattr(plugin.context, "supports", lambda f, new=new: new and f == "plate-legend", raising=False)
+                plugin._draw_area_layer()
+            drawn = [a for _i, _l, a in w_.ortho_view.layers["Sentinel-2: area"]["features"]]
+            assert len(drawn) == 2 and [a.get("_legend") for a in drawn] == (
+                [("area di Sentinel-2", "Sentinel-2 area"),
+                 ("finestra letta (area e margine)", "window read (area and margin)")] if new else [None, None])
+            assert [a["descrizione"] for a in drawn] == ["area di Sentinel-2", "finestra letta (area e margine)"]
         p.s_opacity.setValue(40)
         assert plugin.overlay.item.opacity() == pytest.approx(0.4)
         # natural colour of a date

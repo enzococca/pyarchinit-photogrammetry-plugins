@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import logging
 import shutil
+import threading
+from pathlib import Path
 
 from .compare_ui import chunk_by_key, document
 from .texts import num, plural, t
@@ -338,6 +340,101 @@ def stones_choices(plugin, chunk, entry: dict, c: dict) -> list[tuple]:
     return sorted(out.values(), key=lambda x: (paired.index(x[0]) if x[0] in paired else len(paired), not x[2]))
 
 
+class _Once(logging.Filter):
+    """While it is on, a line already said at the last refresh is not said again in the logs of the hypotheses: a file
+    that is missing is told once, and again only if it came back meanwhile. The other threads log as they like."""
+
+    LOGS = ("ppg_conservation", "ppg_blender_em", "ppg_blender_em.hypotheses")
+
+    def __init__(self):
+        super().__init__()
+        self.before, self.now, self.thread = set(), set(), None
+
+    def filter(self, record) -> bool:
+        if record.thread != self.thread:
+            return True
+        line = record.getMessage()
+        new = line not in self.before and line not in self.now
+        self.now.add(line)
+        return new
+
+    def __enter__(self):
+        self.now, self.thread = set(), threading.get_ident()
+        for name in self.LOGS:
+            logging.getLogger(name).addFilter(self)
+
+    def __exit__(self, *_exc):
+        for name in self.LOGS:
+            logging.getLogger(name).removeFilter(self)
+        self.before = self.now
+
+
+def _kept(plugin, name: str, stamp: str, make):
+    """``make()``, done again only when ``stamp`` changes; a failure is kept as well, and raised each time."""
+    kept = plugin.__dict__.setdefault("_states_kept", {})
+    if name not in kept or kept[name][0] != stamp:
+        try:
+            kept[name] = stamp, make(), None
+        except Exception as exc:  # noqa: BLE001 - raised below
+            kept[name] = stamp, None, exc
+    _stamp, value, failure = kept[name]
+    if failure is not None:
+        raise failure.with_traceback(None)
+    return value
+
+
+def forget_failures(plugin) -> None:
+    """What could not be read is tried again (the user asks for it again)."""
+    kept = plugin.__dict__.get("_states_kept", {})
+    for name in [n for n, x in kept.items() if x[2] is not None]:
+        del kept[name]
+
+
+def _outlines(doc, chunk, entry: dict) -> list[dict]:
+    """The meshes of the hypotheses read and projected, with the wait cursor: seconds for a big one."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+
+    from . import restoration
+
+    QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+    try:
+        return restoration.hypothesis_outlines(doc, chunk, entry)
+    finally:
+        QApplication.restoreOverrideCursor()
+
+
+def states_shown(plugin, chunk, entry: dict, c: dict) -> list:
+    """The :func:`.restoration.overlays` of the campaign ``c`` for the view, with the stones *Prospetto di restauro*
+    proposes first; kept until something they are made from changes. The outlines of the hypotheses are kept on their
+    own: a feature added or changed does not read the meshes again. What cannot be read raises, the same at each
+    refresh, without being tried again (see :func:`forget_failures`)."""
+    import json
+
+    from . import records, restoration
+    from .vocabulary import legend
+
+    doc = document(plugin)
+    found = stones_choices(plugin, chunk, entry, c)
+    eid = found[0][0] if found and found[0][2] else None
+
+    def mesh(h):
+        stat = Path(h["mesh"]).stat()
+        return h["name"], h["epoch"], h["colour"], str(h["mesh"]), stat.st_mtime_ns, stat.st_size
+
+    with plugin.__dict__.setdefault("_states_said", _Once()):
+        read = json.dumps([id(doc), str(chunk.key), entry,
+                           [(x.label, str(x.crs), str(getattr(x, "transform", None)),
+                             [mesh(h) for h in restoration._hypotheses(x)]) for x in doc.chunks]], default=str)
+        outlines = _kept(plugin, "outlines", read, lambda: _outlines(doc, chunk, entry))
+        stamp = json.dumps([
+            read, c["id"], eid, legend(chunk),
+            [(f["id"], f["status"], f["code"], f.get("pair")) for f in records.features(chunk, c["id"])],
+            [[f.get("stones") for f in ((x.meta.get("drawings") or {}).get("frames") or {}).values()]
+             for x in doc.chunks]], default=str)
+        return _kept(plugin, "overlays", stamp, lambda: restoration.overlays(doc, chunk, c["id"], eid, outlines))
+
+
 def do_outputs(plugin) -> None:
     """*Prospetto di restauro* of the campaign chosen, the later one: whose stones to draw when there is a choice, the
     proposals left out said, the files in the background and their folder opened."""
@@ -430,4 +527,5 @@ def written(plugin, out: dict, note: str) -> None:
     done_files(plugin, t("Prospetto di restauro:", "Restoration elevation:"), files, note)
 
 
-__all__ = ["campaigns_of", "can_propose", "do_propose", "proposed", "show", "stones_choices", "do_outputs", "written"]
+__all__ = ["campaigns_of", "can_propose", "do_propose", "proposed", "show", "stones_choices", "do_outputs", "forget_failures",
+           "states_shown", "written"]
