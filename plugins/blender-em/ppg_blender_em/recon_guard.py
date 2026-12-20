@@ -752,8 +752,13 @@ def _thick(mark: dict) -> str:
     if not thick:
         return ""
     said_ = t(", spessore {0} m (minimo / mediana / massimo)", ", thickness {0} m (least / median / most)").format(" / ".join(written(v, 2) for v in thick))
-    return said_ + (t(", faccia interna non conservata, e raccordata, per {0} m su {1}", ", its inner face not preserved, and joined, along {0} m of {1}").format(
-        written(mark["joined_m"][0], 1), written(mark["joined_m"][1], 1)) if mark.get("joined_m", [0])[0] >= 0.5 else "")
+    if mark.get("joined_m", [0])[0] >= 0.5:
+        said_ += t(", faccia interna non letta, e raccordata, per {0} m su {1}", ", its inner face not read, and joined, along {0} m of {1}").format(
+            written(mark["joined_m"][0], 1), written(mark["joined_m"][1], 1))
+    if mark.get("fallen_m", 0) >= 0.5:
+        said_ += t(", una delle facce caduta per {0} m, rimessa alla distanza dall'altra che ha accanto", ", one of its faces fallen along {0} m, put back as far from the other as it is beside it").format(
+            written(mark["fallen_m"], 1))
+    return said_
 
 
 def standing_on(mark: dict) -> str:
@@ -777,7 +782,7 @@ def a_standing(mark) -> bool:
     """Whether ``mark`` is one that :func:`standing_on` reads."""
     if not isinstance(mark, dict) or not isinstance(mark.get("unit"), str):
         return False
-    numbers = [mark.get(k) for k in ("found", "gap_m", "overlap_m")] + [mark[k] for k in ("gap_most_m", "overlap_most_m") if k in mark]
+    numbers = [mark.get(k) for k in ("found", "gap_m", "overlap_m")] + [mark[k] for k in ("gap_most_m", "overlap_most_m", "fallen_m") if k in mark]
     for k, size in (("thick_m", 3), ("joined_m", 2)):
         if k in mark:
             if not isinstance(mark[k], list) or len(mark[k]) != size:
@@ -1323,6 +1328,7 @@ class _Judge:
         if trace:
             self.rests["traced_m"] = round(moved, 3)
             self.rests["thick_m"] = [f(w["thick"][k] for w in traces) for k, f in enumerate((min, lambda x: sorted(x)[len(traces) // 2], max))]
+            self.rests["fallen_m"] = round(sum(w["fallen"] for w in traces), 1)
             self.rests["joined_m"] = [round(sum(w[k] for w in traces), 1) for k in ("joined", "of")]
         self.stood = None
         said_ = [_lower(standing_on(self.rests))]

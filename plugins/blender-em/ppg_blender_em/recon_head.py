@@ -25,6 +25,7 @@ CELL = 0.025  # metres: the side of a cell of the raster
 CELLS = 6_000_000
 PLANT = 0.25  # metres: what is thinner than this and stands up is no wall, unless the wall is: see :func:`plant`
 STANDS = 0.05  # metres: so much of it is left, for a stone that sticks out is one
+SPIKE = 0.5  # metres: a narrow thing this much above what is around it is a plant, not a stone of the crest
 LIP = 0.03  # metres: the edge of a stone is so much lower than the stone
 SINK = 0.025  # metres the underside goes into the remains, for no light to pass
 REACH = 0.9  # metres: how far from the outline, in and out, the edge of the preserved face is looked for
@@ -41,6 +42,8 @@ BLOCK = 0.5  # metres: a plan that goes with the remains does not go with what i
 LIPS = 0.35  # metres the rim of a model may be out over the air
 THICKER = 0.4  # metres, at most, a wall whose plan goes with the remains is thicker than asked
 HALF = 2 / 3  # of the thickness asked: a head thinner than this is one face of the wall alone, the rest of it fallen
+NEAR = 0.175  # metres in from the outline: a face there is the one the wall was drawn on, but for a taller one above it
+FAR_OFF = 0.4  # metres beyond REACH: a plan that moved more is of another thing
 FALL = 0.15  # metres: the least fall, within RUN, of an inner face that comes out of a fill
 TRACED = 0.35  # metres about a plan that was moved onto the preserved faces: they are looked for no further
 FARTHEST = 2.0  # metres from the last preserved face: from there it goes back to the plan given
@@ -60,13 +63,15 @@ class Covered(ValueError):
 @dataclass
 class Head:
     """The highest surface of the survey: ``z`` (rows up along y, columns along x), the first cell with its corner at ``x0, y0``. ``low``, where it is
-    known: the lowest surface in each cell, the ground where a lip or a board is above nothing."""
+    known: the lowest surface in each cell, the ground where a lip or a board is above nothing. ``crest``, once it is cleaned: with the narrow stones that were
+    taken off as if they were plants, for what stands on it goes round them; taller than SPIKE they are none."""
 
     z: np.ndarray
     x0: float
     y0: float
     cell: float = CELL
     low: np.ndarray | None = None
+    crest: np.ndarray | None = None
 
     def at(self, xy) -> np.ndarray:
         """The heights at points (..., 2); beyond the edge, those of the edge."""
@@ -95,8 +100,9 @@ class Head:
         low = float(z.min())  # float32: heights are kept small
         z = z - low
         flat = cv2.morphologyEx(z, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)), borderType=cv2.BORDER_REPLICATE)
+        crest = z.astype(float) + low
         z = np.minimum(z, flat + STANDS).astype(float) + low
-        return Head(z, self.x0, self.y0, self.cell, None if under is None else np.minimum(z, under))
+        return Head(z, self.x0, self.y0, self.cell, None if under is None else np.minimum(z, under), np.where(crest - z > SPIKE, z, crest))
 
     def solid(self) -> Head:
         """The same without what is above nothing: the rim of a model often goes some centimetres out of the face, over the air. A thing wider
@@ -143,8 +149,28 @@ def raster(vertices, faces, box, cell: float = CELL) -> Head:
 
 
 def plant(plan) -> float:
-    """What is too thin to be of a wall on ``plan``: half of its thinnest stretch, PLANT at most."""
-    return max(0.05, min([PLANT, *(p.area / p.length for p in shapely.get_parts(plan) if p.length > 0)]))
+    """What is too thin to be of a wall on ``plan``: half of its thinnest stretch, if that goes on for half a metre, PLANT at most."""
+    out = [PLANT]
+    for p in shapely.get_parts(plan):
+        if p.length > 0:
+            thick = np.sort(thickness(p))
+            out.append(0.5 * thick[int(round(1.0 / STEP)) - 1] if len(thick) >= 1.0 / STEP else p.area / p.length)  # the two faces of it
+    return max(0.05, float(min(out)))
+
+
+def thickness(plan: Polygon) -> np.ndarray:
+    """How thick the wall of a plan is, at the places of its faces that have another one straight across: not at its ends, nor about the corners and
+    the arms, where that is no thickness."""
+    plan = shapely.orient_polygons(plan)
+    sides = [_places(r) for r in (plan.exterior, *plan.interiors)]
+    across = _across(plan, sides)
+    ways = np.concatenate([s.n for s in sides])
+    far = np.concatenate([f for _, f in across])
+    other = np.concatenate([o for o, _ in across])
+    corner = np.concatenate([np.minimum(np.arange(len(s.p)) - s.first, s.last + 1 - np.arange(len(s.p))) * STEP if len(s.corners) else np.full(len(s.p), np.inf) for s in sides])
+    some = np.flatnonzero(np.isfinite(far) & (other >= 0))
+    square = (ways[some] * ways[other[some]]).sum(1) < -CORNER
+    return far[some[square & (np.minimum(corner[some], corner[other[some]]) >= far[some])]]
 
 
 # -- the edge of what is preserved -------------------------------------------------------------------
@@ -229,8 +255,9 @@ def _moved(side: Side, off: np.ndarray) -> np.ndarray:
     """The places of a side moved out by ``off``; at a corner, where its two faces meet."""
     out = side.p + off[:, None] * side.n
     for k in side.corners:
-        two = np.array([side.n[k], side.n[k - 1]])
-        out[k] = side.p[k] + np.linalg.solve(two, [off[min(k + 2, side.last[k])], off[k - 1 - min(2, side.last[k - 1] - side.first[k - 1])]])
+        two, by = np.array([side.n[k], side.n[k - 1]]), np.array([off[min(k + 2, side.last[k])], off[k - 1 - min(2, side.last[k - 1] - side.first[k - 1])]])
+        way = np.linalg.solve(two, by) if abs(np.linalg.det(two)) > 1e-6 else by @ two / 2
+        out[k] = side.p[k] + way * min(1.0, 2 * np.abs(by).max() / max(np.hypot(*way), 1e-12))  # a spike, where the two are nearly parallel
     return out
 
 
@@ -276,9 +303,18 @@ def _highest(side: Side, x: np.ndarray, reach: float) -> np.ndarray:
     return -_soft(side, -x, reach, lowest=True)
 
 
-def _edge(side: Side, head: Head, middle: np.ndarray, deep: np.ndarray, reach: np.ndarray) -> None:
+def _lip(z: np.ndarray, before: np.ndarray, at: np.ndarray, k: int) -> np.ndarray:
+    """Where the stone begins to fall, about the column ``at`` of each row of ``z``: the first place, from inside, lower than what is ``before`` it."""
+    window = np.clip(at[:, None] + np.arange(-k - 1, k + 2), 0, z.shape[1] - 1)
+    rows = np.arange(len(at))
+    lower = z[rows[:, None], window] < before[rows, at][:, None] - 0.08
+    return window[rows, np.where(lower.any(1), lower.argmax(1), k + 1)]
+
+
+def _edge(side: Side, head: Head, middle: np.ndarray, deep: np.ndarray, reach: np.ndarray, own: bool = False) -> None:
     """The edge of the preserved face along a side, looked for about ``middle``, no deeper into the wall than ``deep`` nor
-    further from the outline than ``reach``."""
+    further from the outline than ``reach``. ``own``: the wall was drawn on its face, and a core that stands higher behind it is no face, when the
+    one on the outline is preserved for more than the core is higher."""
     t = np.arange(-REACH, REACH + 1e-9, 0.025)
     z = head.at(side.p[:, None] + t[None, :, None] * side.n[:, None])
     k = int(round(RUN / 2 / 0.025))
@@ -287,16 +323,67 @@ def _edge(side: Side, head: Head, middle: np.ndarray, deep: np.ndarray, reach: n
     inside = np.where(t[None] >= -deep[:, None], z, -np.inf)
     crest = np.maximum.accumulate(inside, axis=1)
     below = np.where(np.isfinite(crest), crest - before, 0.0)  # a step lower down is not the head
+    if own:
+        mine = np.maximum.accumulate(np.where(t[None] >= -NEAR, z, -np.inf), axis=1)
+        beyond = np.lib.stride_tricks.sliding_window_view(np.pad(z, ((0, 0), (0, 18)), mode="edge"), 19, axis=1).min(2)
+        level = z[:, np.maximum(np.arange(len(t)) - k - 4, 0)] - before < 0.2  # it has a top: a face that leans goes on up
+        kept = (np.abs(t[None]) <= NEAR) & (fall >= TALL) & (before - beyond >= below) & level
+        below = np.where(kept, np.where(np.isfinite(mine), np.maximum(mine - before, 0), 0.0), below)
     cost = 1 - np.clip((fall - 0.1) / 0.5, 0, 1) + 0.6 * np.clip(below - 0.1, 0, 1.5) * (fall > 0.1) + 0.08 * np.abs(t[None] - middle[:, None]) + 4.0 * (t[None] < -deep[:, None]) + 4.0 * (np.abs(t[None]) > reach[:, None] + 1e-6)
     at = _line(cost, t, 4.0, side.corners)
     rows = np.arange(len(at))
     side.found = fall[rows, at] >= TALL
-    # where the stone begins to fall: the first place, from inside, lower than what is before it
-    window = np.clip(at[:, None] + np.arange(-k - 1, k + 2), 0, len(t) - 1)
-    lower = z[rows[:, None], window] < before[rows, at][:, None] - 0.08
-    first = np.where(lower.any(1), lower.argmax(1), k + 1)
-    edge = np.where(side.found, t[window[rows, first]] - 0.0125, t[at])
+    edge = np.where(side.found, t[_lip(z, before, at, k)] - 0.0125, t[at])
     side.edge = np.median(edge[_about(side, 2)], axis=0)
+
+
+def _outermost(side: Side, head: Head) -> np.ndarray:
+    """How far out of the plan the remains go from the new face of a side outwards, to a lower facing that the wall leaves in
+    sight: one preserved for as much as it is lower than the head, or more. Less than that is earth or stones at the foot, or a foundation; another wall, with a way
+    between them, is none of it."""
+    t = np.arange(0.0, REACH + 1e-9, 0.025)
+    z = head.at(_moved(side, side.edge)[:, None] + t[None, :, None] * side.n[:, None])
+    k, n = int(round(RUN / 2 / 0.025)), np.arange(len(t))
+    before, after = z[:, np.maximum(n - k, 0)], z[:, np.minimum(n + k, len(t) - 1)]
+    falls = (before - after >= TALL) & (np.minimum.accumulate(before, axis=1) >= after + TALL)
+    beyond = np.minimum.accumulate(z[:, ::-1], axis=1)[:, ::-1]
+    falls &= before - beyond >= head.at(_moved(side, side.edge) - 0.055 * side.n)[:, None] - before
+    at = np.where(falls.any(1), len(t) - 1 - falls[:, ::-1].argmax(1), 0)
+    out = np.where(falls.any(1), t[_lip(z, before, at, k)] - 0.0125, 0.0)
+    return side.edge + np.median(out[_about(side, 2)], axis=0)
+
+
+def _fallen(side: Side, head: Head) -> tuple[np.ndarray, np.ndarray]:
+    """Where what is left of a wall along a side is its other half, this one having fallen: the head is thinner than HALF of the wall before
+    and after, and is where the other face goes on, not this one. And where this face was: as far from the other as it is before and after."""
+    none = np.zeros(len(side.p), bool), side.edge
+    far = np.where(np.isfinite(side.far), side.far, 0.0)
+    if not (side.found & (far > 0)).any():
+        return none
+    e = np.arange(0.0, float(far.max()) + THICKER, 0.025)
+    z = head.at((side.p + side.edge[:, None] * side.n)[:, None] - e[None, :, None] * side.n[:, None])
+    z = np.median(z[_about(side, 2)], axis=0).astype(np.float32)
+    k = 2 * int(round(CRACK / 0.025 / 2)) + 1
+    z = cv2.morphologyEx(z, cv2.MORPH_CLOSE, np.ones((1, k), np.uint8), borderType=cv2.BORDER_REPLICATE)
+    low = (z < np.median(z[:, 2:6], axis=1)[:, None] - TALL) & (e > 0.1)
+    wide = np.where(low.any(1), e[low.argmax(1)] - 0.0125, np.inf)
+    read = side.found & (far > 0) & np.isfinite(wide)
+    if not read.any():
+        return none
+    whole = np.minimum(far, np.percentile(wide[read], 90))
+    thick = side.found & (far > 0) & (wide >= HALF * whole)
+    sure = thick & np.isfinite(wide)
+    if not sure.any():
+        return none
+    r = _about(side, int(round(BLOCK / STEP)))
+    clear = sure & ~(side.found & ~thick)[r].any(0)  # not the broken end itself
+    where, at = np.arange(len(side.p)), np.flatnonzero(clear if clear.any() else sure)
+    around = {} if len(side.corners) else {"period": len(side.p)}
+    line = np.interp(where, at, np.median(np.interp(where, at, side.edge[at], **around)[r], axis=0)[at], **around)
+    by = np.interp(where, at, np.median(np.interp(where, at, wide[at], **around)[r], axis=0)[at], **around)
+    inner = side.edge - wide
+    gone = read & (wide < HALF * by) & (np.abs(inner - (line - by)) < np.abs(side.edge - line)) & (side.edge < line)
+    return gone, np.where(gone, inner + by, side.edge)
 
 
 def _across(plan: Polygon, sides: list[Side]) -> list[tuple[np.ndarray, np.ndarray]]:
@@ -318,15 +405,16 @@ def _across(plan: Polygon, sides: list[Side]) -> list[tuple[np.ndarray, np.ndarr
     return out
 
 
-def traced(plan: Polygon, head: Head, reach: float = REACH) -> list[Side]:
-    """The sides of ``plan`` with the edge of the preserved faces, looked for within ``reach``, and where the new wall goes above them."""
+def traced(plan: Polygon, head: Head, reach: float = REACH, own: bool = False) -> list[Side]:
+    """The sides of ``plan`` with the edge of the preserved faces, looked for within ``reach``, and where the new wall goes above them;
+    ``own``: the plan is drawn on the faces, see :func:`_edge`."""
     plan, head = shapely.orient_polygons(plan), head.solid()
     sides = [_places(r) for r in (plan.exterior, *plan.interiors)]
     across = _across(plan, sides)
     deep = [np.minimum(reach, np.where(np.isfinite(far), 0.7 * far, reach)) for _, far in across]
     wide = [np.minimum(reach, 0.9 * far) for _, far in across]  # a thin wall is near its remains, or what is found is another thing
     for s, d, w in zip(sides, deep, wide):
-        _edge(s, head, np.zeros(len(s.p)), d, w)
+        _edge(s, head, np.zeros(len(s.p)), d, w, own)
 
     def theirs(what: str) -> list[np.ndarray]:
         every = np.concatenate([getattr(s, what) for s in sides])
@@ -335,7 +423,7 @@ def traced(plan: Polygon, head: Head, reach: float = REACH) -> list[Side]:
     for s, d, w, opposite, seen in zip(sides, deep, wide, theirs("edge"), theirs("found")):
         share = _soft(s, s.found.astype(float), 0.5)
         if ((share < 0.5) & (seen > 0)).any():  # a face that is buried or fallen goes with the other one: the thickness holds
-            _edge(s, head, np.where((share < 0.5) & (seen > 0), np.clip(-_soft(s, opposite, 0.3), -w, w), 0.0), d, w)
+            _edge(s, head, np.where((share < 0.5) & (seen > 0), np.clip(-_soft(s, opposite, 0.3), -w, w), 0.0), d, w, own)
     for s, seen in zip(sides, theirs("found")):  # a slope of the ground is no face
         s.edge = np.where(s.found | (seen > 0), s.edge, s.edge * np.minimum(1, 4 * _soft(s, s.found.astype(float), 1.0)))
     for s, (s.other, s.far) in zip(sides, across):
@@ -377,7 +465,8 @@ def _inner(side: Side, head: Head) -> None:
     z = cv2.morphologyEx(z, cv2.MORPH_CLOSE, np.ones((1, k), np.uint8), borderType=cv2.BORDER_REPLICATE)  # over the joints
     inside, room = e[None] > 0.05 - np.minimum(side.far, 1e6)[:, None], e > 0
     fill = np.percentile(z[:, room], 10, axis=1)
-    low = inside & (z < fill[:, None] + 0.8 * FALL)
+    stands = np.maximum.accumulate(inside & (z >= fill[:, None] + FALL), axis=1)  # an outer half that fell is before the wall, not after it
+    low = stands & (z < fill[:, None] + 0.8 * FALL)
     at, half = np.where(low.any(1), low.argmax(1), len(e) - 1), int(round(RUN / 2 / 0.025))
     fall = z[:, np.maximum(np.arange(len(e)) - half, 0)] - z[:, np.minimum(np.arange(len(e)) + half, len(e) - 1)]
     window = np.clip(at[:, None] + np.arange(-8, 3), 0, len(e) - 1)  # the face, not its foot
@@ -403,23 +492,43 @@ def _joined(side: Side) -> np.ndarray:
     return _soft(side, _soft(side, out, 2 * BLOCK), BLOCK)
 
 
-def _followed_ring(plan: Polygon, head: Head, reach: float) -> tuple[Polygon, int, int]:
-    """:func:`followed` for a wall that goes round a place, and how many places of its inner faces were joined, of how many."""
+def _plan(rings: list[np.ndarray]) -> Polygon:
+    """The plan of ``rings``, without the spur that the corner of a side makes past one that came in. ``ValueError`` when they are none."""
+    if any(len(r) < 3 for r in rings):
+        raise ValueError("no plan on these remains")
+    out = shapely.simplify(Polygon(rings[0], rings[1:]), 0.004)
+    if not out.is_valid:
+        size, out = out.area, max(shapely.get_parts(out.buffer(0)), key=shapely.area, default=Polygon())
+        if out.geom_type != "Polygon" or out.area < 0.9 * size or len(out.interiors) != len(rings) - 1:
+            raise ValueError("no plan on these remains")
+    return out
+
+
+def _of(given: Polygon, plan: Polygon) -> bool:
+    """Whether ``plan`` may be ``given`` moved onto its remains: near it, with the same rooms, each about as large."""
+    if plan.is_empty or not plan.is_valid or len(plan.interiors) != len(given.interiors) or shapely.hausdorff_distance(given.boundary, plan.boundary, densify=0.1) > REACH + FAR_OFF:
+        return False
+    for was, now in zip(given.interiors, plan.interiors):
+        was = Polygon(was)
+        if not min(0.6 * was.area, was.buffer(-THICKER).area) <= Polygon(now).area <= max(1.4 * was.area, was.buffer(THICKER).area):
+            return False
+    return True
+
+
+def _followed_ring(plan: Polygon, head: Head, reach: float) -> tuple[Polygon, int, int, int]:
+    """:func:`followed` for a wall that goes round a place, how many places of its inner faces were joined, of how many, and at how many of its
+    outer one what is left is the inner half."""
+    ground, fallen = head.solid(), 0
     for _ in range(3):  # each time from nearer
         sides = traced(plan, head, reach)
+        gone, sides[0].edge = _fallen(sides[0], ground)
         out = _evened(sides[0])
         sides[0].edge = _soft(sides[0], out, BLOCK)
         every = np.concatenate([out, *(_evened(s) for s in sides[1:])])
         for s in sides[1:]:
             s.edge = _soft(s, np.where(s.other >= 0, -every[s.other], 0.0), BLOCK)
-        rings = [_ring(s, s.edge) for s in sides]
-        out = shapely.simplify(Polygon(rings[0], rings[1:]), 0.004)
-        if not out.is_valid:
-            size, out = out.area, max(shapely.get_parts(out.buffer(0)), key=shapely.area, default=Polygon())
-            if out.area < 0.9 * size or len(out.interiors) != len(plan.interiors):
-                raise ValueError("no plan on these remains")
-        plan = out
-    plan, ground = shapely.orient_polygons(plan), head.solid()
+        plan, fallen = _plan([_ring(s, s.edge) for s in sides]), max(fallen, int(gone.sum()))
+    plan = shapely.orient_polygons(plan)
     sides = [_places(r) for r in (plan.exterior, *plan.interiors)]
     count, rings, joined = len(sides[0].p), [np.array(plan.exterior.coords)[:-1]], 0
     for s, (s.other, s.far) in zip(sides, _across(plan, sides)):
@@ -431,39 +540,41 @@ def _followed_ring(plan: Polygon, head: Head, reach: float) -> tuple[Polygon, in
         s.found &= mine
         rings.append(_ring(s, np.where(mine, _joined(s), 0.0)))
         joined += int((mine & (_soft(s, s.found.astype(float), BLOCK) <= 0.5)).sum())
-    out = shapely.simplify(Polygon(rings[0], rings[1:]), 0.004)
-    return out if out.is_valid and not out.is_empty else plan, joined, sum(len(s.p) for s in sides[1:])
+    try:
+        plan = _plan(rings)
+    except ValueError:  # as thick as asked
+        joined = sum(len(s.p) for s in sides[1:])
+    return plan, joined, sum(len(s.p) for s in sides[1:]), fallen
 
 
 def followed(plan: Polygon, head: Head, reach: float = REACH, told: dict | None = None) -> Polygon:
     """``plan`` moved onto the preserved faces, as a regular curve: for a wall that goes round a place its outer face leads, for another the middle
     between its two. Then each of the two faces goes to its own preserved edge: the wall is as thick as what is left of it, from HALF of the
     thickness asked to THICKER more; where an inner face is not preserved it goes from the one before to the one after. ``told``, when given, is filled with the
-    thickness in metres (``thick``: least, median, most) and the metres of the inner faces that were ``joined`` so, of how many (``of``). ``ValueError`` when that is no plan."""
+    thickness in metres (``thick``: least, median, most) and the metres of the inner faces that were ``joined`` so, of how many (``of``), and of the faces
+    whose half of the wall has ``fallen``, which go on as far from the other one as before and after. ``ValueError`` when that is no plan, or one far from the one given."""
     if reach > TRACED and traced(plan, head, TRACED)[0].found.mean() > 0.9:  # a plan drawn on the remains is not taken to a step lower down
         reach = TRACED
+    given = plan
     if plan.interiors:
-        plan, joined, of = _followed_ring(plan, head, reach)
+        plan, joined, of, fallen = _followed_ring(plan, head, reach)
     else:
         (s,), joined, of = traced(plan, head, reach), 0, 0
+        gone, s.edge = _fallen(s, head.solid())
+        fallen = int(gone.sum())
         off, seen = _evened(s), np.maximum(_soft(s, (s.found & ~s.end).astype(float), 1.0), 1e-3)
         across = s.other >= 0
         middle = _soft(s, np.where(s.end, 0.0, (off * seen - np.where(across, off[s.other] * seen[s.other], 0)) / (seen + np.where(across, seen[s.other], 0))), BLOCK)
         most = np.where(np.isfinite(s.far), np.minimum((1 - HALF) / 2 * s.far, THICKER / 2), 0.0)  # each of the two faces
         mine = np.clip(off - middle, -most, most) * np.clip(2 * seen, 0, 1)
         off = np.where(s.end, 0.0, middle + _soft(s, mine, BLOCK))
-        out = shapely.simplify(Polygon(_ring(s, off)), 0.004)
-        if not out.is_valid:  # past a side that came in, the corner of the next one is a spur
-            size, out = out.area, max(shapely.get_parts(out.buffer(0)), key=shapely.area, default=Polygon())
-            if out.area < 0.9 * size:
-                raise ValueError("no plan on these remains")
-        plan = out
+        plan = _plan([_ring(s, off)])
+    if not _of(given, plan):
+        raise ValueError("no plan on these remains")
     if told is not None:
-        told |= {"joined": round(joined * STEP, 1), "of": round(of * STEP, 1)}
-        sides = [_places(r) for r in (shapely.orient_polygons(plan).exterior, *shapely.orient_polygons(plan).interiors)]
-        far = np.concatenate([f for _, f in _across(shapely.orient_polygons(plan), sides)])
-        far = far[np.isfinite(far)]
-        told["thick"] = [round(float(q), 2) for q in (far.min(), np.median(far), far.max())] if len(far) else [0.0] * 3
+        told |= {"joined": round(joined * STEP, 1), "of": round(of * STEP, 1), "fallen": round(fallen * STEP, 1)}
+        thick = thickness(plan)
+        told["thick"] = [round(float(q), 2) for q in ((thick.min(), np.median(thick), thick.max()) if len(thick) else (2 * plan.area / plan.length,) * 3)]
     return plan
 
 
@@ -482,8 +593,8 @@ def _upright(side: Side) -> None:
 @dataclass
 class Joint:
     """How a solid stands on its remains: ``found`` the share of its sides with a preserved face below, ``gap`` and ``overlap`` the most,
-    in metres, that its lower edge is above and below the stones it is on (95 of 100 places, and the worst), ``aside`` how far its face is from the
-    preserved one, ``step`` how much it goes back above, ``ledge`` and ``hang`` how far the preserved face is out of an upright one, and in (median,
+    in metres, that its lower edge is above and below the stones it is on, read all along the finished edge (95 of 100 places, and the worst), ``aside`` how far its face is from the
+    preserved one, ``step`` how much it goes back above, ``ledge`` and ``hang`` how far the outermost preserved face is out of an upright one, and that of the head in from it (median,
     95 of 100, the most), ``into`` the most an upright face comes in from the outline, ``short`` the metres of it where the remains are as high as its top, ``floats``
     those where the ground is lower than it may go."""
 
@@ -564,7 +675,9 @@ def standing(plan: Polygon, top: float, head: Head, lowest: float = -math.inf, s
 
 
 def _standing(plan: Polygon, top: float, head: Head, lowest: float, sink: float, most: int, reach: float, upright: bool, hold: bool) -> tuple[Shape, Joint, list[Side]]:
-    sides = traced(plan, head, reach)
+    sides = traced(plan, head, reach, own=True)
+    for s in sides[:1] if hold else ():  # the plan goes on there where the wall was: it does not come in again
+        s.found &= ~_fallen(s, head.solid())[0]
     under, real = [], []  # real: the head as it is, joints and all
     if upright:
         for s in sides:
@@ -648,7 +761,7 @@ def _standing(plan: Polygon, top: float, head: Head, lowest: float, sink: float,
     a, b, c = tri.T
     faces += [t for pair in ((b, a), (c, b), (a, c)) for t in np.column_stack([*pair, m]).tolist()]
     faces += (np.array(upper) + n * (len(rings) - 1)).tolist()
-    return (v.tolist(), faces), _joint(sides, under, real, rings[0], top, lowest), sides
+    return (v.tolist(), faces), _joint(sides, real, rings[0], top, lowest, head), sides
 
 
 def _finer(v: np.ndarray, tri: np.ndarray, most: float, height, edge) -> tuple[np.ndarray, np.ndarray]:
@@ -677,33 +790,54 @@ def _finer(v: np.ndarray, tri: np.ndarray, most: float, height, edge) -> tuple[n
     return v, tri
 
 
-def _joint(sides, under, real, lower, top, lowest) -> Joint:
+def _foot(side: Side, ring: np.ndarray, head: Head, top: float) -> np.ndarray:
+    """How far the lower edge of a solid, the finished ``ring`` (N, 3) of a side, is in the stones below it (under 0: above them), every centimetre and
+    a half: some 3.5 to 5.5 cm within the face, where there is a preserved one. Not where it is over nothing, which is said as an overhang, nor beside a
+    broken end and at a corner, where a hand's breadth along is metres in height."""
+    line = np.vstack([ring, ring[:1]])
+    way = np.diff(line[:, :2], axis=0)
+    size = np.hypot(*way.T)
+    n = np.maximum(1, np.ceil(size / 0.015)).astype(int)
+    k = np.repeat(np.arange(len(ring)), n)
+    share = (np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n) + 0.5) / n[k]
+    p = line[k] + share[:, None] * (line[k + 1] - line[k])
+    into = (np.column_stack([-way[:, 1], way[:, 0]]) / np.maximum(size, 1e-9)[:, None])[k]
+    along = (way / np.maximum(size, 1e-9)[:, None])[k]
+    if head.crest is not None:
+        head = Head(head.crest, head.x0, head.y0, head.cell)
+    within = lambda by, aside=0.0: head.at(p[:, :2] + by * into + aside * along)  # noqa: E731
+    on = lambda aside=0.0: np.maximum(within(0.035, aside), within(0.055, aside))  # the stone, not its lip  # noqa: E731
+    stone = on()
+    about = np.stack([stone, on(-2 * STEP), on(2 * STEP)])
+    deeper = np.maximum(within(0.1), within(0.15))
+    near = shapely.STRtree(shapely.points(side.p)).nearest(shapely.points(p[:, :2]))
+    held = side.found[near] & (np.ptp(about, axis=0) <= TALL) & (stone > deeper - FALL) & (stone < top - 0.02)
+    if len(side.corners):
+        held &= shapely.distance(shapely.points(p[:, :2]), shapely.multipoints(side.p[side.corners] + side.edge[side.corners][:, None] * side.n[side.corners])) > 2 * STEP
+    return (stone - p[:, 2])[held]
+
+
+def _joint(sides, real, lower, top, lowest, head) -> Joint:
     found, off, aside, short, floats, step = [], [], [], 0.0, 0.0, 0.0
-    for s, u, r, ring in zip(sides, under, real, lower):
-        line = shapely.linestrings(np.vstack([ring, ring[:1]]))
-        flat = shapely.force_2d(line)
+    for s, r, ring in zip(sides, real, lower):
+        flat = shapely.linestrings(np.vstack([ring, ring[:1]])[:, :2])
         (edge, *_), there = _laid(s)
-        at, held = shapely.points(edge), s.found & there
-        along = np.r_[0, np.cumsum(np.hypot(*np.diff(np.vstack([ring, ring[:1]])[:, :2], axis=0).T))]
-        z = np.interp(shapely.line_locate_point(flat, at), along, np.r_[ring[:, 2], ring[0, 2]])
-        free = r < top - 0.02
         found.append(s.found)
-        near, about = r[_about(s, 1)], u[_about(s, 1)]
-        steep = np.ptp(about, axis=0) > TALL  # beside a broken end, and at a corner, a hand's breadth along is metres in height
-        steep[np.r_[s.corners, s.corners - 1, (s.corners + 1) % len(r)]] = True
-        off.append((np.maximum(z - np.where(steep, near.max(0), r), 0) - np.maximum(np.where(steep, near.min(0), r) - z, 0))[free & held])
-        aside.append(shapely.distance(flat, at)[held])
-        short += float((~free).sum()) * STEP
+        off.append(_foot(s, ring, head, top))
+        aside.append(shapely.distance(flat, shapely.points(edge))[s.found & there])
+        short += float((r >= top - 0.02).sum()) * STEP
         floats += float((r < lowest - 0.05).sum()) * STEP if math.isfinite(lowest) else 0.0
         step = max(step, float(np.max((s.edge - s.back)[s.found], initial=0.0)))
     off, aside = np.concatenate(off), np.concatenate(aside)
     more = {}
     if sides[0].face is not None:
-        out = np.concatenate([(s.face - s.edge)[s.found] for s in sides])
+        ground = head.solid()
+        out = np.concatenate([(np.maximum(s.face, _outermost(s, ground)) - s.edge)[s.found] for s in sides])
+        hang = np.concatenate([(s.edge - s.face)[s.found] for s in sides])
         three = lambda x: tuple(round(float(q), 4) + 0.0 for q in (np.median(x), np.percentile(x, 95), x.max())) if len(x) else (0.0, 0.0, 0.0)  # noqa: E731
-        more = {"ledge": three(np.maximum(out, 0)), "hang": three(np.maximum(-out, 0)), "into": round(float(max(-s.edge.min() for s in sides)), 3)}
+        more = {"ledge": three(np.maximum(out, 0)), "hang": three(np.maximum(hang, 0)), "into": max(0.0, round(float(max(-s.edge.min() for s in sides)), 3))}
     two = lambda x: (round(float(np.percentile(x, 95)), 4), round(float(x.max()), 4)) if len(x) else (0.0, 0.0)  # noqa: E731
-    return Joint(round(float(np.concatenate(found).mean()), 3), two(np.maximum(off, 0)), two(np.maximum(-off, 0)), two(aside),
+    return Joint(round(float(np.concatenate(found).mean()), 3), two(np.maximum(-off, 0)), two(np.maximum(off, 0)), two(aside),
                  round(step, 3), round(short, 2), round(floats, 2), **more)
 
 

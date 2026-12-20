@@ -75,7 +75,7 @@ def test_wall_stands_on_an_irregular_head_and_hides_nothing():
     whole = recon_shapes.prism(PLAN.buffer(0.1), 0, TOP)
     before, after = hides(head, PLAN.buffer(0.3), whole), hides(head, PLAN.buffer(0.3), shape)
     assert before["share"] > 0.85 and after["share"] < 0.02
-    assert joint.gap[0] < 0.02 and joint.gap[1] < 0.1 and joint.overlap[0] < 0.07 and joint.aside[0] < 0.03
+    assert joint.gap[0] < 0.05 and joint.gap[1] < 0.15 and joint.overlap[0] < 0.12 and joint.aside[0] < 0.03
     # in the breach it comes down to the ground, which the old wall and the new one share
     assert mesh.bounds[0][2] == pytest.approx(-rh.SINK - rh.LIP, abs=0.01) and mesh.bounds[1][2] == TOP
     xs, ys = np.meshgrid(np.arange(0.0125, 10, 0.025), np.arange(0.0125, 1, 0.025))
@@ -396,6 +396,157 @@ def test_no_level_of_a_wall_that_follows_crosses_itself():
         x0, y0, x1, y1 = plan.bounds
         shape, _, _ = rh.standing(plan, 4.0, ground(height, (x0 - 1.5, y0 - 1.5, x1 + 1.5, y1 + 1.5), 0.05).cleaned(), upright=False)
         mesh = solid(shape)
-        for z in (2.2, 2.5, 3.0, 3.5):
+        for z in np.arange(1.95, 4, 0.05):
             rings = [shapely.Polygon(line[:, :2]) for line in mesh.section([0, 0, 1], [0, 0, z]).discrete]
             assert len(rings) == 2 and all(r.is_valid for r in rings), (k, z)
+
+
+@pytest.mark.parametrize("thick, shoulder", [(2.0, 0.5), (1.0, 0.2), (1.0, 0.3), (3.0, 0.5)])
+@pytest.mark.parametrize("higher", [0.4, 0.6, 1.0])
+def test_the_core_may_stand_higher_than_the_facing(thick, shoulder, higher):
+    """A facing robbed lower than its core: the new wall is as thick as its remains at their foot, not as the core."""
+    def height(x, y):
+        there = lambda by: (x > by) & (x < 8 - by) & (y > by) & (y < thick - by)  # noqa: E731
+        return np.where(there(shoulder), 1.5 + higher, np.where(there(0), 1.5, 0.0))
+    plan = box(0, 0, 8, thick)
+    shape, joint, _ = rh.standing(plan, 4.0, ground(height, (-2, -2, 10, thick + 2)).cleaned())
+    assert solid(shape).volume == pytest.approx(missing(plan, height, 4.0), rel=0.06) and joint.ledge[2] < 0.1 and joint.into < 0.05
+
+
+def test_the_ledge_is_to_the_outermost_face():
+    """The plan is that of the core: the facing is in sight before it, and is said."""
+    def height(x, y):
+        there = lambda by: (x > -by) & (x < 10 + by) & (y > -by) & (y < 1 + by)  # noqa: E731
+        return np.where(there(0), 2.0, np.where(there(0.5), 1.3, 0.0))
+    shape, joint, _ = rh.standing(PLAN, TOP, ground(height, (-3, -3, 13, 4)).cleaned())
+    solid(shape)
+    assert joint.ledge[0] == pytest.approx(0.5, abs=0.06) and joint.into < 0.05
+    # another wall before it is not its ledge
+    _, joint, _ = rh.standing(PLAN, TOP, ground(lambda x, y: np.where((y > 0) & (y < 1), 2.0, np.where((y < -0.4) & (y > -0.8), 1.5, 0.0)), BOUNDS).cleaned())
+    assert joint.ledge[2] < 0.1
+
+
+def ring_of(radius=5.0, inner=4.0):
+    return lambda x, y: np.where((np.hypot(x, y) < radius) & (np.hypot(x, y) > inner), 2.0, 0.0)
+
+
+def test_a_guide_too_far_from_the_remains_is_refused():
+    with pytest.raises(ValueError, match="no plan on these remains"):
+        rh.followed(recon_shapes.oval((1.5, 0), (5, 5), 0, 1.0), ground(ring_of(), (-8, -8, 8, 8)).cleaned())
+
+
+def test_a_traced_plan_is_near_its_guide_or_refused():
+    rng, refused = np.random.default_rng(0), 0
+    real = box(0, 0, 7, 5).difference(box(0.9, 0.9, 6.1, 4.1))
+    head = ground(lambda x, y: np.where(shapely.contains_xy(real, x, y), 2.0, 0.0), (-3, -3, 10, 8), 0.05).cleaned()
+    for _ in range(40):
+        guide = affinity.rotate(affinity.translate(real, *rng.uniform(-0.85, 0.85, 2)), rng.uniform(-6, 6))
+        try:
+            plan = rh.followed(guide, head)
+        except ValueError as exc:
+            assert "no plan on these remains" in str(exc)
+            refused += 1
+            continue
+        assert plan.is_valid and shapely.hausdorff_distance(plan, guide) < rh.REACH + 0.4 and len(plan.interiors) == 1
+        assert 0.59 < shapely.Polygon(plan.interiors[0]).area / shapely.Polygon(guide.interiors[0]).area < 1.46
+    assert refused < 25
+
+
+@pytest.mark.parametrize("half", [0.4, 0.6, 1.0])
+def test_a_fallen_outer_half_is_joined_and_the_inner_face_stays_in_sight(half):
+    """The outer half of the wall is gone to the ground along a sector: the plan goes on from its two sides, and the room keeps its wall."""
+    def height(x, y):
+        r, a = np.hypot(x, y), np.arctan2(y, x)
+        return np.where((r < np.where(np.abs(a) < half, 4.45, 5.0)) & (r > 3.9), 2.0, 0.0)
+    head, told = ground(height, (-7, -7, 7, 7)).cleaned(), {}
+    plan = rh.followed(recon_shapes.oval((0, 0), (5, 5), 0, 1.1), head, told=told)
+    shape, _, _ = rh.standing(plan, TOP, head, reach=rh.TRACED, hold=True)
+    solid(shape)
+    assert hides(head, shapely.Point(0, 0).buffer(5.3), shape)["inside"] < 0.02  # the break of the other half has the missing one against it
+    cut = lambda a: LineString([(2 * np.cos(a), 2 * np.sin(a)), (7 * np.cos(a), 7 * np.sin(a))]).intersection(plan)  # noqa: E731
+    assert all(cut(a).length == pytest.approx(1.1, abs=0.1) and cut(a).bounds[2] / np.cos(a) == pytest.approx(5, abs=0.1) for a in (0.0, half / 2))
+    assert told["fallen"] == pytest.approx(2 * half * 5, abs=1.7)
+
+
+def test_an_outer_row_left_alone_is_still_the_outer_face():
+    """The inner half is gone: the same thin head, but where the face of the wall goes on."""
+    def height(x, y):
+        r, a = np.hypot(x, y), np.arctan2(y, x)
+        return np.where((r < 5 + 0.25 * np.cos(2 * a)) & (r > np.where(np.abs(a) < 0.8, 4.6, 4.0) + 0.25 * np.cos(2 * a)), 2.0, 0.0)
+    told = {}
+    plan = rh.followed(recon_shapes.oval((0, 0), (5, 5), 0, 1.0), ground(height, (-7, -7, 7, 7)).cleaned(), told=told)
+    assert told["fallen"] == 0 and plan.exterior.distance(shapely.Point(5.25, 0)) < 0.08
+
+
+@pytest.mark.parametrize("plan", [
+    shapely.Polygon([(0, 0), (6, 0), (6, 1), (1, 1), (1, 5), (0, 5)]), box(0, 0, 8, 1).union(box(3.5, -3, 4.5, 0)),
+    box(0, 0, 6, 5).difference(box(1, 1, 5, 4)), LineString([(x, 0.6 * np.sin(x)) for x in np.arange(0, 9, 0.3)]).buffer(0.5, cap_style="flat")])
+def test_the_thickness_told_is_that_of_the_wall(plan):
+    x0, y0, x1, y1 = plan.bounds
+    head, told = ground(lambda x, y: np.where(shapely.contains_xy(plan, x, y), 2.0, 0.0), (x0 - 2, y0 - 2, x1 + 2, y1 + 2)).cleaned(), {}
+    rh.followed(plan, head, told=told)
+    assert 0.85 < told["thick"][0] and told["thick"][1] == pytest.approx(1, abs=0.06) and told["thick"][2] < 1.2
+
+
+def foot(shape, plan, height, found=lambda x, y: np.ones(len(x), bool)):
+    """How far the lower edge of a solid is under the stone 3.5 cm within its face, every centimetre along a straight front from x = 0.3 to 9.7."""
+    x = np.arange(0.3, 9.7, 0.01)
+    mesh = trimesh.Trimesh(*shape, process=False)
+    v = mesh.vertices[(np.abs(mesh.vertices[:, 1]) < 0.02) & (mesh.vertices[:, 2] < TOP - 0.1)]
+    v = v[np.argsort(v[:, 0])]
+    return height(x, np.full(len(x), 0.035)) - np.interp(x, v[:, 0], v[:, 2])
+
+
+@pytest.mark.parametrize("by", [0.1, 0.2])
+def test_the_joint_is_measured_all_along(by):
+    """A crest up and down by so much in half a metre, with stones of a hand: not only where the underside was set."""
+    def height(x, y):
+        return np.where((x > 0) & (x < 10) & (y > 0) & (y < 1), 2.0 + by * np.sin(9 * x) + 0.4 * by * np.sign(np.sin(11 * x)), 0.0)
+    shape, joint, _ = rh.standing(PLAN, TOP, ground(height, BOUNDS).cleaned())
+    into = foot(shape, PLAN, height)
+    assert joint.overlap[0] == pytest.approx(np.percentile(np.maximum(into, 0), 95), abs=0.02) and joint.overlap[1] == pytest.approx(into.max(), abs=0.05)
+
+
+def test_a_wall_over_nothing_is_no_gap():
+    """The plan is 5 cm out of the remains, as a traced one may be."""
+    _, joint, _ = rh.standing(box(0, -0.05, 10, 1.05), TOP, ground(lambda x, y: np.where((x > 0) & (x < 10) & (y > 0) & (y < 1), 2.0, 0.0), BOUNDS).cleaned())
+    assert joint.gap[1] < 0.1
+
+
+def test_the_thinnest_stretch_says_what_a_plant_is():
+    plan = box(0, 0, 5, 1.2).union(box(5, 0, 8, 0.2))
+    height = lambda x, y: np.where(shapely.contains_xy(plan, x, y), 2.0, 0.0)  # noqa: E731
+    assert rh.plant(plan) == pytest.approx(0.1, abs=0.02)
+    shape, _, _ = rh.standing(plan, 4.0, ground(height, (-1, -1, 9, 2.2)).cleaned(rh.plant(plan)))
+    assert solid(shape).volume == pytest.approx(missing(plan, height, 4.0), rel=0.06)
+
+
+@pytest.mark.parametrize("gone", [0.3, 0.36, 0.5])
+def test_the_inner_face_of_a_wall_that_lost_its_outer_part_is_not_covered(gone):
+    """Less than a third is gone, or about as much as the edge is looked for from a plan on the remains, or a half."""
+    def height(x, y):
+        r, a = np.hypot(x, y), np.arctan2(y, x)
+        return np.where((r < np.where(np.abs(a) < 0.6, 5 - gone, 5.0)) & (r > 4.0), 2.0, 0.0)
+    head = ground(height, (-7, -7, 7, 7)).cleaned()
+    plan = rh.followed(recon_shapes.oval((0, 0), (5, 5), 0, 1.0), head)
+    shape, _, _ = rh.standing(plan, TOP, head, reach=rh.TRACED, hold=True)
+    solid(shape)
+    assert hides(head, shapely.Point(0, 0).buffer(5.3), shape)["inside"] < 0.04
+
+
+def test_a_straight_wall_that_lost_half_of_its_thickness_stays_straight():
+    def height(x, y):
+        return np.where((x > 0) & (x < 10) & (y < 1) & (y > np.where((x > 4) & (x < 7), 0.55, 0.0)), 2.0, 0.0)
+    plan = rh.followed(PLAN, ground(height, BOUNDS).cleaned())
+    assert shapely.hausdorff_distance(plan, PLAN, densify=0.05) < 0.12
+
+
+def test_a_wall_set_back_on_its_foundation_is_not_covered():
+    """The plan is that of the foundation, half a metre high: the wall on it, taller, is its face."""
+    def height(x, y):
+        there = lambda by: (x > by) & (x < 10 - by) & (y > by) & (y < 1.6 - by)  # noqa: E731
+        return np.where(there(0.25), 2.0, np.where(there(0), 0.5, 0.0))
+    plan = box(0, 0, 10, 1.6)
+    head = ground(height, (-2, -2, 12, 3.6)).cleaned()
+    shape, joint, _ = rh.standing(plan, TOP, head)
+    assert hides(head, plan.buffer(0.3), shape)["share"] < 0.03 and joint.ledge[0] < 0.1

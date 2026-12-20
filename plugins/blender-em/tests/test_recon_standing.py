@@ -140,6 +140,18 @@ def test_the_plan_is_traced_on_the_remains(session, blender):  # noqa: F811
     assert mark["upright"] is True and 0.05 < mark["traced_m"] < 0.3 and recon_guard.a_standing(mark) and "ricalcata" in recon_guard.standing_on(mark)
     assert "ricalcata" in json.dumps(said, ensure_ascii=False)
     assert not recon_guard.a_standing({**mark, "traced_m": "x"})
+    said = recon_guard.standing_on({**mark, "joined_m": [3.0, 9.0], "fallen_m": 2.0, "into_m": 0.0})
+    assert "non letta" in said and "non conservata" not in said and "caduta per 2" in said and "al più di 0 cm" in said
+    assert not recon_guard.a_standing({**mark, "fallen_m": "x"})
+
+
+def test_a_plan_out_of_place_is_refused(session, blender):  # noqa: F811
+    put(blender, "US12", PLAN, 0, 2)
+    ring = recon_shapes.oval((0, 0), (5, 5), 0, 1.0)
+    remains(blender, (ring, 2))
+    error = session.run("build", {"tool": "solid", "epoch": "Fase II", "arguments": {
+        "name": "Alzata", "ring": {"centre": [1.5, 0], "inner": 4, "outer": 5, "from": 0, "to": 360}, "z": [-0.2, 4], "on": "US12", "faces": "trace"}})["error"]
+    assert "più vicina ai resti" in error and "Alzata" not in blender.objects
 
 
 def remains(blender, *parts):  # noqa: F811
