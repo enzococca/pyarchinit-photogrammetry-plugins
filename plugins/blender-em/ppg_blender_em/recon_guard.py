@@ -762,8 +762,8 @@ def _thick(mark: dict) -> str:
 
 def amiss(mark: dict) -> str:
     """The warning on a solid whose volume is far from that of its plan up to its top, "" when it is not."""
-    return t("ATTENZIONE: il solido è di {0} m³, ma sulla pianta data, dalla testa dei resti alla sommità, ne mancano {1}: o la pianta data non è quella dei resti (più larga, o spostata), o il solido è sbagliato. Guardalo in Blender prima di accettarlo",
-             "WARNING: the solid is of {0} m³, but on the plan given, from the head of the remains to the top, {1} are missing: either the plan given is not that of the remains (wider, or moved), or the solid is wrong. Look at it in Blender before accepting it").format(
+    return t("ATTENZIONE: il solido è di {0} m³, ma sulla sua pianta, dalla testa dei resti alla sommità, ne mancano {1}: o la pianta data non è quella dei resti (più larga, o spostata), o il solido è sbagliato. Guardalo in Blender prima di accettarlo",
+             "WARNING: the solid is of {0} m³, but on its plan, from the head of the remains to the top, {1} are missing: either the plan given is not that of the remains (wider, or moved), or the solid is wrong. Look at it in Blender before accepting it").format(
         *(written(v, 1) for v in mark["amiss_m3"])) if mark.get("amiss_m3") else ""
 
 
@@ -1311,7 +1311,7 @@ class _Judge:
         whole, shape, joints, high, moved = sum(p.length for p in parts), ([], []), [], 0, 0.0
         traces, built, due = [], 0.0, 0.0
         for part in parts:
-            asked, near = part, 0.3 if isinstance(args.get("outline"), str) else recon_head.REACH  # drawn on the remains, it is near their faces
+            near = 0.3 if isinstance(args.get("outline"), str) else recon_head.REACH  # drawn on the remains, it is near their faces
             try:
                 if trace:
                     given, told = part, {}
@@ -1328,7 +1328,7 @@ class _Judge:
             shape[1].extend([a + len(shape[0]) for a in face] for face in made[1])
             shape[0].extend(made[0])
             joints.append((part.length, joint))
-            built, due = built + recon_head.volume(made), due + recon_head.lacking(asked, head, z[1], z[0])
+            built, due = built + recon_head.volume(made), due + recon_head.lacking(part, head, z[1], z[0])
         if not joints:
             raise Refused(t("solid on: i resti di «{0}» arrivano già a z = {1:g} o più: non manca nulla sopra", "solid on: the remains of '{0}' are already as high as z = {1:g} or more: nothing is missing above")
                           .format(unit[:80], z[1]))

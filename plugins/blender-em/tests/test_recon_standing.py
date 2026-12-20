@@ -208,6 +208,13 @@ def test_a_solid_far_from_what_is_missing_is_told_when_made_and_when_proposed(se
     assert any("ATTENZIONE" in w and "Mezza" in w for w in told["warnings"])
 
 
+def test_a_traced_plan_moved_onto_the_remains_is_no_wrong_solid(session, blender):  # noqa: F811
+    surveyed(blender)
+    said = run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": [[0, 0.7], [8, 0.7], [8, 1.7], [0, 1.7]], "z": [-0.2, 4], "on": "US12", "faces": "trace"}, epoch="Fase II")
+    mark = json.loads(blender.objects["Alzata"]["props"][STANDS])
+    assert "amiss_m3" not in mark and "ATTENZIONE" not in json.dumps(said, ensure_ascii=False)
+
+
 def test_a_core_behind_the_facing_is_told(session, blender):  # noqa: F811
     plan = rectangle(0, 0, 8, 2)
     put(blender, "US12", plan, 0, 1.5)

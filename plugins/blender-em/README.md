@@ -192,7 +192,7 @@ the same tools are used). The solid is then only what is missing:
 * where the wall is gone - a breach, a whole stretch - it starts from the ground. `z` is the lowest it may go and its top.
 
 Behind a facing lower than the rest, the card says how much higher the remains stand and how far back: if that is a true face, draw the plan on it, or the solid covers it. When the volume of the solid
-is more than 25 % away from what is missing on the plan you gave, the proposal warns you: the plan is wider than the remains or out of place, or the solid came out wrong. Look at it in Blender.
+is more than 25 % away from what is missing on its plan (the traced one with `trace`), the proposal warns you: the plan is wider than the remains or out of place, or the solid came out wrong. Look at it in Blender.
 
 A wall that follows a line is given by `path`: its points, its thickness, closed or not. One path through the stretches and the gaps of an enclosure
 makes one wall. The proxy of the unit stays as it is; the hypothesis completes it with the part *missing*, and its volume is that part alone. On
