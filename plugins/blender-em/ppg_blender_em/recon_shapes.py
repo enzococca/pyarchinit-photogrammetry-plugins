@@ -207,6 +207,28 @@ def oval(centre, axes, azimuth: float, thickness: float | None = None) -> Polygo
     return Polygon(outer.exterior, [r.exterior for r in shapely.get_parts(inner)])
 
 
+def turned(centre, inner: float, outer: float, start: float, end: float):
+    """The plan of :func:`ring`, a polygon."""
+    a, b, whole = _band(inner, outer, start, end)
+    at = np.asarray(centre, float)[:2]
+    return Polygon(b + at, [a + at]) if whole else Polygon(np.concatenate([b, a[::-1]]) + at)
+
+
+def along(points, thickness: float, closed: bool = False):
+    """The plan of a wall whose middle goes through ``points``, ``closed`` when it comes back to the first; None when it crosses itself."""
+    points = np.asarray([p[:2] for p in points], float)
+    points = points[np.r_[True, np.hypot(*np.diff(points, axis=0).T) > 1e-6]]
+    if len(points) > 2 and closed and np.hypot(*(points[0] - points[-1])) < 1e-6:
+        points = points[:-1]
+    if len(points) < (3 if closed else 2):
+        return None
+    line = shapely.LinearRing(points) if closed else shapely.LineString(points)
+    if not line.is_simple:
+        return None
+    plan = line.buffer(thickness / 2, cap_style="flat", join_style="mitre", mitre_limit=3)
+    return plan if plan.geom_type == "Polygon" and len(plan.interiors) == int(closed) else None
+
+
 def topped(shape: Shape, high: float, heights) -> Shape:
     """``shape`` with its top, the corners at ``high``, at the heights ``heights(xy)`` gives them: a top that slopes or follows the ground.
     The faces of the top are made triangles, which stay flat whatever the heights; the sides, upright, stay flat by themselves."""

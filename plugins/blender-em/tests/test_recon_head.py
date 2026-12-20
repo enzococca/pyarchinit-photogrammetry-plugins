@@ -155,3 +155,20 @@ def test_nothing_goes_below_the_lowest_and_remains_higher_than_the_top_are_said(
 def test_rays():
     cube = recon_shapes.prism(box(0, 0, 1, 1), 0, 1)
     assert rh.struck(cube, [[-1, 0.5, 0.5], [-1, 0.5, 2], [0.5, 0.5, 0.5], [-3, 0.5, 0.5]], [[1, 0, 0]] * 4, 1.5).tolist() == [True, False, True, False]
+
+
+def test_a_thin_wall_among_others_still_closes():
+    """Where the edges looked for far from the outline would meet, they are looked for nearer."""
+    plan = shapely.Polygon([(0, 0), (4, 0), (4, 0.3), (2.15, 0.3), (2.15, 3), (1.85, 3), (1.85, 0.3), (0, 0.3)])
+    rng = np.random.default_rng(3)
+    z = np.zeros((260, 320))
+    yy, xx = np.mgrid[0:260, 0:320] * 0.025 + 0.0125
+    inside = shapely.contains_xy(plan.buffer(0.04), xx - 1.5, yy - 1.5)
+    z[inside] = 1.0
+    z += 0.5 * (shapely.contains_xy(shapely.box(0.2, 0.45, 1.6, 0.9), xx - 1.5, yy - 1.5)) + rng.normal(0, 0.01, z.shape)
+    head = rh.Head(z, -1.5, -1.5).cleaned()
+    shape, joint, _ = rh.standing(plan, 2.5, head)
+    import trimesh
+
+    mesh = trimesh.Trimesh(*shape, process=False)
+    assert mesh.is_watertight and 1.2 * plan.area < mesh.volume < 1.9 * plan.area

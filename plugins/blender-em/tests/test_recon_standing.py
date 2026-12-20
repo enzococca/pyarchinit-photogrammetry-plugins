@@ -1,0 +1,116 @@
+"""``solid`` on the head of the remains, through the tools: what is read, what is made, what is said when a hypothesis covers what exists."""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+from fake_blender import box
+from shapely.geometry import box as rectangle
+from test_recon_shapes import blender, put, run, session, solid, steps  # noqa: F401
+
+from ppg_blender_em import recon_guard, recon_shapes, recon_tools, scene
+from ppg_blender_em.recon import Ledger
+from ppg_blender_em.recon_guard import STANDS
+
+PLAN = rectangle(0, 0, 8, 1)
+
+
+def surveyed(blender):  # noqa: F811
+    """A wall 8 m long that stands 2 m high but from 3 to 5, where it is gone: its proxy, and the survey of it with the ground about."""
+    put(blender, "US12", PLAN, 0, 2)
+    v, f = [], []
+    for part, low, high in ((rectangle(-3, -3, 11, 4), -0.5, 0), (rectangle(0, 0.1, 3, 1), 0, 2), (rectangle(5, 0.1, 8, 1), 0, 2)):
+        shape = recon_shapes.prism(part, low, high)
+        f += [[a + len(v) for a in t] for face in shape[1] for t in ([face[0], face[k], face[k + 1]] for k in range(1, len(face) - 1))]
+        v += shape[0]
+    scene.write_proxy_glb(blender.folders.base / "survey.glb", "Rilievo", np.array(v), np.array(f), (0, 0, 0))
+    blender.shapes["Rilievo"] = np.array(v, float), np.array(f), np.eye(4)
+
+
+def made(blender, name):  # noqa: F811
+    """What the last build made, put where Blender would have it."""
+    create, geometry = [s for s in steps(blender) if s["args"].get("name") == name or s["args"].get("objects") == [name]][:2]
+    v = np.add(geometry["args"]["verts"], create["args"]["location"])
+    blender.shapes[name] = v, np.array([[face[0], face[k], face[k + 1]] for face in geometry["args"]["faces"] for k in range(1, len(face) - 1)]), np.eye(4)
+    return v, solid((v.tolist(), geometry["args"]["faces"]))
+
+
+@pytest.mark.parametrize("plan", [{"outline": [[0, 0], [8, 0], [8, 1], [0, 1]]}, {"path": {"points": [[0, 0.5], [8, 0.5]], "thickness": 1.0}}, {"outline": "US12"}])
+def test_a_wall_on_its_remains(session, blender, plan):  # noqa: F811
+    surveyed(blender)
+    said = run(session, "build", tool="solid", arguments={"name": "Alzata", **plan, "z": [-0.2, 4], "on": "US12"}, epoch="Fase II")
+    v, mesh = made(blender, "Alzata")
+    assert mesh.is_watertight and v[:, 2].max() == pytest.approx(4) and -0.1 < v[:, 2].min() < 0
+    assert mesh.volume == pytest.approx(8 * 0.9 * 4 - 6 * 0.9 * 2, rel=0.08)  # only what is missing: the breach and what is above
+    assert "US12" in " ".join(said["notes"]) and "rilievo" in " ".join(said["notes"])
+    mark = json.loads(blender.objects["Alzata"]["props"][STANDS])
+    assert mark["source"] == "survey" and mark["gap_m"] < 0.01 and mark["found"] > 0.6
+
+
+def propose(session, name):  # noqa: F811
+    return run(session, "recon_propose", name=name, completes=["US12"], epoch="Fase II", method="prova", objects=[name])
+
+
+def test_a_proposal_that_covers_the_remains_is_told_and_one_on_them_is_not(session, blender):  # noqa: F811
+    surveyed(blender)
+    run(session, "build", tool="solid", arguments={"name": "Tutto", "outline": "US12", "z": [0.0, 4]}, epoch="Fase II")
+    made(blender, "Tutto")
+    session.run("recon_propose", {"name": "Tutto", "completes": ["US12"], "epoch": "Fase II", "method": "prova", "objects": ["Tutto"]})  # refused once, for its box
+    told = propose(session, "Tutto")
+    (found,) = told["hides"].values()
+    assert found["hidden"] > 0.4 and any("copre" in w.lower() for w in told["warnings"])
+    session.new_turn()
+    run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": "US12", "z": [-0.2, 4], "on": "US12"}, epoch="Fase II")
+    made(blender, "Alzata")
+    told = propose(session, "Alzata")
+    (found,) = told["hides"].values()
+    assert found["hidden"] <= 0.02 and found["faces_m2"] > 15 and not any("copre" in w.lower() for w in told.get("warnings", []))
+    kept = next(p for p in Ledger(blender.folders).all() if p.name == "Alzata")
+    assert kept.stands[0]["unit"] == "US12" and kept.hides == told["hides"]
+    assert "Poggia sulla testa" in recon_guard.standing_on(kept.stands[0])
+
+
+def test_without_a_survey_the_proxy_is_read(session, blender):  # noqa: F811
+    put(blender, "US12", PLAN, 0, 2)
+    run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": "US12", "z": [0, 4], "on": "US12"}, epoch="Fase II")
+    v, mesh = made(blender, "Alzata")
+    assert json.loads(blender.objects["Alzata"]["props"][STANDS])["source"] == "proxy"
+    assert mesh.volume == pytest.approx(8 * 2, rel=0.07) and v[:, 2].min() > 1.9
+
+
+def test_a_survey_moved_in_blender_is_not_read(session, blender):  # noqa: F811
+    surveyed(blender)
+    blender.shapes["Rilievo"][2][2, 3] = 0.5
+    run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": "US12", "z": [0, 4], "on": "US12"}, epoch="Fase II")
+    assert json.loads(blender.objects["Alzata"]["props"][STANDS])["source"] == "proxy"
+
+
+@pytest.mark.parametrize("more, says", [({"batter": 3}, "batter"), ({"top": {"plane": [[0, 0, 4], [1, 0, 4], [0, 1, 4]]}}, "top"), ({"on": "nessuno"}, "nessuno"),
+                                        ({"z": [0, 1.5], "outline": [[0.5, 0.3], [2.5, 0.3], [2.5, 0.9], [0.5, 0.9]]}, "1.5")])
+def test_what_cannot_stand(session, blender, more, says):  # noqa: F811
+    surveyed(blender)
+    error = session.run("build", {"tool": "solid", "arguments": {"name": "A", "outline": "US12", "z": [0, 4], "on": "US12", **more}, "epoch": "Fase II"})["error"]
+    assert says in error
+
+
+@pytest.mark.parametrize("path, says", [({"points": [[0, 0]], "thickness": 1}, "points"), ({"points": [[0, 0], [1, 0]]}, "thickness"),
+                                        ({"points": [[0, 0], [4, 4], [4, 0], [0, 4]], "thickness": 0.3}, "incrocia")])
+def test_a_path_that_makes_no_wall(session, blender, path, says):  # noqa: F811
+    assert says in session.run("build", {"tool": "solid", "arguments": {"name": "A", "path": path, "z": [0, 4]}, "epoch": "Fase II"})["error"]
+
+
+def test_a_wall_along_a_path():
+    assert recon_shapes.along([[0, 0], [4, 0], [4, 3]], 0.5).area == pytest.approx(3.5)
+    ring = recon_shapes.along([[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]], 0.5, True)
+    assert ring.area == pytest.approx(8.0) and len(ring.interiors) == 1
+    assert recon_shapes.turned((1, 1), 1, 2, 0, 360).area == pytest.approx(np.pi * 3, rel=0.01)
+
+
+def test_a_mark_moved_is_gone(session, blender):  # noqa: F811
+    surveyed(blender)
+    run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": "US12", "z": [0, 4], "on": "US12"}, epoch="Fase II")
+    blender.shapes["Alzata"] = box()
+    run(session, "build", tool="object", arguments={"action": "transform", "objects": ["Alzata"], "relative": True, "location": [1, 0, 0]}, epoch="Fase II")
+    assert STANDS not in blender.objects["Alzata"]["props"]
+    assert recon_tools.shapes({"Alzata": blender.objects["Alzata"]["props"]}).get("stands") is None

@@ -22,7 +22,7 @@ from .inbox import holders, inbox, pending
 from .recon import ACCEPTED, DISCARDED, PROPOSED, Ledger, Proposal, live
 from .recon_ask import ask
 from .recon_back import database, deliver, epoch_name, form_there, to_pyarchinit
-from .recon_guard import Refused, even_button, follow_button, leaning_axis, regularity, to_even, to_follow
+from .recon_guard import Refused, even_button, follow_button, leaning_axis, regularity, standing_on, to_even, to_follow
 from .recon_link import READY, Link
 from .recon_originals import of_another, originals, unsure_text
 from .recon_tools import assistant_tools, retouched, retouched_text, shapes
@@ -227,7 +227,7 @@ class Steps:
             if p.state not in (PROPOSED, ACCEPTED) or not p.objects or not {*p.objects} <= {*self._seen[1]["there"]}:
                 continue
             made = shapes({n: found[n] for n in p.objects if n in found})  # none, when a change took away what was said of them
-            if made.get("regular", []) != p.regular or made.get("axis", []) != p.axis:
+            if made.get("regular", []) != p.regular or made.get("axis", []) != p.axis or made.get("stands", []) != p.stands:
                 try:
                     if p.state == ACCEPTED:
                         recon.remade(p, session.folders, made, paper=False)
@@ -279,7 +279,7 @@ class Steps:
                  t("con i resti dentro", "with the remains inside") if p.part == "whole" else "",
                  t("aggiunta posteriore", "later addition") if p.later and accepted else ""]
         row.lines = [x for x in ((" · ".join(w for w in what if w) if accepted else ""), " · ".join(a for a in about if a), self._size(p, entry),
-                                 *map(regularity, p.regular), *map(leaning_axis, p.axis),
+                                 *map(regularity, p.regular), *map(leaning_axis, p.axis), *map(standing_on, p.stands),
                                  t("Richiesta: «{0}»", "Request: '{0}'").format(" ".join(p.request.split())[:300]) if p.request else "") if x]
         called, unsure = {n: n for n in p.objects}, {}
         if seen is not None:
