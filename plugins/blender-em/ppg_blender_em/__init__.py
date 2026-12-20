@@ -357,7 +357,11 @@ class BlenderEmPlugin(Plugin):
             if path is None or not path.exists():  # only the em.json paired with the chunk, never a live snapshot
                 return []
             matrix = self.matrix(chunk)
-            names = unit_names(matrix, getattr(chunk, "document", None)) if getattr(self.context, "site_hook", 1) >= 4 else []
+            withheld: list[str] = []
+            names = unit_names(matrix, getattr(chunk, "document", None), withheld) if getattr(self.context, "site_hook", 1) >= 4 else []
+            if withheld and self.context is not None:  # the log is shown in the window, and by the command line; the notes of the site are published
+                self.context.log.warning(t("sul sito senza il loro nome, in cui c'è una persona, una cartella o una posizione: {0}",
+                                           "on the site without their name, which has a person, a folder or a position in it: {0}").format(", ".join(withheld)))
             return [*unit_groups(matrix), *names]
         except Exception:  # the site is built without the groups
             if self.context is not None:

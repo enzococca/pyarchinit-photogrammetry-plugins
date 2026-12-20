@@ -124,7 +124,7 @@ def test_a_hypothesis_is_called_as_it_was_accepted(tmp_path):
     [c] = unit_names(_named(tmp_path, d_interpretativa="Muro  sud", completes=[{"id": "x", "name": "1.USM2"}], sito="Scavo"))
     assert c["kind"] == "unit_names" and c["units"] == [{
         "tipo": "USVs", "us": "1", "area": "1", "title": "Muro sud",
-        "family": {"it": "Completa USM 2 - Muro di cinta", "en": "Completes USM 2 - Muro di cinta"}}]  # the units dug keep the name of their record
+        "family": {"it": "Completa USM 2", "en": "Completes USM 2"}}]  # what the unit is stays in its record, which may not be published
 
 
 def test_the_site_is_said_only_where_two_have_the_number(tmp_path):
@@ -148,7 +148,8 @@ def test_a_name_with_a_person_or_a_folder_is_not_given(tmp_path):
     document = SimpleNamespace(meta={}, path=tmp_path / "Torre" / "Torre.ppg", chunks=[chunk])
     assert unit_names(_named(tmp_path, d_interpretativa="Torre"), document)[0]["units"][0]["title"] == "Torre"  # as its project
     for words in ("Muro di Ada Verdi", "Muro /Users/ada/scavo/muro.blend"):
-        assert unit_names(_named(tmp_path, d_interpretativa=words), document) == []
+        withheld = []
+        assert unit_names(_named(tmp_path, d_interpretativa=words), document, withheld) == [] and withheld == ["USVs 1"]
     assert unit_names(None) == [] and unit_names(_named(tmp_path)) == []
 
 
@@ -278,6 +279,26 @@ def test_names_only_to_a_program_that_reads_them(tmp_path, monkeypatch):
             assert [c["kind"] for c in plugin.site_contributions(doc.chunk, None)] == kinds
     finally:
         context.release()
+
+
+@needs_hook_3
+def test_a_name_that_is_not_given_is_told(tmp_path, monkeypatch, caplog):
+    from samples import project
+
+    from ppg_blender_em import BlenderEmPlugin
+
+    doc = project(tmp_path, model=False)
+    _named(tmp_path, d_interpretativa="Muro /Users/ada/muro.blend")
+    plugin, context = BlenderEmPlugin(), Context("blender-em", tmp_path / "plugin")
+    plugin.activate(context)
+    monkeypatch.setattr(Context, "site_hook", 4)
+    try:
+        plugin._store(doc.chunk, emjson=tmp_path / "EM" / "Scavo.em.json")
+        with caplog.at_level("WARNING"):
+            assert [c["kind"] for c in plugin.site_contributions(doc.chunk, None)] == ["unit_groups"]
+    finally:
+        context.release()
+    assert "USVs 1" in caplog.text and "ada" not in caplog.text
 
 
 @pytest.mark.skipif(getattr(Context, "site_hook", 0) < 4, reason="the program has no site hook 4 (names of the units)")

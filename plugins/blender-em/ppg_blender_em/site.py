@@ -82,10 +82,11 @@ def unit_groups(matrix) -> list[dict]:
     return [{"kind": "unit_groups", "id": "epochs", "title": dict(TITLE), "groups": groups}]
 
 
-def unit_names(matrix, document=None) -> list[dict]:
+def unit_names(matrix, document=None, withheld: list | None = None) -> list[dict]:
     """The ``unit_names`` contribution of a matrix (site hook 4): what each hypothesis is called in the list of the 3D view - its definition,
-    as the user accepted it - and its family, the unit it completes or rests on with what that is in a few words. Units dug are left to
-    their records. A text with the name of a person of ``document``, a folder or a position is not given at all. ``[]`` without hypotheses."""
+    as the user accepted it - and its family, the unit it completes or rests on by its type and number only: what that unit is belongs to its record, which the
+    site may not publish, and a plugin is not told. Units dug are left to their records. A name with that of a person of ``document``, a folder or a position is not
+    given at all; ``withheld``, when given, has the unit put in. ``[]`` without hypotheses."""
     if matrix is None:
         return []
     # the people only: a tower of a project in the folder «Torre» keeps its name
@@ -105,13 +106,14 @@ def unit_names(matrix, document=None) -> list[dict]:
         title = {k: s for k in ("it", "en") if (s := said(words.get(k), site))} if isinstance(words, dict) else said(words, site)
         if title:
             named["title"] = title
+        if withheld is not None and (any(str(words.get(k) or "").strip() and k not in (title or ()) for k in ("it", "en")) if isinstance(words, dict) else str(words or "").strip() and not title):
+            withheld.append(f"{named['tipo']} {named['us']}")
         for key, (it, en) in KIN.items():
             first = next((r for r in unit.data.get(key) or [] if isinstance(r, dict)), None)
             of = first and (matrix.unit(str(first.get("id"))) or matrix.named(str(first.get("name"))))
             if not of or not of.us:
                 continue
-            what = said(re.split(r"[:;,.]", of.description or "", maxsplit=1)[0], site)
-            what = f"{of.tipo or 'US'} {of.us}" + (f" - {what}" if what else "")
+            what = f"{of.tipo or 'US'} {of.us}"
             named["family"] = {"it": f"{it} {what}", "en": f"{en} {what}"}
             break
         if "title" in named or "family" in named:
