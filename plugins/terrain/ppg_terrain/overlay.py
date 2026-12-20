@@ -19,7 +19,7 @@ CATEGORICAL = "classes"
 FORMS = "forms"  # the ten landforms of the geomorphons, a fixed colour each (1 flat ... 10 pit)
 FORM_COLOURS = {1: (200, 200, 200), 2: (160, 0, 0), 3: (240, 90, 0), 4: (250, 190, 0), 5: (220, 240, 60),
                 6: (90, 180, 60), 7: (90, 220, 220), 8: (90, 150, 240), 9: (40, 70, 200), 10: (120, 30, 160)}
-DEFAULT_PALETTE = {"diverging": "diverging", "grey": "grey", "log": "water", "classes": CATEGORICAL, "binary": "heat",
+DEFAULT_PALETTE = {"diverging": "diverging", "grey": "grey", "grey_inverted": "grey_inverted", "log": "water", "classes": CATEGORICAL, "binary": "heat",
                    "forms": FORMS, "other": "grey"}
 
 
@@ -97,6 +97,20 @@ def resample_to(values: np.ndarray, transform, dst_transform, shape: tuple[int, 
     return dst
 
 
+def render_rgb(rgb: np.ndarray, transform, dst_transform, shape: tuple[int, int]) -> np.ndarray:
+    """RGBA (h, w, 4) of a raster in colours (bytes ``(3, h, w)``, 0 in the three bands where there is nothing) on another
+    grid of the same frame: its own colours, transparent where there is nothing."""
+    there = (rgb != 0).any(axis=0)
+    out = np.zeros((*shape, 4), np.uint8)
+    ok = np.ones(shape, bool)
+    for k in range(3):
+        band = resample_to(np.where(there, rgb[k], np.nan), transform, dst_transform, shape)
+        ok &= np.isfinite(band)
+        out[..., k] = np.clip(np.rint(np.nan_to_num(band)), 0, 255)
+    out[..., 3] = np.where(ok, 255, 0)
+    return out
+
+
 class Overlay:
     """A product over the raster view of the program (``window.ortho_view``), as a pixmap item
     in the scene with an opacity; one at a time."""
@@ -108,27 +122,33 @@ class Overlay:
 
     def show(self, values: np.ndarray, transform, kind: str = "other", palette: str | None = None,
              opacity: float = 0.7, lims: tuple[float, float] | None = None, product_id: str | None = None) -> tuple[float, float]:
-        from PySide6.QtGui import QPixmap
-
-        from pyarchinit_photogrammetry.gui.image_views import to_qimage
-
         view = self.view
         if view.tr is None or getattr(view, "_base_size", None) is None:
             raise RuntimeError("nothing in the raster view to overlay on: show the orthomosaic or the DEM first")
         self.remove()
         w, h = view._base_size
+        if kind == "rgb":  # ``values``: the three bands, shown with their own colours
+            self._put(render_rgb(values, transform, view.tr, (h, w)), opacity, product_id)
+            return 0.0, 255.0
         palette = palette or DEFAULT_PALETTE.get(kind, "grey")
         values = resample_to(values, transform, view.tr, (h, w),
                              nearest=palette in (CATEGORICAL, FORMS) or kind in ("classes", "forms", "binary"))
         lo, hi = lims or limits(values, kind)
-        rgba = render(values, lo, hi, palette)
+        self._put(render(values, lo, hi, palette), opacity, product_id)
+        return lo, hi
+
+    def _put(self, rgba: np.ndarray, opacity: float, product_id: str | None) -> None:
+        from PySide6.QtGui import QPixmap
+
+        from pyarchinit_photogrammetry.gui.image_views import to_qimage
+
+        view = self.view
         item = view.scene().addPixmap(QPixmap.fromImage(to_qimage(rgba)))
         item.setZValue(-0.5)  # over the raster (-2) and its detail (-1), under the drawings (0 and above)
         item.setOpacity(float(opacity))
         self.item, self.product_id = item, product_id
         if hasattr(view, "overlays"):
             view.overlays.append(item)
-        return lo, hi
 
     def set_opacity(self, opacity: float) -> None:
         if self.item is not None:

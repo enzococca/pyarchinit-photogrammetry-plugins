@@ -1,4 +1,4 @@
-"""The terrain products of a chunk: rasters made by WhiteboxTools from the DEM, kept in
+"""The terrain products of a chunk: rasters made by WhiteboxTools (and by ``relief.py``) from the DEM, kept in
 ``<chunk data>/terrain/<id>.tif`` on the grid and in the frame of the DEM, registered in
 ``chunk.meta["terrain"]["products"]`` with their kind, parameters and statistics; the vectors
 (stream network, basins, depressions) in GeoPackages beside them.
@@ -110,6 +110,10 @@ def name_of(pid: str, params: dict | None = None, language: str = "it") -> str |
     en = language == "en"
     if pid in PRODUCTS:
         return PRODUCTS[pid][1 if en else 0]
+    if params.get("relief"):  # the micro-relief maps
+        from . import relief
+
+        return relief.name_of(params, language)
     metric = params.get("metric")
     if metric in METRICS:
         _tool, _make, name_it, name_en, _kind = METRICS[metric]
@@ -179,6 +183,13 @@ def store(chunk, values: np.ndarray, pid: str, name: str, kind: str, params: dic
     if v.size:
         stats.update({"min": float(v.min()), "max": float(v.max()), "mean": float(v.mean()),
                       "p2": float(np.percentile(v, 2)), "p98": float(np.percentile(v, 98)), "median": float(np.median(v))})
+    return register_product(chunk, out, pid, name, kind, params, stats, integer, vector, classes)
+
+
+def register_product(chunk, out: Path, pid: str, name: str, kind: str, params: dict | None, stats: dict,
+                     integer: bool = False, vector: str | None = None, classes: dict | None = None) -> dict:
+    """The raster ``out`` of the folder of the analyses registered in the chunk as the product ``pid`` (in place of
+    the one of the same id) and in the register of the layers; returns the entry."""
     entry = {"id": pid, "name": name, "kind": kind, "file": str(out.relative_to(chunk.data_dir)), "integer": integer,
              "params": params or {}, "stats": stats, "made": time.strftime("%Y-%m-%d %H:%M")}
     if vector:
@@ -213,6 +224,17 @@ def load(chunk, pid: str):
     with rasterio.open(Path(chunk.data_dir) / e["file"]) as src:
         a = src.read(1, masked=True).astype(np.float64).filled(np.nan)
         return a, src.transform, src.crs
+
+
+def load_rgb(chunk, pid: str):
+    """``(bytes (3, h, w), transform)`` of a product in colours, 0 in the three bands where there is nothing."""
+    import rasterio
+
+    e = entry(chunk, pid)
+    if e is None:
+        raise KeyError(pid)
+    with rasterio.open(Path(chunk.data_dir) / e["file"]) as src:
+        return src.read([1, 2, 3]), src.transform
 
 
 def sharing(chunk, pid: str) -> list[dict]:

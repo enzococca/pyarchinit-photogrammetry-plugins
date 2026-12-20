@@ -1,18 +1,21 @@
 """Terrain - a plugin of pyarchinit-photogrammetry: the analyses of the DEM that WhiteboxTools
-(John Lindsay, University of Guelph) makes, on the DEM of the chunk and back into the project.
+(John Lindsay, University of Guelph) makes, and the micro-relief maps of MorphoDEM (Jordan Zavaleta), on the DEM of the
+chunk and back into the project.
 
 * the *Terreno* pane of the project dock: hydrology (depressions breached, flow accumulation, the
   stream network and the basins as rasters, lines and polygons), geomorphometry (relative
   topographic position, deviation from the mean height, geomorphons, curvatures, ruggedness,
   hours of daylight), nested depressions and mounds (the level-set method, with depth, volume and
-  elongation of every nested polygon), the viewshed from a point; the products in a table, the
+  elongation of every nested polygon), the viewshed from a point, the micro-relief (local relief, local
+  dominance, openness, sky-view factor, hillshades, red relief, archaeological blend); the products in a table, the
   overlay on the orthomosaic or DEM with palette and opacity, the vectors as layers of the view,
   the exports (GeoTIFF, GeoPackage), the QGIS project;
 * *Plugin > Terreno* menu actions for the same; *File > Esporta > Analisi del terreno (GeoPackage)*;
-* ``ppg plugin terrain hydrology|geomorph|depressions|viewshed|list|export|remove ...``.
+* ``ppg plugin terrain hydrology|geomorph|depressions|viewshed|relief|list|export|remove ...``.
 
 WhiteboxTools is a program (MIT): its binary for this computer is downloaded once into the
-plugin's folder at the first analysis. The products live in ``<chunk data>/terrain/`` and in
+plugin's folder at the first analysis. The micro-relief needs no program: the numerical modules of MorphoDEM 1.0.1
+(GPL-3.0-or-later) are in ``morphodem/``, so the plugin as distributed is under GPL-3.0-or-later. The products live in ``<chunk data>/terrain/`` and in
 ``chunk.meta["terrain"]``. With the program 1.3.4 the pane is a dock of its own (``context.add_pane``,
 ``show_pane``) and the DEM is shown with ``show_raster``; ``mark_modified`` (1.3.2) and
 ``on_refresh`` (1.3.3) when the program has them; older programs keep the tab and the window's own
@@ -40,9 +43,9 @@ class TerrainPlugin(Plugin):
     def __init__(self):
         self.title = t("Terreno", "Terrain")
         self.description = t("Analisi del terreno sul DEM con WhiteboxTools: idrologia, geomorfometria, depressioni e "
-                             "rilievi, visibilità",
+                             "rilievi, visibilità; mappe di microrilievo",
                              "Terrain analysis of the DEM with WhiteboxTools: hydrology, geomorphometry, depressions "
-                             "and mounds, viewshed")
+                             "and mounds, viewshed; micro-relief maps")
         self.context = None
         self.pane = None
         self.overlay = None
@@ -56,11 +59,13 @@ class TerrainPlugin(Plugin):
         context.add_action(t("Geomorfometria...", "Geomorphometry..."), self.geomorph_dialog, processing=True)
         context.add_action(t("Depressioni e rilievi...", "Depressions and mounds..."), self.depressions_dialog, processing=True)
         context.add_action(t("Visibilità da un punto...", "Viewshed from a point..."), self.viewshed_dialog, processing=True)
+        context.add_action(t("Microrilievo: muri bassi, dossi e fossi...", "Micro-relief: low walls, mounds and ditches..."),
+                           self.relief_dialog, processing=True)
         context.add_action(t("Analisi del terreno...", "Terrain analysis..."), self.show_pane,
                            tip=t("Il pannello Terreno del dock del progetto", "The Terrain pane of the project dock"))
         context.add_action(t("Nascondi la sovrapposizione", "Hide the overlay"), self.hide_overlay)
         context.add_command("terrain", self.command,
-                            help="terrain analyses of the DEM: hydrology, geomorph, depressions, viewshed, list, export, remove")
+                            help="terrain analyses of the DEM: hydrology, geomorph, depressions, viewshed, relief, list, export, remove")
         context.add_exporter(t("Analisi del terreno (GeoPackage)", "Terrain analyses (GeoPackage)"), ".gpkg", self._export_gpkg)
         window = context.window
         if window is not None:
@@ -108,6 +113,7 @@ class TerrainPlugin(Plugin):
         self.pane.geomorph_requested.connect(self.geomorph_dialog)
         self.pane.depressions_requested.connect(self.depressions_dialog)
         self.pane.viewshed_requested.connect(self.viewshed_dialog)
+        self.pane.relief_requested.connect(self.relief_dialog)
         self.pane.overlay_requested.connect(self.show_overlay)
         self.pane.opacity_changed.connect(lambda v: self.overlay.set_opacity(v) if self.overlay else None)
         self.pane.hide_requested.connect(self.hide_overlay)
@@ -369,6 +375,33 @@ class TerrainPlugin(Plugin):
                          lambda e: self._done(t("Visibile il {0} % del terreno", "{0} % of the ground visible")
                                               .format(round(e["params"]["visible_fraction"] * 100)), e["id"]))
 
+    def relief_dialog(self) -> None:
+        from . import relief, terrain
+
+        chunk = self._need_dem()
+        if chunk is None:
+            return
+        v = {"what": "walls", "size": None, "cell": 0.0, "smooth": None, "azimuth": 315.0}
+        window = self.context.window
+        if window is not None:
+            from .pane import ReliefDialog
+
+            v = ReliefDialog.ask(window, terrain.dem_info(chunk)["cell"])
+            if not v:
+                return
+
+        def done(made: list[dict]) -> None:
+            text = ", ".join(terrain.display_name(e) for e in made)
+            notes = {e["note"] for e in made if e.get("note")}
+            self._done(t("Microrilievo: {0}", "Micro-relief: {0}").format(text)
+                       + "".join(f" ({n})" for n in sorted(notes)), made[0]["id"])
+            if self.pane is not None:
+                self.pane.select(made[0]["id"])
+
+        self.context.run(t("Microrilievo", "Micro-relief"),
+                         lambda p: relief.make(chunk, v["what"], v["size"], v["cell"], v["smooth"], v["azimuth"], progress=p),
+                         done)
+
     # ------------------------------------------------------------------ overlay, layers, exports
     def show_overlay(self, pid: str, palette: str = "", opacity: float = 0.7) -> None:
         from . import terrain
@@ -392,7 +425,10 @@ class TerrainPlugin(Plugin):
         e = terrain.entry(chunk, pid)
         if e is None:
             return
-        values, transform, _crs = terrain.load(chunk, pid)
+        if e.get("kind") == "rgb":
+            values, transform = terrain.load_rgb(chunk, pid)
+        else:
+            values, transform, _crs = terrain.load(chunk, pid)
         if self.overlay is None or self.overlay.view is not view:
             self.overlay = Overlay(view)
         lo, hi = self.overlay.show(values, transform, e.get("kind", "other"), palette or None, opacity, product_id=pid)
@@ -558,7 +594,7 @@ class TerrainPlugin(Plugin):
         return chunk
 
     def command(self, *args) -> int:
-        from . import depressions, terrain
+        from . import depressions, relief, terrain
         from .export import export_gpkg, export_raster
 
         parser = argparse.ArgumentParser(prog="ppg plugin terrain", description="terrain analyses of the DEM")
@@ -581,6 +617,15 @@ class TerrainPlugin(Plugin):
         p.add_argument("x", type=float)
         p.add_argument("y", type=float)
         p.add_argument("--height", type=float, default=1.7)
+        p = sub.add_parser("relief", help="a micro-relief map, or the maps of a first choice (walls, mounds); 'maps' lists them")
+        p.add_argument("map", choices=[*relief.PRESETS, *relief.MAPS, "maps"])
+        p.add_argument("--size", type=float, default=None,
+                       help="size of the features sought (m): 2 for low walls, 15 for mounds and ditches")
+        p.add_argument("--cell", type=float, default=0.0,
+                       help="compute on the DEM averaged to this cell (m), when larger than the DEM's; 0 = the DEM's")
+        p.add_argument("--smooth", type=float, default=None,
+                       help="deviation of the smoothing before the map (m); a sixth of the size by default, 0 for none")
+        p.add_argument("--azimuth", type=float, default=315.0, help="svf_anisotropic: the axis (degrees from north)")
         sub.add_parser("list", help="the products of the chunk")
         p = sub.add_parser("export", help="a product as GeoTIFF, or every vector table as GeoPackage (PATH ending in .gpkg)")
         p.add_argument("id", nargs="?")
@@ -592,6 +637,10 @@ class TerrainPlugin(Plugin):
         ns = parser.parse_args(args)
         if ns.what == "install":
             print(wbt.ensure())
+            return 0
+        if ns.what == "relief" and ns.map == "maps":
+            for key in (*relief.PRESETS, *relief.MAPS):
+                print(f"{key}: {relief.says(key)}")
             return 0
         chunk = self._open_for_command(project, label)
         if chunk is None:
@@ -611,6 +660,9 @@ class TerrainPlugin(Plugin):
         elif ns.what == "viewshed":
             e = self.context.run("Viewshed", lambda p: terrain.viewshed(chunk, ns.x, ns.y, ns.height, p))
             print(json.dumps(e, indent=1))
+        elif ns.what == "relief":
+            made = self.context.run("Micro-relief", lambda p: relief.make(chunk, ns.map, ns.size, ns.cell, ns.smooth, ns.azimuth, p))
+            print(json.dumps(made, indent=1))
         elif ns.what == "list":
             print(terrain.summary(chunk))
             return 0
