@@ -74,7 +74,7 @@ def _drop_look(folders: Folders, stem: str) -> None:
             f.unlink(missing_ok=True)
 
 
-def deliver(proposal: Proposal, session, check=None, look: bool | None = None) -> Path:
+def deliver(proposal: Proposal, session, check=None, look: bool | None = None, areas: dict[str, float] | None = None) -> Path:
     """The objects of an accepted reconstruction, as they are now in the Blender of ``session`` (:class:`.recon_tools.
     LiveSession`), into the inbox of the EM project: one glTF with its description, called as the unit. Returns the glTF;
     :func:`.inbox.take` brings it into the chunk. The measures of the proposal become those of the
@@ -83,7 +83,9 @@ def deliver(proposal: Proposal, session, check=None, look: bool | None = None) -
 
     ``look``: whether Blender bakes its look for the web site too (:func:`.site_look.ask_bake`), beside the geometry; None:
     when *Realistico* is on. A bake that is refused, fails or is cancelled does not stop the geometry: the reason is kept in
-    :data:`LOOK_FAILED` until a bake works. A look of before still waiting in the inbox is taken away."""
+    :data:`LOOK_FAILED` until a bake works. A look of before still waiting in the inbox is taken away.
+
+    ``areas``: the surfaces of the other looks of the chunk by proposal (:func:`.site_look.surface`), with which this one shares the room."""
     p = _accepted(proposal, session.folders)
     folder = inbox(session.folders)
     stem = _UNSAFE.sub("_", p.unit)
@@ -137,7 +139,7 @@ def deliver(proposal: Proposal, session, check=None, look: bool | None = None) -
     objects = list(getattr(session, "exported", None) or p.objects)  # renamed in Blender, as the export found them
     try:
         site_look.ask_bake(session.folders, p, objects, stem, shift, epoch_name(p, getattr(session, "matrix", None)), check,
-                           site_look.sides({p.id: site_look.surface(target, p.look in recon_aspect.PALETTE, bool(p.stands))})[p.id])
+                           site_look.sides({**(areas or {}), p.id: site_look.surface(target, p.look in recon_aspect.PALETTE, bool(p.stands))})[p.id])
     except Exception as exc:  # noqa: BLE001 - a bake that fails, or is given up, never fails the delivery of the geometry
         if isinstance(exc, Cancelled):
             why = t("annullato", "cancelled")

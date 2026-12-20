@@ -38,7 +38,7 @@ VERSION = 1
 FOLDER = "looks"  # under proxies/
 MARK = ".look"  # in the names of the files of the inbox
 FACES = 19_000  # the faces the bake aims at (the site takes up to 20 000)
-SIDE = 4096  # the side of a texture, at most: the site of the program takes no more
+SIDE = 4096  # the side of a texture, at most; less where the program that runs takes less (:func:`most`)
 LEAST = 512  # and at least
 TEXEL = 0.007  # metres of a hypothesis in a pixel of its texture, where the looks of a chunk leave room for it
 PLAIN = 2.5  # times coarser where the material is even, as earth or wood: the room is for the masonry, whose stones are looked at
@@ -46,12 +46,22 @@ FULL = 0.6  # of a texture the part that what is unrolled fills
 PIXELS = 31_000_000  # of the textures of a chunk together: the site halves the largest ones when they are more (32 millions, for the graphics card of a tablet)
 
 
+def most() -> int:
+    """The side of the largest texture the site of the program that runs takes: it leaves out, not reduces, a look with a larger one. Up to
+    2.5.0 that is 1024; 1024 too when the program does not say it."""
+    try:
+        from pyarchinit_photogrammetry.io.site_reconstructions import LOOK_SIDE
+    except ImportError:
+        return 1024
+    return int(min(SIDE, LOOK_SIDE))
+
+
 def sides(areas: dict[str, float]) -> dict[str, int]:
-    """The side of the texture of each look of a chunk, from the square metres of the surface of each: TEXEL a pixel, and coarser, all alike, when
+    """The side of the texture of each look of a chunk, :func:`most` at most, from the square metres of the surface of each: TEXEL a pixel, and coarser, all alike, when
     together they would be more than PIXELS."""
-    texel = TEXEL
+    texel, largest = TEXEL, most()
     for _ in range(200):
-        out = {k: int(min(SIDE, max(LEAST, 128 * math.ceil(math.sqrt(max(a, 0.0) / FULL) / texel / 128)))) for k, a in areas.items()}
+        out = {k: int(min(largest, max(LEAST, 128 * math.ceil(math.sqrt(max(a, 0.0) / FULL) / texel / 128)))) for k, a in areas.items()}
         if sum(v * v for v in out.values()) <= PIXELS or {*out.values()} <= {LEAST}:
             break
         texel *= 1.03

@@ -26,7 +26,7 @@ except Exception:  # noqa: BLE001 - this file alone: the name the looks have
 NAME = "look"
 STANDS = "ppg_stands"  # on a solid that stands on the head of its remains (:mod:`.recon_guard`)
 POOR, PIECE = 0.45, 4.0  # of a texture: filled less than this its islands are cut; metres: one may always be so long
-PLAN, PLAN_TEXEL = 2048, 0.005  # the side of the picture of the plan, at most, and the metres in a pixel of it
+PLAN, PLAN_TEXEL = 1024, 0.005  # the side of the picture of the plan, at most, and the metres in a pixel of it: a PNG, several MB where it is larger
 DATA = ("objects", "meshes", "materials", "images", "cameras", "scenes", "worlds", "node_groups", "textures", "lights",
         "collections", "actions")  # what a bake could leave, removed when it is new
 GLTF = {"export_format": "GLB", "use_selection": True, "use_active_scene": True, "export_yup": True, "export_apply": True,

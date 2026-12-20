@@ -435,7 +435,13 @@ class Steps:
         """The objects of an accepted reconstruction, as they are now in Blender, into the inbox; with *Realistico* on its look for
         the web site too (:func:`.recon_back.deliver`). It waits for Blender."""
         now = self._now(now)
-        deliver(self.proposal(key, now), self.session(now), check)
+        deliver(self.proposal(key, now), self.session(now), check, areas=self._areas(now) if self.realistic else None)
+
+    def _areas(self, now: Project) -> dict[str, float]:
+        """The surfaces of the accepted hypotheses in the chunk: their looks share what the site takes, also when only one is baked."""
+        return {p.id: site_look.surface(held[0][0].data_dir / str(held[0][1].get("file")), recon_aspect.look_of(held[0][0], p, now.matrix) in recon_aspect.PALETTE,
+                                        bool(p.stands)) for p in Ledger(now.folders).all()
+                if p.state == ACCEPTED and self._here(p, now.matrix) and (held := self._entries(p, now))}
 
     def bake_looks(self, keys: list[str] | None, check=None, now: Project | None = None) -> dict:
         """The looks for the web site of the accepted hypotheses ``keys`` - all those of the site when None - baked by Blender into
@@ -457,11 +463,7 @@ class Steps:
                             "The Blender scene is not linked to the EM project: update it from the PPG panel, then try again"))
         seen = session.state()
         standing = {p.id: p.objects for p in Ledger(now.folders).all() if live(p)}
-        # the looks of the chunk share what the site takes, also when only one of them is baked again
-        areas = {p.id: site_look.surface(held[0][0].data_dir / str(held[0][1].get("file")), recon_aspect.look_of(held[0][0], p, now.matrix) in recon_aspect.PALETTE,
-                                        bool(p.stands)) for p in Ledger(now.folders).all()
-                 if p.state == ACCEPTED and self._here(p, now.matrix) and (held := self._entries(p, now))}
-        side = site_look.sides(areas)
+        side = site_look.sides(self._areas(now))
         for p in chosen:
             if not self._entries(p, now):
                 refused[p.unit] = t("la sua geometria non è nel chunk: premi prima «Riprova»", "its geometry is not in the chunk: press 'Retry' first")

@@ -375,7 +375,7 @@ Serve Blender collegato; una scheda dice *Ha il suo aspetto per il sito web* qua
 
 Che cosa fa Blender degli oggetti dell'ipotesi:
 
-* **una texture** da 512 a 4096 pixel per lato (circa 7 mm per pixel, meno fitta per materiali uniformi come terra e legno, e quando gli aspetti di un chunk insieme sarebbero troppi), JPEG, del **colore di base** dei materiali di *Realistico* - la
+* **una texture** da 512 a 4096 pixel per lato (al massimo 1024 con il programma fino alla 2.5.0, il cui sito lascia fuori quelle più grandi; circa 7 mm per pixel, meno fitta per materiali uniformi come terra e legno, e quando gli aspetti di un chunk insieme sarebbero troppi), JPEG, del **colore di base** dei materiali di *Realistico* - la
   chiarezza e la linea di stacco comprese, non il rilievo delle pietre;
 * **la forma alleggerita** ad al massimo 20.000 facce (il plugin punta a 19.000), un binario glTF con la texture dentro;
 * **un'immagine della pianta**, l'ipotesi vista dall'alto, trasparente attorno, con i limiti che copre.

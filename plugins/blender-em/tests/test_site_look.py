@@ -247,14 +247,38 @@ def test_a_name_that_climbs_is_not_followed(dig):
 
 # -- how large a texture ------------------------------------------------------------------------------------------------------------
 
-def test_the_side_of_a_texture_is_of_the_surface():
+def test_the_side_of_a_texture_is_of_the_surface(monkeypatch):
     """7 mm a pixel where there is room; never over what the site takes, alone or together."""
+    monkeypatch.setattr(site_look, "most", lambda: site_look.SIDE)
     (wall, tower), small = site_look.sides({"wall": 30.0, "tower": 700.0}).values(), site_look.sides({"stone": 0.1})["stone"]
     assert small == site_look.LEAST and tower == site_look.SIDE and 30.0 / 0.6 / wall**2 <= 0.007**2 * 1.001 and wall < 1200
     many = site_look.sides({str(k): 500.0 for k in range(12)})
     assert sum(v * v for v in many.values()) <= site_look.PIXELS and len({*many.values()}) == 1 and many["0"] > 1400
     assert {*site_look.sides({str(k): 1.0 for k in range(500)}).values()} == {site_look.LEAST}
     assert site_look.sides({}) == {}
+
+
+def test_a_texture_is_never_over_what_the_program_that_runs_takes(monkeypatch):
+    """Up to 2.5.0 the site leaves out a look with a texture over 1024 pixels: it does not reduce it."""
+    program = pytest.importorskip("pyarchinit_photogrammetry.io.site_reconstructions")
+    for takes, made in ((1024, 1024), (4096, 4096), (8192, site_look.SIDE)):
+        monkeypatch.setattr(program, "LOOK_SIDE", takes)
+        assert site_look.most() == made and site_look.sides({"tower": 700.0}) == {"tower": made}
+    monkeypatch.delattr(program, "LOOK_SIDE")
+    assert site_look.most() == 1024
+
+
+def test_the_look_of_one_more_hypothesis_shares_the_room_of_the_others(sent, monkeypatch):
+    from ppg_blender_em import recon_back
+
+    monkeypatch.setattr(site_look, "most", lambda: site_look.SIDE)
+    monkeypatch.setattr(site_look, "surface", lambda *a, **k: 900.0)
+    asked = []
+    for areas in (None, {str(k): 900.0 for k in range(9)}):
+        thread = _bakes(sent, lambda what, path: (asked.append(what["side"]), _baked(what, path))[1])
+        recon_back.deliver(sent.p, sent.session, areas=areas)
+        thread.join(5)
+    assert asked[0] == site_look.SIDE and 10 * asked[1] ** 2 <= site_look.PIXELS
 
 
 def test_the_surface_of_a_mesh(tmp_path):
