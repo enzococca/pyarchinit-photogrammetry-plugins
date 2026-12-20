@@ -32,7 +32,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import clear_dates_left, layer_name, plural, t
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 
 class Sentinel2Plugin(Plugin):

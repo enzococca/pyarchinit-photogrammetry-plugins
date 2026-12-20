@@ -31,7 +31,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import NAME, num, t
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 from .layers import LAYERS  # noqa: E402 - the plugin's layers
 from .vocabulary import UNNAMED  # noqa: E402 - the working term of a proposal not named yet
@@ -324,7 +324,7 @@ class ConservationPlugin(Plugin):
                                                 states) else None
 
     def _names_drawings(self) -> bool:
-        """Whether the program has the legend of the drawings on a printed view (after 2.5.1)."""
+        """Whether the program has the legend of the drawings on a printed view (2.5.2)."""
         supports = getattr(self.context, "supports", None)
         return supports is not None and bool(supports("plate-legend"))
 

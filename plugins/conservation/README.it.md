@@ -50,7 +50,7 @@ la mappatura del degrado sui prospetti del programma.
   l'allineamento dei due rilievi non si può verificare (a distanza di anni, senza marker in comune, il muro rifatto) il
   plugin dice quanto i due rilievi concordano e quale soglia serve, e va avanti solo se l'operatore lo accetta: la
   relazione lo scrive.
-* **Legenda di una vista stampata** (programma successivo alla 2.5.1): su una tavola di *Stampa vista...* le aree, le lesioni
+* **Legenda di una vista stampata** (programma 2.5.2 o successivo): su una tavola di *Stampa vista...* le aree, le lesioni
   e gli interventi hanno il nome del loro termine, non il codice, e le parti restaurate e perse stanno fra gli stati del
   restauro. La spunta *Mostra originale e ipotesi sul prospetto* (all'inizio spenta) mostra nella vista anche le pietre
   originali e le ipotesi ricostruttive, così la tavola ha i quattro stati. Le pietre sono quelle che *Prospetto di

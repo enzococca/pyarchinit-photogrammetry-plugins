@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ppg-anomalies"
-version = "0.1.0"
+version = "0.1.1"
 description = "pyarchinit-photogrammetry plugin: the anomaly map - the evidence layers of the register (crop marks, geophysics, relief) crossed on one grid with a concordance score, the concordant anomalies as polygons, checked against the boreholes"
 readme = "README.md"
 license = "GPL-2.0-or-later"
