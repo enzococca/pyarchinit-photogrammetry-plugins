@@ -32,7 +32,8 @@ What `ppg_terrain/relief.py` does differently from MorphoDEM, without touching t
 - **local dominance**: the sign is turned. MorphoDEM gives the mean angle from the cell *up* to its surroundings, so a
   mound comes out negative and a ditch positive; the usual reading (Hesse 2016) is the angle at which the cell looks
   *down* on its surroundings: what dominates is positive, bright.
-- **Hesse's local relief**: the formulas of `local_models.py`, worked with Fourier transforms (2026-12-20). A crossing of zero is within the radius when the middle of its edge is, not when the crossing itself is: against
+- **Hesse's local relief**: the formulas of `local_models.py`, worked with Fourier transforms (2026-12-20). A crossing
+  of zero is within the radius when the middle of its edge is, not when the crossing itself is: against
   the original the median difference was half a millimetre. Where no crossing is in reach the
   simple relief is left, as in MorphoDEM.
 - **hillshade PCA**: the same component from the covariance summed by tiles; compared with `rvt.hillshade_pca`.
