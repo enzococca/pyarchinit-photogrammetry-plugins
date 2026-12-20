@@ -42,7 +42,7 @@ def _chunk(tmp_path, z, cell=0.5, crs=CRS, nodata=float("nan"), name="campo"):
     path = ch.data_dir / "dem.tif"
     with rasterio.open(path, "w", driver="GTiff", height=z.shape[0], width=z.shape[1], count=1, dtype="float32", crs=crs,
                        transform=from_origin(500000.0, 4500000.0, cell, cell), nodata=nodata) as dst:
-        dst.write(np.where(np.isfinite(z), z, nodata).astype(np.float32), 1)
+        dst.write((z if nodata is None else np.where(np.isfinite(z), z, nodata)).astype(np.float32), 1)
     ch._set_product("dem", path)
     doc.save()
     return doc, ch
@@ -448,23 +448,6 @@ def test_a_map_of_another_radius_is_never_overwritten(tmp_path):
     assert relief.make(ch, "mounds", size_m=6.0)[0]["id"] == "relief_lrm_hesse_6"
 
 
-def test_a_map_of_the_program_is_made_again_when_the_dem_is_another(tmp_path):
-    import os
-    import rasterio
-
-    _doc, ch = _chunk(tmp_path, _rough())
-    relief.make(ch, "walls")
-    old = _file(ch, "slrm")
-    with rasterio.open(ch.dem_path, "r+") as dst:  # the same grid, other ground; the file no newer than the map
-        dst.write(_rough(seed=9).astype(np.float32), 1)
-    os.utime(ch.dem_path, (1, 1))
-    made = relief.make(ch, "walls")
-    assert not made[0]["reused"] and np.nanmax(np.abs(_file(ch, "slrm") - old)) > 0.01
-    assert relief.make(ch, "walls")[0]["reused"]
-    ch.product_path("slrm").unlink()
-    assert not relief.make(ch, "walls")[0]["reused"]
-
-
 def test_a_dem_too_fine_for_the_radius_of_the_program(tmp_path):
     """The program searches 400 cells at most and would say another radius than the one it used."""
     _doc, ch = _chunk(tmp_path, _rough(60, 70, 0.02), 0.02)
@@ -472,18 +455,138 @@ def test_a_dem_too_fine_for_the_radius_of_the_program(tmp_path):
     assert made[0]["id"] == "relief_lrm_hesse_4_c0_2" and "400" in made[0]["note"] and "slrm" not in ch.products
 
 
-def test_cancelled_a_map_of_the_program_leaves_nothing(tmp_path, monkeypatch):
-    _doc, ch = _chunk(tmp_path, _rough())
+def _edit(ch, change):
+    """The DEM changed in place, its date as before: nothing but its contents tells."""
+    import os
+    import rasterio
 
-    def broken(method, **_k):
-        (ch.data_dir / "terrain").mkdir(exist_ok=True)
-        (ch.data_dir / "terrain" / f"{method}.tif").write_bytes(b"half")
-        raise RuntimeError("stopped")
+    stamp = ch.dem_path.stat()
+    with rasterio.open(ch.dem_path, "r+") as dst:
+        a = dst.read(1)
+        change(a)
+        dst.write(a, 1)
+    os.utime(ch.dem_path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
 
-    monkeypatch.setattr(ch, "build_relief", broken)
-    with pytest.raises(RuntimeError, match="stopped"):
+
+def test_a_map_of_the_program_is_reused_only_for_the_very_dem(tmp_path):
+    import shutil
+
+    doc, ch = _chunk(tmp_path, _rough())
+    relief.make(ch, "walls")
+    doc.save()
+    ch = ppg.Document.open(doc.path).chunk
+    assert relief.make(ch, "walls")[0]["reused"]
+    shutil.copy2(ch.dem_path, tmp_path / "version_a.tif")
+
+    def corner(a):  # far from the middle
+        a[5:15, 140:160] += 5.0
+
+    _edit(ch, corner)
+    made = relief.make(ch, "walls")
+    assert not made[0]["reused"] and not made[1]["reused"] and np.nanmax(_file(ch, "slrm")[:20, 135:]) > 1.0
+    # the version of before brought back, with its old date
+    shutil.copy2(tmp_path / "version_a.tif", ch.dem_path)
+    assert not relief.make(ch, "walls")[0]["reused"] and np.nanmax(_file(ch, "slrm")[:20, 135:]) < 1.0
+    assert relief.make(ch, "walls")[0]["reused"]
+    # one the program made by itself with the same radius: of what DEM nobody knows
+    ch.build_relief("slrm", radius=5.0)
+    ch.product_path("slrm").write_bytes(b"not the map we made")
+    assert not relief.make(ch, "walls")[0]["reused"]
+
+
+def _big():
+    z = _rough(1100, 1300)  # four tiles of the program
+    return z
+
+
+@pytest.mark.parametrize("where", ["Relief (slrm)", "Relief (msrm)", "Dominanza"])
+def test_a_first_choice_cancelled_leaves_the_project_as_it_was(tmp_path, where):
+    import copy
+    from pyarchinit_photogrammetry.core.progress import Cancelled, Progress
+
+    doc, ch = _chunk(tmp_path, _big())
+
+    def stopping():
+        seen = []
+
+        def look(_f, message):
+            seen.append(message)
+            if sum(where in m for m in seen) == 2:
+                p.cancel()
+
+        p = Progress(look)
+        return p
+
+    def state():
+        files = {f.name: f.read_bytes() for f in (ch.data_dir / "terrain").glob("*") if f.is_file()}
+        return files, copy.deepcopy(ch.products), copy.deepcopy({k: v for k, v in ch.meta.items() if v})
+
+    nothing = state()
+    with pytest.raises(Cancelled):
+        relief.make(ch, "walls", progress=stopping())
+    assert state() == nothing and not list((ch.data_dir / "terrain" / "_work").glob("*"))
+    relief.make(ch, "walls")
+    _edit(ch, lambda a: np.add(a, 1.0 * (np.arange(a.shape[1]) > 600), out=a, casting="unsafe"))
+    before = state()
+    with pytest.raises(Cancelled):
+        relief.make(ch, "walls", progress=stopping())
+    assert state() == before and not list((ch.data_dir / "terrain" / "_work").glob("*"))
+    made = relief.make(ch, "walls")
+    assert not made[0]["reused"] and (np.isfinite(_file(ch, "slrm")) == np.isfinite(_file(ch, "dem"))).all()
+
+
+def test_a_first_choice_on_an_empty_dem_leaves_nothing(tmp_path):
+    _doc, ch = _chunk(tmp_path, np.full((60, 70), np.nan))
+    with pytest.raises(RuntimeError):
         relief.make(ch, "walls")
-    assert not list((ch.data_dir / "terrain").glob("*.tif")) and terrain.entries(ch) == []
+    assert list(ch.products) == ["dem"] and not ch.meta.get("relief") and terrain.entries(ch) == []
+    assert not list((ch.data_dir / "terrain").glob("*.tif"))
+
+
+def test_feet_are_not_metres(tmp_path):
+    layers = pytest.importorskip("pyarchinit_photogrammetry.core.layers")
+    foot = 0.3048
+    _doc, ch = _chunk(tmp_path, _rough(), crs="EPSG:2263", cell=0.5 / foot, name="piedi")  # US survey feet
+    _doc, metres = _chunk(tmp_path, _rough(), name="metri")
+    # the cells are half a metre in both: the same cells are searched
+    for key in ("lrm_hesse", "vat"):
+        a, b = relief.microrelief(ch, key, 2.0)["params"], relief.microrelief(metres, key, 2.0)["params"]
+        assert a["radius_cells"] == b["radius_cells"] == 10
+        assert a["cell_m"] == pytest.approx(0.5, abs=1e-5) and a["smooth_m"] == b["smooth_m"]
+    units = [{r["id"]: r.get("units") for r in layers.stored(c)}["terrain:relief_lrm_hesse_2"] for c in (ch, metres)]
+    assert units == ["ft (US)", "m"]
+    coarse = relief.microrelief(ch, "lrm_hesse", 2.0, cell_m=1.0)
+    assert coarse["params"]["coarse"] and coarse["params"]["radius_cells"] == 5
+    relief.make(ch, "walls")
+    assert ch.meta["relief"]["slrm"]["radius_m"] == pytest.approx(5.0 / foot, rel=1e-5)  # in the units of the DEM
+    note = relief.make(ch, "walls", size_m=3.0)[0]["note"]
+    assert "raggio 5 m" in note
+
+
+def test_a_search_too_wide_takes_a_coarser_cell_and_says_so(tmp_path):
+    _doc, ch = _chunk(tmp_path, _rough(200, 220, 0.05), 0.05)
+    e = relief.microrelief(ch, "mstp", 5.0)  # 45 m to each side are 900 cells
+    assert e["id"] == "relief_mstp_5_c0_25" and "0.25 m" in e["note"]
+    with pytest.raises(ValueError, match="più grande"):
+        relief.microrelief(ch, "mstp", 5.0, cell_m=0.051)
+
+
+def test_the_average_knows_a_hole_nobody_declared(tmp_path):
+    z = _rough(80, 100)
+    _doc, ch = _chunk(tmp_path, z, nodata=None)
+    e = relief.microrelief(ch, "lrm_hesse", 4.0, cell_m=1.0)
+    got = _raw(ch, e["id"])[0][0]
+    assert (np.isfinite(got) == np.isfinite(z)).mean() > 0.999
+
+
+@pytest.mark.parametrize("how", [{"cell_m": float("nan")}, {"cell_m": -1.0}, {"smooth_m": float("inf")}, {"smooth_m": -0.1},
+                                 {"size_m": float("nan")}, {"azimuth": float("nan")}])
+def test_numbers_that_mean_nothing_are_refused(tmp_path, how):
+    _doc, ch = _chunk(tmp_path, _rough(40, 40))
+    for what in ("vat", "walls"):
+        with pytest.raises(ValueError, match="deve essere"):
+            relief.make(ch, what, **how)
+    assert list(ch.products) == ["dem"]
 
 
 def test_names_and_the_places_of_the_products(tmp_path):
@@ -586,6 +689,12 @@ def test_command(tmp_path, capsys):
     ids = [e["id"] for e in terrain.entries(ppg.Document.open(doc.path).chunk)]
     assert ids == ["relief_local_dominance_2", "relief_svf_anisotropic_1_5_s0_az90", "relief_rrim_3_c1"]
     assert "slrm" in ppg.Document.open(doc.path).chunk.products
+    for bad in (("--cell", "nan"), ("--cell=-1",), ("--smooth", "inf"), ("--size", "0")):
+        with pytest.raises(SystemExit):
+            plugin.command("relief", str(doc.path), "vat", *bad)
+    capsys.readouterr()
+    assert plugin.command("relief", str(doc.path), "vat", "--size", "400", "--cell", "0.6") == 1  # said, no traceback
+    assert "più grande" in capsys.readouterr().err
     assert plugin.command("relief", "maps") == 0  # without a project: the maps and what they show
     listed = capsys.readouterr().out
     assert all(k in listed for k in list(relief.MAPS) + list(relief.PRESETS)) and "ppg relief" in listed

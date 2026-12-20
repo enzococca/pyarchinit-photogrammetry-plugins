@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+import sys
 from pathlib import Path
 
 from pyarchinit_photogrammetry.plugins import Plugin
@@ -36,6 +38,27 @@ from .texts import layer_name, t
 __version__ = "0.2.0"
 VECTOR_LAYERS = {"hydrology.gpkg": ("reticolo", "bacini"), "depressioni.gpkg": ("depressioni",),
                  "rilievi.gpkg": ("rilievi",)}  # the layers of the view drawn from each GeoPackage
+
+
+def _finite(text: str) -> float:
+    v = float(text)
+    if not math.isfinite(v):
+        raise argparse.ArgumentTypeError(f"{text} is not a finite number")
+    return v
+
+
+def _zero_or_more(text: str) -> float:
+    v = _finite(text)
+    if v < 0:
+        raise argparse.ArgumentTypeError(f"{text}: zero or more is wanted")
+    return v
+
+
+def _positive(text: str) -> float:
+    v = _finite(text)
+    if v <= 0:
+        raise argparse.ArgumentTypeError(f"{text}: more than zero is wanted")
+    return v
 
 
 class TerrainPlugin(Plugin):
@@ -387,7 +410,8 @@ class TerrainPlugin(Plugin):
         if window is not None:
             from .pane import ReliefDialog
 
-            v = ReliefDialog.ask(window, terrain.dem_info(chunk)["cell"])
+            info = terrain.dem_info(chunk)
+            v = ReliefDialog.ask(window, info["cell"] * terrain.unit_of(info["crs"])[1])
             if not v:
                 return
 
@@ -602,6 +626,15 @@ class TerrainPlugin(Plugin):
         return chunk
 
     def command(self, *args) -> int:
+        """``ppg plugin terrain ...``: what goes wrong for a reason the user can mend is said in one line."""
+        try:
+            return self._command(*args)
+        except (RuntimeError, ValueError, OSError) as exc:
+            self.context.log.debug("terrain %s", " ".join(map(str, args)), exc_info=True)
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+
+    def _command(self, *args) -> int:
         from . import depressions, relief, terrain
         from .export import export_gpkg, export_raster
 
@@ -627,13 +660,14 @@ class TerrainPlugin(Plugin):
         p.add_argument("--height", type=float, default=1.7)
         p = sub.add_parser("relief", help="a micro-relief map, or the maps of a first choice (walls, mounds); 'maps' lists them")
         p.add_argument("map", choices=[*relief.PRESETS, *relief.MAPS, "maps"])
-        p.add_argument("--size", type=float, default=None,
+        p.add_argument("--size", type=_positive, default=None,
                        help="size of the features sought (m): 2 for low walls, 15 for mounds and ditches")
-        p.add_argument("--cell", type=float, default=0.0,
-                       help="compute on the DEM averaged to this cell (m), when larger than the DEM's; 0 = the DEM's")
-        p.add_argument("--smooth", type=float, default=None,
+        p.add_argument("--cell", type=_zero_or_more, default=0.0,
+                       help="compute on the DEM averaged to this cell (m), when larger than the DEM's; 0 = the DEM's "
+                            "(slrm and msrm of the first choices are the program's, always on the cells of the DEM)")
+        p.add_argument("--smooth", type=_zero_or_more, default=None,
                        help="deviation of the smoothing before the map (m); a sixth of the size by default, 0 for none")
-        p.add_argument("--azimuth", type=float, default=315.0, help="svf_anisotropic: the axis (degrees from north)")
+        p.add_argument("--azimuth", type=_finite, default=315.0, help="svf_anisotropic: the axis (degrees from north)")
         sub.add_parser("list", help="the products of the chunk")
         p = sub.add_parser("export", help="a product as GeoTIFF, or every vector table as GeoPackage (PATH ending in .gpkg)")
         p.add_argument("id", nargs="?")

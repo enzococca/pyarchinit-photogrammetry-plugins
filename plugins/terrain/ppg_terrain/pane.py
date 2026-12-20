@@ -248,10 +248,12 @@ class ReliefDialog(QDialog):
         form.addRow(t("Dimensione delle strutture cercate (m)", "Size of the features sought (m)"), self.s_size)
         self.s_cell = number(0.0, 0.0, 100.0, 3, t("Una cella più grande di quella del DEM ({0:.3g} m): la mappa viene calcolata "
                                                    "sulla media del DEM e riportata sulla sua griglia. Con 0 le scelte «Per "
-                                                   "cominciare» prendono da sé una cella adatta alla dimensione.",
+                                                   "cominciare» prendono da sé una cella adatta alla dimensione. Le mappe del "
+                                                   "programma (SLRM, MSRM) restano sulle celle del DEM.",
                                                    "A cell larger than the DEM's ({0:.3g} m): the map is computed on the mean of "
                                                    "the DEM and brought back onto its grid. With 0 the first choices take by "
-                                                   "themselves a cell that suits the size.").format(dem_cell))
+                                                   "themselves a cell that suits the size. The maps of the program "
+                                                   "(SLRM, MSRM) stay on the cells of the DEM.").format(dem_cell))
         form.addRow(t("Cella di calcolo (m, 0 = quella del DEM)", "Cell of the computation (m, 0 = the DEM's)"), self.s_cell)
         self.c_smooth = QCheckBox(t("Leviga la grana del DEM", "Smooth the grain of the DEM"))
         self.c_smooth.setChecked(True)

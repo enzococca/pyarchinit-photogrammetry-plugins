@@ -61,6 +61,22 @@ def dem_info(chunk) -> dict:
                 "height": src.height, "cell": float(abs(src.transform.a)), "nodata": src.nodata}
 
 
+def unit_of(crs) -> tuple[str, float]:
+    """The unit of the coordinates and heights of ``crs`` and the metres in it: ``("m", 1.0)``, ``("ft", 0.3048)``,
+    ``("ft (US)", 0.3048006...)``; a local system is in metres."""
+    if crs is None or crs.is_geographic:
+        return "m", 1.0
+    try:
+        name, metres = crs.linear_units_factor
+        metres = float(metres)
+    except Exception:  # noqa: BLE001 - a system without a linear unit
+        return "m", 1.0
+    for symbol, size in (("m", 1.0), ("ft", 0.3048), ("ft (US)", 1200 / 3937)):
+        if abs(metres / size - 1) < 1e-7:
+            return symbol, size
+    return str(name), metres
+
+
 def dem_for_tools(chunk, inverted: bool = False) -> tuple[Path, dict]:
     """The DEM as WhiteboxTools wants it (float32, a CRS, a numeric nodata), written once in
     ``terrain/_work`` (again when the DEM is newer); ``inverted``: ``-z``, for the mounds."""
@@ -192,6 +208,12 @@ def register_product(chunk, out: Path, pid: str, name: str, kind: str, params: d
     the one of the same id) and in the register of the layers; returns the entry."""
     entry = {"id": pid, "name": name, "kind": kind, "file": str(out.relative_to(chunk.data_dir)), "integer": integer,
              "params": params or {}, "stats": stats, "made": time.strftime("%Y-%m-%d %H:%M")}
+    import rasterio
+
+    with rasterio.open(out) as src:
+        unit = unit_of(src.crs)[0]
+    if unit != "m":  # the unit of the values that are heights and depths
+        entry["unit"] = unit
     if vector:
         entry["vector"] = vector
     if classes:

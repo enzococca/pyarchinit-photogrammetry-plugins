@@ -5,7 +5,7 @@ Only those the program does not make itself: its own are the sky-view factor, th
 multi-scale (msrm) relief and the multidirectional hillshade (``chunk.build_relief``). The first choices ask the program
 for slrm and msrm, so a project has one map of each name; one made with other sizes is never overwritten.
 
-Everything is asked for in metres (the unit of the DEM): the **size of the features** sought gives the radius of every
+Everything is asked for in metres (and turned into the unit of the DEM, where it is another): the **size of the features** sought gives the radius of every
 map (:data:`REACH` times the size), the windows of the multi-scale ones and the light smoothing of those that read single
 cells, where the grain of a photogrammetric DEM would cover what is sought. The DEM is worked by tiles with the margin a map
 needs - the tiles leave no seam - several at a time; a coarser cell works on an average of the DEM and the map comes back onto
@@ -13,8 +13,11 @@ its grid. A cell without data stays without data.
 """
 from __future__ import annotations
 
+import copy
+import hashlib
 import math
 import os
+import shutil
 import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -31,9 +34,9 @@ WIDEST = 10  # the multi-scale relief of the program: features from the size to 
 MSTP_SCALES = (2, 6, 18)  # local (blue), middle (green), broad (red)
 DIRECTIONS = 16
 MAX_RADIUS = 400  # cells: a horizon searched farther takes hours
-MAX_MARGIN = 1200  # cells read around a tile
+MAX_MARGIN = 800  # cells read around a tile: more would take gigabytes, for detail the smoothing has taken away
 TILE = 1024
-HEAVY = ("lrm_hesse", "hillshade_pca", "svf_anisotropic", "vat")  # many arrays at once: smaller tiles
+HEAVY = ("lrm_hesse", "hillshade_pca", "svf_anisotropic", "vat", "mstp")  # many arrays at once: smaller tiles
 
 MAPS = {
     # key: (name it, name en, kind of the values, smoothed, what it shows it, en)
@@ -152,10 +155,12 @@ def suggested_cell(size_m: float) -> float:
 
 # ------------------------------------------------------------------ the maps of an array
 class Plan:
-    """One map on cells of ``cell`` (rows, columns) metres: its radius, windows, smoothing and margin, all in cells."""
+    """One map on cells of ``cell`` (rows, columns): its radius, windows, smoothing and margin, all in cells. Sizes and cell
+    are in the unit of the DEM, ``unit`` metres long."""
 
-    def __init__(self, key: str, size_m: float, cell: tuple[float, float], smooth_m: float = 0.0, azimuth: float = 315.0):
-        self.key, self.size_m, self.cell = key, float(size_m), cell
+    def __init__(self, key: str, size_m: float, cell: tuple[float, float], smooth_m: float = 0.0, azimuth: float = 315.0,
+                 unit: float = 1.0):
+        self.key, self.size_m, self.cell = key, float(size_m) * unit, cell
         self.azimuth = float(azimuth) % 360.0
         least = min(cell)
         self.radius = max(2, int(round(REACH * size_m / least)))
@@ -302,7 +307,7 @@ def _average(dem: Path, out: Path, cell: float) -> None:
         with rasterio.open(out, "w", driver="GTiff", width=width, height=height, count=1, dtype="float32", crs=crs,
                            transform=transform, nodata=float("nan"), tiled=True, BIGTIFF="IF_SAFER") as dst:
             reproject(rasterio.band(src, 1), rasterio.band(dst, 1), src_crs=crs, dst_crs=crs, src_transform=a,
-                      src_nodata=src.nodata, dst_nodata=float("nan"), resampling=Resampling.average)
+                      src_nodata=float("nan") if src.nodata is None else src.nodata, dst_nodata=float("nan"), resampling=Resampling.average)
 
 
 def _onto(src, bands: int, fx: float, fy: float, box, rgb: bool) -> np.ndarray:
@@ -346,16 +351,57 @@ class _Sample:
 
 
 # ------------------------------------------------------------------ a product
-def _usable(info: dict, size_m: float) -> None:
+def _usable(info: dict, size_m: float, cell_m: float = 0.0, smooth_m: float | None = None, azimuth: float = 315.0) -> None:
     if not (math.isfinite(size_m) and size_m > 0):
-        raise ValueError(t("la dimensione deve essere maggiore di zero", "the size must be larger than zero"))
+        raise ValueError(t("la dimensione deve essere un numero maggiore di zero", "the size must be a number larger than zero"))
+    if not (math.isfinite(cell_m or 0.0) and (cell_m or 0.0) >= 0):
+        raise ValueError(t("la cella deve essere un numero, zero o più", "the cell must be a number, zero or more"))
+    if smooth_m is not None and not (math.isfinite(smooth_m) and smooth_m >= 0):
+        raise ValueError(t("la levigatura deve essere un numero, zero o più", "the smoothing must be a number, zero or more"))
+    if not math.isfinite(azimuth):
+        raise ValueError(t("l'azimut deve essere un numero", "the azimuth must be a number"))
     if info["crs"] is not None and info["crs"].is_geographic:
         raise RuntimeError(t("il DEM è in gradi: riproiettalo in un sistema in metri per le mappe di microrilievo",
                              "the DEM is in degrees: reproject it to a system in metres for the micro-relief maps"))
 
 
+class _Undo:
+    """What a first choice has put in the project so far, to take it out when it does not get to the end: the files it
+    was about to replace are kept aside in ``terrain/_work``."""
+
+    def __init__(self):
+        self.steps, self.kept = [], []
+
+    def aside(self, chunk, path: Path) -> Path | None:
+        """``path`` out of the way; where it is now, None when there is none."""
+        from . import terrain
+
+        if not path.exists():
+            return None
+        there = terrain.work_path(chunk, f"{path.stem}_before{path.suffix}")
+        _shift(path, there)
+        self.kept.append(there)
+        return there
+
+    def back(self) -> None:
+        for step in reversed(self.steps):
+            step()
+        self.done()
+
+    def done(self) -> None:
+        for p in self.kept:
+            p.unlink(missing_ok=True)
+
+
+def _shift(source: Path, target: Path) -> None:
+    try:
+        os.replace(source, target)
+    except PermissionError:  # Windows, a file a view holds open: its contents
+        shutil.copyfile(source, target)
+
+
 def microrelief(chunk, key: str = "lrm_hesse", size_m: float = 2.0, cell_m: float = 0.0, smooth_m: float | None = None,
-                azimuth: float = 315.0, progress=None) -> dict:
+                azimuth: float = 315.0, progress=None, undo: _Undo | None = None) -> dict:
     """One of :data:`MAPS` from the DEM for features of ``size_m``; ``cell_m``: computed on the DEM averaged to this cell
     when larger than the DEM's (0: the DEM's); ``smooth_m``: deviation of the smoothing before the map (None: a
     sixth of the size for the maps that read single cells, none for the others; 0: none); ``azimuth`` for the
@@ -370,25 +416,39 @@ def microrelief(chunk, key: str = "lrm_hesse", size_m: float = 2.0, cell_m: floa
     if key not in MAPS:
         raise ValueError(f"unknown map {key!r}: " + ", ".join(MAPS))
     info = terrain.dem_info(chunk)
-    _usable(info, size_m)
+    _usable(info, size_m, cell_m, smooth_m, azimuth)
     title = t(MAPS[key][0], MAPS[key][1])
     kind, rgb = MAPS[key][2], MAPS[key][2] == "rgb"
     a = info["transform"]
+    unit = terrain.unit_of(info["crs"])[1]  # metres in a unit of the DEM: from here on ``cell`` and the plan are in units
     dem_cell = (float(abs(a.e)), float(abs(a.a)))
     asked = float(cell_m or 0.0)
-    coarse = asked > max(dem_cell) * (1.0 + 1e-6)
-    cell = (asked, asked) if coarse else dem_cell
+    coarse = asked > max(dem_cell) * unit * (1.0 + 1e-6)
     smooth = float(smooth_m) if smooth_m is not None else (SMOOTH * size_m if MAPS[key][3] else 0.0)
-    plan = Plan(key, size_m, cell, max(smooth, 0.0), azimuth)
-    pid = product_id(key, size_m, asked if coarse else None, smooth_m, azimuth)
+
+    def planned():
+        cell = (asked / unit, asked / unit) if coarse else dem_cell
+        return cell, Plan(key, size_m / unit, cell, smooth / unit, azimuth, unit)
+
     note = ""
+    try:
+        cell, plan = planned()
+    except ValueError:
+        if asked > 0:
+            raise
+        asked, coarse = suggested_cell(size_m), True
+        cell, plan = planned()
+        note = t("il DEM è troppo fine per questa dimensione: calcolato su celle di {0:g} m",
+                 "the DEM is too fine for this size: computed on cells of {0:g} m").format(asked)
+    pid = product_id(key, size_m, asked if coarse else None, smooth_m, azimuth)
     if asked > 0 and not coarse:
         note = t("cella di calcolo di {0:g} m non più grande di quella del DEM ({1:.3g} m): calcolato sulle celle del DEM",
                  "a cell of the computation of {0:g} m is not larger than the DEM's ({1:.3g} m): computed on the "
-                 "cells of the DEM").format(asked, max(dem_cell))
+                 "cells of the DEM").format(asked, max(dem_cell) * unit)
+    if note:
         progress.message(note)
-    params = {"relief": key, "size_m": float(size_m), "cell_m": float(max(cell)), "dem_cell_m": float(dem_cell[1]),
-              "coarse": bool(coarse), "smooth_m": float(max(smooth, 0.0)), "engine": "MorphoDEM 1.0.1"}
+    params = {"relief": key, "size_m": float(size_m), "cell_m": float(max(cell) * unit), "dem_cell_m": float(dem_cell[1] * unit),
+              "coarse": bool(coarse), "smooth_m": smooth, "engine": "MorphoDEM 1.0.1"}
     if smooth_m is not None:
         params["smooth_asked"] = True
     if plan.windows:
@@ -405,7 +465,7 @@ def microrelief(chunk, key: str = "lrm_hesse", size_m: float = 2.0, cell_m: floa
         dem = info["path"]
         if coarse:
             progress(0.0, t("DEM a {0:g} m", "DEM at {0:g} m").format(asked))
-            _average(dem, grid, asked)
+            _average(dem, grid, asked / unit)
             dem = grid
         progress(0.05, title)
         with rasterio.open(dem) as src:
@@ -455,6 +515,11 @@ def microrelief(chunk, key: str = "lrm_hesse", size_m: float = 2.0, cell_m: floa
             if not rgb:
                 dst.set_band_description(1, MAPS[key][1])
         progress.check()
+        if undo is not None:
+            old = terrain.entry(chunk, pid)
+            place = next((i for i, x in enumerate(terrain.entries(chunk)) if x.get("id") == pid), None)
+            kept = undo.aside(chunk, out)
+            undo.steps.append(lambda: _unmake(chunk, pid, out, old, place, kept))
         os.replace(last, out)
     finally:
         for p in (grid, first, last):
@@ -554,52 +619,45 @@ def _scaled(path: Path, stats: dict) -> dict:
     return {k: v if k == "cells" else (v - low) / span for k, v in stats.items()}
 
 
-def _same_dem(chunk, method: str, rec: dict) -> bool:
-    """The map ``method`` of the program was made from the DEM of now: no older than it, on its grid, and with the same
-    values around a cell near its middle (a version of the DEM brought back keeps its old date)."""
-    import rasterio
-    from pyarchinit_photogrammetry.archaeo import relief as own
-    from rasterio.windows import Window
+def _unmake(chunk, pid: str, out: Path, old: dict | None, place: int | None, kept: Path | None) -> None:
+    from . import register, terrain
 
-    path, dem = chunk.product_path(method), chunk.dem_path
-    if path is None or not Path(path).exists() or Path(path).stat().st_mtime_ns < Path(dem).stat().st_mtime_ns:
-        return False
-    how = (rec.get("radius_m"), rec.get("min_size_m"), rec.get("max_size_m"), rec.get("scaling", 2.0))
-    with rasterio.open(path) as a, rasterio.open(dem) as b:
-        if (a.width, a.height) != (b.width, b.height) or not a.transform.almost_equals(b.transform, 1e-6):
-            return False
-        step = max(1, max(a.width, a.height) // 400)
-        shape = (max(1, a.height // step), max(1, a.width // step))
-        rows, cols = np.nonzero(~np.ma.getmaskarray(a.read(1, out_shape=shape, masked=True)))
-        if not len(rows):
-            return False
-        k = int(np.argmin((rows / shape[0] - 0.5) ** 2 + (cols / shape[1] - 0.5) ** 2))
-        r, c = int((rows[k] + 0.5) * a.height / shape[0]), int((cols[k] + 0.5) * a.width / shape[1])
-        res = abs(b.transform.a)
-        m = own.margin_cells(method, res, *how)
-        r0, c0, r1, c1 = max(0, r - 8), max(0, c - 8), min(a.height, r + 9), min(a.width, c + 9)
-        top, left = max(0, r0 - m), max(0, c0 - m)
-        z = b.read(1, window=Window(left, top, min(b.width, c1 + m) - left, min(b.height, r1 + m) - top), masked=True)
-        want = own.compute(z.astype(np.float64).filled(np.nan), res, method, how[0], 16, *how[1:])
-        want = want[r0 - top:r1 - top, c0 - left:c1 - left]
-        got = a.read(1, window=Window(c0, r0, c1 - c0, r1 - r0), masked=True).astype(np.float64).filled(np.nan)
-    return bool((np.isfinite(got) == np.isfinite(want)).all() and np.nanmax(np.abs(got - want), initial=0.0) < 1e-3)
+    terrain.remove(chunk, pid)
+    if kept is not None:
+        _shift(kept, out)
+    else:
+        out.unlink(missing_ok=True)
+    if old is not None:
+        chunk.meta["terrain"]["products"].insert(place, old)
+        register.publish(chunk, old)
 
 
-def _of_the_program(chunk, method: str, size_m: float, progress) -> tuple[dict | None, str]:
-    """The map ``method`` of the program for features of ``size_m``, through ``chunk.build_relief``: taken as it is when it
-    was made with the same sizes from this DEM; None and the reason when it would overwrite one made with others, or
-    when the DEM is too fine for it."""
+def _digest(path: Path, progress) -> str:
+    """Of the contents of a file: the date and the size of a DEM edited, or of a version brought back, say nothing."""
+    h = hashlib.blake2b(digest_size=16)
+    with open(path, "rb") as f:
+        while block := f.read(1 << 24):
+            h.update(block)
+            progress.check()
+    return h.hexdigest()
+
+
+def _of_the_program(chunk, method: str, size_m: float, dem: str, progress, undo: _Undo) -> tuple[dict | None, str]:
+    """The map ``method`` of the program for features of ``size_m``, through ``chunk.build_relief``. One with the same sizes
+    is taken as it is when it is the one made here from the DEM of digest ``dem``, and made again otherwise; None and
+    the reason when the map would overwrite one made with other sizes, or when the DEM is too fine for it."""
     from pyarchinit_photogrammetry.archaeo import relief as own
 
     from . import terrain
 
     name = t(*PROGRAM[method])
-    res = terrain.dem_info(chunk)["cell"]
+    info = terrain.dem_info(chunk)
+    unit = terrain.unit_of(info["crs"])[1]  # the program counts in units of the DEM
     if method == "slrm":
-        how, far = {"radius": REACH * size_m}, REACH * size_m
+        how, far = {"radius": REACH * size_m / unit}, REACH * size_m / unit
     else:
-        how, far = {"min_size": size_m, "max_size": WIDEST * size_m, "scaling": 2.0}, WIDEST * size_m / 2
+        how = {"min_size": size_m / unit, "max_size": WIDEST * size_m / unit, "scaling": 2.0}
+        far = how["max_size"] / 2
     entry = {"program": method, "name": name, "reused": False}
     rec = (chunk.meta.get("relief") or {}).get(method)
     path = chunk.product_path(method)
@@ -608,24 +666,39 @@ def _of_the_program(chunk, method: str, size_m: float, progress) -> tuple[dict |
         keys = {"radius": "radius_m", "min_size": "min_size_m", "max_size": "max_size_m", "scaling": "scaling"}
         if not all(isinstance(rec.get(keys[k]), (int, float)) and math.isclose(rec[keys[k]], v, rel_tol=1e-6)
                    for k, v in how.items()):
-            made = (t("con raggio {0:g} m", "with a radius of {0:g} m").format(rec["radius_m"])
+            made = (t("con raggio {0:g} m", "with a radius of {0:g} m").format(float(f"{rec['radius_m'] * unit:.4g}"))
                     if method == "slrm" and rec.get("radius_m") else t("con altre misure", "with other sizes"))
             return None, t("{0}: ce n'è già una fatta {1}, lasciata com'è", "{0}: there is one already, made {1}, left as it is"
                            ).format(name, made)
-        if _same_dem(chunk, method, rec):
+        known = ((chunk.meta.get("terrain") or {}).get("program_relief") or {}).get(method) or {}
+        if known.get("dem") == dem and known.get("map") == _digest(Path(path), progress):
             progress(1.0, name)
             return {**entry, "reused": True}, ""
-    if round(far / res) > own.MAX_RADIUS_CELLS:
+    cells = round(far / info["cell"])
+    if cells > own.MAX_RADIUS_CELLS:
         return None, t("{0}: il programma cerca fino a {1} celle, qui ne servirebbero {2}",
                        "{0}: the program searches up to {1} cells, here {2} would be needed"
-                       ).format(name, own.MAX_RADIUS_CELLS, round(far / res))
-    new = path is None or not Path(path).exists()
-    try:
-        chunk.build_relief(method, progress=progress, **how)
-    except BaseException:
-        if new:  # half a file nobody knows about
-            (Path(chunk.data_dir) / "terrain" / f"{method}.tif").unlink(missing_ok=True)
-        raise
+                       ).format(name, own.MAX_RADIUS_CELLS, cells)
+    out = Path(chunk.data_dir) / "terrain" / f"{method}.tif"
+    old = [(chunk.products, chunk.products.get(method)), (chunk.meta.setdefault("relief", {}), copy.deepcopy(rec)),
+           (chunk.meta.setdefault("terrain", {}).setdefault("program_relief", {}),
+            (chunk.meta["terrain"]["program_relief"]).get(method))]
+    kept = undo.aside(chunk, out)  # it writes over the map there is: half of it, if it is stopped
+
+    def back():
+        out.unlink(missing_ok=True) if kept is None else _shift(kept, out)
+        for where, value in old:
+            if value is None:
+                where.pop(method, None)
+            else:
+                where[method] = value
+        for where, key in ((chunk.meta["terrain"], "program_relief"), (chunk.meta, "relief"), (chunk.meta, "terrain")):
+            if not where.get(key):
+                where.pop(key, None)
+
+    undo.steps.append(back)
+    made = chunk.build_relief(method, progress=progress, **how)
+    chunk.meta["terrain"]["program_relief"][method] = {"dem": dem, "map": _digest(Path(made), progress)}
     return entry, ""
 
 
@@ -633,9 +706,10 @@ def make(chunk, what: str, size_m: float | None = None, cell_m: float = 0.0, smo
          azimuth: float = 315.0, progress=None) -> list[dict]:
     """A map of :data:`MAPS`, or the maps of a first choice of :data:`PRESETS` (its size when none is given, and for the
     plugin's a cell that suits the size when the DEM is finer); the entries, in the order they are best looked at.
-    The maps of the program (``{"program": "slrm", ...}``) land among its own products; where one with other sizes is
-    there already it stays, and Hesse's local relief is made in place of slrm, nothing in place of msrm: the ``note``
-    of the first entry says so."""
+    The maps of the program (``{"program": "slrm", ...}``) land among its own products, always on the cells of the DEM;
+    where one with other sizes is there already it stays, and Hesse's local relief is made in place of slrm, nothing in
+    place of msrm: the ``note`` of the first entry says so. A first choice that fails or is cancelled leaves the project
+    as it was."""
     from pyarchinit_photogrammetry.core.progress import as_progress
 
     progress = as_progress(progress)
@@ -646,26 +720,32 @@ def make(chunk, what: str, size_m: float | None = None, cell_m: float = 0.0, smo
     _it, _en, size, maps = PRESETS[what][:4]
     size = float(size if size_m is None else size_m)
     info = terrain.dem_info(chunk)
-    _usable(info, size)
-    if not cell_m and suggested_cell(size) > 1.5 * info["cell"]:
+    _usable(info, size, cell_m, smooth_m, azimuth)
+    if not cell_m and suggested_cell(size) > 1.5 * info["cell"] * terrain.unit_of(info["crs"])[1]:
         cell_m = suggested_cell(size)
-    made, notes = [], []
-    for i, key in enumerate(maps):
-        part = progress.sub(i / len(maps), 1 / len(maps))
-        if key in PROGRAM:
-            e, why = _of_the_program(chunk, key, size, part)
-            if e is not None:
-                made.append(e)
-                continue
-            if key != "slrm":
-                notes.append(why)
-                continue
-            key = "lrm_hesse"
-            notes.append(why + "; " + t("al suo posto: {0}", "in its place: {0}").format(t(*MAPS[key][:2])))
-        e = dict(microrelief(chunk, key, size, cell_m, smooth_m, azimuth, part))
-        if e.get("note"):
-            notes.append(e.pop("note"))
-        made.append(e)
+    made, notes, undo = [], [], _Undo()
+    try:
+        dem = _digest(info["path"], progress)
+        for i, key in enumerate(maps):
+            part = progress.sub(i / len(maps), 1 / len(maps))
+            if key in PROGRAM:
+                e, why = _of_the_program(chunk, key, size, dem, part, undo)
+                if e is not None:
+                    made.append(e)
+                    continue
+                if key != "slrm":
+                    notes.append(why)
+                    continue
+                key = "lrm_hesse"
+                notes.append(why + "; " + t("al suo posto: {0}", "in its place: {0}").format(t(*MAPS[key][:2])))
+            e = dict(microrelief(chunk, key, size, cell_m, smooth_m, azimuth, part, undo))
+            if e.get("note"):
+                notes.append(e.pop("note"))
+            made.append(e)
+    except BaseException:
+        undo.back()
+        raise
+    undo.done()
     if notes:
         made[0]["note"] = ". ".join(dict.fromkeys(notes))
     return made

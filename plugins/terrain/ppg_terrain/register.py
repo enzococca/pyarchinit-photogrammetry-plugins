@@ -68,7 +68,8 @@ def record(entry: dict) -> dict:
         rec["legend"] = legend
     relief = (entry.get("params") or {}).get("relief")
     if pid in UNITS or relief in UNITS:
-        rec["units"] = UNITS.get(pid) or UNITS[relief]
+        unit = UNITS.get(pid) or UNITS[relief]
+        rec["units"] = str(entry.get("unit") or unit) if unit == "m" else unit
     return rec
 
 
