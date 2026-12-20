@@ -114,8 +114,11 @@ def unit_names(matrix, document=None) -> list[dict]:
             what = f"{of.tipo or 'US'} {of.us}" + (f" - {what}" if what else "")
             named["family"] = {"it": f"{it} {what}", "en": f"{en} {what}"}
             break
-        if site:
-            named["sito"] = site  # the program matches with it, and does not publish it
         if "title" in named or "family" in named:
-            units.append(named)
+            units.append((named, site))
+    # the site only where two have the number: the program knows that of a unit by its polygon, which a hypothesis does not have, or by the project
+    places: dict[tuple, set] = {}
+    for named, site in units:
+        places.setdefault((named["tipo"], named["us"], named.get("area")), set()).add(site)
+    units = [{**named, "sito": site} if site and len(places[named["tipo"], named["us"], named.get("area")]) > 1 else named for named, site in units]
     return [{"kind": "unit_names", "id": "em", "units": units}] if units else []
