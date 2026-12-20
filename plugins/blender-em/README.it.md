@@ -56,7 +56,8 @@ ancora quello scritto qui.
 *Apri in Blender* scrive il progetto EM e avvia Blender (il `.blend` più recente del progetto quando
 c'è, altrimenti una scena nuova) con `blender_live.py`, che:
 
-* importa i proxy nella collezione `PPG Proxy`, il rilievo in `PPG Rilievo` e le camere in `PPG Camere`,
+* importa i proxy nella collezione `PPG Proxy`, il rilievo in `PPG Rilievo` (le facce che nessuna fotografia ha visto, grigie nella
+  texture, con i colori dei punti del rilievo, come sul sito web) e le camere in `PPG Camere`,
   con unità, area, tipo, epoca, id del nodo e volume come proprietà di ogni oggetto;
 * rilegge il manifest ogni secondo: di un proxy ricostruito cambia solo la mesh (il suo oggetto, il
   materiale di EMtools, il suo posto negli elenchi di EMtools restano), un proxy tolto è rimosso;
@@ -162,7 +163,9 @@ rust-blender-mcp non c'è per quel sistema; lì le ricostruzioni fatte su un alt
    Con un database PyArchInit collegato si può scrivere anche la sua scheda US: una scheda che c'è già non viene mai cambiata.
    **Ritocca in Blender** seleziona i suoi oggetti perché tu ci lavori; **Aggiorna da Blender** porta nel chunk la nuova forma.
    **Scarta** toglie i suoi oggetti da Blender, e lì un Ctrl+Z li rimette. **Ritira** toglie un'ipotesi accettata dalla matrice e
-   dal chunk.
+   dal chunk. Quando più ipotesi non hanno altro da scegliere, **Accetta le N pronte...** le accetta insieme dopo averne mostrato i nomi: con
+   *Realistico* acceso gli aspetti per il sito si preparano una volta sola alla fine, e si dividono lo spazio che il sito concede. Ciò che va storto con una non
+   ferma le altre ed è detto con il suo nome; dopo *Annulla* leggi quante sono state accettate, e nessun aspetto viene preparato.
 
 Chiedere di nuovo di un'ipotesi non ancora accettata («falla più alta») la sostituisce, e tiene ciò che avevi scelto.
 
@@ -173,6 +176,46 @@ Un muro ovale si dà con il centro, i due semiassi esterni, l'azimut di quello l
 è in piano se la richiesta non dice altro: può salire da un punto a un altro (i muri laterali di una rampa), stare su un piano per tre punti, o
 seguire l'altezza del rilievo, di un proxy o di un terreno fatto prima, tanti metri più su (un recinto 2 m sopra il terreno); non insieme a una
 scarpa. Quando un taglio lascia aperto un solido la risposta lo dice subito, con l'altro modo di tagliare da provare.
+
+**Sulla testa dei resti.** Ciò che si ricostruisce non copre ciò che esiste. Un muro, un anello o un ovale può *poggiare sui resti di
+un'unità*: dillo all'assistente («rialza il muro USM 12 fino a 4 m partendo dalla testa dei resti»; il campo è `on` dello strumento `solid`, e a mano
+si usano gli stessi strumenti). Il solido è allora solo ciò che manca:
+
+* la sua base è la testa dei resti, pietra per pietra, letta dal modello del rilievo ogni 2,5 cm (dal proxy quando in Blender non c'è il
+  rilievo) dopo avere tolto piante e punte più sottili di 25 cm, o di metà di un muro più sottile, e vi entra di 2,5 cm, perché non passi luce. Giunti
+  e buchi più stretti di 25 cm sono scavalcati, non riempiti;
+* le sue facce sono verticali, sulla pianta che hai dato. Dove i resti sono più in fuori ne resta in vista una risega; dove sono più in dentro la
+  pianta rientra con loro in un metro circa di muro, per tutta l'altezza, perché non sporga mai da loro più di 5 cm. Un paramento sulla pianta che hai
+  disegnato resta la faccia del muro anche se il nucleo dietro è più alto, purché il paramento sia conservato per più di quanto il nucleo lo supera;
+  su resti più bassi di così - una fondazione, uno zoccolo - il muro va con la faccia più alta, e quelli restano in vista;
+* dove il muro non c'è più - una breccia, un tratto intero - parte dal terreno. `z` è la quota più bassa a cui può scendere e la sommità.
+
+Dietro un paramento più basso del resto, la scheda dice di quanto i resti sono più alti e quanto rientrano: se quella è una faccia vera, disegna la pianta su di essa, o il solido la copre. Quando il volume
+del solido dista più del 25 % da ciò che manca sulla sua pianta (quella ricalcata, con `trace`), la proposta ti avverte: la pianta è più larga dei resti o fuori posto, o il solido è venuto male. Guardalo in Blender.
+
+Un muro che segue una linea si dà con `path`: i suoi punti, lo spessore, chiuso o no. Un solo percorso attraverso i tratti e le lacune di un recinto fa
+un muro solo. Il proxy dell'unità resta com'è; l'ipotesi lo completa nella parte *mancante*, e il suo volume è solo quella. Sulla scheda: per quanto
+del contorno c'è sotto una faccia conservata, la luce al piede e quanto il solido entra (95 % e massimo, letti ogni centimetro e mezzo lungo il suo piede finito, sul rilievo com'è, giunti compresi; esclusi estremità rotte e angoli).
+La risega è contata fino alla faccia conservata più esterna, anche un paramento più basso quando è conservato per più di quanto è sotto la testa. Non vale per archi, muri a scarpa,
+inclinati o con la sommità in pendenza. Le sue misure sono in metri: anche il progetto deve esserlo. Ciò che il rilievo ha tra i resti e supera la sommità data resta dentro il solido.
+
+Verticale è la scelta se non dici altro: i resti pendono e si gonfiano perché si sono mossi, o perché il muro era a scarpa, e il plugin non può
+sapere quale dei due, quindi non porta la loro pendenza nell'ipotesi. Scegli la pianta che meglio si adatta alla testa, perché risega e sporgenza siano piccole: la scheda dà tutte e due
+(mediana, 95 % e massimo). Chiedi facce che *seguono i resti* (`faces: "follow"`) quando la loro pendenza è quella dell'edificio: partono dal bordo
+delle facce conservate e vanno alla pianta un centimetro ogni quattro di altezza, senza gradini.
+
+Chiedi la pianta *ricalcata sui resti* (`faces: "trace"`: «rialza il muro sul suo bordo vero, non su un anello regolare») quando il muro non è mai stato regolare come la pianta che
+disegni. La pianta fa allora da guida, entro 90 cm: è spostata sul bordo conservato come una curva regolare, senza le singole pietre, e le facce vi sono verticali. Di un muro che
+gira attorno a un luogo si ricalcano **tutte e due le facce**, così è spesso quanto lo mostra il rilievo, dove è sottile e dove è grosso (da due terzi dello spessore dato a 40 cm in più). La faccia interna si
+legge dove la superficie scende al riempimento; una testa più sottile di due terzi del muro è una sola faccia rimasta in piedi, e lì, come dove la faccia interna è sepolta o
+scomparsa, la nuova va da ciò che è conservato prima a ciò che è conservato dopo. Dove è caduta la metà esterna, la faccia esterna è
+rimessa alla distanza da quella interna che ha accanto alla rottura. La scheda dice di quanto si è spostata la pianta, lo spessore minimo, mediano e massimo (lontano da estremità,
+angoli e bracci), per quanti metri la faccia interna non è stata letta e per quanti quella esterna è caduta. Una pianta che si sposterebbe più di 1,3 m, o cambierebbe molto una stanza, è rifiutata: disegnala più vicina. Dove lungo il muro corre un gradino più basso, disegna la guida vicino al bordo giusto: se gli sta tutta entro 35 cm non passa al gradino.
+
+**Quanto copre.** A ogni proposta il plugin guarda le facce conservate delle unità che l'ipotesi completa o su cui poggia - linee in piano da 360
+punti, fuori e dentro, e se il solido è entro 80 cm davanti a loro - e avverte quando ne nasconde più del 2 %. Le estremità rotte di un muro, contro cui va ciò che manca, non contano.
+I resti più bassi di 30 cm non hanno facce da guardare: la risposta dice che non sono stati misurati. Una rampa o una scala contro
+un muro ne nasconde una parte: sta a te dire se è giusto.
 
 **Piante regolari.** Il contorno che un rilievo dà di un muro è irregolare, e alzato com'è disegnerebbe scanalature per tutta l'altezza. I muri sono
 regolari: la pianta presa da un'unità diventa, contorno per contorno, lati dritti con spigoli vivi, un cerchio o un'ellisse, o una curva liscia se nessuno di
@@ -246,7 +289,7 @@ il cui aspetto è stato preparato per lui ([Sul sito web](#gli-aspetti-delle-ipo
   la scegli tu, o la chiede la richiesta. Un'unità senza fotografie adatte è in elenco ma non si può scegliere, e sotto c'è il motivo. Il plugin parte dalla prima muratura
   usabile, altrimenti dall'intonaco (dal terreno per una superficie); l'assistente può proporne un altro, ma la tua scelta vale di più e
   resta quando accetti, ritocchi o ritiri l'ipotesi.
-* *Dettaglio basso* vuol dire che le fotografie mostrano poco da vicino; *campione piccolo*, sotto i 3 m circa, che la ripetizione può vedersi.
+* *Dettaglio basso* vuol dire che le fotografie mostrano poco da vicino; *campione piccolo*, sotto i 3 m circa, che la ripetizione può vedersi. Il cielo che una fotografia lascia lungo il bordo di un muro resta fuori dalla muratura.
 * **La muratura ricostruita è un po' più chiara di quella dei resti**, della stessa tinta, e **una sottile linea scura di stacco**,
   di due o tre centimetri, corre dove li incontra: è voluto, come in un restauro, perché ciò che è aggiunto si distingua da ciò che è
   stato trovato. La chiarezza è misurata sui resti come li mostra il modello, al sole e in ombra, e va un gradino oltre; la linea la
@@ -303,6 +346,7 @@ Limiti dell'aspetto realistico:
   brevi, con i numeri.
 * Per una richiesta: al massimo 40 giri di strumenti, 100 passi in una costruzione (circa 45 se sono muri, torri e archi)
   e circa due milioni di facce aggiunte.
+* Un muro le cui facce *seguono i resti* può incrociare sé stesso per qualche centimetro quadrato appena sopra la testa, dove un angolo dei resti è rotto.
 * Un oggetto con una scala obliqua (figlio ruotato di un oggetto stirato) non si può esportare com'è: applica prima la scala.
 * Ciò che il programma aggiorna in Blender azzera il suo *ripeti* (Ctrl+Shift+Z), non il suo *annulla*.
 * Chiudere il programma chiude il collegamento, mai Blender.
@@ -336,6 +380,10 @@ Blender (`ppg_scene.json`, i percorsi del progetto EM, il sistema di riferimento
 Un chunk senza em.json collegato (o con uno illeggibile) si pubblica come prima; quello che EMtools manda
 dal vivo non viene usato. Con un programma più vecchio il plugin funziona come la 0.1.3.
 
+Con un programma successivo alla 2.5.1 ogni ipotesi accettata ha anche il suo nome nell'elenco della vista 3D - quello con cui è stata accettata, com'è scritto - e
+sta con quelle della stessa unità (*Completa USM 12*, *Poggia su USM 12*: solo tipo e numero, perché che cosa sia l'unità resta nella sua scheda, che puoi non pubblicare): un muro, un tetto o una scala si nasconde da solo o con quelli del suo genere.
+Un nome in cui c'è una persona nota al progetto, una cartella o una posizione non viene dato, e quando si prepara il sito il registro dice per quale ipotesi.
+
 ### Sui prospetti di restauro
 
 Dalla 0.5.0 il plugin *Conservazione* (0.5.0) legge le ipotesi del chunk, con le epoche dell'em.json collegato, e le
@@ -351,7 +399,7 @@ Serve Blender collegato; una scheda dice *Ha il suo aspetto per il sito web* qua
 
 Che cosa fa Blender degli oggetti dell'ipotesi:
 
-* **una texture** di al massimo 1024 pixel per lato, JPEG, del **colore di base** dei materiali di *Realistico* - la
+* **una texture** da 256 a 4096 pixel per lato (al massimo 1024 con il programma fino alla 2.5.0, il cui sito lascia fuori quelle più grandi; circa 7 mm per pixel, meno fitta per materiali uniformi come terra e legno, e quando gli aspetti di un chunk insieme sarebbero troppi), JPEG, del **colore di base** dei materiali di *Realistico* - la
   chiarezza e la linea di stacco comprese, non il rilievo delle pietre;
 * **la forma alleggerita** ad al massimo 20.000 facce (il plugin punta a 19.000), un binario glTF con la texture dentro;
 * **un'immagine della pianta**, l'ipotesi vista dall'alto, trasparente attorno, con i limiti che copre.

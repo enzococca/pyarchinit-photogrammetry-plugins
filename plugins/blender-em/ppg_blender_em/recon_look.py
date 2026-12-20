@@ -42,6 +42,7 @@ WINDOW_M = (10.0, 6.0)  # the stretch of a longer wall that is sampled, where mo
 SAMPLE_PX = 12_000_000
 MARGIN_M = 0.3  # how far from the outline the face may lie: a drawing follows the top of a wall, and walls lean
 BEHIND_M, BEFORE_M = 0.35, 0.35  # the depth of the face: stones out of line, and nothing standing before it
+SKY = 185  # how bright, at least, pale blue is sky: a blue stone in the sun is darker, or less blue
 UNSEEN = 127  # the grey of the faces no photograph sees, in the textures of the program
 GRID_M = 0.015  # the grid on which holes, light and vegetation are judged
 SMALL_M = 3.0  # a sample less wide is seen to repeat along a wall, and said to be so
@@ -875,6 +876,7 @@ def _judge(image: np.ndarray, there: np.ndarray, mpp: float, mine) -> _Judged:
     strong = (top - low) / np.maximum(top, 1)
     green = (2 * g - r - b) / np.maximum(r + g + b, 1) > 0.09
     blue = (b > 1.12 * r) & (b > 1.02 * g) & (strong > 0.25)  # sky, a sheet, a sign: no stone is that blue
+    blue |= (b > 1.15 * r) & (b > 0.96 * g) & (b > SKY)  # the pale sky, nearly cyan, that a photograph leaves along the edge of a wall
     odd = cv2.blur(((green | blue) & there).astype(np.float32), (max(3, int(0.06 / cell) | 1),) * 2)
     plants = cv2.dilate((odd > 0.4).astype(np.uint8), _disc(0.04, cell)) > 0
     light = np.log(np.maximum(0.114 * b + 0.587 * g + 0.299 * r, 2.0))

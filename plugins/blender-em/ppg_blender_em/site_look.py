@@ -38,7 +38,49 @@ VERSION = 1
 FOLDER = "looks"  # under proxies/
 MARK = ".look"  # in the names of the files of the inbox
 FACES = 19_000  # the faces the bake aims at (the site takes up to 20 000)
-SIDE = 1024  # the side of a texture and of the plan picture, at most
+SIDE = 4096  # the side of a texture, at most; less where the program that runs takes less (:func:`most`)
+LEAST = 256  # and at least: a reconstruction may be a hundred pieces
+TEXEL = 0.007  # metres of a hypothesis in a pixel of its texture, where the looks of a chunk leave room for it
+PLAIN = 2.5  # times coarser where the material is even, as earth or wood: the room is for the masonry, whose stones are looked at
+FULL = 0.6  # of a texture the part that what is unrolled fills
+PIXELS = 31_000_000  # of the textures of a chunk together: the site halves the largest ones when they are more (32 millions, for the graphics card of a tablet)
+
+
+def most() -> int:
+    """The side of the largest texture the site of the program that runs takes: it leaves out, not reduces, a look with a larger one. Up to
+    2.5.0 that is 1024; 1024 too when the program does not say it."""
+    try:
+        from pyarchinit_photogrammetry.io.site_reconstructions import LOOK_SIDE
+    except ImportError:
+        return 1024
+    return int(min(SIDE, LOOK_SIDE))
+
+
+def sides(areas: dict[str, float]) -> dict[str, int]:
+    """The side of the texture of each look of a chunk, :func:`most` at most, from the square metres of the surface of each: TEXEL a pixel, and coarser, all alike, when
+    together they would be more than PIXELS."""
+    texel, largest = TEXEL, most()
+    for _ in range(200):
+        out = {k: int(min(largest, max(LEAST, 128 * math.ceil(math.sqrt(max(a, 0.0) / FULL) / texel / 128)))) for k, a in areas.items()}
+        if sum(v * v for v in out.values()) <= PIXELS or {*out.values()} <= {LEAST}:
+            break
+        texel *= 1.03
+    return out
+
+
+def surface(path: Path, plain: bool = False, stands: bool = False) -> float:
+    """The square metres of the mesh in ``path`` for :func:`sides`; 0 when it cannot be read. Those of a ``plain`` material count less (PLAIN), and
+    those of the underside of one that ``stands`` on its remains a sixteenth, as :mod:`.blender_bake` unrolls them."""
+    import trimesh
+
+    try:
+        mesh = trimesh.load(str(path), force="mesh", process=False)
+        up = 1 if Path(path).suffix.lower() in (".glb", ".gltf") else 2  # a glTF has y up
+        under = float(mesh.area_faces[mesh.face_normals[:, up] < -0.7].sum()) if stands else 0.0
+        return (float(mesh.area) - under * 15 / 16) / (PLAIN**2 if plain else 1.0)
+    except Exception as exc:  # whatever a broken file makes the reader say
+        log.warning("%s cannot be read: %s", Path(path).name, exc)
+        return 0.0
 
 
 def inbox_paths(folders: Folders, stem: str) -> tuple[Path, Path, Path]:
@@ -73,10 +115,10 @@ def from_answer(said: dict, shift) -> tuple[list[float], list[float]]:
 
 
 def ask_bake(folders: Folders, proposal, objects: list[str], stem: str, shift, epoch: str | None,
-             check: Callable[[], None] | None = None) -> None:
+             check: Callable[[], None] | None = None, side: int = 1024) -> None:
     """The look of the hypothesis ``proposal``, made of the Blender ``objects``, baked by Blender into the inbox as ``stem``:
     Blender writes the two files as ``.part`` beside their names, then the description goes with them (:func:`write_inbox`).
-    ``shift``: of the manifest; ``epoch``: the name of the epoch of its unit in the matrix. Raises :class:`Refused` with a text
+    ``shift``: of the manifest; ``epoch``: the name of the epoch of its unit in the matrix; ``side``: of the texture, in pixels (:func:`sides`). Raises :class:`Refused` with a text
     for the user; nothing of it is left when it fails."""
     glb, png, _desc = inbox_paths(folders, stem)
     parts = glb.with_name(glb.name + ".part"), png.with_name(png.name + ".part")
@@ -88,7 +130,7 @@ def ask_bake(folders: Folders, proposal, objects: list[str], stem: str, shift, e
             raise Refused(t("La cartella del progetto EM non si può usare: {0}", "The folder of the EM project cannot be used: {0}").format(exc.strerror or exc)) from exc
         for f in parts:
             f.unlink(missing_ok=True)
-        what = {"what": "bake", "objects": list(objects), "glb": str(parts[0]), "png": str(parts[1]), "faces": FACES, "side": SIDE}
+        what = {"what": "bake", "objects": list(objects), "glb": str(parts[0]), "png": str(parts[1]), "faces": FACES, "side": side}
         try:
             said = recon_ask.ask(folders, what, check)
         except Refused as exc:
@@ -287,4 +329,4 @@ def drop(chunk, entry: dict) -> None:
             log.warning("the look %s was not deleted: %s", path.name, exc)
 
 
-__all__ = ["VERSION", "FOLDER", "MARK", "FACES", "SIDE", "inbox_paths", "is_look_file", "write_inbox", "from_answer", "ask_bake", "pending_looks", "take", "drop"]
+__all__ = ["VERSION", "FOLDER", "MARK", "FACES", "SIDE", "sides", "surface", "inbox_paths", "is_look_file", "write_inbox", "from_answer", "ask_bake", "pending_looks", "take", "drop"]

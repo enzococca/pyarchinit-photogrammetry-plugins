@@ -17,12 +17,14 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
+from pyarchinit_photogrammetry.core.progress import Cancelled
+
 from . import recon, recon_aspect, recon_picture, site_look
 from .inbox import holders, inbox, pending
 from .recon import ACCEPTED, DISCARDED, PROPOSED, Ledger, Proposal, live
 from .recon_ask import ask
 from .recon_back import database, deliver, epoch_name, form_there, to_pyarchinit
-from .recon_guard import Refused, even_button, follow_button, leaning_axis, regularity, to_even, to_follow
+from .recon_guard import Refused, even_button, follow_button, leaning_axis, regularity, standing_on, to_even, to_follow
 from .recon_link import READY, Link
 from .recon_originals import of_another, originals, unsure_text
 from .recon_tools import assistant_tools, retouched, retouched_text, shapes
@@ -227,7 +229,7 @@ class Steps:
             if p.state not in (PROPOSED, ACCEPTED) or not p.objects or not {*p.objects} <= {*self._seen[1]["there"]}:
                 continue
             made = shapes({n: found[n] for n in p.objects if n in found})  # none, when a change took away what was said of them
-            if made.get("regular", []) != p.regular or made.get("axis", []) != p.axis:
+            if made.get("regular", []) != p.regular or made.get("axis", []) != p.axis or made.get("stands", []) != p.stands:
                 try:
                     if p.state == ACCEPTED:
                         recon.remade(p, session.folders, made, paper=False)
@@ -279,7 +281,7 @@ class Steps:
                  t("con i resti dentro", "with the remains inside") if p.part == "whole" else "",
                  t("aggiunta posteriore", "later addition") if p.later and accepted else ""]
         row.lines = [x for x in ((" · ".join(w for w in what if w) if accepted else ""), " · ".join(a for a in about if a), self._size(p, entry),
-                                 *map(regularity, p.regular), *map(leaning_axis, p.axis),
+                                 *map(regularity, p.regular), *map(leaning_axis, p.axis), *map(standing_on, p.stands),
                                  t("Richiesta: «{0}»", "Request: '{0}'").format(" ".join(p.request.split())[:300]) if p.request else "") if x]
         called, unsure = {n: n for n in p.objects}, {}
         if seen is not None:
@@ -410,32 +412,74 @@ class Steps:
                 except Refused as exc:
                     self._refused[p.id] = str(exc)
 
-    def accept(self, key: str, form: bool = False, check=None, now: Project | None = None) -> str:
+    def accept_all(self, keys: list[str], forms=(), check=None, now: Project | None = None) -> dict:
+        """:meth:`accept` of each of ``keys``, with no look baked: :meth:`bake_looks` does them together once their proxies are in the chunk, so that
+        all share the room and none is baked twice. One that goes wrong does not stop the others; given up, it ends with the one it is at, and no look is to be baked then. Returns ``accepted``, the ids, ``why``,
+        what went wrong by name, and whether it was ``stopped``."""
+        now, accepted, why, stopped = self._now(now), [], {}, False
+
+        def taken(key: str) -> bool:  # into the matrix before it went wrong: its objects are still to come
+            p = next((p for p in Ledger(now.folders).all() if p.id == key), None)
+            return p is not None and p.state == ACCEPTED
+
+        later = t("Accettata, ma i suoi oggetti non sono arrivati: «Riprova» sulla sua scheda", "Accepted, but its objects did not come: 'Retry' on its card")
+        for key in keys:
+            name = key
+            try:
+                if check is not None:
+                    check()
+                name = self.proposal(key, now).name
+                if said := self.accept(key, key in forms, check, now, look=False):
+                    why[name] = said
+                accepted.append(key)
+            except Cancelled:
+                stopped = True
+                if taken(key):
+                    accepted.append(key)
+                    why[name] = later
+                break
+            except Refused as exc:
+                why[name] = str(exc)
+            except Exception as exc:  # a disk that is full, a file in use: said of this one, and the others go on
+                log.exception("%s not accepted as it should", name)
+                why[name] = t("errore imprevisto ({0}): i particolari sono nel registro", "unexpected error ({0}): the details are in the log").format(type(exc).__name__)
+                if taken(key):
+                    accepted.append(key)
+                    why[name] += ". " + later
+        return {"accepted": accepted, "why": why, "stopped": stopped}
+
+    def accept(self, key: str, form: bool = False, check=None, now: Project | None = None, look: bool | None = None) -> str:
         """The proposal into the matrix, then its objects into the inbox of the project, from where the chunk takes them;
-        ``form``: its form is to be written too, which is remembered before Blender is asked. Returns
+        ``form``: its form is to be written too, which is remembered before Blender is asked; ``look`` as in :meth:`deliver`. Returns
         why the objects did not come, "" when they did: the reconstruction is accepted all the same. It waits for Blender."""
         now = self._now(now)
         recon.accept(self.proposal(key, now), now.matrix, now.folders, document=now.document)
         if form:
             self.ask_form(key)
         self.recompute(now)
-        why = self.renew(key, check, now)
+        why = self.renew(key, check, now, look)
         return t("La ricostruzione è accettata. {0}", "The reconstruction is accepted. {0}").format(why) if why else ""
 
-    def renew(self, key: str, check=None, now: Project | None = None) -> str:
+    def renew(self, key: str, check=None, now: Project | None = None, look: bool | None = None) -> str:
         """:meth:`deliver`, with the reason why it did not arrive returned, "" when it did."""
         try:
-            self.deliver(key, check=check, now=now)
+            self.deliver(key, check=check, now=now, look=look)
         except Refused as exc:
             return t("La geometria non è arrivata: {0}\nRimedia, poi premi Riprova.",
                      "The geometry did not arrive: {0}\nMend it, then press Retry.").format(exc)
         return ""
 
-    def deliver(self, key: str, check=None, now: Project | None = None) -> None:
+    def deliver(self, key: str, check=None, now: Project | None = None, look: bool | None = None) -> None:
         """The objects of an accepted reconstruction, as they are now in Blender, into the inbox; with *Realistico* on its look for
-        the web site too (:func:`.recon_back.deliver`). It waits for Blender."""
+        the web site too (:func:`.recon_back.deliver`), unless ``look`` is False. It waits for Blender."""
         now = self._now(now)
-        deliver(self.proposal(key, now), self.session(now), check)
+        deliver(self.proposal(key, now), self.session(now), check, look, self._areas(now) if self.realistic and look is not False else None)
+
+    def _areas(self, now: Project) -> dict[str, float]:
+        """The surfaces of the accepted hypotheses in the chunk: their looks share what the site takes, also when only one is baked."""
+        return {p.id: site_look.surface(held[0][0].data_dir / str(held[0][1].get("file")), recon_aspect.look_of(held[0][0], p, now.matrix) in recon_aspect.PALETTE,
+                                        bool(p.stands)) for p in Ledger(now.folders).all()
+                if p.state == ACCEPTED and self._here(p, now.matrix) and (held := self._entries(p, now))}
 
     def bake_looks(self, keys: list[str] | None, check=None, now: Project | None = None) -> dict:
         """The looks for the web site of the accepted hypotheses ``keys`` - all those of the site when None - baked by Blender into
@@ -457,6 +501,7 @@ class Steps:
                             "The Blender scene is not linked to the EM project: update it from the PPG panel, then try again"))
         seen = session.state()
         standing = {p.id: p.objects for p in Ledger(now.folders).all() if live(p)}
+        side = site_look.sides(self._areas(now))
         for p in chosen:
             if not self._entries(p, now):
                 refused[p.unit] = t("la sua geometria non è nel chunk: premi prima «Riprova»", "its geometry is not in the chunk: press 'Retry' first")
@@ -476,7 +521,7 @@ class Steps:
                 continue
             stem = _UNSAFE.sub("_", p.unit)
             try:
-                site_look.ask_bake(now.folders, p, [called[n] for n in p.objects if n in called], stem, shift, epoch_name(p, now.matrix), check)
+                site_look.ask_bake(now.folders, p, [called[n] for n in p.objects if n in called], stem, shift, epoch_name(p, now.matrix), check, side[p.id])
             except Refused as exc:
                 refused[p.unit] = str(exc)
                 continue

@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import struct
+import textwrap
 from types import SimpleNamespace
 
 import cv2
@@ -141,7 +142,7 @@ def test_the_look_of_a_hypothesis(dig):
     assert out["origin"] == [2.0, 0.0, 1.0]  # the centre rounded to metres (x 2, y 0.3 -> 0, z 1)
     assert out["faces"] == len(mesh.faces) and out["side"] == 1024
     im = Image.open(dig.tmp / "look.png")
-    assert im.mode == "RGBA" and max(im.size) == 1024 and not im.info and not im.getexif()
+    assert im.mode == "RGBA" and max(im.size) == 600 and not im.info and not im.getexif()
     # the opaque part of the plan is the box in plan, within 2 px
     x0, y0, x1, y1 = out["plan_bounds"]
     w, h = im.size
@@ -296,3 +297,83 @@ def test_the_program_takes_it(dig):
     kept = [(entry, trimesh.load(dig.chunk.data_dir / entry["file"]))]
     notes = []
     assert len(sr.check(dig.chunk, kept, notes)) == 1 and notes == []
+
+
+def test_a_large_texture_and_an_underside_that_is_not_seen(dig):
+    """The side asked for is made; on a hypothesis that stands on the remains the underside takes little of it, and the rest is sharper."""
+    import trimesh
+
+    def wall(name: str) -> tuple[float, int]:
+        out = bake(dig, [name], side=2048)
+        assert "error" not in out and out["side"] == 2048, out
+        gltf, blob = parse(dig.tmp / "look.glb")
+        mesh = trimesh.load(io.BytesIO(_glb(gltf, blob)), file_type="glb", force="mesh")
+        uv = np.asarray(mesh.visual.uv, float)[np.asarray(mesh.faces)]
+        a, b = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
+        share = np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) / 2 / mesh.area_faces
+        assert uv.min() >= 0 and uv.max() <= 1
+        return float(np.median(share[mesh.face_normals[:, 1] > -0.7])), float(share[mesh.face_normals[:, 1] < -0.7].mean() / share.max())
+
+    sharp, under = wall("Muro di Livia")
+    assert under > 0.5
+    dig.run("bpy.data.objects[name]['ppg_stands'] = '{}'", name="Muro di Livia")
+    sharper, under = wall("Muro di Livia")
+    assert under < 0.1 and sharper > sharp
+
+
+def test_the_islands_are_packed_at_once_and_fill_the_texture(dig):
+    """By their boxes: packed by their outlines, a few islands on a large texture kept Blender still for almost a minute."""
+    import trimesh
+
+    took = dig.run(textwrap.dedent("""
+        import time
+        bake, took = live['BAKE'], []
+        inner = bake._unwrap
+        def unwrap(*a, **k):
+            start = time.perf_counter()
+            inner(*a, **k)
+            took.append(time.perf_counter() - start)
+        bake._unwrap = unwrap
+        try:
+            said = bake.bake(["Muro di Livia"], glb, png, side=4096)
+        finally:
+            bake._unwrap = inner
+        assert "error" not in said, said
+        out = took[0]
+    """), glb=str(dig.tmp / "look.glb"), png=str(dig.tmp / "look.png"))
+    assert took < 10
+    gltf, blob = parse(dig.tmp / "look.glb")
+    mesh = trimesh.load(io.BytesIO(_glb(gltf, blob)), file_type="glb", force="mesh")
+    uv = np.asarray(mesh.visual.uv, float)[np.asarray(mesh.faces)]
+    a, b = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
+    assert np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2 > 0.45
+
+
+def test_a_wall_that_goes_round_fills_its_texture(dig):
+    """The top of a wall round a place is cut into pieces: in one it would leave the texture empty."""
+    import trimesh
+
+    dig.run(textwrap.dedent("""
+        import math
+        n, low = 96, []
+        for k in range(n):
+            a = 1.8 * math.pi * k / (n - 1)
+            low += [(20 * math.cos(a), 20 * math.sin(a)), (19 * math.cos(a), 19 * math.sin(a))]
+        v = [(x, y, z) for z in (0, 1.5) for x, y in low]
+        f, m = [], 2 * n
+        for k in range(0, m - 2, 2):
+            a, b, c, d = k, k + 1, k + 3, k + 2
+            f += [(a, b, c, d), (a + m, d + m, c + m, b + m), (a, d, d + m, a + m), (b, b + m, c + m, c)]
+        f += [(0, m, m + 1, 1), (m - 2, m - 1, 2 * m - 1, 2 * m - 2)]
+        mesh = bpy.data.meshes.new("Giro")
+        mesh.from_pydata(v, [], f)
+        mesh.materials.append(bpy.data.objects["Muro di Livia"].material_slots[0].material)
+        bpy.data.collections["PPG Ricostruzioni"].objects.link(bpy.data.objects.new("Giro", mesh))
+    """))
+    out = bake(dig, ["Giro"], side=1024)
+    assert "error" not in out, out
+    gltf, blob = parse(dig.tmp / "look.glb")
+    mesh = trimesh.load(io.BytesIO(_glb(gltf, blob)), file_type="glb", force="mesh")
+    uv = np.asarray(mesh.visual.uv, float)[np.asarray(mesh.faces)]
+    a, b = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
+    assert np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum() / 2 > 0.35

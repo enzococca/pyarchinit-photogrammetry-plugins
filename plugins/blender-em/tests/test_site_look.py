@@ -245,6 +245,53 @@ def test_a_name_that_climbs_is_not_followed(dig):
     assert not (dig.chunk.data_dir / "proxies/looks").exists()
 
 
+# -- how large a texture ------------------------------------------------------------------------------------------------------------
+
+def test_the_side_of_a_texture_is_of_the_surface(monkeypatch):
+    """7 mm a pixel where there is room; never over what the site takes, alone or together."""
+    monkeypatch.setattr(site_look, "most", lambda: site_look.SIDE)
+    (wall, tower), small = site_look.sides({"wall": 30.0, "tower": 700.0}).values(), site_look.sides({"stone": 0.1})["stone"]
+    assert small == site_look.LEAST and tower == site_look.SIDE and 30.0 / 0.6 / wall**2 <= 0.007**2 * 1.001 and wall < 1200
+    many = site_look.sides({str(k): 500.0 for k in range(12)})
+    assert sum(v * v for v in many.values()) <= site_look.PIXELS and len({*many.values()}) == 1 and many["0"] > 1400
+    assert {*site_look.sides({str(k): 1.0 for k in range(500)}).values()} == {site_look.LEAST}
+    assert site_look.sides({}) == {}
+
+
+def test_a_texture_is_never_over_what_the_program_that_runs_takes(monkeypatch):
+    """Up to 2.5.0 the site leaves out a look with a texture over 1024 pixels: it does not reduce it."""
+    program = pytest.importorskip("pyarchinit_photogrammetry.io.site_reconstructions")
+    for takes, made in ((1024, 1024), (4096, 4096), (8192, site_look.SIDE)):
+        monkeypatch.setattr(program, "LOOK_SIDE", takes)
+        assert site_look.most() == made and site_look.sides({"tower": 700.0}) == {"tower": made}
+    monkeypatch.delattr(program, "LOOK_SIDE")
+    assert site_look.most() == 1024
+
+
+def test_the_look_of_one_more_hypothesis_shares_the_room_of_the_others(sent, monkeypatch):
+    from ppg_blender_em import recon_back
+
+    monkeypatch.setattr(site_look, "most", lambda: site_look.SIDE)
+    monkeypatch.setattr(site_look, "surface", lambda *a, **k: 900.0)
+    asked = []
+    for areas in (None, {str(k): 900.0 for k in range(9)}):
+        thread = _bakes(sent, lambda what, path: (asked.append(what["side"]), _baked(what, path))[1])
+        recon_back.deliver(sent.p, sent.session, areas=areas)
+        thread.join(5)
+    assert asked[0] == site_look.SIDE and 10 * asked[1] ** 2 <= site_look.PIXELS
+
+
+def test_the_surface_of_a_mesh(tmp_path):
+    import trimesh
+
+    trimesh.creation.box(extents=(1, 2, 3)).export(tmp_path / "a.ply")
+    assert site_look.surface(tmp_path / "a.ply", plain=True) == pytest.approx(22.0 / site_look.PLAIN**2)
+    assert site_look.surface(tmp_path / "a.ply", stands=True) == pytest.approx(22.0 - 2.0 * 15 / 16)
+    trimesh.creation.box(extents=(1, 2, 3)).export(tmp_path / "a.glb")  # y up: 1 x 3 below
+    assert site_look.surface(tmp_path / "a.glb", stands=True) == pytest.approx(22.0 - 3.0 * 15 / 16)
+    assert site_look.surface(tmp_path / "a.ply") == pytest.approx(22.0) and site_look.surface(tmp_path / "none.ply") == 0.0
+
+
 # -- the bake asked of Blender -----------------------------------------------------------------------------------------------------
 
 def test_from_answer_adds_the_shift():
@@ -257,7 +304,7 @@ def _baked(asked, path):
     """Blender that bakes: the two files where it is told, and what it made."""
     from looks import look_glb, png_rgba
 
-    assert asked["what"] == "bake" and asked["faces"] == site_look.FACES and asked["side"] == site_look.SIDE
+    assert asked["what"] == "bake" and asked["faces"] == site_look.FACES and site_look.LEAST <= asked["side"] <= site_look.SIDE
     Path(asked["glb"]).write_bytes(look_glb())
     Path(asked["png"]).write_bytes(png_rgba(512, 128))
     return {"origin": [2.0, 0.0, 1.0], "plan_bounds": [0.4, -0.1, 3.6, 0.7], "faces": 12, "side": 1024}

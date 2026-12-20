@@ -5,6 +5,8 @@ Only numbers: nothing here knows of Blender. The faces of a solid look outwards 
 closed and has a volume; a model that lists them one by one gets the sides of a curved wall wrong."""
 from __future__ import annotations
 
+import functools
+import hashlib
 import math
 
 import numpy as np
@@ -20,6 +22,7 @@ CORNERS = 60  # of an outline told to the model
 PIECES = 8  # holes, and stretches, told to the model
 MIN = 0.001  # metres: what is thinner is no wall, what is shorter no side
 ROUND = 0.01  # degrees: a ring that stops so near its start goes all round
+KEPT = 16  # meshes whose plan is remembered
 SPECK = 1e-4  # square metres: what is smaller in a plan is of how it was made
 
 Shape = tuple[list[list[float]], list[list[int]]]
@@ -207,6 +210,28 @@ def oval(centre, axes, azimuth: float, thickness: float | None = None) -> Polygo
     return Polygon(outer.exterior, [r.exterior for r in shapely.get_parts(inner)])
 
 
+def turned(centre, inner: float, outer: float, start: float, end: float):
+    """The plan of :func:`ring`, a polygon."""
+    a, b, whole = _band(inner, outer, start, end)
+    at = np.asarray(centre, float)[:2]
+    return Polygon(b + at, [a + at]) if whole else Polygon(np.concatenate([b, a[::-1]]) + at)
+
+
+def along(points, thickness: float, closed: bool = False):
+    """The plan of a wall whose middle goes through ``points``, ``closed`` when it comes back to the first; None when it crosses itself."""
+    points = np.asarray([p[:2] for p in points], float)
+    points = points[np.r_[True, np.hypot(*np.diff(points, axis=0).T) > 1e-6]]
+    if len(points) > 2 and closed and np.hypot(*(points[0] - points[-1])) < 1e-6:
+        points = points[:-1]
+    if len(points) < (3 if closed else 2):
+        return None
+    line = shapely.LinearRing(points) if closed else shapely.LineString(points)
+    if not line.is_simple:
+        return None
+    plan = line.buffer(thickness / 2, cap_style="flat", join_style="mitre", mitre_limit=3)
+    return plan if plan.geom_type == "Polygon" and len(plan.interiors) == int(closed) else None
+
+
 def topped(shape: Shape, high: float, heights) -> Shape:
     """``shape`` with its top, the corners at ``high``, at the heights ``heights(xy)`` gives them: a top that slopes or follows the ground.
     The faces of the top are made triangles, which stay flat whatever the heights; the sides, upright, stay flat by themselves."""
@@ -284,6 +309,33 @@ def thick(polygon) -> bool:
     return not polygon.buffer(-MIN / 2 + 1e-9).is_empty
 
 
+def _recalled(make):
+    """``make(vertices, faces)`` worked out once for a mesh: the plan of a large proxy takes seconds, and each solid on it and each proposal asks
+    for it. The last KEPT meshes are kept."""
+    kept: dict[str, object] = {}
+
+    @functools.wraps(make)
+    def recalled(vertices, faces):
+        v, f = np.ascontiguousarray(vertices, np.float64), np.ascontiguousarray(faces, np.int64)
+        key = hashlib.blake2b(v.tobytes() + b"|" + f.tobytes(), digest_size=16).hexdigest()
+        if key not in kept:
+            made = make(vertices, faces)
+            while len(kept) >= KEPT:
+                kept.pop(next(iter(kept)), None)
+            kept[key] = made
+            return made
+        return kept[key]
+
+    return recalled
+
+
+@_recalled
+def remains_of(vertices, faces) -> recon_batter.Remains:
+    """The :class:`.recon_batter.Remains` of a mesh."""
+    return recon_batter.Remains(vertices, faces)
+
+
+@_recalled
 def footprint(vertices, faces) -> Polygon | MultiPolygon | None:
     """What a solid covers seen from above, with its holes and all its stretches, the largest first; None when it covers nothing."""
     triangles = np.asarray(vertices, float)[np.asarray(faces, np.int64)][:, :, :2]
@@ -401,7 +453,7 @@ def lower(count: int) -> str:
 def standing(vertices, faces, z: float | None = None):
     """The plan for a solid that starts at ``z`` on top of the remains, the height it is of, and the remains; of what does not stand
     - a layer, a heap - the plan seen from above, and no height. ``z`` None: that of the top."""
-    remains = recon_batter.Remains(vertices, faces)
+    remains = remains_of(vertices, faces)
     if remains.top is None:
         return footprint(vertices, faces), None, remains
     return (*remains.plan(remains.top if z is None else z), remains)

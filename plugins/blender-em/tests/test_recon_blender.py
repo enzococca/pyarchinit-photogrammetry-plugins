@@ -509,6 +509,37 @@ def _until(what, seconds: float = 15.0):
 
 
 @linked
+def test_a_wall_on_the_head_of_its_remains(site, tmp_path):
+    """In the background, through the tools: the solid is closed, has only what is missing, and covers nothing."""
+    with linked_studio(EXE, BMCP, site.manifest, tmp_path, site.folders, site.matrix, window=False) as (opened, session):
+        def done(tool, /, **arguments):
+            answer = session.run(tool, arguments)
+            assert "error" not in answer, answer
+            return answer
+
+        proxy = next(n for n, o in opened.objects().items() if o["props"].get("ppg_kind") == "proxy" and "2" in n)
+        low, high = opened.user("""
+            o = bpy.data.objects[name]
+            z = [(o.matrix_world @ v.co).z for v in o.data.vertices]
+            out = [min(z), max(z)]
+        """, name=proxy)
+        for faces in ("upright", "trace", "follow"):
+            done("build", tool="solid", arguments={"name": f"Alzata {faces}", "outline": proxy, "z": [low - 0.1, high + 2], "on": proxy, "faces": faces}, epoch="Età romana")
+            said = opened.user("""
+                import bmesh
+                o, b = bpy.data.objects[name], bmesh.new()
+                b.from_mesh(o.data)
+                z = [(o.matrix_world @ v.co).z for v in b.verts]
+                out = {"closed": all(e.is_manifold for e in b.edges), "volume": b.calc_volume(signed=True), "z": [min(z), max(z)], "mark": o.get("ppg_stands")}
+                b.free()
+            """, name=f"Alzata {faces}")
+            assert said["closed"] and said["volume"] > 1 and said["z"][1] == pytest.approx(high + 2, abs=1e-3) and said["z"][0] > high - 0.2, said
+            assert json.loads(said["mark"])["unit"] == proxy
+        told = done("recon_propose", name="Elevato", completes=["1.USM2"], epoch="Età romana", method="Alzato sui resti", objects=["Alzata upright"])
+        assert all(v["hidden"] <= 0.02 for v in told.get("hides", {}).values()) and not any("copre" in w for w in told.get("warnings", [])), told
+
+
+@linked
 def test_the_assistant_builds_proposes_and_it_comes_back(live, site):
     """Step 1 of the plan."""
     seen = live.done("scene")

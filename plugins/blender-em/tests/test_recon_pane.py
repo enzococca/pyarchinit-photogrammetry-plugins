@@ -1775,3 +1775,84 @@ def test_a_look_alone_is_taken(pane):
     assert report["looks"] == ["USVs1"] and pane.proxies()["USVs1"]["look"]["epoch"] == "Età romana"
     pane.section.refresh()
     assert pane.card(key).row.baked and "aspetto per il sito" in said(pane.card(key))
+
+
+def test_all_that_are_ready_are_accepted_together_and_baked_once(pane, monkeypatch):
+    from ppg_blender_em import recon_aspect, site_look
+
+    pane.opened()
+    first = pane.propose("Muro")
+    pane.section.refresh()
+    assert pane.section.b_all.isHidden()  # one alone has its own button
+    second, third = pane.propose("Scala"), pane.propose("Tetto", epoch=None)  # the epoch of the third is still to be chosen
+    recon_aspect.set_aspect(pane.plugin.folders(pane.chunk), recon_aspect.REALISTIC)
+    pane.section.refresh()
+    assert not pane.section.b_all.isHidden() and "2" in pane.section.b_all.text()
+    baked, alone = [], []
+    monkeypatch.setattr(site_look, "ask_bake", lambda *a, **k: alone.append(a))
+    monkeypatch.setattr(pane.steps, "bake_looks", lambda keys, check=None, now=None: baked.append((keys, {*pane.proxies()})) or {"baked": keys, "refused": {}})
+    pane.answer = False
+    pane.section.b_all.click()
+    pane.settle()
+    assert not pane.card(first).row.accepted
+    pane.answer = True
+    pane.section.b_all.click()
+    pane.settle()
+    assert pane.card(first).row.accepted and pane.card(second).row.accepted and not pane.card(third).row.accepted
+    assert not alone and len(baked) == 1 and {*baked[0][0]} == {first, second}
+    assert baked[0][1] >= {"USVs1", "USVs2"}  # their proxies are in the chunk by then
+    assert pane.section.b_all.isHidden()
+
+
+def test_one_that_cannot_be_accepted_does_not_stop_the_others(pane):
+    pane.opened()
+    pane.propose("Muro")
+    pane.propose("Scala")
+    pane.blender.hidden = {"Muro"}
+    pane.section.refresh()
+    pane.section.b_all.click()
+    pane.settle()
+    assert len(pane.proxies()) >= 1 and pane.messages[-1][0] == "warning" and "Non tutto" in pane.messages[-1][1]
+
+
+def _many(pane, monkeypatch, second):
+    """Three ready hypotheses accepted together, ``second`` done in place of the delivery of the second one; the looks that were asked for."""
+    from ppg_blender_em import recon_aspect
+
+    pane.opened()
+    keys = [pane.propose(name) for name in ("Muro", "Scala", "Tetto")]
+    recon_aspect.set_aspect(pane.plugin.folders(pane.chunk), recon_aspect.REALISTIC)
+    pane.section.refresh()
+    baked, deliver, calls = [], pane.steps.deliver, []
+    monkeypatch.setattr(pane.steps, "bake_looks", lambda keys, check=None, now=None: baked.append(keys) or {"baked": keys, "refused": {}})
+
+    def delivered(key, **more):
+        calls.append(key)
+        return second() if len(calls) == 2 else deliver(key, **more)
+
+    monkeypatch.setattr(pane.steps, "deliver", delivered)
+    pane.section.b_all.click()
+    pane.settle()
+    return keys, baked
+
+
+def test_given_up_while_one_is_delivered_says_how_far_it_got_and_bakes_nothing(pane, monkeypatch):
+    from pyarchinit_photogrammetry.core.progress import Cancelled
+
+    def given_up():
+        raise Cancelled("stop")
+
+    keys, baked = _many(pane, monkeypatch, given_up)
+    assert [pane.card(k).row.accepted for k in keys].count(True) == 2 and not baked
+    kind, text = pane.messages[-1]
+    assert kind == "warning" and "accettate 2 di 3" in text and "Riprova" in text
+
+
+def test_an_error_on_one_does_not_stop_the_others_and_is_said_by_its_name(pane, monkeypatch):
+    def full():
+        raise OSError("no space left")
+
+    keys, baked = _many(pane, monkeypatch, full)
+    assert all(pane.card(k).row.accepted for k in keys) and len(pane.proxies()) >= 2
+    assert any(kind == "warning" and "OSError" in text and "Non tutto" in text for kind, text in pane.messages)
+    assert len(baked) == 1

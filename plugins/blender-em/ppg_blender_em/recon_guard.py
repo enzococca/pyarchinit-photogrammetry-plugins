@@ -27,7 +27,7 @@ import numpy as np
 import shapely
 from shapely.geometry import MultiPoint, MultiPolygon, Polygon
 
-from . import recon_batter, recon_regular, recon_shapes
+from . import recon_batter, recon_head, recon_regular, recon_shapes
 from .texts import lang, t
 from .texts import number as written
 
@@ -36,6 +36,8 @@ LIVE = ("PPG Proxy", "PPG Rilievo", "PPG Camere")  # COLLECTIONS of blender_live
 ILLUSTRATIVE = "illustrative"  # custom property of the objects of the context
 LINK = "ppg_"  # the custom properties by which the live link knows its objects, and these tools their own
 AXIS = "ppg_axis"  # on a solid that goes on from remains that lean, upright or as they do, or that leans: see leaning_axis
+AMISS = 0.25  # of the volume that is missing on its plan: a solid on the remains that is further from it is told
+STANDS = "ppg_stands"  # on a solid that stands on the head of the remains of a unit: see standing_on
 REGULAR = "ppg_regular"  # on a solid whose plan was made regular, or was not because too much of it would move: see _Judge.even
 ASPECT = "PPG aspetto "  # the materials of the two looks (blender_look.py): the plugin's, not of the assistant
 SHOWS = "ppg_shows"  # on an empty that instances a collection, with its name: what it shows a second time, it could show tilted
@@ -501,6 +503,8 @@ _CURVES = {"ring": {"centre": _FLAT, **_TURN}, "arch": {"centre": VEC3, "along":
 _OVAL = {"centre": _FLAT, "axes": said(_list(_number(0.001), 2, 2), "[semiasse lungo l'azimut, semiasse di traverso] in metri",
                                        "[semi-axis along the azimuth, semi-axis across] in metres"),
          "azimuth": NUM, "thickness": _number(0.001)}
+_PATH = {"points": said(_list(_FLAT, 2, 1000), "un elenco di almeno due [x, y]", "a list of at least two [x, y]"), "thickness": _number(0.001),
+         "closed": said(_bool, "true o false", "true or false")}
 _TOP = {"along": said(_list(VEC3, 2, 2), "due punti [[x, y, z], [x, y, z]]", "two points [[x, y, z], [x, y, z]]"),
         "plane": said(_list(VEC3, 3, 3), "tre punti [[x, y, z], [x, y, z], [x, y, z]]", "three points [[x, y, z], [x, y, z], [x, y, z]]"),
         "over": NAMES, "offset": NUM, "spacing": _number(0.05, 50)}
@@ -510,7 +514,8 @@ _BATTER = said(lambda v: _LEAN(v) or _list(_LEAN, 2, 2)(v), "i gradi dalla verti
                "the degrees from the vertical of the outer faces, or [outer, inner], from -60 to 60")
 _TILT = _ANY  # the user's, never the model's: see _Judge.aside
 # the shapes of the plugin, made of an object and its mesh: what takes the model many tries to list corner by corner
-SHAPES = {"solid": {"name": _ANY, "outline": _OUTLINE, "ring": _ANY, "arch": _ANY, "oval": _ANY, "top": _ANY, "z": said(_list(NUM, 2, 2), "[base, sommità]", "[bottom, top]"), "batter": _BATTER,
+SHAPES = {"solid": {"name": _ANY, "outline": _OUTLINE, "ring": _ANY, "arch": _ANY, "oval": _ANY, "path": _ANY, "on": said(_text, "il nome del proxy di un'unità", "the name of the proxy of a unit"),
+                    "faces": said(lambda v: v in ("upright", "trace", "follow"), "upright, trace o follow", "upright, trace or follow"), "top": _ANY, "z": said(_list(NUM, 2, 2), "[base, sommità]", "[bottom, top]"), "batter": _BATTER,
                     "lean": _TILT, "regular": said(_bool, "true o false", "true or false")},
           "surface": {"name": _ANY, "outline": _OUTLINE, "offset": NUM, "over": NAMES, "spacing": _number(0.01, 10)}}
 _SURFACE = {"base_color": COLOR, "metallic": UNIT, "roughness": UNIT, "emission": COLOR, "emission_strength": _number(0, 1000),
@@ -742,6 +747,68 @@ def an_axis(mark) -> bool:
         all(isinstance(v := mark.get(k), (int, float)) and not isinstance(v, bool) and math.isfinite(v) for k in ("degrees", "towards", "since", *(["least"] if "least" in mark else [])))
 
 
+def _thick(mark: dict) -> str:
+    """In words, the thickness of a wall traced on both its faces, and for how long its inner one is not preserved."""
+    thick = mark.get("thick_m")
+    said_ = t(", spessore {0} m (minimo / mediana / massimo)", ", thickness {0} m (least / median / most)").format(" / ".join(written(v, 2) for v in thick)) if thick else ""
+    if mark.get("joined_m", [0])[0] >= 0.5:
+        said_ += t(", faccia interna non letta, e raccordata, per {0} m su {1}", ", its inner face not read, and joined, along {0} m of {1}").format(
+            written(mark["joined_m"][0], 1), written(mark["joined_m"][1], 1))
+    if mark.get("fallen_m", 0) >= 0.5:
+        said_ += t(", una delle facce caduta per {0} m, rimessa alla distanza dall'altra che ha accanto", ", one of its faces fallen along {0} m, put back as far from the other as it is beside it").format(
+            written(mark["fallen_m"], 1))
+    return said_
+
+
+def amiss(mark: dict) -> str:
+    """The warning on a solid whose volume is far from that of its plan up to its top, "" when it is not."""
+    return t("ATTENZIONE: il solido è di {0} m³, ma sulla sua pianta, dalla testa dei resti alla sommità, ne mancano {1}: o la pianta data non è quella dei resti (più larga, o spostata), o il solido è sbagliato. Guardalo in Blender prima di accettarlo",
+             "WARNING: the solid is of {0} m³, but on its plan, from the head of the remains to the top, {1} are missing: either the plan given is not that of the remains (wider, or moved), or the solid is wrong. Look at it in Blender before accepting it").format(
+        *(written(v, 1) for v in mark["amiss_m3"])) if mark.get("amiss_m3") else ""
+
+
+def standing_on(mark: dict) -> str:
+    """In words, how a solid stands on the head of its remains."""
+    return _stands(mark) + (t("; dietro il paramento su cui è la pianta i resti sono più alti, fino a {0} m, rientrati di {1} cm: se quella è una faccia vera, disegna la pianta su di essa",
+                              "; behind the facing the plan is on, the remains stand higher by up to {0} m, set back {1} cm: if that is a true face, draw the plan on it").format(
+        written(mark["behind_m"][0], 1), written(100 * mark["behind_m"][1], 0)) if mark.get("behind_m") else "") + (f". {said_}" if (said_ := amiss(mark)) else "")
+
+
+def _stands(mark: dict) -> str:
+    """:func:`standing_on`, without what is to be looked at."""
+    said_ = t("Poggia sulla testa dei resti di {0}, letta {1}: facce conservate seguite per il {2}% del contorno, luce al piede {3} cm, incastro {4} cm (95% / massimo)",
+             "It stands on the head of the remains of {0}, read {1}: preserved faces followed along {2}% of the outline, gap at the foot {3} cm, sunk {4} cm (95% / most)").format(
+        mark["unit"], t("dal rilievo", "from the survey") if mark.get("source") == "survey" else t("dal proxy", "from the proxy"), written(100 * mark["found"], 0),
+        *(" / ".join(written(100 * mark[k], 0) for k in (f"{what}_m", f"{what}_most_m") if k in mark) for what in ("gap", "overlap")))
+    if not mark.get("upright"):
+        return said_
+    cm = lambda values: " / ".join(written(100 * v, 0) for v in values)  # noqa: E731
+    if mark.get("traced_m") is not None:
+        said_ += t("; pianta ricalcata sul bordo conservato, spostata al più di {0} cm da quella data{1}",
+                   "; plan traced on the preserved edge, moved by {0} cm at most from the one given{1}").format(written(100 * mark["traced_m"], 0), _thick(mark))
+    return said_ + t("; facce verticali: risega dei resti in vista {0} cm, sporgenza sui resti {1} cm (mediana / 95% / massimo), pianta rientrata al più di {2} cm per non sporgere",
+                     "; upright faces: ledge of the remains in sight {0} cm, overhang {1} cm (median / 95% / most), plan brought in by {2} cm at most so as not to hang").format(
+        cm(mark["ledge_m"]), cm(mark["hang_m"]), written(100 * mark["into_m"], 0))
+
+
+def a_standing(mark) -> bool:
+    """Whether ``mark`` is one that :func:`standing_on` reads."""
+    if not isinstance(mark, dict) or not isinstance(mark.get("unit"), str):
+        return False
+    numbers = [mark.get(k) for k in ("found", "gap_m", "overlap_m")] + [mark[k] for k in ("gap_most_m", "overlap_most_m", "fallen_m") if k in mark]
+    for k, size in (("thick_m", 3), ("joined_m", 2), ("behind_m", 2), ("amiss_m3", 2)):
+        if k in mark:
+            if not isinstance(mark[k], list) or len(mark[k]) != size:
+                return False
+            numbers += mark[k]
+    if mark.get("upright"):
+        three = [mark.get(k) for k in ("ledge_m", "hang_m")]
+        if not all(isinstance(v, list) and len(v) == 3 for v in three):
+            return False
+        numbers += [mark.get("into_m"), *three[0], *three[1], *([mark["traced_m"]] if "traced_m" in mark else [])]
+    return all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in numbers)
+
+
 def _lower(text: str) -> str:
     return text[:1].lower() + text[1:]
 
@@ -749,7 +816,9 @@ def _lower(text: str) -> str:
 class _Judge:
     def __init__(self, scene: dict, into: str | None, outline: Callable[[str, float | None], tuple] | None = None,
                  axis: Callable[[str], recon_batter.Lean | None] | None = None, allowed: Callable[[str, str], bool] | None = None,
-                 below: Callable[[Polygon, float], str | None] | None = None, ground: Callable[[list[str], np.ndarray], np.ndarray] | None = None):
+                 below: Callable[[Polygon, float], str | None] | None = None, ground: Callable[[list[str], np.ndarray], np.ndarray] | None = None,
+                 head: Callable[[str, tuple], tuple] | None = None):
+        self.head = head
         self.outline, self.axis, self.allowed, self.stands = outline, axis or (lambda name: None), allowed or (lambda what, unit: False), below or (lambda plan, z: None)
         self.ground = ground
         scene = copy.deepcopy(scene)
@@ -764,6 +833,7 @@ class _Judge:
         self.evened: dict[tuple, recon_regular.Found | recon_regular.Irregular] = {}  # a batch may build many solids on one plan
         self.off: dict | None = None  # what was done to the plan of the solid being made: see :meth:`even`
         self.stood: dict | None = None  # and how its axis stands: see :meth:`aside`
+        self.rests: dict | None = None  # and how it stands on its remains: see :meth:`standing`
 
     # -- names ---------------------------------------------------------------------------------
 
@@ -891,7 +961,7 @@ class _Judge:
                                   "collections": [place], "props": {}, "faces": 0, "size": None, **more}
         self.plan.names.append(name)
         # a copy stands as the solid it is of, and is as little to be tilted; that of an instance shows the same collection
-        links = [k for k in o["props"] if k.startswith(LINK) and k not in (AXIS, SHOWS)]
+        links = [k for k in o["props"] if k.startswith(LINK) and k not in (AXIS, STANDS, SHOWS)]
         marks = {**({"unset": links} if links else {}), **({"props": {ILLUSTRATIVE: True}} if context else {})}
         if marks:
             self.after.append({"op": "object", "args": {"action": "custom_props", "objects": [name], **marks}})
@@ -1004,13 +1074,13 @@ class _Judge:
         take the change away, and are no longer offered. ``moved``: nor is the plan where its mark says."""
         for name in names:
             props = self.objects[name].get("props") or {}
-            gone = [k for k in ((CALL, REGULAR) if moved else (CALL,)) if k in props]
+            gone = [k for k in ((CALL, REGULAR, STANDS) if moved else (CALL,)) if k in props]
             if not gone:
                 continue
             for key in gone:
                 del props[key]
             self.after.append({"op": "object", "args": {"action": "custom_props", "objects": [name], "unset": gone}})
-            plan = t("né dice più quanto la pianta dista dai resti", "nor does it say how far the plan is from the remains") if REGULAR in gone else ""
+            plan = t("né dice più quanto la pianta dista dai resti", "nor does it say how far the plan is from the remains") if {REGULAR, STANDS} & {*gone} else ""
             self.plan.notes.append(t("«{0}» è stato cambiato dopo essere stato alzato: la sua scheda non offre più i pulsanti che lo rifarebbero com'era, togliendo la modifica{1}. "
                                      "Se l'utente vuole che segua i resti, o la pianta regolare, va tolto e rifatto con solid, e poi cambiato di nuovo. Dillo all'utente",
                                      "'{0}' was changed after it was raised: its card no longer offers the buttons that would make it again as it was, undoing the change{1}. "
@@ -1039,14 +1109,14 @@ class _Judge:
             self.after = []
             args = getattr(self, "do_" + op)(args)
             self.plan.steps += [{"op": op, "args": args, **({"step": number} if k == told else {})}, *self.after]
-        if tool in SHAPES and (kept := {k: json.dumps(v) for k, v in ((REGULAR, self.off), (AXIS, self.stood)) if v}):
+        if tool in SHAPES and (kept := {k: json.dumps(v) for k, v in ((REGULAR, self.off), (AXIS, self.stood), (STANDS, self.rests)) if v}):
             left = self.stood and to_follow(self.stood) or self.off and to_even(self.off)  # for the user to choose: the card makes it again with that
             kept |= {CALL: json.dumps({"tool": tool, "arguments": arguments})} if left else {}
             self.plan.steps.append({"op": "object", "args": {"action": "custom_props", "objects": [arguments["name"]], "props": kept}})
             self.objects[arguments["name"]]["props"].update(kept)  # the steps that follow find it marked, as the next build will
             for place in self.objects[arguments["name"]].get("collections", ()):
                 self.enters([arguments["name"]], place)
-        self.off = self.stood = None
+        self.off = self.stood = self.rests = None
 
     # -- shapes --------------------------------------------------------------------------------
 
@@ -1139,9 +1209,9 @@ class _Judge:
                 fields(args, SHAPES["solid"], "solid")
         batter = args.get("batter", 0)
         batter = tuple(batter) if isinstance(batter, list) else (batter, 0)
-        given = [k for k in ("outline", "ring", "arch", "oval") if k in args]
+        given = [k for k in ("outline", "ring", "arch", "oval", "path") if k in args]
         if len(given) != 1:
-            raise Refused(t("solid: serve uno solo tra outline, ring, oval e arch", "solid: exactly one of outline, ring, oval and arch is needed"))
+            raise Refused(t("solid: serve uno solo tra outline, ring, oval, path e arch", "solid: exactly one of outline, ring, oval, path and arch is needed"))
         curve, z = given[0], args.get("z")
         top = self.top_of(args, curve, batter)
         if curve == "arch":
@@ -1157,10 +1227,21 @@ class _Judge:
                          "solid: a solid of less than 1 mm is not made: check the measures, they are in metres"))
         if z is not None and z[1] - z[0] < recon_shapes.MIN - 1e-9:
             raise thin
-        if curve in ("outline", "oval"):
-            flat, at = self.flat(args["outline"], "solid", z[0], args) if curve == "outline" else (self.oval(args["oval"]), None)
+        if "on" in args and (curve == "arch" or any(batter) or args.get("lean")):
+            raise Refused(t("solid: «on» è dei muri diritti (outline, ring, oval, path), senza «batter» né «lean»; per facce che partono da quelle conservate e poi vanno alla pianta, faces: \"follow\"",
+                            "solid: 'on' is for upright walls (outline, ring, oval, path), without 'batter' or 'lean'; for faces that begin on the preserved ones and then go to the plan, faces: \"follow\""))
+        if "faces" in args and "on" not in args:
+            raise Refused(t("solid: «faces» dice come vanno le facce di un muro che poggia sui resti: serve anche «on»",
+                            "solid: 'faces' says how the faces of a wall that stands on its remains go: it needs 'on' too"))
+        if "on" in args and top:
+            raise Refused(t("solid: «on» e «top» non vanno insieme: la sommità di un muro che poggia sui resti è in piano; ciò che sale o scende fallo come un altro solido, sopra",
+                            "solid: 'on' and 'top' do not go together: a wall that stands on its remains has a level top; what rises or falls is another solid, above it"))
+        if curve in ("outline", "oval", "path"):
+            flat, at = self.flat(args["outline"], "solid", z[0], args) if curve == "outline" else (self.oval(args["oval"]) if curve == "oval" else self.path(args["path"]), None)
             if not recon_shapes.thick(flat):
                 raise thin
+            if "on" in args:
+                return self.walls(args.get("name"), self.standing(args, flat, z))
             flat = self.dense(flat, args) if top else flat
             shape = self.topped(args, recon_shapes.prism(*self.leaning(args, flat, z, at, batter)), z, top)
             return self.walls(args.get("name"), self.aside(args, shape, z[0] if at is None else at))
@@ -1177,6 +1258,8 @@ class _Judge:
             raise Refused(t("{0}: da «from» a «to» vanno al più 360 gradi", "{0}: from 'from' to 'to' are at most 360 degrees").format(what))
         if min(outer - inner, math.radians(end - start) * outer) < recon_shapes.MIN - 1e-9:
             raise thin
+        if curve == "ring" and "on" in args:
+            return self.walls(args.get("name"), self.standing(args, recon_shapes.turned(given["centre"], inner, outer, start, end), z))
         if curve == "ring":
             if any(batter):
                 self.stops(recon_shapes.rises(inner, outer, start, end, batter), z)
@@ -1200,6 +1283,86 @@ class _Judge:
                             "solid oval: 'thickness' (that of the wall) must be less than the short semi-axis; without it the oval is full"))
         return recon_shapes.tidy(recon_shapes.oval(given["centre"], given["axes"], given["azimuth"], given.get("thickness")))
 
+    @staticmethod
+    def path(given) -> Polygon:
+        """The plan of a wall along a ``path``: its points are those of the middle of it."""
+        given = fields(given if isinstance(given, dict) else {}, _PATH, "solid path")
+        for key in ("points", "thickness"):
+            if key not in given:
+                raise Refused(t("solid path: manca «{0}»", "solid path: '{0}' is missing").format(key))
+        plan = recon_shapes.along(given["points"], given["thickness"], given.get("closed", False))
+        if plan is None:
+            raise Refused(t("solid path: il muro si incrocia o non ha area: dai i punti dell'asse in ordine, e un altro muro dove si incontrano",
+                            "solid path: the wall crosses itself or has no area: give the points of its middle in order, and another wall where they meet"))
+        return recon_shapes.tidy(plan)
+
+    def standing(self, args: dict, flat, z: list):
+        """The solid on the plan ``flat`` that stands on the head of the remains of the unit ``on``: see :func:`.recon_head.standing`. The foot of
+        ``z`` is the lowest it goes where the wall is gone."""
+        name, unit, upright, trace = args.get("name"), args["on"], args.get("faces", "upright") != "follow", args.get("faces") == "trace"
+        if self.head is None:
+            raise Refused(t("solid on: la testa dei resti di «{0}» non si legge", "solid on: the head of the remains of '{0}' cannot be read").format(unit[:80]))
+        reach = recon_head.REACH + 0.5
+        x0, y0, x1, y1 = flat.bounds
+        head, source = self.head(unit, (x0 - reach, y0 - reach, x1 + reach, y1 + reach), recon_head.plant(flat))
+        if isinstance(args.get("outline"), str) and not (self.off and self.off["made"]):  # the plan of a proxy goes round its cells
+            flat = recon_shapes.tidy(flat.simplify(0.1))
+        parts = [p for p in shapely.get_parts(flat) if recon_shapes.thick(p)]
+        whole, shape, joints, high, moved = sum(p.length for p in parts), ([], []), [], 0, 0.0
+        traces, built, due = [], 0.0, 0.0
+        for part in parts:
+            near = 0.3 if isinstance(args.get("outline"), str) else recon_head.REACH  # drawn on the remains, it is near their faces
+            try:
+                if trace:
+                    given, told = part, {}
+                    part = recon_head.followed(part, head, near, told)
+                    traces.append(told)
+                    moved, near = max(moved, shapely.hausdorff_distance(given.exterior, part.exterior, densify=0.05)), min(near, recon_head.TRACED)
+                made, joint, _ = recon_head.standing(part, z[1], head, z[0], most=max(1500, int(recon_head.FACES * part.length / whole)), reach=near, upright=upright, hold=trace)
+            except recon_head.Covered:
+                high += 1
+                continue
+            except ValueError as exc:
+                raise Refused(t("solid on: su questi resti la pianta data non si chiude: i bordi conservati si incontrano. Dai un muro più spesso o una pianta più vicina ai resti",
+                                "solid on: on these remains the plan given does not close: the preserved edges meet. Give a thicker wall, or a plan nearer to the remains")) from exc
+            shape[1].extend([a + len(shape[0]) for a in face] for face in made[1])
+            shape[0].extend(made[0])
+            joints.append((part.length, joint))
+            built, due = built + recon_head.volume(made), due + recon_head.lacking(part, head, z[1], z[0])
+        if not joints:
+            raise Refused(t("solid on: i resti di «{0}» arrivano già a z = {1:g} o più: non manca nulla sopra", "solid on: the remains of '{0}' are already as high as z = {1:g} or more: nothing is missing above")
+                          .format(unit[:80], z[1]))
+        of = sum(n for n, _ in joints)
+        self.rests = {"unit": unit, "source": source, "found": round(sum(n * j.found for n, j in joints) / of, 3), "gap_m": max(j.gap[0] for _, j in joints),
+                      "overlap_m": max(j.overlap[0] for _, j in joints), "gap_most_m": max(j.gap[1] for _, j in joints),
+                      "overlap_most_m": max(j.overlap[1] for _, j in joints), "aside_m": max(j.aside[0] for _, j in joints), "step_m": max(j.step for _, j in joints), "upright": upright}
+        if upright:  # the middle one by the length of each part, the others the worst
+            self.rests |= {f"{k}_m": [round(sum(n * getattr(j, k)[0] for n, j in joints) / of, 4), *(max(getattr(j, k)[q] for _, j in joints) for q in (1, 2))] for k in ("ledge", "hang")}
+            self.rests["into_m"] = max(j.into for _, j in joints)
+            if behind := [j.behind for _, j in joints if j.behind]:
+                self.rests["behind_m"] = list(max(behind))
+        if abs(built - due) > max(AMISS * due, 0.3):
+            self.rests["amiss_m3"] = [round(built, 1), round(due, 1)]
+        if trace:
+            self.rests["traced_m"] = round(moved, 3)
+            if thick := [w["thick"] for w in traces if w["thick"]]:
+                self.rests["thick_m"] = [f(w[k] for w in thick) for k, f in enumerate((min, lambda x: sorted(x)[len(thick) // 2], max))]
+            self.rests["fallen_m"] = round(sum(w["fallen"] for w in traces), 1)
+            self.rests["joined_m"] = [round(sum(w[k] for w in traces), 1) for k in ("joined", "of")]
+        self.stood = None
+        said_ = [_lower(standing_on(self.rests))]
+        if self.rests["found"] < 0.1:
+            said_.append(t("quasi nessuna faccia conservata sotto il contorno: o il muro lì è scomparso, o la pianta è in un altro posto, e allora copre ciò che esiste. Controlla",
+                           "hardly any preserved face under the outline: either the wall is gone there, or the plan is in another place, and then covers what exists. Check it"))
+        short, floats = sum(j.short for _, j in joints), sum(j.floats for _, j in joints)
+        if high or short > 0.5:
+            said_.append(t("i resti arrivano alla sommità data, o la superano, per {0} m del contorno", "the remains reach the top given, or pass it, along {0} m of the outline").format(written(short, 1))
+                         + (t(" e {0} tratti interi non sono stati fatti", " and {0} whole stretches were not made").format(high) if high else ""))
+        if floats > 0.5:
+            said_.append(t("per {0} m la base data è sopra il terreno e il muro resta sospeso: abbassala", "along {0} m the bottom given is above the ground and the wall hangs: lower it").format(written(floats, 1)))
+        self.plan.notes.append(t("«{0}»: {1}. Dillo all'utente", "'{0}': {1}. Tell the user").format(name, "; ".join(said_)))
+        return shape
+
     def top_of(self, args: dict, curve: str, batter: tuple) -> dict | None:
         """The ``top`` of a solid, checked: None for a level one."""
         if "top" not in args:
@@ -1214,7 +1377,7 @@ class _Judge:
         if {"offset", "spacing"} & {*top} and "over" not in top:
             raise Refused(t("solid top: «offset» e «spacing» vanno con «over»", "solid top: 'offset' and 'spacing' go with 'over'"))
         if curve == "arch":
-            raise Refused(t("solid arch: «top» è dei muri (outline, ring, oval)", "solid arch: 'top' is for walls (outline, ring, oval)"))
+            raise Refused(t("solid arch: «top» è dei muri (outline, ring, oval, path)", "solid arch: 'top' is for walls (outline, ring, oval, path)"))
         if args.get("lean"):
             raise Refused(t("solid: «top» e «lean» non vanno insieme: un solido che segue l'asse dei resti ha la sommità in piano",
                             "solid: 'top' and 'lean' do not go together: a solid that follows the axis of the remains has a level top"))
@@ -1600,7 +1763,7 @@ class _Judge:
         self.same_kind(args["objects"], self.place(args))
         self.kept(args["objects"], "non se ne spargono copie, che starebbero ognuna a suo modo: duplicalo", "no copies of it are scattered, each of which would stand its own way: duplicate it")
         for name in args["objects"]:
-            if {REGULAR, CALL} & {*(self.objects[name].get("props") or {})}:  # each copy would bear the call of the first, and its button would put them all in its place
+            if {REGULAR, STANDS, CALL} & {*(self.objects[name].get("props") or {})}:  # each copy would bear the call of the first, and its button would put them all in its place
                 raise Refused(t("«{0}» è un solido alzato sui resti, e non se ne spargono copie: duplicalo", "'{0}' is a solid raised on the remains, and no copies of it are scattered: duplicate it").format(name))
         each = max(self.objects[n].get("faces", 0) for n in args["objects"])
         self.added += int(each * args.get("count", 20) * (1 if args.get("linked") is False else 0.1))  # linked copies share the mesh
@@ -1788,12 +1951,14 @@ class _Judge:
 
 def judge(tool: str, arguments: dict, scene: dict, into: str | None = None, outline: Callable[[str, float | None], tuple] | None = None,
           axis: Callable[[str], recon_batter.Lean | None] | None = None, allowed: Callable[[str, str], bool] | None = None,
-          below: Callable[[Polygon, float], str | None] | None = None, ground: Callable[[list[str], np.ndarray], np.ndarray] | None = None) -> Plan:
+          below: Callable[[Polygon, float], str | None] | None = None, ground: Callable[[list[str], np.ndarray], np.ndarray] | None = None,
+          head: Callable[[str, tuple], tuple] | None = None) -> Plan:
     """The steps a build may send, or :class:`Refused`. ``into``: the collection of the objects that name none;
     ``outline`` and ``axis``: give the plan of the unit whose proxy is named, and how it leans; ``allowed``: whether the user wants what is
     theirs to decide, "regular" or "lean", of a unit; ``below``: the unit a solid with that plan at that height stands on; ``ground``: the
-    heights of objects at points (x, y), NaN where they have nothing, for a top that follows them."""
-    judge_ = _Judge(scene if isinstance(scene, dict) else {}, into, outline, axis, allowed, below, ground)
+    heights of objects at points (x, y), NaN where they have nothing, for a top that follows them; ``head``: the highest surface of the
+    survey about a unit within (x0, y0, x1, y1), a :class:`.recon_head.Head`, and whether it is of the "survey" or of the "proxy"."""
+    judge_ = _Judge(scene if isinstance(scene, dict) else {}, into, outline, axis, allowed, below, ground, head)
     if tool != "batch":
         judge_.step(tool, arguments)
         return judge_.plan
@@ -1826,6 +1991,6 @@ def guard(server_tool: str, arguments: dict, scene: dict) -> str | None:
     return None
 
 
-__all__ = ["RECON", "CONTEXT", "CALL", "LINK", "LOOK", "MEASURE", "MODIFIERS", "Plan", "Refused", "USER", "a_regularity", "absent", "an_axis", "compass", "even_button",
+__all__ = ["RECON", "CONTEXT", "CALL", "LINK", "LOOK", "MEASURE", "MODIFIERS", "Plan", "Refused", "USER", "a_regularity", "a_standing", "absent", "an_axis", "compass", "even_button",
            "fields", "follow_button", "guard", "inspected", "judge", "leaning_axis", "leaning_by", "marked", "regularity", "matches", "meant", "read_scene", "reserved",
-           "said", "tidy", "to_even", "to_follow", "with_shapes"]
+           "STANDS", "amiss", "said", "standing_on", "tidy", "to_even", "to_follow", "with_shapes"]

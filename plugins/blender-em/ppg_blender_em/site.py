@@ -3,17 +3,20 @@
 Since program 2.1.0 (site hook 3) a plugin can group the stratigraphic units of a chunk; the site colours their
 volumes by group and gives a switch per group. The groups here are the epochs of the em.json paired with the chunk
 (each unit in the group of its ``has_first_epoch``; the hypotheses of an epoch in a group of their own, never among the
-units that were dug). Only names, colours and unit numbers are given: nothing of the
+units that were dug). Since site hook 4 it also says what the hypotheses are called. Only names, colours and unit numbers are given: nothing of the
 Blender scene (its manifest, paths, reference system or shift) reaches the site.
 """
 from __future__ import annotations
 
 import re
+from types import SimpleNamespace
 
 from .emjson import is_hypothesis
+from .recon_private import plain_name, plain_words
 
 _COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
 TITLE = {"it": "Epoche", "en": "Epochs"}
+KIN = {"completes": ("Completa", "Completes"), "rests_on": ("Poggia su", "Rests on")}
 GUESSED = {"it": "ipotesi", "en": "hypotheses"}
 
 
@@ -77,3 +80,47 @@ def unit_groups(matrix) -> list[dict]:
                 group["colour"] = e.color.strip()
             groups.append(group)
     return [{"kind": "unit_groups", "id": "epochs", "title": dict(TITLE), "groups": groups}]
+
+
+def unit_names(matrix, document=None, withheld: list | None = None) -> list[dict]:
+    """The ``unit_names`` contribution of a matrix (site hook 4): what each hypothesis is called in the list of the 3D view - its definition,
+    as the user accepted it - and its family, the unit it completes or rests on by its type and number only: what that unit is belongs to its record, which the
+    site may not publish, and a plugin is not told. Units dug are left to their records. A name with that of a person of ``document``, a folder or a position is not
+    given at all; ``withheld``, when given, has the unit put in. ``[]`` without hypotheses."""
+    if matrix is None:
+        return []
+    # the people only: a tower of a project in the folder «Torre» keeps its name
+    document = SimpleNamespace(meta={}, path=None, chunks=list(getattr(document, "chunks", None) or []))
+
+    def said(text, site: str) -> str:
+        text = " ".join(str(text or "").split())
+        return text if text and plain_name(text) == text and plain_words(text, document, sites=(site,)) == text else ""
+
+    units = []
+    for unit in matrix.units:
+        named = _unit(unit) if is_hypothesis(unit) else None
+        if named is None:
+            continue
+        site = str(unit.data.get("sito") or "").strip()
+        words = unit.data.get("d_interpretativa")
+        title = {k: s for k in ("it", "en") if (s := said(words.get(k), site))} if isinstance(words, dict) else said(words, site)
+        if title:
+            named["title"] = title
+        if withheld is not None and (any(str(words.get(k) or "").strip() and k not in (title or ()) for k in ("it", "en")) if isinstance(words, dict) else str(words or "").strip() and not title):
+            withheld.append(f"{named['tipo']} {named['us']}")
+        for key, (it, en) in KIN.items():
+            first = next((r for r in unit.data.get(key) or [] if isinstance(r, dict)), None)
+            of = first and (matrix.unit(str(first.get("id"))) or matrix.named(str(first.get("name"))))
+            if not of or not of.us:
+                continue
+            what = f"{of.tipo or 'US'} {of.us}"
+            named["family"] = {"it": f"{it} {what}", "en": f"{en} {what}"}
+            break
+        if "title" in named or "family" in named:
+            units.append((named, site))
+    # the site only where two have the number: the program knows that of a unit by its polygon, which a hypothesis does not have, or by the project
+    places: dict[tuple, set] = {}
+    for named, site in units:
+        places.setdefault((named["tipo"], named["us"], named.get("area")), set()).add(site)
+    units = [{**named, "sito": site} if site and len(places[named["tipo"], named["us"], named.get("area")]) > 1 else named for named, site in units]
+    return [{"kind": "unit_names", "id": "em", "units": units}] if units else []

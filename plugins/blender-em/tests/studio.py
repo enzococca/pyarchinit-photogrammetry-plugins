@@ -134,9 +134,35 @@ class Studio:
         self._log.close()
 
 
+# in the background Blender has no loop of events: the extension answers from the sleeps of ours
+BRIDGE = """
+import glob, importlib.util, os, sys, time
+if "bmcp_bridge" not in sys.modules:
+    found = [p for end in ("so", "pyd") for p in glob.glob(os.environ["BLENDER_USER_EXTENSIONS"] + f"/**/bmcp_bridge*.{end}", recursive=True)]
+    spec = importlib.util.spec_from_file_location("bmcp_bridge", found[0])
+    sys.modules["bmcp_bridge"] = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sys.modules["bmcp_bridge"])
+bridge = sys.modules["bmcp_bridge"]
+bridge.start(headless=True)
+slept, state = time.sleep, {"in": False, "last": 0.0}
+def sleep(seconds):
+    if not state["in"]:
+        state["in"] = True
+        try:
+            bridge.tick()
+            if time.monotonic() - state["last"] > 0.5:
+                live["_tick"]()
+                state["last"] = time.monotonic()
+        finally:
+            state["in"] = False
+    slept(min(seconds, 0.005))
+time.sleep = sleep
+"""
+
+
 @contextlib.contextmanager
-def linked_studio(exe: str, bmcp: Path, manifest: Path, folder: Path, folders, matrix):
-    """A Blender with a window and the session of the assistant in it, as ``(studio, session)``. To be called after :func:`isolate`:
+def linked_studio(exe: str, bmcp: Path, manifest: Path, folder: Path, folders, matrix, window: bool = True):
+    """A Blender with a window, or without, and the session of the assistant in it, as ``(studio, session)``. To be called after :func:`isolate`:
     the extension is installed in the user folder of Blender, whichever that is."""
     from ppg_blender_em import recon_tools, server
     from ppg_blender_em.mcp_client import McpClient
@@ -144,8 +170,10 @@ def linked_studio(exe: str, bmcp: Path, manifest: Path, folder: Path, folders, m
     if not_isolated():
         raise RuntimeError("isolate() first: the extension would go into the Blender of the user")
     server._into_blender(bmcp, exe, lambda *a: None)
-    studio, client = Studio(exe, manifest, folder, window=True), None
+    studio, client = Studio(exe, manifest, folder, window=window), None
     try:
+        if not window:
+            studio.user(BRIDGE)
         client = McpClient(server.command(bmcp, studio.process.pid), server.environment())
         client.start()
         session = recon_tools.LiveSession(client, pid=studio.process.pid, folders=folders, matrix=matrix)

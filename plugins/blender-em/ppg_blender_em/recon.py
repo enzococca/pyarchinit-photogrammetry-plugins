@@ -41,7 +41,7 @@ from .build import LATER, _name
 from .build import SAME_TIME as SAME  # equals, bonded_to
 from .emjson import (FIRST_EPOCH, OVERLAY, EmJsonError, Epoch, Matrix, Unit, check_overlay, graph_sections, load, overlay_path,
                      read_or_set_aside)
-from .recon_guard import CONTEXT, Refused, a_regularity, an_axis
+from .recon_guard import CONTEXT, Refused, a_regularity, a_standing, an_axis
 from .recon_private import model_name, plain_name, plain_words
 from .scene import Folders
 from .texts import number, t
@@ -121,6 +121,8 @@ class Proposal:
     regular: list[dict] = field(default_factory=list)  # the uneven plans of the remains, made regular or left: see recon_guard.regularity
     look: str = ""  # what it is shown made of in the Realistico look (:mod:`.recon_aspect`); "": as it comes
     axis: list[dict] = field(default_factory=list)  # of remains that lean, followed or not: see recon_guard.leaning_axis
+    stands: list[dict] = field(default_factory=list)  # on the head of which remains, and how well: see recon_guard.standing_on
+    hides: dict = field(default_factory=dict)  # of the preserved faces of each unit, by its name, the share it covered when it was proposed: hidden, outside, inside
     built: dict = field(default_factory=dict)  # of its solids that a button can make again, [triangles, [x, y, z] of its size] when last made: a retouch by hand shows
 
     @property
@@ -186,12 +188,14 @@ def _proposal(row) -> Proposal:
     def named(value) -> bool:
         return isinstance(value, dict) and all(isinstance(value.get(k), str) for k in ("id", "name"))
 
-    for key, right in (("regular", a_regularity), ("axis", an_axis)):  # how its solids were raised: what is not understood is not said
+    for key, right in (("regular", a_regularity), ("axis", an_axis), ("stands", a_standing)):  # how its solids were raised: what is not understood is not said
         marks = getattr(p, key)
         kept = [m for m in marks if right(m)] if isinstance(marks, list) else []
         if kept != marks:
             log.warning("proposal %s: what its '%s' says is not understood, and is left out", p.id if isinstance(p.id, str) else "?", key)
             setattr(p, key, kept)
+    if not isinstance(p.hides, dict) or not all(isinstance(k, str) and isinstance(v, dict) and isinstance(v.get("hidden"), (int, float)) for k, v in p.hides.items()):
+        p.hides = {}
     if not isinstance(p.built, dict) or not all(isinstance(k, str) and isinstance(v, list) and len(v) == 2 for k, v in p.built.items()):
         p.built = {}  # nothing to tell a retouch by: the buttons are offered as before
     if not texts([p.id, p.name, p.node_type, p.state, p.node_id, p.unit, p.site, p.graph_id, p.overlay, p.request, p.method, p.provider,
@@ -647,7 +651,7 @@ def propose(given: dict, matrix: Matrix, folders: Folders, request: str = "", pr
                      later=bool(kept.get("later") if given.get("later") is None else given["later"]),
                      collections=list(given.get("collections") or []), approximate=bool(measures.get("approximate")),
                      unit=old[0].unit if old else "", doubts=list(given.get("doubts") or []), regular=list(given.get("regular") or []), axis=list(given.get("axis") or []),
-                     built=dict(given.get("built") or {}),
+                     stands=list(given.get("stands") or []), hides=dict(given.get("hides") or {}), built=dict(given.get("built") or {}),
                      look=look or given.get("look") or next((x.look for x in old if x.look), ""))
         _check(p)
         p.left = [n for n in dict.fromkeys(n for x in old for n in (*x.left, *x.objects)) if n not in mine and n not in deleted and
@@ -740,7 +744,7 @@ def reshaped(proposal: Proposal, folders: Folders, made: dict) -> Proposal:
             ledger.standing(p)
         if p is None or p.state != PROPOSED:
             raise ReconError(t("La proposta «{0}» non è più da decidere", "The proposal '{0}' is no longer to be decided").format(proposal.name))
-        p.regular, p.axis = list(made.get("regular") or []), list(made.get("axis") or [])
+        p.regular, p.axis, p.stands = (list(made.get(k) or []) for k in ("regular", "axis", "stands"))
         if "built" in made:
             p.built = dict(made["built"])
         if measures := made.get("measures"):
@@ -759,7 +763,7 @@ def remade(proposal: Proposal, folders: Folders, made: dict, measured: dict | No
         p = ledger.get(proposal.id)
         if p is None:
             return None
-        new = replace(p, **(measured or {}), regular=list(made.get("regular") or []), axis=list(made.get("axis") or []),
+        new = replace(p, **(measured or {}), regular=list(made.get("regular") or []), axis=list(made.get("axis") or []), stands=list(made.get("stands") or []),
                       built=dict(made["built"]) if "built" in made else p.built) if p.state == ACCEPTED else replace(p, **(measured or {}))
         if new != p:
             ledger.save(new)
@@ -771,8 +775,8 @@ def remade(proposal: Proposal, folders: Folders, made: dict, measured: dict | No
             for node in _rows(doc, "nodes"):
                 parameters = (node.get("data") or {}).get("parameters")
                 if node.get("id") in papers and isinstance(parameters, dict):
-                    said = {k: v for k, v in parameters.items() if k not in ("regular_plan", "axis")} | \
-                        {k: v for k, v in (("regular_plan", new.regular), ("axis", new.axis)) if v}
+                    said = {k: v for k, v in parameters.items() if k not in ("regular_plan", "axis", "stands_on")} | \
+                        {k: v for k, v in (("regular_plan", new.regular), ("axis", new.axis), ("stands_on", new.stands)) if v}
                     changed = changed or said != parameters
                     node["data"]["parameters"] = said
             if changed:
@@ -825,7 +829,7 @@ def _document(p: Proposal, epoch: Epoch, units: dict[str, str]) -> dict:
                   "completes": [units.get(u["id"], u["name"]) for u in p.completes], "rests_on": [units.get(u["id"], u["name"]) for u in p.rests_on],
                   "objects": p.objects, "volume_m3": p.volume, "height_m": p.height, "box_footprint_m2": p.footprint,
                   "approximate": p.approximate or None,
-                  "regular_plan": p.regular or None, "axis": p.axis or None}
+                  "regular_plan": p.regular or None, "axis": p.axis or None, "stands_on": p.stands or None, "hides": p.hides or None}
     data = {"request": p.request, "provider": p.provider, "model": model_name(p.model), "date": p.created, "acquired": p.created[:10],
             "content_nature": "2d_object", "parameters": {k: v for k, v in parameters.items() if v is not None}}
     who = " ".join(x for x in (p.provider, model_name(p.model)) if x)

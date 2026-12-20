@@ -187,6 +187,7 @@ class Remains:
         heights = v[np.unique(f), 2]
         self.low, self.high = float(heights.min()), float(heights.max())
         self._found: dict = {}
+        self.axis = None  # how it leans, once it was asked: () when it does not
         self.top = self._top()
         up = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
         steep = up[:, 2] / np.maximum(np.hypot(*up.T[:2]), 1e-12)

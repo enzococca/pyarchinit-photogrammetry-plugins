@@ -349,14 +349,20 @@ class BlenderEmPlugin(Plugin):
 
     def site_contributions(self, chunk, site) -> list[dict]:
         """The groups of the unit volumes on the web site of ``chunk``: the epochs of its em.json (names,
-        colours and unit numbers only; nothing of the Blender scene). ``[]`` without a readable em.json."""
-        from .site import unit_groups
+        colours and unit numbers only; nothing of the Blender scene), and with site hook 4 the names of the hypotheses. ``[]`` without a readable em.json."""
+        from .site import unit_groups, unit_names
 
         try:
             path = self._resolve(chunk, self.linked(chunk), "emjson")
             if path is None or not path.exists():  # only the em.json paired with the chunk, never a live snapshot
                 return []
-            return unit_groups(self.matrix(chunk))
+            matrix = self.matrix(chunk)
+            withheld: list[str] = []
+            names = unit_names(matrix, getattr(chunk, "document", None), withheld) if getattr(self.context, "site_hook", 1) >= 4 else []
+            if withheld and self.context is not None:  # the log is shown in the window, and by the command line; the notes of the site are published
+                self.context.log.warning(t("sul sito senza il loro nome, in cui c'è una persona, una cartella o una posizione: {0}",
+                                           "on the site without their name, which has a person, a folder or a position in it: {0}").format(", ".join(withheld)))
+            return [*unit_groups(matrix), *names]
         except Exception:  # the site is built without the groups
             if self.context is not None:
                 self.context.log.exception("blender-em: the epochs of %s not given to the site",

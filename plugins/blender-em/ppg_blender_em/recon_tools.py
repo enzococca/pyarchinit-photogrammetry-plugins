@@ -31,13 +31,13 @@ from pathlib import Path
 import numpy as np
 import shapely
 
-from . import recon_aspect, recon_batter, recon_rooms, recon_shapes
+from . import recon_aspect, recon_batter, recon_head, recon_rooms, recon_shapes
 from .emjson import Epoch, Matrix, Unit, _parsed
 from .inbox import world_of
 from .mcp_client import _without_folders
 from .recon import TYPES, Ledger, live, propose
-from .recon_guard import (AXIS, CALL, CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, NUM, OBJECT, RECON, REGULAR, USER, Refused,
-                          a_regularity, absent, an_axis, fields, guard, inspected, judge, leaning_by, marked, matches, meant, read_scene, reserved, said, tidy,
+from .recon_guard import (AXIS, CALL, CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, NUM, OBJECT, RECON, REGULAR, STANDS, USER, Refused,
+                          a_regularity, a_standing, absent, amiss, an_axis, fields, guard, inspected, judge, leaning_by, marked, matches, meant, read_scene, reserved, said, tidy,
                           to_even, to_follow, with_shapes)
 from .recon_originals import MARKS, of_another, originals, refuse_unsure
 from .texts import t
@@ -53,7 +53,9 @@ STEP = "ppg_step"  # custom property of PPG Ricostruzioni: the last build
 _DEAD = re.compile(r"no (reachable )?Blender|Lost the connection to Blender|no instance with pid", re.IGNORECASE)
 _HIDDEN = re.compile(r"shift|epsg|geo_?position|(^|_)crs(_|$)", re.IGNORECASE)  # where the scene lies on Earth
 # the custom properties that serve the live link, not the reader
-_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original", "called", "number", "tint", "regular", "axis", "call", "shows")}
+_LINKS = {LINK + k for k in ("file", "sha1", "sig", "sent_sig", "node_id", "graph_id", "proposal", "original", "called", "number", "tint", "regular", "axis", "stands", "call", "shows")}
+HIDES = 0.02  # the share of the preserved faces a hypothesis may hide before it is said
+RAYS = 360  # by which it is measured, for each unit
 
 
 def _ours(prop: str) -> bool:
@@ -235,6 +237,8 @@ class LiveSession:
         self._token, self._count = uuid.uuid4().hex[:8], 0
         self._builds: list[_Build] = []
         self._doubted: set[tuple] = set()  # the proposals refused once, by turn
+        self._unread: list[str] = []  # the units whose preserved faces the last proposal could not measure
+        self._heads: dict[tuple, recon_head.Head] = {}  # the surface of the survey, by its file
         self._deleted: set[str] = set()  # by the builds of this session
         self._late: _Build | None = None  # sent, and not known to have ended
         self._lock = threading.Lock()
@@ -360,7 +364,7 @@ class LiveSession:
             built = self._built(scene)
             there = [*built]
             marks = {n: {k: props[k] for k in MARKS if k in props} for n, props in built.items() if MARKS[0] in props}
-            shaped = {n: {k: props[k] for k in (REGULAR, AXIS) if k in props} for n, props in built.items() if REGULAR in props or AXIS in props}
+            shaped = {n: {k: props[k] for k in (REGULAR, AXIS, STANDS) if k in props} for n, props in built.items() if {REGULAR, AXIS, STANDS} & {*props}}
             copies = {str(o["props"][LINK + "node_id"]) for o in scene["objects"].values()
                       if o["props"].get(LINK + "kind") == "proxy" and o["props"].get(LINK + "node_id")}
             choices = {n: [*found] for n in built if (found := _choices(scene["objects"][n]))}
@@ -626,6 +630,91 @@ class LiveSession:
             raise changed
         return vertices, faces
 
+    def _head(self, name: str, box: tuple, objects: dict, plant: float = recon_head.PLANT) -> tuple[recon_head.Head, str]:
+        """The highest surface about the unit whose proxy is ``name`` within ``box``, cleaned of what is thinner than ``plant``, and where it was read: "survey", from the model of the
+        chunk as it is, or "proxy" where there is none, with the foot of the proxy for a ground."""
+        vertices, faces = self._proxy(name, objects)
+        survey: dict[Path, list[str]] = {}
+        for n, o in objects.items():
+            if o["props"].get(LINK + "kind") == "survey" and not o["props"].get(LINK + "detached") and self.folders is not None:
+                path = (self.folders.base / str(o["props"].get(LINK + "file"))).resolve()
+                if path.suffix == ".glb" and path.is_relative_to(self.folders.base.resolve()) and path.is_file():
+                    survey.setdefault(path, []).append(n)
+        used = vertices[np.unique(faces)]
+        for path, names in survey.items():
+            boxes = self._boxes(names).values()
+            ends = [np.min([low for low, _ in boxes], axis=0), np.max([high for _, high in boxes], axis=0)]
+            if (used.min(0)[:2] < ends[1][:2]).all() and (used.max(0)[:2] > ends[0][:2]).all() and (head := self._surveyed(path, ends, box, plant)) is not None:
+                return head, "survey"
+        head = recon_head.raster(vertices, faces, box)
+        head.z = np.where(np.isfinite(head.z), head.z, used[:, 2].min())
+        return head.cleaned(plant), "proxy"
+
+    def _surveyed(self, path: Path, ends: list, box: tuple, plant: float) -> recon_head.Head | None:
+        """The survey in ``path`` within ``box``; None when it has nothing there, or was moved in Blender, where it fills ``ends``. A small one is read once."""
+        stamp = path, path.stat().st_mtime_ns
+        small = float(np.prod(np.asarray(ends[1])[:2] - np.asarray(ends[0])[:2])) < recon_head.CELLS * recon_head.CELL**2
+        key = (*stamp, None if small else tuple(np.round(box, 2)))
+        if key not in self._heads:
+            try:
+                vertices, faces = world_of(path, None)
+            except Exception as exc:  # whatever a broken file makes the reader say
+                log.warning("the survey %s cannot be read: %s", path.name, exc)
+                return None
+            there = [vertices.min(0), vertices.max(0)]
+            if np.abs(np.array(there) - ends).max() > 0.02:
+                log.warning("the survey %s was moved in Blender: the head of the remains is read from the proxy", path.name)
+                return None
+            self._heads = {k: h for k, h in self._heads.items() if k[:2] == stamp}
+            self._heads[key] = recon_head.raster(vertices, faces, box if not small else (*there[0][:2], *there[1][:2]))
+        head = self._heads[key]
+        if small:
+            i0, j0 = (max(0, int((b - a) / head.cell)) for a, b in zip((head.x0, head.y0), box[:2]))
+            i1, j1 = (int(math.ceil((b - a) / head.cell)) for a, b in zip((head.x0, head.y0), box[2:]))
+            z, low = (q[j0:max(j1, 0), i0:max(i1, 0)] for q in (head.z, head.low))
+            head = recon_head.Head(z, head.x0 + i0 * head.cell, head.y0 + j0 * head.cell, head.cell, low)
+        return head.cleaned(plant) if min(head.z.shape) > 1 and np.isfinite(head.z).any() else None
+
+    def _hides(self, names: list[str], units: list[dict], known: dict) -> dict[str, dict]:
+        """How much of the preserved faces of each of the ``units`` the objects ``names`` hide, by its name: see :func:`.recon_head.hidden`.
+        Nothing for a unit whose proxy or whose faces are not known: those are in ``_unread``."""
+        names, called, out = [n for n in names if known[n]["type"] == "MESH"], {u["id"]: u["name"] for u in units}, {}
+        self._unread = []
+        for proxy, o in known.items() if names and not recon_shapes.older() else ():
+            unit = str(o["props"].get(LINK + "node_id"))
+            if o["props"].get(LINK + "kind") != "proxy" or unit not in called:
+                continue
+            try:
+                plan = recon_shapes.footprint(*self._proxy(proxy, known))
+                if plan is None:
+                    continue
+                thin = recon_head.plant(plan)
+                x0, y0, x1, y1 = (plan := plan.buffer(0.3)).bounds
+                points, ways, areas, away, ends = recon_head.faces(self._head(proxy, (x0 - 1, y0 - 1, x1 + 1, y1 + 1), known, thin)[0], plan)
+            except (Refused, ValueError) as exc:  # changed in Blender: its faces are not known
+                log.debug("%s: its preserved faces are not read: %s", proxy, exc)
+                self._unread.append(called[unit])
+                continue
+            if areas.sum() < 0.5:
+                self._unread.append(called[unit])
+                continue
+            some = np.random.default_rng(0).choice(len(areas), min(RAYS, len(areas)), p=areas / areas.sum(), replace=True)
+            found = recon_head.hidden((points[some], ways[some], np.ones(len(some)), away[some], ends[some]), lambda o, w, reach: self._struck(names, o, w, reach))
+            out[called[unit]] = {"hidden": found["share"], "outside": found["outside"], "inside": found["inside"], "faces_m2": round(float(areas.sum()), 1)}
+        return out
+
+    def _struck(self, names: list[str], origins: np.ndarray, ways: np.ndarray, reach: float) -> np.ndarray:
+        """Which rays meet the objects ``names`` in Blender."""
+        out: list[bool] = []
+        for k in range(0, len(origins), 24):  # a long answer is cut
+            rays = [{"origin": o, "direction": w, "max_distance": reach} for o, w in zip(np.round(origins[k:k + 24], 4).tolist(), np.round(ways[k:k + 24], 5).tolist())]
+            data = self._ask("measure", {"action": "raycast", "objects": names, "rays": rays}).get("data")
+            found = data.get("results") if isinstance(data, dict) else None
+            if not isinstance(found, list) or len(found) != len(rays):
+                raise Refused(t("Le misure degli oggetti non si leggono", "The measures of the objects cannot be read"))
+            out += [bool(r.get("hit")) for r in found]
+        return np.array(out, bool)
+
     def _plans(self, arguments: dict) -> dict:
         arguments = fields({k: v for k, v in arguments.items() if k != "action"}, {"objects": MEASURE["objects"], "z": NUM}, "measure plan")
         with_shapes()
@@ -788,11 +877,15 @@ class LiveSession:
 
         @functools.cache
         def remains(name: str):
-            return recon_batter.Remains(*self._proxy(name, scene["objects"]))
+            return recon_shapes.remains_of(*self._proxy(name, scene["objects"]))
 
         @functools.cache
         def axis(name: str):
-            return recon_batter.measured(remains(name), recon_shapes.circle).get("axis") if remains(name).top is not None else None
+            if (found := remains(name)).top is None:
+                return None
+            if found.axis is None:
+                found.axis = recon_batter.measured(found, recon_shapes.circle).get("axis") or ()
+            return found.axis or None
 
         @functools.cache
         def boxes() -> dict:
@@ -814,7 +907,7 @@ class LiveSession:
         def mine(what: str, unit: str) -> bool:
             return what in chosen
 
-        return outline, axis, mine, below, self._ground
+        return outline, axis, mine, below, self._ground, lambda name, box, plant: self._head(name, box, scene["objects"], plant)
 
     def _build(self, arguments: dict) -> dict:
         arguments = self._meant(arguments)
@@ -1026,6 +1119,7 @@ class LiveSession:
                               .format(name, other, epoch.name))
         doubt = self._holding(names, {u["id"] for u in (*completes, *rests_on)}, known) if part == "missing" else ""
         filled = self._filled(arguments["name"], names, completes, known)
+        hides = self._hides(names, [*completes, *rests_on], known)
         if (doubt or filled) and (self._turn, *names) not in self._doubted:  # once: a box may be around the remains without touching them
             self._doubted.add((self._turn, *names))
             raise Refused(" ".join(x for x in (doubt, *([t("Questa proposta {0}. La pianta dei resti ha lì dei vani: se devono restare aperti rifai il solido con outline = "
@@ -1038,9 +1132,13 @@ class LiveSession:
         proposal = {"name": arguments["name"].strip(), "type": kind, "part": part, "later": arguments.get("later"), "epoch": ref(epoch),
                     "completes": completes, "rests_on": rests_on, "method": arguments["method"].strip(), "objects": names,
                     "measures": self._measures(names), **({"look": look} if look else {})}
+        if hides:
+            proposal["hides"] = hides
+        over = [hiding(name, found, all(STANDS in known[n]["props"] for n in names)) for name, found in hides.items() if found["hidden"] > HIDES]
+        over += [f"{n}: {said_}" for n in names if (mark := _mark_of(known[n]["props"].get(STANDS), a_standing)) and (said_ := amiss(mark))]
         proposal |= shapes({n: known[n]["props"] for n in names})
         proposal["built"] = as_built({n: known[n] for n in names})
-        taken = self.propose({**proposal, "doubts": [*filled.values()], "deleted": sorted(self._deleted - {*known}), "built_in": ref(built), "collections": sorted({c for n in names for c in known[n]["collections"]})})
+        taken = self.propose({**proposal, "doubts": [*filled.values(), *over], "deleted": sorted(self._deleted - {*known}), "built_in": ref(built), "collections": sorted({c for n in names for c in known[n]["collections"]})})
         if "error" in taken:
             return {"error": taken["error"]}
         if taken.get("places"):  # the graphs of PyArchInit are called as the site: only the saggio is for the model
@@ -1052,6 +1150,10 @@ class LiveSession:
             answer["look"] = recon_aspect.name_of(answer["look"], self.matrix)
         if doubt:
             answer["warnings"] = [*answer.get("warnings", []), doubt]
+        if self._unread:
+            answer["not_measured"] = t("quanto copre di {0} non è stato misurato: non se ne leggono facce conservate alte almeno 30 cm, o il suo proxy è cambiato in Blender. Guarda tu",
+                                       "how much of {0} it covers was not measured: no preserved faces at least 30 cm high are read, or its proxy has changed in Blender. Look yourself").format(
+                ", ".join(dict.fromkeys(self._unread)))
         if context:
             answer["left_out"] = context
         return answer
@@ -1071,7 +1173,8 @@ class LiveSession:
             return ""
         boxes = self._boxes([*names, *proxies])
         low, high = np.min([boxes[n][0] for n in names], axis=0) - 0.02, np.max([boxes[n][1] for n in names], axis=0) + 0.02
-        inside = [n for n in proxies if (np.array(boxes[n][0]) >= low).all() and (np.array(boxes[n][1]) <= high).all()]
+        stands = [_mark_of(known[x]["props"].get(STANDS), a_standing) or {} for x in names]
+        inside = [n for n in proxies if not all(n == m.get("unit") and m["found"] >= 0.1 for m in stands) and (np.array(boxes[n][0]) >= low).all() and (np.array(boxes[n][1]) <= high).all()]
         return t("Questi oggetti occupano anche il posto dei resti ({0}) ma sono proposti come parte mancante (part=missing), e il volume li conterebbe: "
                  "se deve essere solo ciò che manca rifalli da dove finiscono i resti, se rifanno tutta l'unità proponili con part=whole. Se i resti "
                  "ne sono davvero fuori, ripeti la proposta com'è",
@@ -1211,6 +1314,17 @@ class LiveSession:
         return out
 
 
+def hiding(unit: str, found: dict, stands: bool = False) -> str:
+    """In words, that a hypothesis covers the remains of a ``unit``; ``stands``: it starts from their head already."""
+    if stands:
+        return t("passa ancora davanti al {0}% delle facce conservate di {1}, benché parta dalla loro testa: dove i resti hanno facce o piani diversi da quelli della pianta data. Guarda dove, e "
+                 "avvicina la pianta ai resti", "still passes before {0}% of the preserved faces of {1}, though it starts from their head: where the remains have faces or levels other than those of "
+                 "the plan given. Look where, and bring the plan nearer to the remains").format(round(100 * found["hidden"]), unit)
+    return t("copre il {0}% delle facce conservate di {1}: ciò che è ricostruito va fatto partire dalla testa dei resti (solid, campo «on»), senza passare davanti a ciò che esiste",
+             "covers {0}% of the preserved faces of {1}: what is reconstructed is to start from the head of the remains (solid, field 'on'), without passing before what exists").format(
+        round(100 * found["hidden"]), unit)
+
+
 def _in_place(steps: list[dict], name: str, props: dict) -> list[dict]:
     """The ``steps`` that make the solid ``name`` turned into those that give its shape to the object that has that name already, with the
     ``props`` it bears: it is put where the new one would be, straight, and its marks are those of the new one."""
@@ -1220,12 +1334,12 @@ def _in_place(steps: list[dict], name: str, props: dict) -> list[dict]:
         if op == "object" and args.get("action") == "create":
             out.append({"op": "object", "args": {"action": "transform", "objects": [name], "location": args["location"], "rotation": [0, 0, 0], "scale": [1, 1, 1]}})
         elif op == "object" and args.get("action") == "custom_props":
-            gone = [k for k in (REGULAR, AXIS, CALL) if k in props and k not in (args.get("props") or {})]
+            gone = [k for k in (REGULAR, AXIS, STANDS, CALL) if k in props and k not in (args.get("props") or {})]
             out.append({"op": op, "args": {**args, **({"unset": [*args.get("unset", []), *gone]} if gone else {})}})
         else:
             out.append({"op": op, "args": args})
     if not any(s["op"] == "object" and s["args"].get("action") == "custom_props" for s in out):
-        if gone := [k for k in (REGULAR, AXIS, CALL) if k in props]:
+        if gone := [k for k in (REGULAR, AXIS, STANDS, CALL) if k in props]:
             out.append({"op": "object", "args": {"action": "custom_props", "objects": [name], "unset": gone}})
     return out
 
@@ -1262,10 +1376,10 @@ def retouched_text(names: list[str]) -> str:
 
 
 def shapes(props: dict[str, dict]) -> dict[str, list[dict]]:
-    """What a proposal keeps of how its solids were made, from their custom ``props`` by name: the ``regular`` plans and the ``axis``,
-    of each kind the one that moves most - one left as it is, one made regular; one upright, one that leans."""
+    """What a proposal keeps of how its solids were made, from their custom ``props`` by name: the ``regular`` plans, the ``axis`` and the
+    remains it ``stands`` on, of each kind the one that moves most - one left as it is, one made regular; one upright, one that leans."""
     out = {}
-    for key, prop, right, kind, size in (("regular", REGULAR, a_regularity, "made", "greatest_m"), ("axis", AXIS, an_axis, "follows", "degrees")):
+    for key, prop, right, kind, size in (("regular", REGULAR, a_regularity, "made", "greatest_m"), ("axis", AXIS, an_axis, "follows", "degrees"), ("stands", STANDS, a_standing, "unit", "gap_m")):
         marks = sorted(filter(None, (_mark_of(p.get(prop), right) for p in props.values())), key=lambda m: m[size])
         worst = {m[kind]: m for m in marks}
         if worst:
@@ -1354,7 +1468,13 @@ def _offered() -> list[tuple[str, str, dict]]:
          "the springers; inner half the opening; along the direction from one springer to the other; oval {centre [x, y], axes [a, b], azimuth, "
          "thickness} with z, for an oval wall or tower: the outer face an ellipse with the semi-axes a (to the bearing azimuth, degrees from "
          "north, clockwise) and b (across), the wall thickness metres thick all round; without thickness the oval is full. Never list the points "
-         "of an ellipse. top, for outline, ring and oval, when the top is not level: {along: [[x, y, z], [x, y, z]]} rises or falls from one point "
+         "of an ellipse; path {points [[x, y], ...], thickness, closed} with z, for a wall along a line, its points those of the middle of it. "
+         "on, for outline, ring, oval and path: the name of the proxy of the unit whose remains it stands on. Always give it when a wall that still stands in part is completed: what exists is "
+         "never covered by what is reconstructed. Give the plan of the whole wall, gaps included, and z [lowest, top]: the solid has only what is missing - its underside follows the head of the remains stone by "
+         "stone and goes down to the ground where the wall is gone, no lower than z says. Its faces are upright on the plan given: a ledge of the remains stays in sight where they are further out, and the "
+         "plan comes in where they are further in. With faces: \"trace\" they are upright too, but the plan itself is moved onto the preserved edge as a regular curve, and a "
+         "wall that goes round a place is as thick as its remains; where nothing is preserved the plan given, or what is beside it, holds: for a wall whose preserved faces are the original ones, not as regular as the plan. With faces: \"follow\" they start on the preserved ones, as those lean, and then go to the plan; only when the user asks for it. "
+         "The answer says how well it fits. part is then missing. Not with batter, lean or top. top, for outline, ring and oval, when the top is not level: {along: [[x, y, z], [x, y, z]]} rises or falls from one point "
          "to the other, level across (a ramp, a stair string); {plane: [[x, y, z], [x, y, z], [x, y, z]]}; {over: [objects], offset} follows the "
          "height of the objects below (the survey, a proxy, a ground you made) plus offset metres, a corner every spacing metres (default half a metre): "
          "z is still [bottom, top], top being where nothing is below. Not with batter or lean. Bearings are from the north of the scene (+y)\n"
@@ -1410,6 +1530,7 @@ def _offered() -> list[tuple[str, str, dict]]:
          "when the request or the comparisons do. It is a suggestion: the user decides. later=true only when the request says that the hypothesis is a later addition to those units, not "
          "of their time. Objects of a proposal the user has not accepted yet: the new one replaces that, and what you do "
          "not say of type, epoch and later stays as the user chose (kept); those of an accepted one are refused. "
+         "hides in the answer is how much of the preserved faces of each unit it covers (hidden, 0 to 1): when a warning says it covers them, make it again with the field on. "
          "The answer says in to_choose what the user still has to choose: ask; and in warnings what to tell the user. "
          f"Objects of '{CONTEXT}' are never proposed.",
          _schema({"name": text, "type": {"type": "string", "enum": list(TYPES)}, "completes": {"type": "array", "items": text},

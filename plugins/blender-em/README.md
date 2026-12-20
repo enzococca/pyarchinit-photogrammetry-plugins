@@ -55,7 +55,8 @@ when it is still the one written here.
 *Apri in Blender* writes the EM project and starts Blender (the newest `.blend` of the project when
 there is one, else a new scene) with `blender_live.py`, which:
 
-* imports the proxies into the collection `PPG Proxy`, the survey into `PPG Rilievo` and the cameras
+* imports the proxies into the collection `PPG Proxy`, the survey into `PPG Rilievo` (the faces no photograph saw, which the texture has grey, with the
+  colours of the points of the survey, as on the web site) and the cameras
   into `PPG Camere`, with the unit, area, type, epoch, node id and volume as custom properties of each
   object;
 * reads the manifest again every second: a proxy built again changes its mesh only (its object, its
@@ -163,7 +164,9 @@ build for it; the reconstructions made on another computer can be reviewed and a
    With a PyArchInit database connected you can have its US form written too: a form that is already there is never changed.
    **Retouch in Blender** selects its objects for you to work on; **Update from Blender** brings the new shape into the chunk.
    **Discard** takes its objects out of Blender, and one Ctrl+Z there brings them back. **Withdraw** takes an accepted one out of the
-   matrix and of the chunk.
+   matrix and of the chunk. When several hypotheses have nothing left to choose, **Accept the N that are ready...** accepts them together after showing their
+   names: with *Realistic* on, the looks for the web site are prepared once at the end, and share the room the site gives. What goes wrong with one does not
+   stop the others and is said by its name; after *Cancel* you are told how many were accepted, and no look is prepared.
 
 Asking again about a hypothesis not accepted yet ("make it higher") replaces it, and keeps what you had chosen.
 
@@ -174,6 +177,47 @@ An oval wall is given by its centre, its two outer semi-axes, the bearing of the
 wall is level unless the request says otherwise: it may rise from one point to another (the side walls of a ramp), lie on a plane through three
 points, or follow the height of the survey, of a proxy or of a ground made before, so many metres above it (an enclosure 2 m above the ground);
 not together with a batter. When a cut leaves a solid open, the answer says so at once, with the other way of cutting to try.
+
+**On the head of the remains.** What is reconstructed does not cover what exists. A wall, a ring or an oval can *stand on the remains of a
+unit*: tell the assistant so ("raise the wall of USM 12 to 4 m on the head of its remains"; the field is `on` of the tool `solid`, and by hand
+the same tools are used). The solid is then only what is missing:
+
+* its underside is the head of the remains, stone by stone, read from the model of the survey every 2.5 cm (from the proxy when Blender has no
+  survey) after plants and spikes thinner than 25 cm, or than half a thinner wall, are taken off, and goes 2.5 cm into it, so that no light passes. Joints
+  and holes narrower than 25 cm are bridged, not filled;
+* its faces are upright, on the plan you gave. Where the remains are further out, a ledge of them stays in sight; where they are further in, the
+  plan comes in with them over a metre or so of wall, all its height, so that it never hangs out of them by more than 5 cm. A facing on the plan you drew
+  stays the face of the wall though the core behind it stands higher, as long as the facing is preserved for more than the core rises above it;
+  on lower remains than that - a foundation, a plinth - the wall goes with the taller face, and they stay in sight;
+* where the wall is gone - a breach, a whole stretch - it starts from the ground. `z` is the lowest it may go and its top.
+
+Behind a facing lower than the rest, the card says how much higher the remains stand and how far back: if that is a true face, draw the plan on it, or the solid covers it. When the volume of the solid
+is more than 25 % away from what is missing on its plan (the traced one with `trace`), the proposal warns you: the plan is wider than the remains or out of place, or the solid came out wrong. Look at it in Blender.
+
+A wall that follows a line is given by `path`: its points, its thickness, closed or not. One path through the stretches and the gaps of an enclosure
+makes one wall. The proxy of the unit stays as it is; the hypothesis completes it with the part *missing*, and its volume is that part alone. On
+the card: how much of the outline has a preserved face under it, the gap at the foot and how deep the solid goes in (95 % and the most, read every centimetre and a half along its finished foot, on the survey as it is, joints included; broken ends and corners apart).
+The ledge is counted to the outermost preserved face, a lower facing too when it is preserved for more than it is lower than the head.
+It is not for arches, battered, leaning or sloping walls. Its sizes are in metres: the project is to be in metres too. What the survey has between the remains and lies higher than
+the top given stays inside the solid.
+
+Upright is what is done unless you say otherwise: remains lean and bulge because they have moved, or because the wall had a batter, and the plugin
+cannot tell which, so it does not carry their lean up into the hypothesis. Choose the plan that fits the head best, for the ledge and the overhang to be small: the card gives both
+(median, 95 % and the most). Ask for faces that *follow the remains* (`faces: "follow"`) when their lean is the one of the building: they begin on the
+edge of the preserved faces and go to the plan a centimetre for each four of height, with no step.
+
+Ask for the plan to be *traced on the remains* (`faces: "trace"`: "raise the wall on its real edge, not on a regular ring") when the wall was never as regular as the plan
+you draw. The plan is a guide then, within 90 cm: it is moved onto the preserved edge as an even curve, without the single stones, and the faces are upright on it. Of a wall
+that goes round a place **both faces** are traced, so that it is as thick as the survey shows it, where it is thin and where it is thick (from two thirds of the thickness given to 40 cm more). The inner face is
+read where the surface comes down to the fill; a head that is thinner than two thirds of the wall is one face left alone, and there, as where the inner face is buried or
+gone, the new one goes from what is preserved before to what is preserved after. Where it is the outer half that fell, the outer face is put back
+as far from the inner one as it is beside the break. The card says how far the plan was moved, the least, median and largest thickness (away from ends, corners and
+arms), for how many metres the inner face was not read, and for how many the outer one is fallen. A plan that would move more than 1.3 m, or change a room by much, is refused: draw it nearer. Where a lower step runs along the wall, draw the guide near the right edge: one within 35 cm of it all round is not taken to the step.
+
+**How much it covers.** At each proposal the plugin looks at the preserved faces of the units it completes or rests on - level lines from 360
+places, outside and inside, and whether the solid is within 80 cm before them - and warns when it hides more than 2 % of them. The broken ends of a wall, which what is missing goes against,
+do not count. Remains lower than 30 cm have no faces to look at: the answer says that they were not measured. A
+ramp or a stair against a wall does hide some, and it is for you to say whether that is right.
 
 **Regular plans.** The outline a survey gives of a wall is uneven, and raised as it is it would draw flutes up the whole height. Walls are
 regular: the plan taken from a unit becomes, ring by ring, straight sides with sharp corners, a circle or an ellipse, or a smooth curve when none of
@@ -248,7 +292,7 @@ whose look was prepared for it ([On the web site](#the-looks-of-the-hypotheses))
   choose it, or the request asks for it. A unit without suitable photographs is listed but cannot be chosen, and the reason is below. The plugin starts from the first
   masonry that can be used, else from plaster (from ground for a surface); the assistant may propose another, but your choice counts more and stays
   when you accept, retouch or withdraw the hypothesis.
-* *Little detail* means that the photographs show little from nearby; *small sample*, under about 3 m, that it may be seen to repeat.
+* *Little detail* means that the photographs show little from nearby; *small sample*, under about 3 m, that it may be seen to repeat. The sky a photograph leaves along the edge of a wall is kept out of the masonry.
 * **The reconstructed masonry is a little paler than that of the remains**, of the same hue, and **a thin dark line of detachment**,
   two or three centimetres, runs where it meets them: it is meant so, as in a restoration, for what is added to be told from what was
   found. The paleness is measured on the remains as the model shows them, sun and shade, and is a step lighter; the line is drawn by the
@@ -304,6 +348,7 @@ Limits of the realistic look:
 * The models differ a lot, and the same request may come out differently twice: short requests, with numbers, come out best.
 * For one request: at most 40 rounds of tools, 100 steps in a build (about 45 when they are walls, towers and arches), and
   about two million faces added by it.
+* A wall whose faces *follow the remains* may cross itself by some square centimetres just above the head, where a corner of the remains is broken.
 * An object with a sheared scale (a turned child of a stretched parent) cannot be exported as it is: apply the scale first.
 * What the program updates in Blender clears its redo (Ctrl+Shift+Z), not its undo.
 * Closing the program closes the link, never Blender.
@@ -337,6 +382,10 @@ epochs, their colours and the type, number and area of the units go to the site:
 with no em.json linked (or one that cannot be read) is published as before; what EMtools sent live is not
 used. On an older program the plugin works as 0.1.3 did.
 
+With a program after 2.5.1 each accepted hypothesis also has its name in the list of the 3D view - the one it was accepted with, as it was written - and
+stands with those of the same unit (*Completes USM 12*, *Rests on USM 12*: the type and the number only, since what the unit is stays in its record, which you may not publish), so that a wall, a roof or a stair can be hidden by itself or with its kind.
+A name in which there is a person known to the project, a folder or a position is not given, and the log says for which hypothesis when the site is made.
+
 ### On the restoration elevations
 
 Since 0.5.0 the *Conservation* plugin (0.5.0) reads the hypotheses of the chunk, with the epochs of the em.json linked to
@@ -352,7 +401,7 @@ hypothesis in the chunk. Blender has to be connected; a card says *It has its lo
 
 What is made, by Blender, of the objects of the hypothesis:
 
-* **one texture** of at most 1024 pixels a side, JPEG, of the **base colour** of the *Realistic* materials - the paleness
+* **one texture** of 256 to 4096 pixels a side (1024 at most with the program up to 2.5.0, whose site leaves out larger ones; about 7 mm a pixel, coarser for even materials as earth and wood, and when the looks of a chunk together would be too many), JPEG, of the **base colour** of the *Realistic* materials - the paleness
   and the line of detachment included, not the relief of the stones;
 * **the shape thinned** to at most 20,000 faces (the plugin aims at 19,000), a glTF binary with the texture inside it;
 * **a plan picture**, the hypothesis seen from above, transparent around it, with the bounds it covers.
