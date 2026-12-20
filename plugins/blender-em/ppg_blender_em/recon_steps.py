@@ -17,6 +17,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
+from pyarchinit_photogrammetry.core.progress import Cancelled
+
 from . import recon, recon_aspect, recon_picture, site_look
 from .inbox import holders, inbox, pending
 from .recon import ACCEPTED, DISCARDED, PROPOSED, Ledger, Proposal, live
@@ -410,32 +412,51 @@ class Steps:
                 except Refused as exc:
                     self._refused[p.id] = str(exc)
 
-    def accept(self, key: str, form: bool = False, check=None, now: Project | None = None) -> str:
+    def accept_all(self, keys: list[str], forms=(), check=None, now: Project | None = None) -> dict:
+        """:meth:`accept` of each of ``keys``, with no look baked: :meth:`bake_looks` does them together once their proxies are in the chunk, so that
+        all share the room and none is baked twice. One that is refused does not stop the others; given up, it ends after the one it is at. Returns ``accepted``, the ids, and ``why``, what went wrong by name."""
+        now, accepted, why = self._now(now), [], {}
+        for key in keys:
+            name = key
+            try:
+                if check is not None:
+                    check()
+                name = self.proposal(key, now).name
+                if said := self.accept(key, key in forms, check, now, look=False):
+                    why[name] = said
+                accepted.append(key)
+            except Cancelled:
+                break
+            except Refused as exc:
+                why[name] = str(exc)
+        return {"accepted": accepted, "why": why}
+
+    def accept(self, key: str, form: bool = False, check=None, now: Project | None = None, look: bool | None = None) -> str:
         """The proposal into the matrix, then its objects into the inbox of the project, from where the chunk takes them;
-        ``form``: its form is to be written too, which is remembered before Blender is asked. Returns
+        ``form``: its form is to be written too, which is remembered before Blender is asked; ``look`` as in :meth:`deliver`. Returns
         why the objects did not come, "" when they did: the reconstruction is accepted all the same. It waits for Blender."""
         now = self._now(now)
         recon.accept(self.proposal(key, now), now.matrix, now.folders, document=now.document)
         if form:
             self.ask_form(key)
         self.recompute(now)
-        why = self.renew(key, check, now)
+        why = self.renew(key, check, now, look)
         return t("La ricostruzione è accettata. {0}", "The reconstruction is accepted. {0}").format(why) if why else ""
 
-    def renew(self, key: str, check=None, now: Project | None = None) -> str:
+    def renew(self, key: str, check=None, now: Project | None = None, look: bool | None = None) -> str:
         """:meth:`deliver`, with the reason why it did not arrive returned, "" when it did."""
         try:
-            self.deliver(key, check=check, now=now)
+            self.deliver(key, check=check, now=now, look=look)
         except Refused as exc:
             return t("La geometria non è arrivata: {0}\nRimedia, poi premi Riprova.",
                      "The geometry did not arrive: {0}\nMend it, then press Retry.").format(exc)
         return ""
 
-    def deliver(self, key: str, check=None, now: Project | None = None) -> None:
+    def deliver(self, key: str, check=None, now: Project | None = None, look: bool | None = None) -> None:
         """The objects of an accepted reconstruction, as they are now in Blender, into the inbox; with *Realistico* on its look for
-        the web site too (:func:`.recon_back.deliver`). It waits for Blender."""
+        the web site too (:func:`.recon_back.deliver`), unless ``look`` is False. It waits for Blender."""
         now = self._now(now)
-        deliver(self.proposal(key, now), self.session(now), check, areas=self._areas(now) if self.realistic else None)
+        deliver(self.proposal(key, now), self.session(now), check, look, self._areas(now) if self.realistic and look is not False else None)
 
     def _areas(self, now: Project) -> dict[str, float]:
         """The surfaces of the accepted hypotheses in the chunk: their looks share what the site takes, also when only one is baked."""

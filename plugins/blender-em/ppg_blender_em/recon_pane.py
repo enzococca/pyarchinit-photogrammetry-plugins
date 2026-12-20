@@ -340,6 +340,13 @@ class ReconSection(QWidget):
         self.l_empty = _label()
         lay.addWidget(self.l_empty)
         self._aspect_box(lay)
+        self.b_all = _button("", t("Ognuna diventa un'unità virtuale della matrice e un proxy del chunk; con «Realistico» gli aspetti per il sito si preparano "
+                                   "insieme alla fine. Quelle a cui manca una scelta restano da decidere",
+                                   "Each becomes a virtual unit of the matrix and a proxy of the chunk; with 'Realistic' the looks for the web site are prepared "
+                                   "together at the end. Those that lack a choice stay to be decided"))
+        self.b_all.clicked.connect(self.accept_all)
+        self.b_all.hide()
+        lay.addWidget(self.b_all, 0, Qt.AlignmentFlag.AlignLeft)
         self._list = QVBoxLayout()
         self._list.setSpacing(8)
         lay.addLayout(self._list)
@@ -567,10 +574,13 @@ class ReconSection(QWidget):
                                           "wall up to 3 m, by symmetry with the one to the east'."))
         works = self.hook and server.supported() and self.steps.link.binary() is not None  # else the assistant cannot build
         self.l_empty.setVisible(bool(problem) or (not rows and works))
+        ready = self._ready()
+        self.b_all.setVisible(len(ready) > 1)
+        self.b_all.setText(t("Accetta le {0} pronte...", "Accept the {0} that are ready...").format(len(ready)))
         self._show_left(bool(problem))
         self._show_context()
         self._show_aspect(bool(rows))
-        for w in (*self.cards.values(), self.left_box, self.context_box, self.b_refresh, self.b_restart, self.b_install, self.b_doctor):
+        for w in (*self.cards.values(), self.left_box, self.context_box, self.b_all, self.b_refresh, self.b_restart, self.b_install, self.b_doctor):
             w.setEnabled(not self.working)
 
     def open_on(self, project: Project) -> bool:
@@ -835,6 +845,30 @@ class ReconSection(QWidget):
         form, now = key in self.forms, self.steps.project()
         self._run(t("Ricostruzione accettata", "Reconstruction accepted"), lambda p: self.steps.accept(key, form, p.check, now),
                   lambda why: self._delivered(key, why, now), now)
+
+    def _ready(self) -> list[Row]:
+        """The pending ones that can be accepted as they are, nothing left for the user to choose."""
+        return [c.row for c in self.cards.values() if not (c.row.accepted or c.row.missing or c.row.refused or c.row.choices)]
+
+    def accept_all(self) -> None:
+        """Every one that is ready, then their looks together. What went wrong with one is said at the end."""
+        rows, now = self._ready(), self.steps.project()
+        names = [r.title for r in rows[:12]] + ([t("e altre {0}", "and {0} more").format(len(rows) - 12)] if len(rows) > 12 else [])
+        if not rows or now is None or not self.plugin._confirm(
+                t("Accetto queste {0} ipotesi?", "Accept these {0} hypotheses?").format(len(rows)) + "\n" + "\n".join(f"- {n}" for n in names), t("Accetta", "Accept")):
+            return
+        keys, forms = [r.id for r in rows], {*self.forms}
+
+        def done(result: dict) -> None:
+            accepted, why = result["accepted"], result["why"]
+            self.forms.difference_update(accepted)  # each is due on its card
+            self.plugin.take_from_blender(quiet=True, project=now)
+            if why:
+                self._say("warning", t("Non tutto è andato:", "Not everything went:") + "\n" + "\n".join(f"- {n}: {w}" for n, w in why.items()), now)
+            if accepted and self.steps.realistic:  # the step before is still ending: one at a time
+                QTimer.singleShot(0, self.plugin.context.window, lambda: self.bake_looks(accepted) if self.open_on(now) else None)
+
+        self._run(t("Ricostruzioni accettate", "Reconstructions accepted"), lambda p: self.steps.accept_all(keys, forms, p.check, now), done, now)
 
     def want_form(self, row: Row, on: bool) -> None:
         """The check of a card: of a pending one it waits for *Accetta*, of an accepted one it is something still to do."""

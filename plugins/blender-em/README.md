@@ -164,7 +164,8 @@ build for it; the reconstructions made on another computer can be reviewed and a
    With a PyArchInit database connected you can have its US form written too: a form that is already there is never changed.
    **Retouch in Blender** selects its objects for you to work on; **Update from Blender** brings the new shape into the chunk.
    **Discard** takes its objects out of Blender, and one Ctrl+Z there brings them back. **Withdraw** takes an accepted one out of the
-   matrix and of the chunk.
+   matrix and of the chunk. When several hypotheses have nothing left to choose, **Accept the N that are ready...** accepts them together after showing their
+   names: with *Realistic* on, the looks for the web site are prepared once at the end, and share the room the site gives.
 
 Asking again about a hypothesis not accepted yet ("make it higher") replaces it, and keeps what you had chosen.
 

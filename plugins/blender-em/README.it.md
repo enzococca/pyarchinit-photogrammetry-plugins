@@ -163,7 +163,8 @@ rust-blender-mcp non c'è per quel sistema; lì le ricostruzioni fatte su un alt
    Con un database PyArchInit collegato si può scrivere anche la sua scheda US: una scheda che c'è già non viene mai cambiata.
    **Ritocca in Blender** seleziona i suoi oggetti perché tu ci lavori; **Aggiorna da Blender** porta nel chunk la nuova forma.
    **Scarta** toglie i suoi oggetti da Blender, e lì un Ctrl+Z li rimette. **Ritira** toglie un'ipotesi accettata dalla matrice e
-   dal chunk.
+   dal chunk. Quando più ipotesi non hanno altro da scegliere, **Accetta le N pronte...** le accetta insieme dopo averne mostrato i nomi: con
+   *Realistico* acceso gli aspetti per il sito si preparano una volta sola alla fine, e si dividono lo spazio che il sito concede.
 
 Chiedere di nuovo di un'ipotesi non ancora accettata («falla più alta») la sostituisce, e tiene ciò che avevi scelto.
 
