@@ -180,7 +180,10 @@ def test_the_pane_in_the_window(tmp_path, monkeypatch):
                 m.setattr(plugin.context, "supports", lambda f, new=new: new and f == "plate-legend", raising=False)
                 plugin._draw_area_layer()
             drawn = [a for _i, _l, a in w_.ortho_view.layers["Sentinel-2: area"]["features"]]
-            assert len(drawn) == 2 and [a.get("_legend") for a in drawn] == [a["descrizione"] if new else None for a in drawn]
+            assert len(drawn) == 2 and [a.get("_legend") for a in drawn] == (
+                [("area di Sentinel-2", "Sentinel-2 area"),
+                 ("finestra letta (area e margine)", "window read (area and margin)")] if new else [None, None])
+            assert [a["descrizione"] for a in drawn] == ["area di Sentinel-2", "finestra letta (area e margine)"]
         p.s_opacity.setValue(40)
         assert plugin.overlay.item.opacity() == pytest.approx(0.4)
         # natural colour of a date
