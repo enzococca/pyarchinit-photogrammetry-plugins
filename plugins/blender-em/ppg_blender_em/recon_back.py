@@ -137,7 +137,7 @@ def deliver(proposal: Proposal, session, check=None, look: bool | None = None) -
     objects = list(getattr(session, "exported", None) or p.objects)  # renamed in Blender, as the export found them
     try:
         site_look.ask_bake(session.folders, p, objects, stem, shift, epoch_name(p, getattr(session, "matrix", None)), check,
-                           site_look.sides({p.id: site_look.surface(target)})[p.id])
+                           site_look.sides({p.id: site_look.surface(target, p.look in recon_aspect.PALETTE, bool(p.stands))})[p.id])
     except Exception as exc:  # noqa: BLE001 - a bake that fails, or is given up, never fails the delivery of the geometry
         if isinstance(exc, Cancelled):
             why = t("annullato", "cancelled")

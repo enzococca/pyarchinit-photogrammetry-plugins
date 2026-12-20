@@ -458,7 +458,8 @@ class Steps:
         seen = session.state()
         standing = {p.id: p.objects for p in Ledger(now.folders).all() if live(p)}
         # the looks of the chunk share what the site takes, also when only one of them is baked again
-        areas = {p.id: site_look.surface(held[0][0].data_dir / str(held[0][1].get("file"))) for p in Ledger(now.folders).all()
+        areas = {p.id: site_look.surface(held[0][0].data_dir / str(held[0][1].get("file")), recon_aspect.look_of(held[0][0], p, now.matrix) in recon_aspect.PALETTE,
+                                        bool(p.stands)) for p in Ledger(now.folders).all()
                  if p.state == ACCEPTED and self._here(p, now.matrix) and (held := self._entries(p, now))}
         side = site_look.sides(areas)
         for p in chosen:

@@ -371,7 +371,7 @@ hypothesis in the chunk. Blender has to be connected; a card says *It has its lo
 
 What is made, by Blender, of the objects of the hypothesis:
 
-* **one texture** of 512 to 4096 pixels a side (about 7 mm a pixel, coarser when the looks of a chunk together would be too many), JPEG, of the **base colour** of the *Realistic* materials - the paleness
+* **one texture** of 512 to 4096 pixels a side (about 7 mm a pixel, coarser for even materials as earth and wood, and when the looks of a chunk together would be too many), JPEG, of the **base colour** of the *Realistic* materials - the paleness
   and the line of detachment included, not the relief of the stones;
 * **the shape thinned** to at most 20,000 faces (the plugin aims at 19,000), a glTF binary with the texture inside it;
 * **a plan picture**, the hypothesis seen from above, transparent around it, with the bounds it covers.

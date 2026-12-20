@@ -41,6 +41,7 @@ FACES = 19_000  # the faces the bake aims at (the site takes up to 20 000)
 SIDE = 4096  # the side of a texture, at most: the site of the program takes no more
 LEAST = 512  # and at least
 TEXEL = 0.007  # metres of a hypothesis in a pixel of its texture, where the looks of a chunk leave room for it
+PLAIN = 2.5  # times coarser where the material is even, as earth or wood: the room is for the masonry, whose stones are looked at
 FULL = 0.6  # of a texture the part that what is unrolled fills
 PIXELS = 31_000_000  # of the textures of a chunk together: the site halves the largest ones when they are more (32 millions, for the graphics card of a tablet)
 
@@ -57,12 +58,16 @@ def sides(areas: dict[str, float]) -> dict[str, int]:
     return out
 
 
-def surface(path: Path) -> float:
-    """The square metres of the mesh in ``path``; 0 when it cannot be read."""
+def surface(path: Path, plain: bool = False, stands: bool = False) -> float:
+    """The square metres of the mesh in ``path`` for :func:`sides`; 0 when it cannot be read. Those of a ``plain`` material count less (PLAIN), and
+    those of the underside of one that ``stands`` on its remains a sixteenth, as :mod:`.blender_bake` unrolls them."""
     import trimesh
 
     try:
-        return float(trimesh.load(str(path), force="mesh", process=False).area)
+        mesh = trimesh.load(str(path), force="mesh", process=False)
+        up = 1 if Path(path).suffix.lower() in (".glb", ".gltf") else 2  # a glTF has y up
+        under = float(mesh.area_faces[mesh.face_normals[:, up] < -0.7].sum()) if stands else 0.0
+        return (float(mesh.area) - under * 15 / 16) / (PLAIN**2 if plain else 1.0)
     except Exception as exc:  # whatever a broken file makes the reader say
         log.warning("%s cannot be read: %s", Path(path).name, exc)
         return 0.0

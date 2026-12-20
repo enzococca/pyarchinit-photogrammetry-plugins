@@ -261,6 +261,10 @@ def test_the_surface_of_a_mesh(tmp_path):
     import trimesh
 
     trimesh.creation.box(extents=(1, 2, 3)).export(tmp_path / "a.ply")
+    assert site_look.surface(tmp_path / "a.ply", plain=True) == pytest.approx(22.0 / site_look.PLAIN**2)
+    assert site_look.surface(tmp_path / "a.ply", stands=True) == pytest.approx(22.0 - 2.0 * 15 / 16)
+    trimesh.creation.box(extents=(1, 2, 3)).export(tmp_path / "a.glb")  # y up: 1 x 3 below
+    assert site_look.surface(tmp_path / "a.glb", stands=True) == pytest.approx(22.0 - 3.0 * 15 / 16)
     assert site_look.surface(tmp_path / "a.ply") == pytest.approx(22.0) and site_look.surface(tmp_path / "none.ply") == 0.0
 
 
