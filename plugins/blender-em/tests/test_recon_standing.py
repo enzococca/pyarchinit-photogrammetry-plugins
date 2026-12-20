@@ -94,6 +94,22 @@ def test_what_cannot_stand(session, blender, more, says):  # noqa: F811
     assert says in error
 
 
+def test_the_faces_are_upright_or_follow_the_remains(session, blender):  # noqa: F811
+    """The preserved face is 10 cm further in than the plan on one side."""
+    surveyed(blender)
+    marks = {}
+    for faces in (None, "upright", "follow"):
+        more = {} if faces is None else {"faces": faces}
+        run(session, "build", tool="solid", arguments={"name": f"Alzata {faces}", "outline": [[0, 0], [8, 0], [8, 1], [0, 1]], "z": [-0.2, 4], "on": "US12", **more}, epoch="Fase II")
+        marks[faces] = json.loads(blender.objects[f"Alzata {faces}"]["props"][STANDS])
+    assert marks[None] == marks["upright"] and marks[None]["upright"] is True and not marks["follow"].get("upright")
+    assert marks[None]["into_m"] == pytest.approx(0.05, abs=0.07) and marks[None]["hang_m"][1] <= 0.08 and recon_guard.a_standing(marks[None])
+    assert "verticali" in recon_guard.standing_on(marks[None]) and "verticali" not in recon_guard.standing_on(marks["follow"])
+    assert not recon_guard.a_standing({**marks[None], "ledge_m": [0, "x", 1]})
+    for wrong, says in (({"on": "US12", "faces": "storte"}, "upright"), ({"faces": "upright"}, "on")):
+        assert says in session.run("build", {"tool": "solid", "arguments": {"name": "B", "outline": "US12", "z": [0, 4], **wrong}, "epoch": "Fase II"})["error"]
+
+
 @pytest.mark.parametrize("path, says", [({"points": [[0, 0]], "thickness": 1}, "points"), ({"points": [[0, 0], [1, 0]]}, "thickness"),
                                         ({"points": [[0, 0], [4, 4], [4, 0], [0, 4]], "thickness": 0.3}, "incrocia")])
 def test_a_path_that_makes_no_wall(session, blender, path, says):  # noqa: F811

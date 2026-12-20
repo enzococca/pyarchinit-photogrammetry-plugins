@@ -84,7 +84,7 @@ def test_wall_stands_on_an_irregular_head_and_hides_nothing():
 
 def test_new_face_begins_on_the_old_one_and_is_never_further_out():
     head = ground(lambda x, y: wall(x, y, lean=0.15, breach=False), BOUNDS).cleaned()
-    shape, _, sides = rh.standing(PLAN, TOP, head)
+    shape, _, sides = rh.standing(PLAN, TOP, head, upright=False)
     v = np.array(shape[0])
     front = v[(v[:, 1] < 0.6) & (v[:, 0] > 0.5) & (v[:, 0] < 9.5)]
     crest = 2 + 0.25 * np.sign(np.sin(3 * front[:, 0])) + 0.1 * np.sin(11 * front[:, 0])
@@ -95,7 +95,7 @@ def test_new_face_begins_on_the_old_one_and_is_never_further_out():
 def test_a_wall_out_of_the_outline_goes_back_to_it_without_a_shelf():
     """The preserved face is 30 cm further out than the regular outline: flush at the head, on the outline above."""
     head = ground(lambda x, y: wall(x, y + 0.3, lean=0, breach=False, crest=lambda x: np.full_like(x, 2.0)), (-2, -2, 12, 3)).cleaned()
-    shape, joint, sides = rh.standing(PLAN, TOP, head)
+    shape, joint, sides = rh.standing(PLAN, TOP, head, upright=False)
     for x in (2.013, 5.013, 8.013):
         assert across(shape, x, 1.99)[0] == pytest.approx(-0.3, abs=0.03)
         assert across(shape, x, TOP - 0.1)[0] == pytest.approx(0.0, abs=0.01)
@@ -109,7 +109,7 @@ def test_the_buried_face_follows_the_other_one():
     def height(x, y):
         z = np.where(y >= 0.3, 2.0, 0.0)
         return np.where((x < -1) | (x > 11), 0.0, z)
-    shape, _, _ = rh.standing(PLAN, TOP, ground(height, (-2, -2, 12, 4)).cleaned())
+    shape, _, _ = rh.standing(PLAN, TOP, ground(height, (-2, -2, 12, 4)).cleaned(), upright=False)
     front, back = across(shape, 5.013, TOP - 0.1)
     assert front == pytest.approx(0.3, abs=0.03) and back == pytest.approx(1.3, abs=0.05)
 
@@ -172,3 +172,67 @@ def test_a_thin_wall_among_others_still_closes():
 
     mesh = trimesh.Trimesh(*shape, process=False)
     assert mesh.is_watertight and 1.2 * plan.area < mesh.volume < 1.9 * plan.area
+
+
+def flat(shape):
+    """How much each triangle of a shape that is not level looks up or down."""
+    tri = trimesh.Trimesh(*shape, process=False)
+    return tri, np.abs(tri.face_normals[:, 2])
+
+
+@pytest.mark.parametrize("out", [0.0, 0.3, 0.6])
+def test_an_upright_wall_leaves_a_ledge_of_the_remains(out):
+    """The preserved face is further out than the outline: the new one is upright on the outline, and the head before it stays in sight."""
+    head = ground(lambda x, y: wall(x, np.where(y < 0.3, y + out, y), lean=0, breach=False), BOUNDS).cleaned()
+    shape, joint, _ = rh.standing(PLAN, TOP, head)
+    mesh = solid(shape)
+    for x in (2.013, 5.013, 8.013):
+        for z in (2.6, 3.5, TOP - 0.1):
+            assert across(shape, x, z)[0] == pytest.approx(0.0, abs=0.02)
+    assert joint.ledge[1] == pytest.approx(out, abs=0.05) and joint.hang[2] < 0.08 and joint.into < 0.02
+    assert joint.gap[0] < 0.02
+    tri, up = flat(shape)
+    sides = (tri.triangles_center[:, 1] < 0.05) & (tri.triangles[:, :, 2].max(1) == TOP) & (tri.triangles[:, :, 2].min(1) < TOP)
+    assert up[sides].max() < 1e-6 and mesh.bounds[0][1] > -0.02
+    assert hides(head, PLAN.buffer(0.8), shape)["share"] < 0.02
+
+
+def test_an_upright_wall_comes_in_where_the_remains_do_and_does_not_hang():
+    """From 4 to 6.5 the preserved face is 30 cm further in: the new one goes there with it, upright all its height."""
+    def height(x, y):
+        z = np.where((y >= np.where((x > 4) & (x < 6.5), 0.3, 0.0)) & (y <= 1) & (x >= 0) & (x <= 10), 2.0, 0.0)
+        return z
+    head = ground(height, BOUNDS).cleaned()
+    shape, joint, _ = rh.standing(PLAN, TOP, head)
+    solid(shape)
+    assert joint.hang[1] <= rh.HANG + 0.02 and joint.into == pytest.approx(0.25, abs=0.03)
+    for x, y in ((1.013, 0.0), (5.213, 0.25), (9.013, 0.0)):
+        for z in (2.3, TOP - 0.1):
+            assert across(shape, x, z)[0] == pytest.approx(y, abs=0.03)
+    _, up = flat(shape)
+    assert ((up < 1e-6) | (up > 0.2)).mean() > 0.95
+    assert hides(head, PLAN.buffer(0.3), shape)["share"] < 0.02
+
+
+def test_an_upright_wall_on_a_leaning_face_hides_nothing():
+    head = ground(lambda x, y: wall(x, y, lean=0.15), BOUNDS).cleaned()
+    shape, joint, _ = rh.standing(PLAN, TOP, head)
+    solid(shape)
+    assert hides(head, PLAN.buffer(0.3), shape)["share"] < 0.02 and joint.hang[1] < 0.08
+
+
+def test_an_upright_wall_keeps_half_of_its_thickness():
+    """The remains are 30 cm thick under a wall of a metre: it does not go as thin as they are, and says how much it hangs."""
+    head = ground(lambda x, y: np.where((y >= 0.35) & (y <= 0.65) & (x >= 0) & (x <= 10), 2.0, 0.0), BOUNDS).cleaned()
+    shape, joint, _ = rh.standing(PLAN, TOP, head)
+    solid(shape)
+    front, back = across(shape, 5.013, 3.5)
+    assert back - front == pytest.approx(0.5, abs=0.05) and 0.07 < joint.hang[1] < 0.17 and joint.into == pytest.approx(0.25, abs=0.04)
+
+
+@pytest.mark.parametrize("upright", [True, False])
+def test_a_room_that_touches_the_outside_at_a_corner(upright):
+    plan = shapely.Polygon([(0, 0), (6, 0), (6, 4), (0, 4)], [[(0, 2), (1.5, 1), (3, 2), (1.5, 3)]])
+    assert plan.is_valid
+    head = ground(lambda x, y: np.where(shapely.contains_xy(plan, x, y), 1.5, 0.0), (-2, -2, 8, 6)).cleaned()
+    solid(rh.standing(plan, 3.0, head, upright=upright)[0])

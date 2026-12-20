@@ -180,14 +180,19 @@ si usano gli stessi strumenti). Il solido è allora solo ciò che manca:
 
 * la sua base è la testa dei resti, pietra per pietra, letta dal modello del rilievo ogni 2,5 cm (dal proxy quando in Blender non c'è il
   rilievo) dopo avere tolto piante e punte più sottili di 25 cm, e vi entra di 2,5 cm, perché non passi luce;
-* le sue facce partono dal bordo di quelle conservate, poi tornano alla pianta che hai dato, un centimetro ogni quattro di altezza, senza
-  gradini e mai più in fuori delle pietre sottostanti;
+* le sue facce sono verticali, sulla pianta che hai dato. Dove i resti sono più in fuori ne resta in vista una risega; dove sono più in dentro la
+  pianta rientra con loro in un metro circa di muro, per tutta l'altezza, perché non sporga mai da loro più di 5 cm;
 * dove il muro non c'è più - una breccia, un tratto intero - parte dal terreno. `z` è la quota più bassa a cui può scendere e la sommità.
 
 Un muro che segue una linea si dà con `path`: i suoi punti, lo spessore, chiuso o no. Un solo percorso attraverso i tratti e le lacune di un recinto fa
 un muro solo. Il proxy dell'unità resta com'è; l'ipotesi lo completa nella parte *mancante*, e il suo volume è solo quella. Sulla scheda: per quanto
 del contorno c'è sotto una faccia conservata, la luce al piede e quanto il solido entra. Non vale per archi, muri a scarpa, inclinati o con
 la sommità in pendenza.
+
+Verticale è la scelta se non dici altro: i resti pendono e si gonfiano perché si sono mossi, o perché il muro era a scarpa, e il plugin non può
+sapere quale dei due, quindi non porta la loro pendenza nell'ipotesi. Scegli la pianta che meglio si adatta alla testa, perché risega e sporgenza siano piccole: la scheda dà tutte e due
+(mediana, 95 % e massimo). Chiedi facce che *seguono i resti* (`faces: "follow"`) quando la loro pendenza è quella dell'edificio: partono dal bordo
+delle facce conservate e vanno alla pianta un centimetro ogni quattro di altezza, senza gradini.
 
 **Quanto copre.** A ogni proposta il plugin guarda le facce conservate delle unità che l'ipotesi completa o su cui poggia - linee in piano da 360
 punti, fuori e dentro, e se il solido è entro 80 cm davanti a loro - e avverte quando ne nasconde più del 2 %. Una rampa o una scala contro

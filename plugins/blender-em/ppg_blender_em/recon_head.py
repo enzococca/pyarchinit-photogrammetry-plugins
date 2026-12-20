@@ -2,9 +2,10 @@
 
 The survey is read as a raster of its highest surface (:class:`Head`), cleaned of plants and of the spikes of a model. Along the
 outline of the new wall the edge of the preserved face is looked for (:func:`traced`): the place, going across the wall, where the
-surface falls. The new solid (:func:`standing`) has its underside on that surface, a little sunk, and its faces on that edge; above they
-go to the outline asked for, never further out than the face below. Where the wall is gone the surface is the ground, and the new wall
-comes down to it by the same rule.
+surface falls. The new solid (:func:`standing`) has its underside on that surface, a little sunk. Its faces are upright, on the outline asked
+for: where the remains are further out a ledge of them is left in sight, where they are further in the face comes in with them, all its height.
+Or they *follow* the remains: they begin on that edge, stone by stone, and above go to the outline, never further out than the face below.
+Where the wall is gone the surface is the ground, and the new wall comes down to it by the same rule.
 
 :func:`faces` and :func:`hidden` say how much of the preserved faces a solid, any solid, hides.
 
@@ -34,6 +35,9 @@ SLOPE = 4.0  # metres up for each metre the new face goes back from the remains
 SOON = 0.30  # metres: the least height it takes
 EVEN = 0.30  # metres: the stones of an edge are evened over so much, a little above it
 CRACK = 0.25  # metres: a dip of the head narrower than this is a joint or a hole of the survey: the new wall goes over it
+HANG = 0.05  # metres: an upright face may be so much further out than the preserved one below it
+AWAY = 1.0  # metres along the wall, over which an upright face comes in to the remains
+THIN = 0.5  # of its thickness: an upright wall comes in by no more than this, its two faces together; what is left hangs, and is said
 BEFORE = 0.8  # metres: what is further than this before a face does not cover it, as the wall on the other side of a narrow room
 WIDE = 3.0  # metres: the two faces of a plan nearer than this are those of one wall
 FACES = 14_000  # triangles of a solid: more are heavy to cut, to bake and to publish
@@ -117,7 +121,9 @@ def raster(vertices, faces, box, cell: float = CELL) -> Head:
 class Side:
     """One ring of a plan, in places ``p`` (N, 2) every STEP: ``n`` looks away from the wall; ``edge`` is how far out of the plan the
     preserved face is at its head, ``found`` where there is one; ``back`` is how far out the new face is above, never more than 0.
-    ``first`` and ``last``: the places between two corners each is among; without corners the ring goes round."""
+    ``face``, when the wall is upright: where the preserved face is, ``edge`` and ``back`` being then where the new one is, the same at every height.
+    ``other`` and ``far``: the place on the other face of the wall, among those of all the sides, and how far it is.
+    ``end``: the places of the short side that closes a wall, with no other face across it. ``first`` and ``last``: the places between two corners each is among; without corners the ring goes round."""
 
     p: np.ndarray
     n: np.ndarray
@@ -127,6 +133,10 @@ class Side:
     edge: np.ndarray = field(default=None)
     found: np.ndarray = field(default=None)
     back: np.ndarray = field(default=None)
+    face: np.ndarray = field(default=None)
+    end: np.ndarray = field(default=None)
+    far: np.ndarray = field(default=None)
+    other: np.ndarray = field(default=None)
 
 
 def _places(ring) -> Side:
@@ -286,6 +296,9 @@ def traced(plan: Polygon, head: Head, reach: float = REACH) -> list[Side]:
         share = _soft(s, s.found.astype(float), 0.5)
         if ((share < 0.5) & (seen > 0)).any():  # a face that is buried or fallen goes with the other one: the thickness holds
             _edge(s, head, np.where((share < 0.5) & (seen > 0), np.clip(-_soft(s, opposite, 0.3), -w, w), 0.0), d, w)
+    for s, (s.other, s.far) in zip(sides, across):
+        far = s.far
+        s.end = np.isinf(far) & bool(len(s.corners)) & ((s.last - s.first + 1) * STEP < WIDE)
     for s in sides:
         s.back = np.minimum(_soft(s, np.minimum(s.edge, 0.0), 0.5, lowest=True), 0.0)
     for s, opposite, seen in zip(sides, theirs("back"), theirs("found")):
@@ -295,6 +308,15 @@ def traced(plan: Polygon, head: Head, reach: float = REACH) -> list[Side]:
     return sides
 
 
+def _upright(side: Side) -> None:
+    """The new face on the outline, the same at every height; it comes in, over some metres along the wall, only where it would hang more than
+    HANG out of the preserved one."""
+    side.face, side.found = side.edge, side.found & ~side.end  # a wall broken before its end is completed up to it
+    out = np.where(side.found, np.minimum(side.edge + HANG, 0.0), 0.0)
+    out = np.where(_soft(side, side.found.astype(float), 0.2) > 0.5, out, 0.0)  # one place alone is a stone that fell
+    side.edge = side.back = np.minimum(_soft(side, out, AWAY, lowest=True), 0.0)
+
+
 # -- the solid ---------------------------------------------------------------------------------------
 
 
@@ -302,7 +324,8 @@ def traced(plan: Polygon, head: Head, reach: float = REACH) -> list[Side]:
 class Joint:
     """How a solid stands on its remains: ``found`` the share of its sides with a preserved face below, ``gap`` and ``overlap`` the most,
     in metres, that its lower edge is above and below the stones it is on (95 of 100 places, and the worst), ``aside`` how far its face is from the
-    preserved one, ``step`` how much it goes back above, ``short`` the metres of it where the remains are as high as its top, ``floats``
+    preserved one, ``step`` how much it goes back above, ``ledge`` and ``hang`` how far the preserved face is out of an upright one, and in (median,
+    95 of 100, the most), ``into`` the most an upright face comes in from the outline, ``short`` the metres of it where the remains are as high as its top, ``floats``
     those where the ground is lower than it may go."""
 
     found: float
@@ -312,6 +335,9 @@ class Joint:
     step: float
     short: float
     floats: float
+    ledge: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    hang: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    into: float = 0.0
 
 
 def _kept(rows: np.ndarray, most: float) -> np.ndarray:
@@ -359,13 +385,17 @@ def _crossings(rings: list[np.ndarray]) -> np.ndarray:
     return ends[a[apart | beside]].mean(1)
 
 
-def standing(plan: Polygon, top: float, head: Head, lowest: float = -math.inf, sink: float = SINK, most: int = FACES, reach: float = REACH) -> tuple[Shape, Joint, list[Side]]:
-    """The solid on ``plan`` from the head of the remains up to ``top``. ``lowest``: it goes down no further, whatever the ground does.
+def standing(plan: Polygon, top: float, head: Head, lowest: float = -math.inf, sink: float = SINK, most: int = FACES, reach: float = REACH,
+             upright: bool = True) -> tuple[Shape, Joint, list[Side]]:
+    """The solid on ``plan`` from the head of the remains up to ``top``, its faces ``upright`` or following the remains. ``lowest``: it goes down no further, whatever the ground does.
     The edge of the preserved faces is looked for within ``reach`` of the outline, and nearer to it where the two of a thin wall would meet.
     ``ValueError`` when no plan of it closes, :class:`Covered` when the remains are as high as its top all along."""
+    rings = [plan.exterior, *plan.interiors]
+    if any(shapely.distance(a, b) < 0.001 for k, a in enumerate(rings) for b in rings[:k]):  # a room that touches another, or the outside: no solid closes there
+        plan = max(shapely.get_parts(plan.buffer(-0.002, join_style="mitre")), key=shapely.area)
     for near in (reach, 0.5 * reach, 0.2 * reach, 0.0):
         try:
-            return _standing(plan, top, head, lowest, sink, most, near)
+            return _standing(plan, top, head, lowest, sink, most, near, upright)
         except Covered:
             raise
         except ValueError:
@@ -373,18 +403,30 @@ def standing(plan: Polygon, top: float, head: Head, lowest: float = -math.inf, s
     raise ValueError("no closed plan on these remains")
 
 
-def _standing(plan: Polygon, top: float, head: Head, lowest: float, sink: float, most: int, reach: float) -> tuple[Shape, Joint, list[Side]]:
+def _standing(plan: Polygon, top: float, head: Head, lowest: float, sink: float, most: int, reach: float, upright: bool) -> tuple[Shape, Joint, list[Side]]:
     sides = traced(plan, head, reach)
     under, real = [], []
+    if upright:
+        for s in sides:
+            _upright(s)
+        into = -np.concatenate([s.edge for s in sides])
+        for s in sides:
+            both = -s.edge + np.where(s.other >= 0, into[s.other], 0.0)
+            much = np.where(both > THIN * s.far, THIN * s.far / np.maximum(both, 1e-9), 1.0)
+            s.edge = s.back = s.edge * _soft(s, much, 0.3, lowest=True)
     for s in sides:
-        near = head.at(_moved(s, s.edge)[:, None] - np.array([0.03, 0.055, 0.08])[None, :, None] * s.n[:, None]).max(1)  # the stone, not its rounded lip
+        at = s.edge if not upright else np.where(s.found, np.minimum(s.edge, s.face), s.edge)
+        stones = lambda q, at=at, s=s: head.at(_moved(s, at)[:, None] - np.array(q)[None, :, None] * s.n[:, None])  # noqa: E731
+        near = stones([0.03, 0.055, 0.08]).max(1)  # the stone, not its rounded lip
+        if upright:  # with a ledge before it, the foot of the face is in sight: on the lowest stone there
+            near = np.where(s.found & (s.face - s.edge > 0.05), np.minimum(near, stones([-0.02, 0.0, 0.03]).min(1) + LIP), near)
         about = _about(s, max(1, int(round(CRACK / STEP / 2))))
         near = near[about].max(0)[about].min(0)
         real.append(near)
         under.append(np.clip(near - LIP - sink, lowest, top - 0.02))
     if all((u >= top - 0.021).all() for u in under):
         raise Covered("the remains are as high as the top")
-    ease = np.array([0.0, 0.35, 0.7, 1.0])  # of the height it goes back in, and how far back it is there
+    ease = np.array([0.0, 0.35, 0.7, 1.0]) if not upright else np.zeros(0)  # of the height it goes back in, and how far back it is there
     share = ease * ease * (3 - 2 * ease)
     fine, whole = 0.012, False  # metres a side may be from its places: less than it is sunk, at first
     for tries in range(40):
@@ -397,7 +439,7 @@ def _standing(plan: Polygon, top: float, head: Head, lowest: float, sink: float,
                       np.column_stack([back, np.full(len(u), top)])]
             levels = [level[kept] for level in levels]
             # the line it is simplified by has all that moves it
-            keep = _kept(np.column_stack([levels[0], levels[-1][:, :2], 0.5 * levels[1], 0.2 * levels[-2][:, 2:]]), fine)
+            keep = _kept(np.column_stack([levels[0], levels[-1][:, :2], 0.5 * levels[1], 0.2 * levels[-2][:, 2:]]) if len(ease) else levels[0], fine)
             for k, level in enumerate(levels):
                 rings[k].append(level[keep])
         bottom, upper = (_cap([r[:, :2] for r in ring]) for ring in (rings[0], rings[-1]))
@@ -410,9 +452,10 @@ def _standing(plan: Polygon, top: float, head: Head, lowest: float, sink: float,
                 near = np.hypot(*(s.p[:, None] - met[None]).transpose(2, 0, 1)).min(1) < 0.3 + 0.02 * tries
                 less = 1 - 0.5 * _soft(s, near.astype(float), 0.3)
                 s.edge, s.back = s.edge * less, s.back * less
+            fine *= 0.9  # or the sides of a simpler line did
             continue
         n = sum(len(r) for r in rings[0])
-        if 2 * n * (len(ease) + 1) + 3 * len(bottom) + len(upper) <= most:
+        if 2 * n * (len(rings) - 1) + 3 * len(bottom) + len(upper) <= most:
             whole = True
             break
         fine *= 1.35
@@ -457,9 +500,14 @@ def _joint(sides, under, real, lower, top, lowest) -> Joint:
         floats += float((r < lowest - 0.05).sum()) * STEP if math.isfinite(lowest) else 0.0
         step = max(step, float(np.max((s.edge - s.back)[s.found], initial=0.0)))
     off, aside = np.concatenate(off), np.concatenate(aside)
+    more = {}
+    if sides[0].face is not None:
+        out = np.concatenate([(s.face - s.edge)[s.found] for s in sides])
+        three = lambda x: tuple(round(float(q), 4) for q in (np.median(x), np.percentile(x, 95), x.max())) if len(x) else (0.0, 0.0, 0.0)  # noqa: E731
+        more = {"ledge": three(np.maximum(out, 0)), "hang": three(np.maximum(-out, 0)), "into": round(float(max(-s.edge.min() for s in sides)), 3)}
     two = lambda x: (round(float(np.percentile(x, 95)), 4), round(float(x.max()), 4)) if len(x) else (0.0, 0.0)  # noqa: E731
     return Joint(round(float(np.concatenate(found).mean()), 3), two(np.maximum(off, 0)), two(np.maximum(-off, 0)), two(aside),
-                 round(step, 3), round(short, 2), round(floats, 2))
+                 round(step, 3), round(short, 2), round(floats, 2), **more)
 
 
 # -- what hides the remains ---------------------------------------------------------------------------

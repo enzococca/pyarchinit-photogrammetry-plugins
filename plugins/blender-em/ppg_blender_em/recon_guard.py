@@ -513,7 +513,8 @@ _BATTER = said(lambda v: _LEAN(v) or _list(_LEAN, 2, 2)(v), "i gradi dalla verti
                "the degrees from the vertical of the outer faces, or [outer, inner], from -60 to 60")
 _TILT = _ANY  # the user's, never the model's: see _Judge.aside
 # the shapes of the plugin, made of an object and its mesh: what takes the model many tries to list corner by corner
-SHAPES = {"solid": {"name": _ANY, "outline": _OUTLINE, "ring": _ANY, "arch": _ANY, "oval": _ANY, "path": _ANY, "on": said(_text, "il nome del proxy di un'unità", "the name of the proxy of a unit"), "top": _ANY, "z": said(_list(NUM, 2, 2), "[base, sommità]", "[bottom, top]"), "batter": _BATTER,
+SHAPES = {"solid": {"name": _ANY, "outline": _OUTLINE, "ring": _ANY, "arch": _ANY, "oval": _ANY, "path": _ANY, "on": said(_text, "il nome del proxy di un'unità", "the name of the proxy of a unit"),
+                    "faces": said(lambda v: v in ("upright", "follow"), "upright o follow", "upright or follow"), "top": _ANY, "z": said(_list(NUM, 2, 2), "[base, sommità]", "[bottom, top]"), "batter": _BATTER,
                     "lean": _TILT, "regular": said(_bool, "true o false", "true or false")},
           "surface": {"name": _ANY, "outline": _OUTLINE, "offset": NUM, "over": NAMES, "spacing": _number(0.01, 10)}}
 _SURFACE = {"base_color": COLOR, "metallic": UNIT, "roughness": UNIT, "emission": COLOR, "emission_strength": _number(0, 1000),
@@ -747,16 +748,29 @@ def an_axis(mark) -> bool:
 
 def standing_on(mark: dict) -> str:
     """In words, how a solid stands on the head of its remains."""
-    return t("Poggia sulla testa dei resti di {0}, letta {1}: facce conservate seguite per il {2}% del contorno, luce al piede al più {3} cm, incastro {4} cm",
+    said_ = t("Poggia sulla testa dei resti di {0}, letta {1}: facce conservate seguite per il {2}% del contorno, luce al piede al più {3} cm, incastro {4} cm",
              "It stands on the head of the remains of {0}, read {1}: preserved faces followed along {2}% of the outline, gap at the foot {3} cm at most, sunk {4} cm").format(
         mark["unit"], t("dal rilievo", "from the survey") if mark.get("source") == "survey" else t("dal proxy", "from the proxy"), written(100 * mark["found"], 0),
         written(100 * mark["gap_m"], 1), written(100 * mark["overlap_m"], 1))
+    if not mark.get("upright"):
+        return said_
+    cm = lambda values: " / ".join(written(100 * v, 0) for v in values)  # noqa: E731
+    return said_ + t("; facce verticali: risega dei resti in vista {0} cm, sporgenza sui resti {1} cm (mediana / 95% / massimo), pianta rientrata al più di {2} cm per non sporgere",
+                     "; upright faces: ledge of the remains in sight {0} cm, overhang {1} cm (median / 95% / most), plan brought in by {2} cm at most so as not to hang").format(
+        cm(mark["ledge_m"]), cm(mark["hang_m"]), written(100 * mark["into_m"], 0))
 
 
 def a_standing(mark) -> bool:
     """Whether ``mark`` is one that :func:`standing_on` reads."""
-    return isinstance(mark, dict) and isinstance(mark.get("unit"), str) and \
-        all(isinstance(v := mark.get(k), (int, float)) and not isinstance(v, bool) and math.isfinite(v) for k in ("found", "gap_m", "overlap_m"))
+    if not isinstance(mark, dict) or not isinstance(mark.get("unit"), str):
+        return False
+    numbers = [mark.get(k) for k in ("found", "gap_m", "overlap_m")]
+    if mark.get("upright"):
+        three = [mark.get(k) for k in ("ledge_m", "hang_m")]
+        if not all(isinstance(v, list) and len(v) == 3 for v in three):
+            return False
+        numbers += [mark.get("into_m"), *three[0], *three[1]]
+    return all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in numbers)
 
 
 def _lower(text: str) -> str:
@@ -1178,8 +1192,11 @@ class _Judge:
         if z is not None and z[1] - z[0] < recon_shapes.MIN - 1e-9:
             raise thin
         if "on" in args and (curve == "arch" or any(batter) or args.get("lean")):
-            raise Refused(t("solid: «on» è dei muri diritti (outline, ring, oval, path), senza «batter» né «lean»: la faccia nuova parte da quella conservata, che pende come pende",
-                            "solid: 'on' is for upright walls (outline, ring, oval, path), without 'batter' or 'lean': the new face begins on the preserved one, which leans as it does"))
+            raise Refused(t("solid: «on» è dei muri diritti (outline, ring, oval, path), senza «batter» né «lean»; per facce che partono da quelle conservate e poi vanno alla pianta, faces: \"follow\"",
+                            "solid: 'on' is for upright walls (outline, ring, oval, path), without 'batter' or 'lean'; for faces that begin on the preserved ones and then go to the plan, faces: \"follow\""))
+        if "faces" in args and "on" not in args:
+            raise Refused(t("solid: «faces» dice come vanno le facce di un muro che poggia sui resti: serve anche «on»",
+                            "solid: 'faces' says how the faces of a wall that stands on its remains go: it needs 'on' too"))
         if "on" in args and top:
             raise Refused(t("solid: «on» e «top» non vanno insieme: la sommità di un muro che poggia sui resti è in piano; ciò che sale o scende fallo come un altro solido, sopra",
                             "solid: 'on' and 'top' do not go together: a wall that stands on its remains has a level top; what rises or falls is another solid, above it"))
@@ -1246,7 +1263,7 @@ class _Judge:
     def standing(self, args: dict, flat, z: list):
         """The solid on the plan ``flat`` that stands on the head of the remains of the unit ``on``: see :func:`.recon_head.standing`. The foot of
         ``z`` is the lowest it goes where the wall is gone."""
-        name, unit = args.get("name"), args["on"]
+        name, unit, upright = args.get("name"), args["on"], args.get("faces", "upright") == "upright"
         if self.head is None:
             raise Refused(t("solid on: la testa dei resti di «{0}» non si legge", "solid on: the head of the remains of '{0}' cannot be read").format(unit[:80]))
         reach = recon_head.REACH + 0.5
@@ -1259,7 +1276,7 @@ class _Judge:
         for part in parts:
             try:
                 made, joint, _ = recon_head.standing(part, z[1], head, z[0], most=max(1500, int(recon_head.FACES * part.length / whole)),
-                                                    reach=0.3 if isinstance(args.get("outline"), str) else recon_head.REACH)  # drawn on the remains, it is near their faces
+                                                    reach=0.3 if isinstance(args.get("outline"), str) else recon_head.REACH, upright=upright)  # drawn on the remains, it is near their faces
             except recon_head.Covered:
                 high += 1
                 continue
@@ -1274,7 +1291,10 @@ class _Judge:
                           .format(unit[:80], z[1]))
         of = sum(n for n, _ in joints)
         self.rests = {"unit": unit, "source": source, "found": round(sum(n * j.found for n, j in joints) / of, 3), "gap_m": max(j.gap[0] for _, j in joints),
-                      "overlap_m": max(j.overlap[0] for _, j in joints), "aside_m": max(j.aside[0] for _, j in joints), "step_m": max(j.step for _, j in joints)}
+                      "overlap_m": max(j.overlap[0] for _, j in joints), "aside_m": max(j.aside[0] for _, j in joints), "step_m": max(j.step for _, j in joints), "upright": upright}
+        if upright:  # the middle one by the length of each part, the others the worst
+            self.rests |= {f"{k}_m": [round(sum(n * getattr(j, k)[0] for n, j in joints) / of, 4), *(max(getattr(j, k)[q] for _, j in joints) for q in (1, 2))] for k in ("ledge", "hang")}
+            self.rests["into_m"] = max(j.into for _, j in joints)
         self.stood = None
         said_ = [_lower(standing_on(self.rests))]
         short, floats = sum(j.short for _, j in joints), sum(j.floats for _, j in joints)

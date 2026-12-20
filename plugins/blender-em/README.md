@@ -181,14 +181,19 @@ the same tools are used). The solid is then only what is missing:
 
 * its underside is the head of the remains, stone by stone, read from the model of the survey every 2.5 cm (from the proxy when Blender has no
   survey) after plants and spikes thinner than 25 cm are taken off, and goes 2.5 cm into it, so that no light passes;
-* its faces start on the edge of the preserved ones, then go back to the plan you gave, a centimetre for each four of height, with no step and
-  never further out than the stones below;
+* its faces are upright, on the plan you gave. Where the remains are further out, a ledge of them stays in sight; where they are further in, the
+  plan comes in with them over a metre or so of wall, all its height, so that it never hangs out of them by more than 5 cm;
 * where the wall is gone - a breach, a whole stretch - it starts from the ground. `z` is the lowest it may go and its top.
 
 A wall that follows a line is given by `path`: its points, its thickness, closed or not. One path through the stretches and the gaps of an enclosure
 makes one wall. The proxy of the unit stays as it is; the hypothesis completes it with the part *missing*, and its volume is that part alone. On
 the card: how much of the outline has a preserved face under it, the gap at the foot and how deep the solid goes in. It is not for arches, battered,
 leaning or sloping walls.
+
+Upright is what is done unless you say otherwise: remains lean and bulge because they have moved, or because the wall had a batter, and the plugin
+cannot tell which, so it does not carry their lean up into the hypothesis. Choose the plan that fits the head best, for the ledge and the overhang to be small: the card gives both
+(median, 95 % and the most). Ask for faces that *follow the remains* (`faces: "follow"`) when their lean is the one of the building: they begin on the
+edge of the preserved faces and go to the plan a centimetre for each four of height, with no step.
 
 **How much it covers.** At each proposal the plugin looks at the preserved faces of the units it completes or rests on - level lines from 360
 places, outside and inside, and whether the solid is within 80 cm before them - and warns when it hides more than 2 % of them. A
