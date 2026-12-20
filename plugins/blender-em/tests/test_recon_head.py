@@ -550,3 +550,86 @@ def test_a_wall_set_back_on_its_foundation_is_not_covered():
     head = ground(height, (-2, -2, 12, 3.6)).cleaned()
     shape, joint, _ = rh.standing(plan, TOP, head)
     assert hides(head, plan.buffer(0.3), shape)["share"] < 0.03 and joint.ledge[0] < 0.1
+
+
+def arc(x, y, start=10.0, end=350.0, inner=4.0, outer=5.0):
+    a = np.degrees(np.arctan2(y, x)) % 360
+    return np.where((np.hypot(x, y) < outer) & (np.hypot(x, y) > inner) & (a > start) & (a < end), 2.0, 0.0)
+
+
+def bow(start, end, inner=4.0, outer=5.0):
+    a = np.radians(np.linspace(start, end, 145))
+    ray = np.column_stack([np.cos(a), np.sin(a)])
+    return shapely.orient_polygons(shapely.Polygon(np.vstack([outer * ray, inner * ray[::-1]])))
+
+
+AROUND = (-7, -7, 7, 7)
+
+
+@pytest.mark.parametrize("upright", [True, False])
+@pytest.mark.parametrize("start, end", [(45, 315), (10, 350), (2.5, 357.5), (80, 290)])
+def test_a_curved_wall_of_more_than_half_a_round_is_whole(start, end, upright):
+    """A place is beyond the corner a side begins at only when it is near it along the wall, not across the round."""
+    plan, height = bow(start, end), lambda x, y: arc(x, y, start, end)
+    head = ground(height, AROUND).cleaned()
+    shape, _, _ = rh.standing(plan, 4.0, head, upright=upright)
+    assert solid(shape).volume == pytest.approx(missing(plan, height, 4.0), rel=0.03 if upright else 0.05)
+    assert hides(head, plan.buffer(0.3), shape)["share"] < 0.03
+
+
+@pytest.mark.parametrize("plan", [shapely.Point(0, 0).buffer(4).union(box(3, -1.5, 6, 1.5)),  # a round plan with a wide arm
+                                  shapely.Point(0, 0).buffer(5).difference(shapely.Point(0, 0).buffer(4)).difference(box(0, -1.5, 6, 1.5))])  # a round room with a wide door
+def test_a_round_plan_with_an_arm_or_a_door_is_whole(plan):
+    height = lambda x, y: np.where(shapely.contains_xy(plan, x, y), 2.0, 0.0)  # noqa: E731
+    shape, _, _ = rh.standing(plan, 4.0, ground(height, (-7, -7, 8, 7)).cleaned())
+    assert solid(shape).volume == pytest.approx(missing(plan, height, 4.0), rel=0.03)
+
+
+@pytest.mark.parametrize("guide", [0.0, 0.3, 0.8])
+def test_an_open_round_wall_is_traced_whole(guide):
+    head = ground(arc, AROUND).cleaned()
+    plan = rh.followed(bow(10, 350, 4 + guide, 5 + guide), head)
+    shape, _, _ = rh.standing(plan, 4.0, head, reach=rh.TRACED, hold=True)
+    real = bow(10, 350)
+    assert plan.is_valid and solid(shape).volume == pytest.approx(missing(real, arc, 4.0), rel=0.06)
+
+
+def test_an_open_round_wall_whose_outer_part_fell():
+    def height(x, y):
+        return np.where((np.abs(np.abs(np.arctan2(y, x)) - np.pi) < 0.4) & (np.hypot(x, y) > 4.7), 0.0, arc(x, y))
+    head = ground(height, AROUND).cleaned()
+    plan = rh.followed(bow(10, 350), head)
+    shape, _, _ = rh.standing(plan, 4.0, head, reach=rh.TRACED, hold=True)
+    real = bow(10, 350).difference(bow(180 - np.degrees(0.4), 180 + np.degrees(0.4), 4.7, 5.5))  # two thirds are left: it comes in there
+    assert solid(shape).volume == pytest.approx(missing(real, height, 4.0), rel=0.06)
+
+
+def test_the_partition_between_two_rooms_keeps_its_faces():
+    """Its two faces are both inner ones: where the outer wall comes in, it does not go into the rooms."""
+    plan = box(0, 0, 9, 5).difference(box(1, 1, 4, 4)).difference(box(5, 1, 8, 4))
+    far = plan.difference(box(-1, -1, 10, 0.2))  # the south face is 20 cm in: the wall comes in there, with its inner face
+    height = lambda x, y: np.where(shapely.contains_xy(far, x, y), 2.0, 0.0)  # noqa: E731
+    head = ground(height, (-2, -2, 11, 7)).cleaned()
+    for other in (False, True):
+        ground_ = head if not other else ground(lambda x, y: np.where((x > 4.15) & (x < 4.85) & (y > 1) & (y < 4), 2.0, np.where((x > 4) & (x < 5) & (y > 1) & (y < 4), 0.0, height(x, y))), (-2, -2, 11, 7)).cleaned()
+        _, _, sides = rh.standing(plan, 4.0, ground_, reach=rh.TRACED, hold=True)
+        for s in sides[1:]:
+            middle = (np.abs(s.p[:, 0] - 4.5) < 0.6) & (np.abs(s.p[:, 1] - 2.5) < 1)
+            assert middle.any() and np.abs(s.edge[middle]).max() < 0.02
+
+
+def test_a_pier_has_no_thickness():
+    told = {}
+    pier = box(0, 0, 1, 1)
+    rh.followed(pier, ground(lambda x, y: np.where((x > 0) & (x < 1) & (y > 0) & (y < 1), 2.0, 0.0), (-2, -2, 3, 3)).cleaned(), told=told)
+    assert told["thick"] is None
+
+
+def test_the_remains_behind_a_facing_are_told():
+    def height(x, y):
+        there = lambda by: (x > by) & (x < 8 - by) & (y > by) & (y < 2 - by)  # noqa: E731
+        return np.where(there(0.3), 2.3, np.where(there(0), 1.5, 0.0))
+    _, joint, _ = rh.standing(box(0, 0, 8, 2), 4.0, ground(height, (-2, -2, 10, 4)).cleaned())
+    assert joint.behind == pytest.approx((0.8, 0.3), abs=0.06)
+    _, joint, _ = rh.standing(PLAN, TOP, ground(wall, BOUNDS).cleaned())
+    assert joint.behind is None

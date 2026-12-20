@@ -190,6 +190,9 @@ si usano gli stessi strumenti). Il solido è allora solo ciò che manca:
   su resti più bassi di così - una fondazione, uno zoccolo - il muro va con la faccia più alta, e quelli restano in vista;
 * dove il muro non c'è più - una breccia, un tratto intero - parte dal terreno. `z` è la quota più bassa a cui può scendere e la sommità.
 
+Dietro un paramento più basso del resto, la scheda dice di quanto i resti sono più alti e quanto rientrano: se quella è una faccia vera, disegna la pianta su di essa, o il solido la copre. Quando il volume
+del solido dista più del 25 % da ciò che manca sulla pianta che hai dato, la proposta ti avverte: la pianta è più larga dei resti o fuori posto, o il solido è venuto male. Guardalo in Blender.
+
 Un muro che segue una linea si dà con `path`: i suoi punti, lo spessore, chiuso o no. Un solo percorso attraverso i tratti e le lacune di un recinto fa
 un muro solo. Il proxy dell'unità resta com'è; l'ipotesi lo completa nella parte *mancante*, e il suo volume è solo quella. Sulla scheda: per quanto
 del contorno c'è sotto una faccia conservata, la luce al piede e quanto il solido entra (95 % e massimo, letti ogni centimetro e mezzo lungo il suo piede finito, sul rilievo com'è, giunti compresi; esclusi estremità rotte e angoli).

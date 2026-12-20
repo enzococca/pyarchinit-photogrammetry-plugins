@@ -190,3 +190,36 @@ def test_remains_without_faces_are_not_said_to_be_free(session, blender):  # noq
     made(blender, "Tutto")
     told = propose(session, "Tutto")
     assert "hides" not in told and "US12" in told["not_measured"]
+
+
+def test_a_solid_far_from_what_is_missing_is_told_when_made_and_when_proposed(session, blender, monkeypatch):  # noqa: F811
+    surveyed(blender)
+    build = {"tool": "solid", "epoch": "Fase II", "arguments": {"name": "Alzata", "outline": "US12", "z": [-0.2, 4], "on": "US12"}}
+    assert "ATTENZIONE" not in json.dumps(run(session, "build", **build), ensure_ascii=False)
+    assert "amiss_m3" not in json.loads(blender.objects["Alzata"]["props"][STANDS])
+    real = recon_tools.recon_head.lacking
+    monkeypatch.setattr(recon_tools.recon_head, "lacking", lambda *a: 2 * real(*a))  # as if half of it had gone lost
+    build["arguments"]["name"] = "Mezza"
+    assert "ATTENZIONE" in json.dumps(run(session, "build", **build), ensure_ascii=False)
+    mark = json.loads(blender.objects["Mezza"]["props"][STANDS])
+    assert recon_guard.a_standing(mark) and "ATTENZIONE" in recon_guard.standing_on(mark) and not recon_guard.a_standing({**mark, "amiss_m3": 3})
+    made(blender, "Mezza")
+    told = propose(session, "Mezza")
+    assert any("ATTENZIONE" in w and "Mezza" in w for w in told["warnings"])
+
+
+def test_a_core_behind_the_facing_is_told(session, blender):  # noqa: F811
+    plan = rectangle(0, 0, 8, 2)
+    put(blender, "US12", plan, 0, 1.5)
+    remains(blender, (plan, 1.5), (rectangle(0.3, 0.3, 7.7, 1.7), 2.3))
+    said = run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": [[0, 0], [8, 0], [8, 2], [0, 2]], "z": [-0.2, 4], "on": "US12"}, epoch="Fase II")
+    assert "rientrati di 30 cm: se quella è una faccia vera, disegna la pianta su di essa" in json.dumps(said, ensure_ascii=False)
+
+
+def test_a_pier_has_no_thickness_to_say(session, blender):  # noqa: F811
+    pier = rectangle(0, 0, 1, 1)
+    put(blender, "US12", pier, 0, 2)
+    remains(blender, (pier, 2))
+    run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": [[0, 0], [1, 0], [1, 1], [0, 1]], "z": [-0.2, 4], "on": "US12", "faces": "trace"}, epoch="Fase II")
+    mark = json.loads(blender.objects["Alzata"]["props"][STANDS])
+    assert recon_guard.a_standing(mark) and "spessore" not in recon_guard.standing_on(mark)

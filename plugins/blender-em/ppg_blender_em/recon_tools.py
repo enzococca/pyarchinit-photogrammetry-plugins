@@ -37,7 +37,7 @@ from .inbox import world_of
 from .mcp_client import _without_folders
 from .recon import TYPES, Ledger, live, propose
 from .recon_guard import (AXIS, CALL, CONTEXT, LINK, LOOK, MEASURE, MESH_EDIT, MODIFIER, MODIFIERS, NAME_BYTES, NUM, OBJECT, RECON, REGULAR, STANDS, USER, Refused,
-                          a_regularity, a_standing, absent, an_axis, fields, guard, inspected, judge, leaning_by, marked, matches, meant, read_scene, reserved, said, tidy,
+                          a_regularity, a_standing, absent, amiss, an_axis, fields, guard, inspected, judge, leaning_by, marked, matches, meant, read_scene, reserved, said, tidy,
                           to_even, to_follow, with_shapes)
 from .recon_originals import MARKS, of_another, originals, refuse_unsure
 from .texts import t
@@ -1135,6 +1135,7 @@ class LiveSession:
         if hides:
             proposal["hides"] = hides
         over = [hiding(name, found, all(STANDS in known[n]["props"] for n in names)) for name, found in hides.items() if found["hidden"] > HIDES]
+        over += [f"{n}: {said_}" for n in names if (mark := _mark_of(known[n]["props"].get(STANDS), a_standing)) and (said_ := amiss(mark))]
         proposal |= shapes({n: known[n]["props"] for n in names})
         proposal["built"] = as_built({n: known[n] for n in names})
         taken = self.propose({**proposal, "doubts": [*filled.values(), *over], "deleted": sorted(self._deleted - {*known}), "built_in": ref(built), "collections": sorted({c for n in names for c in known[n]["collections"]})})

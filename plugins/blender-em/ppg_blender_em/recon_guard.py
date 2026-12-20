@@ -36,6 +36,7 @@ LIVE = ("PPG Proxy", "PPG Rilievo", "PPG Camere")  # COLLECTIONS of blender_live
 ILLUSTRATIVE = "illustrative"  # custom property of the objects of the context
 LINK = "ppg_"  # the custom properties by which the live link knows its objects, and these tools their own
 AXIS = "ppg_axis"  # on a solid that goes on from remains that lean, upright or as they do, or that leans: see leaning_axis
+AMISS = 0.25  # of the volume that is missing on its plan: a solid on the remains that is further from it is told
 STANDS = "ppg_stands"  # on a solid that stands on the head of the remains of a unit: see standing_on
 REGULAR = "ppg_regular"  # on a solid whose plan was made regular, or was not because too much of it would move: see _Judge.even
 ASPECT = "PPG aspetto "  # the materials of the two looks (blender_look.py): the plugin's, not of the assistant
@@ -749,9 +750,7 @@ def an_axis(mark) -> bool:
 def _thick(mark: dict) -> str:
     """In words, the thickness of a wall traced on both its faces, and for how long its inner one is not preserved."""
     thick = mark.get("thick_m")
-    if not thick:
-        return ""
-    said_ = t(", spessore {0} m (minimo / mediana / massimo)", ", thickness {0} m (least / median / most)").format(" / ".join(written(v, 2) for v in thick))
+    said_ = t(", spessore {0} m (minimo / mediana / massimo)", ", thickness {0} m (least / median / most)").format(" / ".join(written(v, 2) for v in thick)) if thick else ""
     if mark.get("joined_m", [0])[0] >= 0.5:
         said_ += t(", faccia interna non letta, e raccordata, per {0} m su {1}", ", its inner face not read, and joined, along {0} m of {1}").format(
             written(mark["joined_m"][0], 1), written(mark["joined_m"][1], 1))
@@ -761,8 +760,22 @@ def _thick(mark: dict) -> str:
     return said_
 
 
+def amiss(mark: dict) -> str:
+    """The warning on a solid whose volume is far from that of its plan up to its top, "" when it is not."""
+    return t("ATTENZIONE: il solido è di {0} m³, ma sulla pianta data, dalla testa dei resti alla sommità, ne mancano {1}: o la pianta data non è quella dei resti (più larga, o spostata), o il solido è sbagliato. Guardalo in Blender prima di accettarlo",
+             "WARNING: the solid is of {0} m³, but on the plan given, from the head of the remains to the top, {1} are missing: either the plan given is not that of the remains (wider, or moved), or the solid is wrong. Look at it in Blender before accepting it").format(
+        *(written(v, 1) for v in mark["amiss_m3"])) if mark.get("amiss_m3") else ""
+
+
 def standing_on(mark: dict) -> str:
     """In words, how a solid stands on the head of its remains."""
+    return _stands(mark) + (t("; dietro il paramento su cui è la pianta i resti sono più alti, fino a {0} m, rientrati di {1} cm: se quella è una faccia vera, disegna la pianta su di essa",
+                              "; behind the facing the plan is on, the remains stand higher by up to {0} m, set back {1} cm: if that is a true face, draw the plan on it").format(
+        written(mark["behind_m"][0], 1), written(100 * mark["behind_m"][1], 0)) if mark.get("behind_m") else "") + (f". {said_}" if (said_ := amiss(mark)) else "")
+
+
+def _stands(mark: dict) -> str:
+    """:func:`standing_on`, without what is to be looked at."""
     said_ = t("Poggia sulla testa dei resti di {0}, letta {1}: facce conservate seguite per il {2}% del contorno, luce al piede {3} cm, incastro {4} cm (95% / massimo)",
              "It stands on the head of the remains of {0}, read {1}: preserved faces followed along {2}% of the outline, gap at the foot {3} cm, sunk {4} cm (95% / most)").format(
         mark["unit"], t("dal rilievo", "from the survey") if mark.get("source") == "survey" else t("dal proxy", "from the proxy"), written(100 * mark["found"], 0),
@@ -783,7 +796,7 @@ def a_standing(mark) -> bool:
     if not isinstance(mark, dict) or not isinstance(mark.get("unit"), str):
         return False
     numbers = [mark.get(k) for k in ("found", "gap_m", "overlap_m")] + [mark[k] for k in ("gap_most_m", "overlap_most_m", "fallen_m") if k in mark]
-    for k, size in (("thick_m", 3), ("joined_m", 2)):
+    for k, size in (("thick_m", 3), ("joined_m", 2), ("behind_m", 2), ("amiss_m3", 2)):
         if k in mark:
             if not isinstance(mark[k], list) or len(mark[k]) != size:
                 return False
@@ -1296,9 +1309,9 @@ class _Judge:
             flat = recon_shapes.tidy(flat.simplify(0.1))
         parts = [p for p in shapely.get_parts(flat) if recon_shapes.thick(p)]
         whole, shape, joints, high, moved = sum(p.length for p in parts), ([], []), [], 0, 0.0
-        traces = []
+        traces, built, due = [], 0.0, 0.0
         for part in parts:
-            near = 0.3 if isinstance(args.get("outline"), str) else recon_head.REACH  # drawn on the remains, it is near their faces
+            asked, near = part, 0.3 if isinstance(args.get("outline"), str) else recon_head.REACH  # drawn on the remains, it is near their faces
             try:
                 if trace:
                     given, told = part, {}
@@ -1315,6 +1328,7 @@ class _Judge:
             shape[1].extend([a + len(shape[0]) for a in face] for face in made[1])
             shape[0].extend(made[0])
             joints.append((part.length, joint))
+            built, due = built + recon_head.volume(made), due + recon_head.lacking(asked, head, z[1], z[0])
         if not joints:
             raise Refused(t("solid on: i resti di «{0}» arrivano già a z = {1:g} o più: non manca nulla sopra", "solid on: the remains of '{0}' are already as high as z = {1:g} or more: nothing is missing above")
                           .format(unit[:80], z[1]))
@@ -1325,9 +1339,14 @@ class _Judge:
         if upright:  # the middle one by the length of each part, the others the worst
             self.rests |= {f"{k}_m": [round(sum(n * getattr(j, k)[0] for n, j in joints) / of, 4), *(max(getattr(j, k)[q] for _, j in joints) for q in (1, 2))] for k in ("ledge", "hang")}
             self.rests["into_m"] = max(j.into for _, j in joints)
+            if behind := [j.behind for _, j in joints if j.behind]:
+                self.rests["behind_m"] = list(max(behind))
+        if abs(built - due) > max(AMISS * due, 0.3):
+            self.rests["amiss_m3"] = [round(built, 1), round(due, 1)]
         if trace:
             self.rests["traced_m"] = round(moved, 3)
-            self.rests["thick_m"] = [f(w["thick"][k] for w in traces) for k, f in enumerate((min, lambda x: sorted(x)[len(traces) // 2], max))]
+            if thick := [w["thick"] for w in traces if w["thick"]]:
+                self.rests["thick_m"] = [f(w[k] for w in thick) for k, f in enumerate((min, lambda x: sorted(x)[len(thick) // 2], max))]
             self.rests["fallen_m"] = round(sum(w["fallen"] for w in traces), 1)
             self.rests["joined_m"] = [round(sum(w[k] for w in traces), 1) for k in ("joined", "of")]
         self.stood = None
@@ -1974,4 +1993,4 @@ def guard(server_tool: str, arguments: dict, scene: dict) -> str | None:
 
 __all__ = ["RECON", "CONTEXT", "CALL", "LINK", "LOOK", "MEASURE", "MODIFIERS", "Plan", "Refused", "USER", "a_regularity", "a_standing", "absent", "an_axis", "compass", "even_button",
            "fields", "follow_button", "guard", "inspected", "judge", "leaning_axis", "leaning_by", "marked", "regularity", "matches", "meant", "read_scene", "reserved",
-           "STANDS", "said", "standing_on", "tidy", "to_even", "to_follow", "with_shapes"]
+           "STANDS", "amiss", "said", "standing_on", "tidy", "to_even", "to_follow", "with_shapes"]

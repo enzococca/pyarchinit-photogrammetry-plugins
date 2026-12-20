@@ -43,6 +43,7 @@ LIPS = 0.35  # metres the rim of a model may be out over the air
 THICKER = 0.4  # metres, at most, a wall whose plan goes with the remains is thicker than asked
 HALF = 2 / 3  # of the thickness asked: a head thinner than this is one face of the wall alone, the rest of it fallen
 NEAR = 0.175  # metres in from the outline: a face there is the one the wall was drawn on, but for a taller one above it
+ABOUT = 1.5  # metres along a side, from a corner, within which the two faces that meet there cut each other: more than any moves
 FAR_OFF = 0.4  # metres beyond REACH: a plan that moved more is of another thing
 FALL = 0.15  # metres: the least fall, within RUN, of an inner face that comes out of a fill
 TRACED = 0.35  # metres about a plan that was moved onto the preserved faces: they are looked for no further
@@ -182,6 +183,7 @@ class Side:
     preserved face is at its head, ``found`` where there is one; ``back`` is how far out the new face is above, never more than 0.
     ``face``, when the wall is upright: where the preserved face is, ``edge`` and ``back`` being then where the new one is, the same at every height.
     ``other`` and ``far``: the place on the other face of the wall, among those of all the sides, and how far it is.
+    ``core`` and ``behind``: how much higher the remains are behind a facing the wall was kept on, and how far behind it.
     ``end``: the places of the short side that closes a wall, with no other face across it. ``first`` and ``last``: the places between two corners each is among; without corners the ring goes round."""
 
     p: np.ndarray
@@ -196,6 +198,8 @@ class Side:
     end: np.ndarray = field(default=None)
     far: np.ndarray = field(default=None)
     other: np.ndarray = field(default=None)
+    core: np.ndarray = field(default=None)
+    behind: np.ndarray = field(default=None)
 
 
 def _places(ring) -> Side:
@@ -262,7 +266,8 @@ def _moved(side: Side, off: np.ndarray) -> np.ndarray:
 
 
 def _folded(side: Side, moved: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Which places, once ``moved``, are beyond the corner their side begins at, and the one it ends at."""
+    """Which places, once ``moved``, are beyond the corner their side begins at, and the one it ends at: of those near it along the wall, for a side
+    that goes round comes behind its corner again, far from it."""
     if not len(side.corners):
         return (np.zeros(len(moved), bool),) * 2
     after = np.roll(side.p, -1, 0) - side.p
@@ -270,7 +275,9 @@ def _folded(side: Side, moved: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     begin, end = moved[side.first], moved[(side.last + 1) % len(moved)]
     free = np.ones(len(moved), bool)
     free[side.corners] = False
-    return free & (((moved - begin) * after[side.first]).sum(1) < 0.01), free & (((end - moved) * after[side.last]).sum(1) < 0.01)
+    k, near = np.arange(len(moved)), ABOUT / STEP
+    return (free & (k - side.first <= near) & (((moved - begin) * after[side.first]).sum(1) < 0.01),
+            free & (side.last + 1 - k <= near) & (((end - moved) * after[side.last]).sum(1) < 0.01))
 
 
 def _ring(side: Side, off: np.ndarray) -> np.ndarray:
@@ -333,6 +340,10 @@ def _edge(side: Side, head: Head, middle: np.ndarray, deep: np.ndarray, reach: n
     at = _line(cost, t, 4.0, side.corners)
     rows = np.arange(len(at))
     side.found = fall[rows, at] >= TALL
+    if own:
+        more = (z >= before[rows, at][:, None] + TALL) & (t[None] >= -deep[:, None]) & (t[None] < t[at][:, None])
+        side.core = np.where((kept & (fall >= TALL))[rows, at] & more.any(1), (crest - before)[rows, at], 0.0)
+        side.behind = np.where(side.core > 0, t[at] - t[len(t) - 1 - more[:, ::-1].argmax(1)], 0.0)
     edge = np.where(side.found, t[_lip(z, before, at, k)] - 0.0125, t[at])
     side.edge = np.median(edge[_about(side, 2)], axis=0)
 
@@ -551,7 +562,7 @@ def followed(plan: Polygon, head: Head, reach: float = REACH, told: dict | None 
     """``plan`` moved onto the preserved faces, as a regular curve: for a wall that goes round a place its outer face leads, for another the middle
     between its two. Then each of the two faces goes to its own preserved edge: the wall is as thick as what is left of it, from HALF of the
     thickness asked to THICKER more; where an inner face is not preserved it goes from the one before to the one after. ``told``, when given, is filled with the
-    thickness in metres (``thick``: least, median, most) and the metres of the inner faces that were ``joined`` so, of how many (``of``), and of the faces
+    thickness in metres (``thick``: least, median, most; None when no two faces are one across the other) and the metres of the inner faces that were ``joined`` so, of how many (``of``), and of the faces
     whose half of the wall has ``fallen``, which go on as far from the other one as before and after. ``ValueError`` when that is no plan, or one far from the one given."""
     if reach > TRACED and traced(plan, head, TRACED)[0].found.mean() > 0.9:  # a plan drawn on the remains is not taken to a step lower down
         reach = TRACED
@@ -574,7 +585,7 @@ def followed(plan: Polygon, head: Head, reach: float = REACH, told: dict | None 
     if told is not None:
         told |= {"joined": round(joined * STEP, 1), "of": round(of * STEP, 1), "fallen": round(fallen * STEP, 1)}
         thick = thickness(plan)
-        told["thick"] = [round(float(q), 2) for q in ((thick.min(), np.median(thick), thick.max()) if len(thick) else (2 * plan.area / plan.length,) * 3)]
+        told["thick"] = [round(float(q), 2) for q in (thick.min(), np.median(thick), thick.max())] if len(thick) else None  # a pier has none
     return plan
 
 
@@ -596,7 +607,8 @@ class Joint:
     in metres, that its lower edge is above and below the stones it is on, read all along the finished edge (95 of 100 places, and the worst), ``aside`` how far its face is from the
     preserved one, ``step`` how much it goes back above, ``ledge`` and ``hang`` how far the outermost preserved face is out of an upright one, and that of the head in from it (median,
     95 of 100, the most), ``into`` the most an upright face comes in from the outline, ``short`` the metres of it where the remains are as high as its top, ``floats``
-    those where the ground is lower than it may go."""
+    those where the ground is lower than it may go, ``behind`` how much higher than the face it was kept on the remains are behind it (95 of 100) and how
+    far behind (the middle one), where that is for a metre or more."""
 
     found: float
     gap: tuple[float, float]
@@ -608,6 +620,7 @@ class Joint:
     ledge: tuple[float, float, float] = (0.0, 0.0, 0.0)
     hang: tuple[float, float, float] = (0.0, 0.0, 0.0)
     into: float = 0.0
+    behind: tuple[float, float] | None = None
 
 
 def _kept(rows: np.ndarray, most: float) -> np.ndarray:
@@ -685,7 +698,7 @@ def _standing(plan: Polygon, top: float, head: Head, lowest: float, sink: float,
         into = -np.concatenate([s.edge for s in sides])
         kept = hold and len(sides) > 1
         for s in sides[1:] if kept else ():
-            s.edge = s.back = np.where(s.other >= 0, into[s.other], 0.0)
+            s.edge = s.back = np.where((s.other >= 0) & (s.other < len(sides[0].p)), into[s.other], 0.0)  # across it is the outer face, not another room
         for s in () if kept else sides:
             both = -s.edge + np.where(s.other >= 0, into[s.other], 0.0)
             much = np.where(both > THIN * s.far, THIN * s.far / np.maximum(both, 1e-9), 1.0)
@@ -836,9 +849,29 @@ def _joint(sides, real, lower, top, lowest, head) -> Joint:
         hang = np.concatenate([(s.edge - s.face)[s.found] for s in sides])
         three = lambda x: tuple(round(float(q), 4) + 0.0 for q in (np.median(x), np.percentile(x, 95), x.max())) if len(x) else (0.0, 0.0, 0.0)  # noqa: E731
         more = {"ledge": three(np.maximum(out, 0)), "hang": three(np.maximum(hang, 0)), "into": max(0.0, round(float(max(-s.edge.min() for s in sides)), 3))}
+        core, back = (np.concatenate([getattr(s, k) for s in sides]) for k in ("core", "behind"))
+        if (core > 0).sum() * STEP >= 1:
+            more["behind"] = round(float(np.percentile(core[core > 0], 95)), 2), round(float(np.median(back[core > 0])), 2)
     two = lambda x: (round(float(np.percentile(x, 95)), 4), round(float(x.max()), 4)) if len(x) else (0.0, 0.0)  # noqa: E731
     return Joint(round(float(np.concatenate(found).mean()), 3), two(np.maximum(-off, 0)), two(np.maximum(off, 0)), two(aside),
                  round(step, 3), round(short, 2), round(floats, 2), **more)
+
+
+def lacking(plan: Polygon, head: Head, top: float, lowest: float = -math.inf) -> float:
+    """What there is to build on ``plan`` from the head of the remains up to ``top``, in cubic metres: what a solid that stands there is to be about."""
+    x0, y0, x1, y1 = plan.bounds
+    cell = max(0.05, math.sqrt((x1 - x0) * (y1 - y0) / 500_000))
+    xs, ys = np.meshgrid(np.arange(x0 + cell / 2, x1, cell), np.arange(y0 + cell / 2, y1, cell))
+    on = shapely.contains_xy(plan, xs, ys)
+    return float(np.clip(top - np.maximum(head.at(np.column_stack([xs[on], ys[on]])), lowest), 0, None).mean() * plan.area) if on.any() else 0.0
+
+
+def volume(shape: Shape) -> float:
+    """The cubic metres of a closed shape."""
+    v = np.asarray(shape[0], float)
+    v = v - v.mean(0)
+    a, b, c = v[np.array([(f[0], f[k], f[k + 1]) for f in shape[1] for k in range(1, len(f) - 1)])].transpose(1, 0, 2)
+    return float((a * np.cross(b, c)).sum() / 6)
 
 
 # -- what hides the remains ---------------------------------------------------------------------------
@@ -943,4 +976,4 @@ def hidden(found, meets, reach: float = BEFORE) -> dict:
     return {"share": share(np.ones(len(areas), bool)), "outside": share(out), "inside": share(~out), "area": round(float(areas.sum()), 2)}
 
 
-__all__ = ["Covered", "Head", "Joint", "Side", "raster", "plant", "traced", "followed", "standing", "faces", "struck", "hidden", "SINK", "CELL", "REACH", "FACES"]
+__all__ = ["Covered", "Head", "Joint", "Side", "raster", "plant", "traced", "followed", "standing", "faces", "struck", "hidden", "lacking", "volume", "SINK", "CELL", "REACH", "FACES"]
