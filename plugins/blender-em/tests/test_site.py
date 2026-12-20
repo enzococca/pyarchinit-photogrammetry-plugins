@@ -7,7 +7,7 @@ import json
 from samples import emjson
 
 from ppg_blender_em import emjson as em
-from ppg_blender_em.site import unit_groups
+from ppg_blender_em.site import unit_groups, unit_names
 
 
 def test_epochs_become_groups(tmp_path):
@@ -104,6 +104,43 @@ def test_two_epochs_of_one_name_in_two_graphs_stay_two_groups(tmp_path):
     assert sum(n.startswith("Età romana") for n in names) == 2
     areas = sorted(u["area"] for g in c["groups"] for u in g["units"])
     assert areas == ["1", "1", "2", "2"]
+
+
+def _named(tmp_path, **data):
+    path = tmp_path / "EM" / "Scavo.em.json"
+    emjson(path, units=[("1", "USM", "2"), ("1", "USVs", "1")])
+
+    def change(graph):
+        for n in graph["nodes"]:
+            if n["data"].get("us") == "2":
+                n["description"] = "Muro di cinta: conservato per 2 m"
+            if n["node_type"] == "USVs":
+                n["data"].update(data)
+    _edit(path, change)
+    return em.load(path)
+
+
+def test_a_hypothesis_is_called_as_it_was_accepted(tmp_path):
+    [c] = unit_names(_named(tmp_path, d_interpretativa="Muro  sud", completes=[{"id": "x", "name": "1.USM2"}], sito="Scavo"))
+    assert c["kind"] == "unit_names" and c["units"] == [{
+        "tipo": "USVs", "us": "1", "area": "1", "title": "Muro sud", "sito": "Scavo",
+        "family": {"it": "Completa USM 2 - Muro di cinta", "en": "Completes USM 2 - Muro di cinta"}}]  # the units dug keep the name of their record
+
+
+def test_the_name_of_a_hypothesis_in_both_languages(tmp_path):
+    [c] = unit_names(_named(tmp_path, d_interpretativa={"it": "Tetto", "en": "Roof", "de": "Dach"}, rests_on=[{"id": "x", "name": "1.USM2"}]))
+    assert c["units"][0]["title"] == {"it": "Tetto", "en": "Roof"} and c["units"][0]["family"]["en"].startswith("Rests on USM 2")
+
+
+def test_a_name_with_a_person_or_a_folder_is_not_given(tmp_path):
+    from types import SimpleNamespace
+
+    chunk = SimpleNamespace(label="2", cameras=[], meta={"drawings": {"units": [{"us": "2", "schedatore": "Ada Verdi"}]}})
+    document = SimpleNamespace(meta={}, path=tmp_path / "Torre" / "Torre.ppg", chunks=[chunk])
+    assert unit_names(_named(tmp_path, d_interpretativa="Torre"), document)[0]["units"][0]["title"] == "Torre"  # as its project
+    for words in ("Muro di Ada Verdi", "Muro /Users/ada/scavo/muro.blend"):
+        assert unit_names(_named(tmp_path, d_interpretativa=words), document) == []
+    assert unit_names(None) == [] and unit_names(_named(tmp_path)) == []
 
 
 # ------------------------------------------------------------------------------------------------ in the program
@@ -213,3 +250,22 @@ def test_nothing_of_the_blender_scene_in_the_site(built_site):
             found = [w for w in words if w in text]
             assert not found, (f.relative_to(site), found)
     assert not (site / "data" / "plugins").exists()
+
+
+@needs_hook_3
+def test_names_only_to_a_program_that_reads_them(tmp_path, monkeypatch):
+    from samples import project
+
+    from ppg_blender_em import BlenderEmPlugin
+
+    doc = project(tmp_path, model=False)
+    _named(tmp_path, d_interpretativa="Muro sud")
+    plugin, context = BlenderEmPlugin(), Context("blender-em", tmp_path / "plugin")
+    plugin.activate(context)
+    try:
+        plugin._store(doc.chunk, emjson=tmp_path / "EM" / "Scavo.em.json")
+        for hook, kinds in ((3, ["unit_groups"]), (4, ["unit_groups", "unit_names"])):
+            monkeypatch.setattr(Context, "site_hook", hook)
+            assert [c["kind"] for c in plugin.site_contributions(doc.chunk, None)] == kinds
+    finally:
+        context.release()

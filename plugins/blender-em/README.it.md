@@ -371,6 +371,10 @@ Blender (`ppg_scene.json`, i percorsi del progetto EM, il sistema di riferimento
 Un chunk senza em.json collegato (o con uno illeggibile) si pubblica come prima; quello che EMtools manda
 dal vivo non viene usato. Con un programma più vecchio il plugin funziona come la 0.1.3.
 
+Con un programma successivo alla 2.5.1 ogni ipotesi accettata ha anche il suo nome nell'elenco della vista 3D - quello con cui è stata accettata, com'è scritto - e
+sta con quelle della stessa unità (*Completa USM 12 - ...*, *Poggia su USM 12 - ...*): un muro, un tetto o una scala si nasconde da solo o con quelli del suo genere.
+Un nome in cui c'è una persona nota al progetto, una cartella o una posizione non viene dato.
+
 ### Sui prospetti di restauro
 
 Dalla 0.5.0 il plugin *Conservazione* (0.5.0) legge le ipotesi del chunk, con le epoche dell'em.json collegato, e le
