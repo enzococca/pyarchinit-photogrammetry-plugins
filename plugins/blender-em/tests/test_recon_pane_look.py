@@ -397,6 +397,19 @@ def test_without_a_reconstruction_there_is_nothing_to_show(dig):
     assert "recon_propose" in aspect(dig, "realistic")[1]["error"] and not dig.steps.realistic
 
 
+def test_given_up_while_blender_is_asked_the_look_is_chosen_and_said_so(dig, monkeypatch):
+    from ppg_blender_em import recon_steps
+
+    def late(folders, what, check=None, seconds=None):
+        raise Cancelled("given up")
+
+    dig.opened()
+    dig.propose("Muro")
+    monkeypatch.setattr(recon_steps, "ask", late)
+    told = aspect(dig, "realistic")[1]
+    assert told["on"] == "realistic" and "non lo mostra ancora" in told["warning"] and dig.steps.realistic
+
+
 def test_one_that_takes_too_long_is_given_up(dig, monkeypatch):
     from ppg_blender_em import recon_steps
 

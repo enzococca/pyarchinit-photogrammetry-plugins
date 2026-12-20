@@ -757,7 +757,9 @@ class LiveSession:
                 except Refused as exc:
                     log.debug("%s from %s, %s: %s", name, start, faces, exc)
                     continue
-                place, shape = (next(s["args"] for s in plan.steps if s["args"].get(k) == v) for k, v in (("action", "create"), ("op", "set_geometry")))
+                place, shape = (next((s["args"] for s in plan.steps if s["args"].get(k) == v), None) for k, v in (("action", "create"), ("op", "set_geometry")))
+                if place is None or shape is None:  # not a solid as it is made now: nothing to offer of it
+                    continue
                 verts = np.add(shape["verts"], place["location"])
                 share = recon_head.hidden(found, lambda o, w, reach: recon_head.struck((verts, shape["faces"]), o, w, reach))["share"]
                 if covers or plan.hangs < hung / 2:

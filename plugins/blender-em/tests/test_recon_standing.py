@@ -331,3 +331,17 @@ def test_a_solid_that_hangs_over_a_breach_alone_is_taken(session, blender):  # n
     run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": "US12", "z": [1.5, 4], "on": "US12"}, epoch="Fase II")
     made(blender, "Alzata")
     assert "error" not in session.run("recon_propose", {"name": "Alzata", "completes": ["US12"], "epoch": "Fase II", "method": "prova", "objects": ["Alzata"]})
+
+
+def test_a_plan_with_no_solid_in_it_leaves_the_proposal_alone(session, blender, monkeypatch):  # noqa: F811
+    """What :func:`.recon_guard.judge` gives back for a trial without the steps of a solid: nothing to offer, no refusal for it."""
+    put(blender, "US12", rectangle(0, 0, 8, 1.6), 0, 2)
+    remains(blender, (rectangle(0, 0.5, 8, 1.1), 2))
+    run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": "US12", "z": [0, 4], "on": "US12"}, epoch="Fase II")
+    made(blender, "Alzata")
+    monkeypatch.setattr(recon_tools, "judge", lambda *a, **k: recon_guard.Plan(objects={}))
+    asked = {"name": "Alzata", "completes": ["US12"], "epoch": "Fase II", "method": "prova"}
+    error = session.run("recon_propose", asked).get("error", "")
+    assert "{" not in error and "imprevisto" not in error  # the doubts there were before, and no build offered
+    (found,) = propose(session, "Alzata")["hides"].values()
+    assert found["hidden"] > 0.4

@@ -638,6 +638,9 @@ class Steps:
             ask(now.folders, {"what": "look"}, progress.check)
         except Refused as exc:
             return t("L'aspetto è scelto, ma Blender non lo mostra ancora. {0}", "The look is chosen, but Blender does not show it yet. {0}").format(exc)
+        except Cancelled:  # the choice is made and kept: what is said is what Blender shows
+            return t("L'aspetto è scelto, ma Blender non lo mostra ancora: non si è aspettato che lo facesse. Premi di nuovo il pulsante per mostrarlo",
+                     "The look is chosen, but Blender does not show it yet: it was not waited for. Press the button again to show it")
         return ""
 
     def set_aspect(self, realistic: bool, progress, now: Project | None = None) -> str:
