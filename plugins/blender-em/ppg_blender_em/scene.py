@@ -45,7 +45,7 @@ FORMAT = "ppg-blender-em"
 FORMAT_VERSION = 1
 # the colours of the proxies when the matrix gives no epoch colour (as the IFC export of the program)
 PALETTE = ["#e6194b", "#3cb44b", "#ffe119", "#4363d8", "#f58231", "#911eb4", "#46f0f0", "#f032e6"]
-SURVEY_VERSION = "survey 2"  # of the file of the model: another one has it written again
+SURVEY_VERSION = "survey 3"  # of the file of the model: another one has it written again
 WRITING = threading.RLock()  # the manifest has two writers, the export and the looks (recon_aspect.update): one at a time reads the looks and writes
 _UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
@@ -179,10 +179,59 @@ def _picture(geom):
     return next((x for k in ("baseColorTexture", "image") if (x := getattr(material, k, None)) is not None), None)
 
 
+GREY = 14  # levels from the flat 127 of the program within which, all over a face, no photograph saw it: a JPEG makes it uneven
+
+
+def _unseen(uv: np.ndarray, picture) -> np.ndarray:
+    """The faces that no photograph saw: the texture of the program has its one grey there. ``uv`` (F, 3, 2) as trimesh has it, from below."""
+    image = np.asarray(picture.convert("RGB"))
+    size = np.array([image.shape[1], image.shape[0]])
+    at = np.column_stack([uv[..., 0].ravel(), 1 - uv[..., 1].ravel()]).reshape(-1, 3, 2) * size
+    middle, out = at.mean(1), np.ones(len(at), bool)
+    for k in range(4):  # near the corners and at the middle, on the face
+        left = np.flatnonzero(out)
+        x, y = np.clip((middle if k == 3 else 0.7 * at[:, k] + 0.3 * middle)[left].astype(int), 0, size - 1).T
+        out[left] = (np.abs(image[y, x].astype(np.int16) - 127) <= GREY).all(1)
+    return out
+
+
+def _by_points(chunk, centre):
+    """The colours of the vertices of the model, from its points, by place: a function of places as the GLB has them; None without colours."""
+    from pyarchinit_photogrammetry.io.mesh_ply import read_mesh
+
+    path = _model_path(chunk)
+    mesh = read_mesh(path) if path is not None and Path(path).suffix.lower() == ".ply" else None
+    if mesh is None or mesh.colors is None or not len(mesh.colors):
+        return None
+    from scipy.spatial import cKDTree
+
+    colours = np.asarray(mesh.colors)[:, :3]
+    tree = cKDTree(to_gltf(np.asarray(mesh.xyz) @ chunk.transform[:3, :3].T + chunk.transform[:3, 3] - centre))
+    return lambda places: colours[tree.query(places)[1]].astype(np.uint8)
+
+
+def _apart(geom, unseen: np.ndarray, colours):
+    """The faces ``unseen`` of a textured mesh as one with the colours of its vertices, and the rest of it (None when nothing is left)."""
+    import trimesh
+
+    used, at = np.unique(geom.faces[unseen], return_inverse=True)
+    places = np.asarray(geom.vertices)[used]
+    rgba = np.column_stack([colours(places), np.full(len(used), 255, np.uint8)])
+    bare = trimesh.Trimesh(places, at.reshape(-1, 3), vertex_colors=linear_colours(rgba), process=False)
+    if unseen.all():
+        return bare, None
+    rest = geom.copy()
+    rest.update_faces(~unseen)
+    rest.remove_unreferenced_vertices()
+    rest.visual.material = geom.visual.material  # its copy would forget that the picture is a JPEG, and the file be twice as large
+    return bare, rest
+
+
 def write_survey_glb(chunk, path: Path, name: str, shift, extras: dict | None = None) -> Path:
     """The model of ``chunk`` as a glTF binary with its colours or its texture, shifted. The program
     writes the GLB (``chunk.export_model``) around the centre of the model; here its node takes the
-    rest of the way to the shift."""
+    rest of the way to the shift. The faces no photograph saw, one flat grey in the texture, have the colours of the
+    points of the survey instead, as on the web site: meshes of their own, after the others."""
     import trimesh
 
     with tempfile.TemporaryDirectory(prefix="ppg-blender-em-") as tmp:
@@ -191,13 +240,26 @@ def write_survey_glb(chunk, path: Path, name: str, shift, extras: dict | None = 
         centre = np.asarray(((loaded.metadata or {}).get("extras") or {}).get("origin") or (0.0, 0.0, 0.0), float)
         move = np.eye(4)
         move[:3, 3] = to_gltf((centre - np.asarray(shift, float))[None])[0]
-        out = trimesh.Scene()
-        for k, node in enumerate(loaded.graph.nodes_geometry):
+        out, parts, bare, colours = trimesh.Scene(), [], [], None
+        for node in loaded.graph.nodes_geometry:
             transform, geom_name = loaded.graph[node]
-            label = name if k == 0 else f"{name}.{k:03d}"
             geom = loaded.geometry[geom_name]
+            picture = None if getattr(geom.visual, "kind", None) == "vertex" else _picture(geom)
+            uv = getattr(geom.visual, "uv", None)
+            if picture is not None and uv is not None and (unseen := _unseen(np.asarray(uv)[geom.faces], picture)).any():
+                colours = _by_points(chunk, centre) if colours is None else colours
+                if colours is not None:
+                    place = np.asarray(transform, float)
+                    one, geom = _apart(geom, unseen, lambda p, place=place: colours(p @ place[:3, :3].T + place[:3, 3]))
+                    bare.append((transform, one))
+            if geom is not None:
+                parts.append((transform, geom))
+        given = {id(g) for _, g in bare}
+        for k, (transform, geom) in enumerate(parts + bare):
+            label = name if k == 0 else f"{name}.{k:03d}"
             if getattr(geom.visual, "kind", None) == "vertex":
-                geom.visual.vertex_colors = linear_colours(geom.visual.vertex_colors)
+                if id(geom) not in given:
+                    geom.visual.vertex_colors = linear_colours(geom.visual.vertex_colors)
             elif (image := _picture(geom)) is not None:  # as it comes it would be a metal, at 0.4 of its light: nearly black in Blender
                 geom.visual.material = trimesh.visual.material.PBRMaterial(name=label, baseColorTexture=image, metallicFactor=0.0,
                                                                            roughnessFactor=0.9)

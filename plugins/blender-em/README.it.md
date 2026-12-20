@@ -56,7 +56,8 @@ ancora quello scritto qui.
 *Apri in Blender* scrive il progetto EM e avvia Blender (il `.blend` più recente del progetto quando
 c'è, altrimenti una scena nuova) con `blender_live.py`, che:
 
-* importa i proxy nella collezione `PPG Proxy`, il rilievo in `PPG Rilievo` e le camere in `PPG Camere`,
+* importa i proxy nella collezione `PPG Proxy`, il rilievo in `PPG Rilievo` (le facce che nessuna fotografia ha visto, grigie nella
+  texture, con i colori dei punti del rilievo, come sul sito web) e le camere in `PPG Camere`,
   con unità, area, tipo, epoca, id del nodo e volume come proprietà di ogni oggetto;
 * rilegge il manifest ogni secondo: di un proxy ricostruito cambia solo la mesh (il suo oggetto, il
   materiale di EMtools, il suo posto negli elenchi di EMtools restano), un proxy tolto è rimosso;
@@ -270,7 +271,7 @@ il cui aspetto è stato preparato per lui ([Sul sito web](#gli-aspetti-delle-ipo
   la scegli tu, o la chiede la richiesta. Un'unità senza fotografie adatte è in elenco ma non si può scegliere, e sotto c'è il motivo. Il plugin parte dalla prima muratura
   usabile, altrimenti dall'intonaco (dal terreno per una superficie); l'assistente può proporne un altro, ma la tua scelta vale di più e
   resta quando accetti, ritocchi o ritiri l'ipotesi.
-* *Dettaglio basso* vuol dire che le fotografie mostrano poco da vicino; *campione piccolo*, sotto i 3 m circa, che la ripetizione può vedersi.
+* *Dettaglio basso* vuol dire che le fotografie mostrano poco da vicino; *campione piccolo*, sotto i 3 m circa, che la ripetizione può vedersi. Il cielo che una fotografia lascia lungo il bordo di un muro resta fuori dalla muratura.
 * **La muratura ricostruita è un po' più chiara di quella dei resti**, della stessa tinta, e **una sottile linea scura di stacco**,
   di due o tre centimetri, corre dove li incontra: è voluto, come in un restauro, perché ciò che è aggiunto si distingua da ciò che è
   stato trovato. La chiarezza è misurata sui resti come li mostra il modello, al sole e in ombra, e va un gradino oltre; la linea la
@@ -375,7 +376,7 @@ Serve Blender collegato; una scheda dice *Ha il suo aspetto per il sito web* qua
 
 Che cosa fa Blender degli oggetti dell'ipotesi:
 
-* **una texture** da 512 a 4096 pixel per lato (al massimo 1024 con il programma fino alla 2.5.0, il cui sito lascia fuori quelle più grandi; circa 7 mm per pixel, meno fitta per materiali uniformi come terra e legno, e quando gli aspetti di un chunk insieme sarebbero troppi), JPEG, del **colore di base** dei materiali di *Realistico* - la
+* **una texture** da 256 a 4096 pixel per lato (al massimo 1024 con il programma fino alla 2.5.0, il cui sito lascia fuori quelle più grandi; circa 7 mm per pixel, meno fitta per materiali uniformi come terra e legno, e quando gli aspetti di un chunk insieme sarebbero troppi), JPEG, del **colore di base** dei materiali di *Realistico* - la
   chiarezza e la linea di stacco comprese, non il rilievo delle pietre;
 * **la forma alleggerita** ad al massimo 20.000 facce (il plugin punta a 19.000), un binario glTF con la texture dentro;
 * **un'immagine della pianta**, l'ipotesi vista dall'alto, trasparente attorno, con i limiti che copre.

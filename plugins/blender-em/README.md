@@ -55,7 +55,8 @@ when it is still the one written here.
 *Apri in Blender* writes the EM project and starts Blender (the newest `.blend` of the project when
 there is one, else a new scene) with `blender_live.py`, which:
 
-* imports the proxies into the collection `PPG Proxy`, the survey into `PPG Rilievo` and the cameras
+* imports the proxies into the collection `PPG Proxy`, the survey into `PPG Rilievo` (the faces no photograph saw, which the texture has grey, with the
+  colours of the points of the survey, as on the web site) and the cameras
   into `PPG Camere`, with the unit, area, type, epoch, node id and volume as custom properties of each
   object;
 * reads the manifest again every second: a proxy built again changes its mesh only (its object, its
@@ -272,7 +273,7 @@ whose look was prepared for it ([On the web site](#the-looks-of-the-hypotheses))
   choose it, or the request asks for it. A unit without suitable photographs is listed but cannot be chosen, and the reason is below. The plugin starts from the first
   masonry that can be used, else from plaster (from ground for a surface); the assistant may propose another, but your choice counts more and stays
   when you accept, retouch or withdraw the hypothesis.
-* *Little detail* means that the photographs show little from nearby; *small sample*, under about 3 m, that it may be seen to repeat.
+* *Little detail* means that the photographs show little from nearby; *small sample*, under about 3 m, that it may be seen to repeat. The sky a photograph leaves along the edge of a wall is kept out of the masonry.
 * **The reconstructed masonry is a little paler than that of the remains**, of the same hue, and **a thin dark line of detachment**,
   two or three centimetres, runs where it meets them: it is meant so, as in a restoration, for what is added to be told from what was
   found. The paleness is measured on the remains as the model shows them, sun and shade, and is a step lighter; the line is drawn by the
@@ -376,7 +377,7 @@ hypothesis in the chunk. Blender has to be connected; a card says *It has its lo
 
 What is made, by Blender, of the objects of the hypothesis:
 
-* **one texture** of 512 to 4096 pixels a side (1024 at most with the program up to 2.5.0, whose site leaves out larger ones; about 7 mm a pixel, coarser for even materials as earth and wood, and when the looks of a chunk together would be too many), JPEG, of the **base colour** of the *Realistic* materials - the paleness
+* **one texture** of 256 to 4096 pixels a side (1024 at most with the program up to 2.5.0, whose site leaves out larger ones; about 7 mm a pixel, coarser for even materials as earth and wood, and when the looks of a chunk together would be too many), JPEG, of the **base colour** of the *Realistic* materials - the paleness
   and the line of detachment included, not the relief of the stones;
 * **the shape thinned** to at most 20,000 faces (the plugin aims at 19,000), a glTF binary with the texture inside it;
 * **a plan picture**, the hypothesis seen from above, transparent around it, with the bounds it covers.

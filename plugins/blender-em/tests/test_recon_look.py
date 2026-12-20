@@ -363,6 +363,19 @@ def test_what_no_photograph_sees_is_left_out(tmp_path):
     assert not said.usable and "non c'è una fotografia, o ha il grigio delle facce che nessuna foto vede" in said.reason
 
 
+@pytest.mark.parametrize("sky", [(185, 251, 254), (200, 225, 250), (120, 170, 230)])
+def test_the_sky_at_the_edge_is_left_out(tmp_path, sky):
+    """The sky that a photograph leaves along the head of a wall, pale and nearly cyan, is no stone; a grey-blue stone is."""
+    picture = masonry(5, 2.5, TEXEL)
+    picture[:int(0.25 / TEXEL)] = sky
+    stone = np.s_[int(1.2 / TEXEL):int(1.6 / TEXEL), int(2.0 / TEXEL):int(2.5 / TEXEL)]
+    picture[stone] = picture[stone] * 0.15 + np.array([128, 142, 152]) * 0.85
+    s = look.sample(walls.flat(tmp_path, picture, 5, 2.5), unit())
+    assert s.usable
+    t = quilt.tile(s, 1).image.astype(int)
+    assert ((t[..., 2] > 1.12 * t[..., 0]) & (t[..., 2] > 170)).mean() < 0.0005
+
+
 def test_the_vegetation_is_left_out(tmp_path):
     picture = masonry(6, 2.5, TEXEL)
     band = slice(int(2.2 / TEXEL), int(3.2 / TEXEL))

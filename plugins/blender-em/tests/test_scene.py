@@ -198,3 +198,33 @@ def test_the_photographs_are_written_as_they_are(tmp_path):
     survey["source"] = [x for x in survey["source"] if x != scene.SURVEY_VERSION]
     path.write_text(json.dumps(doc), encoding="utf-8")
     assert survey["name"] in scene.export_project(chunk, folders)["written"]
+
+
+def test_what_no_photograph_sees_has_the_colours_of_the_points(tmp_path):
+    """The flat grey of the program is no colour of the survey: those faces take the one of their vertices, and the rest keeps its picture."""
+    import trimesh
+    import walls
+
+    picture = walls.masonry(4, 2, 0.01)
+    picture[40:120, 100:200] = np.clip(np.random.default_rng(1).normal(127, 2, (80, 100, 3)), 0, 255)
+    chunk = walls.flat(tmp_path, picture, 4, 2)
+    shift = [float(v) for v in walls.ORIGIN]
+    path = scene.write_survey_glb(chunk, tmp_path / "s.glb", "Rilievo", shift)
+    loaded = trimesh.load(str(path), force="scene")
+    seen, bare = (loaded.geometry[loaded.graph[n][1]].copy().apply_transform(loaded.graph[n][0]) for n in ("Rilievo", "Rilievo.001"))
+    assert seen.visual.kind == "texture" and bare.visual.kind == "vertex"
+    assert len(seen.faces) + len(bare.faces) == len(chunk.model.faces)
+    assert bare.area == pytest.approx(0.8, rel=0.15)
+    at = scene.from_gltf(np.asarray(bare.vertices))
+    assert at[:, 0].min() > 0.9 and at[:, 0].max() < 2.1 and at[:, 2].min() > 0.7 and at[:, 2].max() < 1.7
+    assert np.asarray(bare.visual.vertex_colors)[:, :3].max(0) == pytest.approx(scene.linear_colours(np.array([[180, 140, 90]]))[0], abs=1)
+    document = json.loads(path.read_bytes()[20:20 + struct.unpack("<I", path.read_bytes()[12:16])[0]])
+    assert [i["mimeType"] for i in document["images"]] == ["image/jpeg"]  # not made a PNG, many times as large
+
+
+def test_a_texture_seen_all_over_stays_one_mesh(tmp_path):
+    import trimesh
+    import walls
+
+    path = scene.write_survey_glb(walls.flat(tmp_path, walls.masonry(4, 2, 0.01), 4, 2), tmp_path / "s.glb", "Rilievo", [float(v) for v in walls.ORIGIN])
+    assert len(trimesh.load(str(path), force="scene").geometry) == 1
