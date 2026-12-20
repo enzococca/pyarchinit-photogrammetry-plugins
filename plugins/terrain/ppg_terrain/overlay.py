@@ -19,7 +19,7 @@ CATEGORICAL = "classes"
 FORMS = "forms"  # the ten landforms of the geomorphons, a fixed colour each (1 flat ... 10 pit)
 FORM_COLOURS = {1: (200, 200, 200), 2: (160, 0, 0), 3: (240, 90, 0), 4: (250, 190, 0), 5: (220, 240, 60),
                 6: (90, 180, 60), 7: (90, 220, 220), 8: (90, 150, 240), 9: (40, 70, 200), 10: (120, 30, 160)}
-DEFAULT_PALETTE = {"diverging": "diverging", "grey": "grey", "grey_inverted": "grey_inverted", "log": "water", "classes": CATEGORICAL, "binary": "heat",
+DEFAULT_PALETTE = {"diverging": "diverging", "grey": "grey", "log": "water", "classes": CATEGORICAL, "binary": "heat",
                    "forms": FORMS, "other": "grey"}
 
 

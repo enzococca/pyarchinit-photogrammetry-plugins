@@ -1,6 +1,10 @@
 """Micro-relief: the maps of the DEM that bring out low walls, banks, ditches and mounds (MorphoDEM by Jordan Zavaleta,
 the copy of its numerical modules in ``morphodem/``), made without WhiteboxTools and kept as the other products.
 
+Only those the program does not make itself: its own are the sky-view factor, the opennesses, the local (slrm) and
+multi-scale (msrm) relief and the multidirectional hillshade (``chunk.build_relief``). The first choices ask the program
+for slrm and msrm, so a project has one map of each name; one made with other sizes is never overwritten.
+
 Everything is asked for in metres (the unit of the DEM): the **size of the features** sought gives the radius of every
 map (:data:`REACH` times the size), the windows of the multi-scale ones and the light smoothing of those that read single
 cells, where the grain of a photogrammetric DEM would cover what is sought. The DEM is worked by tiles with the margin a map
@@ -23,66 +27,34 @@ from .texts import t
 
 REACH = 2.5  # radius of a map over the size of the features: a wall of 2 m is read against the 5 m around it
 SMOOTH = 1 / 6  # deviation of the light smoothing over the size: chosen on a noisy low wall (tests/test_relief.py)
-MSRM_SCALES = (2, 6, 18)  # sides of the windows over the size: features from the size to about ten times it
+WIDEST = 10  # the multi-scale relief of the program: features from the size to ten times it
 MSTP_SCALES = (2, 6, 18)  # local (blue), middle (green), broad (red)
 DIRECTIONS = 16
 MAX_RADIUS = 400  # cells: a horizon searched farther takes hours
 MAX_MARGIN = 1200  # cells read around a tile
 TILE = 1024
-HEAVY = ("lrm_hesse", "hillshade_pca", "svf", "svf_anisotropic", "vat")  # many arrays at once: smaller tiles
-LIGHTS = (225.0, 270.0, 315.0, 0.0)  # Mark (1992)
+HEAVY = ("lrm_hesse", "hillshade_pca", "svf_anisotropic", "vat")  # many arrays at once: smaller tiles
 
 MAPS = {
     # key: (name it, name en, kind of the values, smoothed, what it shows it, en)
-    "slrm": ("Rilievo locale (SLRM)", "Local relief (SLRM)", "diverging", False,
-             "Il DEM senza la pendenza del terreno: in metri, rosso ciò che sporge, blu ciò che è incavato. "
-             "La prima mappa per muri bassi, terrapieni e fossi.",
-             "The DEM without the slope of the land: in metres, red what stands out, blue what is sunk. "
-             "The first map for low walls, banks and ditches."),
     "lrm_hesse": ("Rilievo locale di Hesse (LRM)", "Local relief of Hesse (LRM)", "diverging", False,
-                  "Come il rilievo locale, ma la quota del terreno è presa dove non c'è rilievo: per strutture larghe "
-                  "quanto la dimensione o di più le altezze sono più vicine al vero.",
-                  "As the local relief, but the ground is taken where nothing stands out: on features as wide as the "
-                  "size or wider the heights are closer to the true ones."),
-    "msrm": ("Rilievo multiscala (media di tre finestre)", "Multi-scale relief (mean of three windows)", "diverging",
-             False,
-             "La media del rilievo locale a tre scale: muri e grandi dossi nella stessa mappa, quando le dimensioni "
-             "non si conoscono.",
-             "The mean of the local relief at three scales: walls and large mounds in one map, when the sizes are not "
-             "known."),
+                  "In metri, rosso ciò che sporge e blu ciò che è incavato, come il rilievo locale del programma; ma la "
+                  "quota del terreno è presa dove non c'è rilievo: le altezze sono più vicine al vero.",
+                  "In metres, red what stands out and blue what is sunk, as the local relief of the program; but the "
+                  "ground is taken where nothing stands out: the heights are closer to the true ones."),
     "local_dominance": ("Dominanza locale", "Local dominance", "grey", False,
                         "Quanto ogni punto guarda dall'alto ciò che ha intorno: chiari muri e dossi, scuri fossi e "
                         "conche. Buona su terreni quasi piani.",
                         "How far each point looks down on its surroundings: walls and mounds light, ditches and hollows "
                         "dark. Good on nearly level ground."),
-    "openness_pos": ("Apertura positiva", "Positive openness", "grey", True,
-                     "Quanto cielo si apre sopra ogni punto: spigoli e creste chiari, fossi scuri, senza ombre e "
-                     "senza effetto della pendenza.",
-                     "How open the sky is above each point: edges and ridges light, ditches dark, with no shadow and no "
-                     "effect of the slope."),
-    "openness_neg": ("Apertura negativa", "Negative openness", "grey_inverted", True,
-                     "La stessa misura verso il basso: scuri il fondo di fossi e buche e il piede dei muri, chiari muri e "
-                     "creste.",
-                     "The same measure downwards: the bottom of ditches and pits and the foot of walls dark, walls and "
-                     "ridges light."),
     "openness_diff": ("Differenza delle aperture", "Difference of the opennesses", "grey", True,
                       "Positiva meno negativa, divisa per due: creste chiare e avvallamenti scuri in una mappa sola.",
                       "Positive minus negative, halved: ridges light and hollows dark in one map."),
-    "svf": ("Cielo visibile (SVF)", "Sky-view factor (SVF)", "grey", True,
-            "La parte di cielo visibile da ogni punto: scuri fossi, buche e il piede dei muri. Per cavità e "
-            "strutture scavate.",
-            "The share of sky seen from each point: ditches, pits and the foot of walls dark. For hollows and sunken "
-            "features."),
     "svf_anisotropic": ("Cielo visibile lungo un asse (ASVF)", "Anisotropic sky-view factor (ASVF)", "grey", True,
                         "Come il cielo visibile, ma pesato lungo un asse: scegli l'azimut perpendicolare alle strutture "
                         "cercate, che risaltano meglio sul terreno piano.",
                         "As the sky-view factor, but weighed along an axis: choose the azimuth across the features "
                         "sought, which stand out better on level ground."),
-    "multi_hillshade": ("Ombreggiatura da più direzioni", "Multidirectional hillshade", "grey", True,
-                        "Quattro luci da ovest e nord fuse in una: nessun muro sparisce perché parallelo alla luce. "
-                        "Facile da leggere per tutti.",
-                        "Four lights from the west and north in one: no wall vanishes because it runs along the light. "
-                        "Easy for anybody to read."),
     "hillshade_pca": ("Ombreggiature in componente principale (PCA)", "Hillshades, principal component (PCA)", "grey",
                       True,
                       "Ciò che più distingue sedici luci diverse, in una mappa: la luce si dispone da sé sulla "
@@ -105,6 +77,11 @@ MAPS = {
             "Hillshade, slope, openness and sky-view factor in equal parts: an overall map to browse before the "
             "others."),
 }
+PROGRAM = {
+    # the maps of the program a first choice asks for: (name it, name en)
+    "slrm": ("Rilievo locale (SLRM, del programma)", "Local relief (SLRM, the program's)"),
+    "msrm": ("Rilievo multiscala (MSRM, del programma)", "Multi-scale relief (MSRM, the program's)"),
+}
 PRESETS = {
     # key: (name it, name en, size of the features, the maps, what for it, en)
     "walls": ("Muri e strutture basse", "Walls and low structures", 2.0, ("slrm", "msrm", "local_dominance"),
@@ -112,7 +89,7 @@ PRESETS = {
     "mounds": ("Dossi e fossati", "Mounds and ditches", 15.0, ("slrm", "openness_diff", "rrim"),
                "Tumuli, dossi, fossati e terrapieni larghi 10-30 m.", "Tumuli, mounds, ditches and banks 10-30 m wide."),
 }
-HORIZONS = ("local_dominance", "openness_pos", "openness_neg", "openness_diff", "svf", "svf_anisotropic", "rrim", "vat")
+HORIZONS = ("local_dominance", "openness_diff", "svf_anisotropic", "rrim", "vat")
 
 
 # ------------------------------------------------------------------ names
@@ -122,8 +99,7 @@ def _tag(v: float) -> str:
 
 def product_id(key: str, size_m: float, cell_m: float | None = None, smooth_m: float | None = None,
                azimuth: float = 315.0) -> str:
-    """``relief_slrm_2``, ``relief_slrm_15_c0_5`` (a coarser cell), ``_s0_4`` (a smoothing of one's own), ``_az45``.
-    The program keeps rasters of its own called ``slrm.tif`` and ``msrm.tif`` in the same folder: hence ``relief_``."""
+    """``relief_rrim_2``, ``relief_rrim_15_c0_5`` (a coarser cell), ``_s0_4`` (a smoothing of one's own), ``_az45``."""
     pid = f"relief_{key}_{_tag(size_m)}"
     if cell_m:
         pid += f"_c{_tag(cell_m)}"
@@ -154,9 +130,17 @@ def says(key: str) -> str:
     """What a map (or a first choice) shows and when to use it, in the language of the interface."""
     if key in PRESETS:
         p = PRESETS[key]
-        maps = ", ".join(t(MAPS[k][0], MAPS[k][1]) for k in p[3])
+        maps = ", ".join(t(*(PROGRAM.get(k) or MAPS[k])[:2]) for k in p[3])
         return f"{t(p[4], p[5])} {t('Crea', 'It makes')}: {maps}."
     return t(MAPS[key][4], MAPS[key][5])
+
+
+def elsewhere() -> str:
+    """Where the relief maps that are not here are found."""
+    return t("Cielo visibile, aperture, rilievo locale e multiscala, ombreggiatura da più direzioni sono nel programma: "
+             "Strumenti > DEM e terreno > Visualizzazioni del rilievo.",
+             "Sky-view factor, opennesses, local and multi-scale relief and the multidirectional hillshade are in the program: "
+             "Tools > DEM and terrain > Relief visualisations.")
 
 
 def suggested_cell(size_m: float) -> float:
@@ -176,7 +160,7 @@ class Plan:
         least = min(cell)
         self.radius = max(2, int(round(REACH * size_m / least)))
         self.inner = max(1, self.radius // 2)
-        scales = {"msrm": MSRM_SCALES, "mstp": MSTP_SCALES}.get(key, ())
+        scales = MSTP_SCALES if key == "mstp" else ()
         self.windows = []
         for k in scales:
             n = max(3, int(round(k * size_m / least)) | 1)
@@ -185,7 +169,7 @@ class Plan:
         self.reach = filters.reach_of(max(self.sigma))
         if key in HORIZONS and self.radius > MAX_RADIUS:
             raise ValueError(self._too_many(self.radius))
-        own = {"slrm": self.radius, "lrm_hesse": (2 + filters.FILL) * self.radius + 3, "multi_hillshade": 2, "hillshade_pca": 2}.get(
+        own = {"lrm_hesse": (2 + filters.FILL) * self.radius + 3, "hillshade_pca": 2}.get(
             key, self.windows[-1] // 2 + 1 if scales else self.radius + 2)
         self.margin = own + self.reach
         if self.margin > MAX_MARGIN:
@@ -207,12 +191,8 @@ class Plan:
 
         z = self.prepared(z)
         key, r, cell = self.key, self.radius, self.cell
-        if key == "slrm":
-            return filters.local_relief(z, r, cell)
         if key == "lrm_hesse":
             return filters.local_relief_hesse(z, r, cell, **how)
-        if key == "msrm":
-            return rvt.msrm(z, scales=self.windows)
         if key == "mstp":
             return np.stack([terrain.dev(z, window=w) for w in self.windows])
         valid = np.isfinite(z)
@@ -221,41 +201,18 @@ class Plan:
         rays = {"radius": r, "directions": DIRECTIONS, "cell_size": cell}
         if key == "local_dominance":  # MorphoDEM looks up at the surroundings: turned, what dominates is positive
             return -rvt.local_dominance(z, min_radius=self.inner, max_radius=r, directions=DIRECTIONS, cell_size=cell)
-        if key == "openness_pos":
-            return terrain.positive_openness(z, **rays)
-        if key == "openness_neg":
-            return terrain.negative_openness(z, **rays)
         if key == "openness_diff":
             return terrain.openness_difference(z, **rays)
-        if key == "svf":
-            return terrain.sky_view_factor(z, **rays)
         if key == "svf_anisotropic":
             return rvt.anisotropic_svf(z, azimuth_deg=self.azimuth, **rays)
         if key == "vat":
             return rvt.vat(z, **rays)
         if key == "rrim":
             return np.stack([terrain.slope_deg(z, cell_size=cell), terrain.openness_difference(z, **rays)])
-        if key == "multi_hillshade":
-            return multidirectional(z, cell)
         if key == "hillshade_pca":
             return np.stack([terrain.hillshade(z, azimuth_deg=360.0 * k / DIRECTIONS, cell_size=cell)
                              for k in range(DIRECTIONS)])
         raise ValueError(f"unknown map {key!r}: " + ", ".join(MAPS))
-
-
-def multidirectional(z: np.ndarray, cell_size, altitude: float = 30.0) -> np.ndarray:
-    """Four hillshades (lights :data:`LIGHTS`, ``altitude`` degrees high), 0 to 1, each weighed by the square of the sine
-    of the angle between its light and the fall of the ground (Mark 1992): the lights that graze a slope count most.
-    Level ground is ``sin(altitude)``, a middle grey."""
-    from .morphodem import terrain
-
-    aspect = np.radians(terrain.aspect_deg(z, cell_size=cell_size))
-    out = np.zeros(z.shape, np.float32)
-    for azimuth in LIGHTS:
-        weight = np.sin(aspect - math.radians(azimuth)) ** 2
-        weight[~np.isfinite(weight)] = 0.5  # level: no fall, the four lights alike (the weights always sum to 2)
-        out += weight * terrain.hillshade(z, azimuth_deg=azimuth, altitude_deg=altitude, cell_size=cell_size) / 510.0
-    return out
 
 
 def red_relief(layers: np.ndarray, ends: dict) -> np.ndarray:
@@ -397,7 +354,15 @@ class _Sample:
 
 
 # ------------------------------------------------------------------ a product
-def microrelief(chunk, key: str = "slrm", size_m: float = 2.0, cell_m: float = 0.0, smooth_m: float | None = None,
+def _usable(info: dict, size_m: float) -> None:
+    if not (math.isfinite(size_m) and size_m > 0):
+        raise ValueError(t("la dimensione deve essere maggiore di zero", "the size must be larger than zero"))
+    if info["crs"] is not None and info["crs"].is_geographic:
+        raise RuntimeError(t("il DEM è in gradi: riproiettalo in un sistema in metri per le mappe di microrilievo",
+                             "the DEM is in degrees: reproject it to a system in metres for the micro-relief maps"))
+
+
+def microrelief(chunk, key: str = "lrm_hesse", size_m: float = 2.0, cell_m: float = 0.0, smooth_m: float | None = None,
                 azimuth: float = 315.0, progress=None) -> dict:
     """One of :data:`MAPS` from the DEM for features of ``size_m``; ``cell_m``: computed on the DEM averaged to this cell
     when larger than the DEM's (0: the DEM's); ``smooth_m``: deviation of the smoothing before the map (None: a
@@ -412,12 +377,8 @@ def microrelief(chunk, key: str = "slrm", size_m: float = 2.0, cell_m: float = 0
     progress = as_progress(progress)
     if key not in MAPS:
         raise ValueError(f"unknown map {key!r}: " + ", ".join(MAPS))
-    if not (math.isfinite(size_m) and size_m > 0):
-        raise ValueError(t("la dimensione deve essere maggiore di zero", "the size must be larger than zero"))
     info = terrain.dem_info(chunk)
-    if info["crs"] is not None and info["crs"].is_geographic:
-        raise RuntimeError(t("il DEM è in gradi: riproiettalo in un sistema in metri per le mappe di microrilievo",
-                             "the DEM is in degrees: reproject it to a system in metres for the micro-relief maps"))
+    _usable(info, size_m)
     title = t(MAPS[key][0], MAPS[key][1])
     kind, rgb = MAPS[key][2], MAPS[key][2] == "rgb"
     a = info["transform"]
@@ -440,7 +401,7 @@ def microrelief(chunk, key: str = "slrm", size_m: float = 2.0, cell_m: float = 0
         params["smooth_asked"] = True
     if plan.windows:
         params["windows_cells"] = plan.windows
-    elif key not in ("multi_hillshade", "hillshade_pca"):
+    elif key != "hillshade_pca":
         params["radius_cells"] = plan.radius
     if key == "svf_anisotropic":
         params["azimuth_deg"] = plan.azimuth
@@ -601,10 +562,88 @@ def _scaled(path: Path, stats: dict) -> dict:
     return {k: v if k == "cells" else (v - low) / span for k, v in stats.items()}
 
 
+def _same_dem(chunk, method: str, rec: dict) -> bool:
+    """The map ``method`` of the program was made from the DEM of now: no older than it, on its grid, and with the same
+    values around a cell near its middle (a version of the DEM brought back keeps its old date)."""
+    import rasterio
+    from pyarchinit_photogrammetry.archaeo import relief as own
+    from rasterio.windows import Window
+
+    path, dem = chunk.product_path(method), chunk.dem_path
+    if path is None or not Path(path).exists() or Path(path).stat().st_mtime_ns < Path(dem).stat().st_mtime_ns:
+        return False
+    how = (rec.get("radius_m"), rec.get("min_size_m"), rec.get("max_size_m"), rec.get("scaling", 2.0))
+    with rasterio.open(path) as a, rasterio.open(dem) as b:
+        if (a.width, a.height) != (b.width, b.height) or not a.transform.almost_equals(b.transform, 1e-6):
+            return False
+        step = max(1, max(a.width, a.height) // 400)
+        shape = (max(1, a.height // step), max(1, a.width // step))
+        rows, cols = np.nonzero(~np.ma.getmaskarray(a.read(1, out_shape=shape, masked=True)))
+        if not len(rows):
+            return False
+        k = int(np.argmin((rows / shape[0] - 0.5) ** 2 + (cols / shape[1] - 0.5) ** 2))
+        r, c = int((rows[k] + 0.5) * a.height / shape[0]), int((cols[k] + 0.5) * a.width / shape[1])
+        res = abs(b.transform.a)
+        m = own.margin_cells(method, res, *how)
+        r0, c0, r1, c1 = max(0, r - 8), max(0, c - 8), min(a.height, r + 9), min(a.width, c + 9)
+        top, left = max(0, r0 - m), max(0, c0 - m)
+        z = b.read(1, window=Window(left, top, min(b.width, c1 + m) - left, min(b.height, r1 + m) - top), masked=True)
+        want = own.compute(z.astype(np.float64).filled(np.nan), res, method, how[0], 16, *how[1:])
+        want = want[r0 - top:r1 - top, c0 - left:c1 - left]
+        got = a.read(1, window=Window(c0, r0, c1 - c0, r1 - r0), masked=True).astype(np.float64).filled(np.nan)
+    return bool((np.isfinite(got) == np.isfinite(want)).all() and np.nanmax(np.abs(got - want), initial=0.0) < 1e-3)
+
+
+def _of_the_program(chunk, method: str, size_m: float, progress) -> tuple[dict | None, str]:
+    """The map ``method`` of the program for features of ``size_m``, through ``chunk.build_relief``: taken as it is when it
+    was made with the same sizes from this DEM; None and the reason when it would overwrite one made with others, or
+    when the DEM is too fine for it."""
+    from pyarchinit_photogrammetry.archaeo import relief as own
+
+    from . import terrain
+
+    name = t(*PROGRAM[method])
+    res = terrain.dem_info(chunk)["cell"]
+    if method == "slrm":
+        how, far = {"radius": REACH * size_m}, REACH * size_m
+    else:
+        how, far = {"min_size": size_m, "max_size": WIDEST * size_m, "scaling": 2.0}, WIDEST * size_m / 2
+    entry = {"program": method, "name": name, "reused": False}
+    rec = (chunk.meta.get("relief") or {}).get(method)
+    path = chunk.product_path(method)
+    if path is not None and Path(path).exists():
+        rec = rec or {}
+        keys = {"radius": "radius_m", "min_size": "min_size_m", "max_size": "max_size_m", "scaling": "scaling"}
+        if not all(isinstance(rec.get(keys[k]), (int, float)) and math.isclose(rec[keys[k]], v, rel_tol=1e-6)
+                   for k, v in how.items()):
+            made = (t("con raggio {0:g} m", "with a radius of {0:g} m").format(rec["radius_m"])
+                    if method == "slrm" and rec.get("radius_m") else t("con altre misure", "with other sizes"))
+            return None, t("{0}: ce n'è già una fatta {1}, lasciata com'è", "{0}: there is one already, made {1}, left as it is"
+                           ).format(name, made)
+        if _same_dem(chunk, method, rec):
+            progress(1.0, name)
+            return {**entry, "reused": True}, ""
+    if round(far / res) > own.MAX_RADIUS_CELLS:
+        return None, t("{0}: il programma cerca fino a {1} celle, qui ne servirebbero {2}",
+                       "{0}: the program searches up to {1} cells, here {2} would be needed"
+                       ).format(name, own.MAX_RADIUS_CELLS, round(far / res))
+    new = path is None or not Path(path).exists()
+    try:
+        chunk.build_relief(method, progress=progress, **how)
+    except BaseException:
+        if new:  # half a file nobody knows about
+            (Path(chunk.data_dir) / "terrain" / f"{method}.tif").unlink(missing_ok=True)
+        raise
+    return entry, ""
+
+
 def make(chunk, what: str, size_m: float | None = None, cell_m: float = 0.0, smooth_m: float | None = None,
          azimuth: float = 315.0, progress=None) -> list[dict]:
-    """A map of :data:`MAPS`, or the maps of a first choice of :data:`PRESETS` (its size when none is given, and a cell
-    that suits the size when the DEM is finer); the entries, in the order they are best looked at."""
+    """A map of :data:`MAPS`, or the maps of a first choice of :data:`PRESETS` (its size when none is given, and for the
+    plugin's a cell that suits the size when the DEM is finer); the entries, in the order they are best looked at.
+    The maps of the program (``{"program": "slrm", ...}``) land among its own products; where one with other sizes is
+    there already it stays, and Hesse's local relief is made in place of slrm, nothing in place of msrm: the ``note``
+    of the first entry says so."""
     from pyarchinit_photogrammetry.core.progress import as_progress
 
     progress = as_progress(progress)
@@ -613,11 +652,31 @@ def make(chunk, what: str, size_m: float | None = None, cell_m: float = 0.0, smo
     from . import terrain
 
     _it, _en, size, maps = PRESETS[what][:4]
-    size = size if size_m is None else size_m
-    if not cell_m and size > 0 and suggested_cell(size) > 1.5 * terrain.dem_info(chunk)["cell"]:
+    size = float(size if size_m is None else size_m)
+    info = terrain.dem_info(chunk)
+    _usable(info, size)
+    if not cell_m and suggested_cell(size) > 1.5 * info["cell"]:
         cell_m = suggested_cell(size)
-    return [microrelief(chunk, key, size, cell_m, smooth_m, azimuth, progress.sub(i / len(maps), 1 / len(maps)))
-            for i, key in enumerate(maps)]
+    made, notes = [], []
+    for i, key in enumerate(maps):
+        part = progress.sub(i / len(maps), 1 / len(maps))
+        if key in PROGRAM:
+            e, why = _of_the_program(chunk, key, size, part)
+            if e is not None:
+                made.append(e)
+                continue
+            if key != "slrm":
+                notes.append(why)
+                continue
+            key = "lrm_hesse"
+            notes.append(why + "; " + t("al suo posto: {0}", "in its place: {0}").format(t(*MAPS[key][:2])))
+        e = dict(microrelief(chunk, key, size, cell_m, smooth_m, azimuth, part))
+        if e.get("note"):
+            notes.append(e.pop("note"))
+        made.append(e)
+    if notes:
+        made[0]["note"] = ". ".join(dict.fromkeys(notes))
+    return made
 
 
-__all__ = ["MAPS", "PRESETS", "microrelief", "make", "name_of", "product_id", "says", "suggested_cell"]
+__all__ = ["MAPS", "PRESETS", "PROGRAM", "elsewhere", "microrelief", "make", "name_of", "product_id", "says", "suggested_cell"]

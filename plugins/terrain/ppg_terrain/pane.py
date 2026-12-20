@@ -11,13 +11,14 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
 from pyarchinit_photogrammetry.gui.flow_layout import FlowLayout
 
 from .overlay import CATEGORICAL, FORMS, PALETTES
+from .relief import elsewhere
 from .texts import t
 
 COLS = ("Nome", "Tipo", "Celle", "Min", "Max", "Fatto")
 COLS_EN = {"Nome": "Name", "Tipo": "Kind", "Celle": "Cells", "Min": "Min", "Max": "Max", "Fatto": "Made"}
 KINDS = {"log": ("accumulo", "accumulation"), "classes": ("classi / id", "classes / ids"), "diverging": ("± 0", "± 0"),
          "grey": ("valori", "values"), "binary": ("sì / no", "yes / no"), "forms": ("forme", "landforms"),
-         "grey_inverted": ("valori", "values"), "rgb": ("colori", "colours")}
+         "rgb": ("colori", "colours")}
 
 
 class TerrainPane(QWidget):
@@ -40,10 +41,12 @@ class TerrainPane(QWidget):
         lay.setContentsMargins(4, 4, 4, 4)
         intro = QLabel(t("Analisi del terreno sul DEM con WhiteboxTools: reticolo e bacini, posizione topografica e "
                          "forme, depressioni e rilievi annidati, visibilità; mappe di microrilievo per muri bassi, "
-                         "dossi e fossi. I risultati si sovrappongono alla vista, vanno nei layer e in QGIS.",
+                         "dossi e fossi (altre in Strumenti > DEM e terreno > Visualizzazioni del rilievo). I risultati si "
+                         "sovrappongono alla vista, vanno nei layer e in QGIS.",
                          "Terrain analysis of the DEM with WhiteboxTools: streams and basins, topographic position and "
                          "landforms, nested depressions and mounds, viewshed; micro-relief maps for low walls, "
-                         "mounds and ditches. The results overlay the view, go into the layers and into QGIS."))
+                         "mounds and ditches (others in Tools > DEM and terrain > Relief visualisations). The results overlay "
+                         "the view, go into the layers and into QGIS."))
         intro.setWordWrap(True)
         lay.addWidget(intro)
         self.l_status = QLabel("")
@@ -61,10 +64,10 @@ class TerrainPane(QWidget):
         self.b_depr = QPushButton(t("Depressioni e rilievi...", "Depressions and mounds..."))
         self.b_view = QPushButton(t("Visibilità...", "Viewshed..."))
         self.b_relief = QPushButton(t("Microrilievo...", "Micro-relief..."))
-        self.b_relief.setToolTip(t("Mappe che fanno emergere muri bassi, terrapieni, fossi e dossi: rilievo locale, dominanza, "
-                                   "apertura, cielo visibile, mappa rossa... Senza WhiteboxTools",
-                                   "Maps that bring out low walls, banks, ditches and mounds: local relief, dominance, "
-                                   "openness, sky-view factor, red relief... Without WhiteboxTools"))
+        self.b_relief.setToolTip(t("Mappe che fanno emergere muri bassi, terrapieni, fossi e dossi: dominanza locale, rilievo di "
+                                   "Hesse, mappa rossa... Senza WhiteboxTools.",
+                                   "Maps that bring out low walls, banks, ditches and mounds: local dominance, Hesse's "
+                                   "relief, red relief... Without WhiteboxTools.") + "\n" + elsewhere())
         for b in (self.b_hydro, self.b_geomorph, self.b_depr, self.b_view, self.b_relief):
             bar.addWidget(b)
         lay.addWidget(holder)
@@ -252,16 +255,19 @@ class ReliefDialog(QDialog):
         form.addRow(t("Cella di calcolo (m, 0 = quella del DEM)", "Cell of the computation (m, 0 = the DEM's)"), self.s_cell)
         self.c_smooth = QCheckBox(t("Leviga la grana del DEM", "Smooth the grain of the DEM"))
         self.c_smooth.setChecked(True)
-        self.c_smooth.setToolTip(t("Un sesto della dimensione, prima delle mappe che leggono le singole celle (aperture, cielo "
-                                   "visibile, ombreggiature, mappe a colori, fusione): senza, la grana di un DEM "
+        self.c_smooth.setToolTip(t("Un sesto della dimensione, prima delle mappe che leggono le singole celle (differenza delle "
+                                   "aperture, cielo visibile, ombreggiature, mappe a colori, fusione): senza, la grana di un DEM "
                                    "fotogrammetrico copre i muri bassi. Il rilievo locale e la dominanza non ne hanno bisogno.",
-                                   "A sixth of the size, before the maps that read single cells (opennesses, sky-view factor, "
+                                   "A sixth of the size, before the maps that read single cells (difference of the opennesses, sky-view factor, "
                                    "hillshades, maps in colours, blend): without it the grain of a photogrammetric DEM covers "
                                    "the low walls. The local relief and the dominance do not need it."))
         form.addRow("", self.c_smooth)
         self.s_azimuth = number(315.0, 0.0, 360.0, 0, t("Solo per il cielo visibile lungo un asse: gradi da nord in senso orario",
                                                        "Only for the anisotropic sky-view factor: degrees clockwise from north"))
         form.addRow(t("Azimut dell'asse (gradi)", "Azimuth of the axis (degrees)"), self.s_azimuth)
+        self.l_elsewhere = QLabel(elsewhere())
+        self.l_elsewhere.setWordWrap(True)
+        lay.addWidget(self.l_elsewhere)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(self.accept)
         bb.rejected.connect(self.reject)

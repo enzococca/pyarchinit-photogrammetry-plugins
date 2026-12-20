@@ -6,8 +6,9 @@ chunk and back into the project.
   stream network and the basins as rasters, lines and polygons), geomorphometry (relative
   topographic position, deviation from the mean height, geomorphons, curvatures, ruggedness,
   hours of daylight), nested depressions and mounds (the level-set method, with depth, volume and
-  elongation of every nested polygon), the viewshed from a point, the micro-relief (local relief, local
-  dominance, openness, sky-view factor, hillshades, red relief, archaeological blend); the products in a table, the
+  elongation of every nested polygon), the viewshed from a point, the micro-relief (local dominance,
+  Hesse's local relief, difference of the opennesses, red relief, archaeological blend... and, for the first choices,
+  the local and multi-scale relief of the program); the products in a table, the
   overlay on the orthomosaic or DEM with palette and opacity, the vectors as layers of the view,
   the exports (GeoTIFF, GeoPackage), the QGIS project;
 * *Plugin > Terreno* menu actions for the same; *File > Esporta > Analisi del terreno (GeoPackage)*;
@@ -391,12 +392,19 @@ class TerrainPlugin(Plugin):
                 return
 
         def done(made: list[dict]) -> None:
-            text = ", ".join(terrain.display_name(e) for e in made)
-            notes = {e["note"] for e in made if e.get("note")}
-            self._done(t("Microrilievo: {0}", "Micro-relief: {0}").format(text)
-                       + "".join(f" ({n})" for n in sorted(notes)), made[0]["id"])
+            ours = [e for e in made if not e.get("program")]
+            theirs = [e["name"] for e in made if e.get("program")]
+            text = t("Microrilievo: {0}", "Micro-relief: {0}").format(", ".join(terrain.display_name(e) for e in ours))
+            if theirs:
+                text += "; " + t("nell'area di lavoro, fra le Visualizzazioni del rilievo: {0}",
+                                 "in the workspace, among the Relief visualisations: {0}").format(", ".join(theirs))
+                workspace = getattr(window, "workspace", None)
+                if workspace is not None:
+                    workspace.populate(window.doc)
+            text = "".join(f"{e['note']}. " for e in made if e.get("note")) + text  # first: a status bar cuts the end
+            self._done(text, ours[0]["id"])
             if self.pane is not None:
-                self.pane.select(made[0]["id"])
+                self.pane.select(ours[0]["id"])
 
         self.context.run(t("Microrilievo", "Micro-relief"),
                          lambda p: relief.make(chunk, v["what"], v["size"], v["cell"], v["smooth"], v["azimuth"], progress=p),
@@ -641,6 +649,7 @@ class TerrainPlugin(Plugin):
         if ns.what == "relief" and ns.map == "maps":
             for key in (*relief.PRESETS, *relief.MAPS):
                 print(f"{key}: {relief.says(key)}")
+            print(relief.elsewhere() + " (ppg relief)")
             return 0
         chunk = self._open_for_command(project, label)
         if chunk is None:

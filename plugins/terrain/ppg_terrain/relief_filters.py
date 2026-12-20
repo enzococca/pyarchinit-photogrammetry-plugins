@@ -1,7 +1,6 @@
-"""The low-pass maps of the micro-relief computed with Fourier transforms: the simple local relief, the local relief of
-Hesse (2010) and the light smoothing before the maps that read single cells.
+"""The local relief of Hesse (2010), computed with Fourier transforms over the simple local relief, and the light smoothing before the maps that read single cells.
 
-The formulas are MorphoDEM's (``morphodem/local_models.py``, the reference of the tests): a circular Gaussian of radius
+The formulas are MorphoDEM's (its ``local_models.py``, with which the numbers were compared; not copied here): a circular Gaussian of radius
 ``r`` and deviation ``r / 2``, its weights normalised over the cells that have data. The circle is not the product of
 a filter along the rows and one along the columns, so a separable filter gives other numbers; a convolution by FFT
 gives the same ones, in a time that hardly grows with the radius.
@@ -61,12 +60,6 @@ def _residual(z: np.ndarray, radius: int, cell_size) -> np.ndarray:
     return np.where(valid, flat - top / weight, np.nan)
 
 
-def local_relief(z: np.ndarray, radius: int, cell_size=CELL) -> np.ndarray:
-    """The simple local relief: the DEM minus its circular Gaussian mean (``local_models.slrm`` with a window of
-    ``2 radius + 1`` cells)."""
-    return _residual(np.asarray(z, dtype=np.float64), int(radius), cell_size).astype(np.float32)
-
-
 def _shifted(a: np.ndarray, dr: int, dc: int) -> np.ndarray:
     out = np.full_like(a, np.nan)
     h, w = a.shape
@@ -76,7 +69,7 @@ def _shifted(a: np.ndarray, dr: int, dc: int) -> np.ndarray:
 
 
 def local_relief_hesse(z: np.ndarray, radius: int, cell_size=CELL, fill: bool = True) -> np.ndarray:
-    """The local relief of Hesse (2010) as ``local_models.lrm_hesse``: where the simple local relief is zero the ground
+    """The local relief of Hesse (2010), the method of MorphoDEM's ``lrm_hesse``: where the simple local relief is zero the ground
     is taken as undisturbed; the trend is the mean of the heights there, weighed by the inverse of the square of the
     distance, within the radius; the map is the DEM minus that trend, so a mound keeps its height. The crossings near
     the centre are weighed one by one; for the farther ones the weight, smooth in the place of the crossing along its

@@ -9,7 +9,7 @@ from pathlib import Path
 from . import overlay, terrain
 from .texts import t, table_title
 
-RAMPS = {"diverging": "diverging", "grey": "grey", "grey_inverted": "grey_inverted", "log": "grey", "binary": "grey", "classes": "grey", "forms": "grey"}
+RAMPS = {"diverging": "diverging", "grey": "grey", "log": "grey", "binary": "grey", "classes": "grey", "forms": "grey"}
 VECTOR_TABLES = {"hydrology.gpkg": [("reticolo", "LINESTRING", "#1f78ff", "Reticolo idrografico"),
                                     ("bacini", "MULTIPOLYGON", "#b15928", "Bacini")],
                  "depressioni.gpkg": [("depressioni", "MULTIPOLYGON", "#e31a1c", "Depressioni")],

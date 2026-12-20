@@ -1,6 +1,6 @@
 """The micro-relief maps on synthetic ground - a plane, a low wall, a mound, a ditch, holes - against closed forms
 and against references written here with plain loops; tiles without seams; the copy of MorphoDEM's modules against
-what the plugin computes faster; the products in the project, the pane, the register, QGIS and the command line.
+what the plugin computes faster; the first choices with the maps of the program; the products in the project, the pane, the register, QGIS and the command line.
 WhiteboxTools is never needed."""
 from __future__ import annotations
 
@@ -11,8 +11,7 @@ import pytest
 
 import pyarchinit_photogrammetry as ppg
 from ppg_terrain import export, overlay, relief, relief_filters, terrain, wbt
-from ppg_terrain.morphodem import focal, local_models, rvt
-from ppg_terrain.morphodem import terrain as md
+from ppg_terrain.morphodem import focal, rvt
 
 CRS = "EPSG:32633"
 
@@ -76,23 +75,12 @@ def _loops(z, at, radius, cell):
 
 
 @pytest.mark.parametrize("radius, cell", [(4, (1.0, 1.0)), (13, (1.0, 1.0)), (9, (2.0, 1.5))])
-def test_local_relief_is_the_dem_minus_its_gaussian_mean(radius, cell):
+def test_the_simple_relief_under_hesse_is_the_dem_minus_its_gaussian_mean(radius, cell):
     z = _rough(90, 120)
-    got = relief_filters.local_relief(z, radius, cell)
+    got = relief_filters._residual(z, radius, cell)
     for at in ((0, 5), (45, 60), (61, 99), (89, 119), (31, 30)):  # corners, beside the holes
         assert got[at] == pytest.approx(z[at] - _loops(z, at, radius, cell), abs=1e-6)
     assert (np.isnan(got) == np.isnan(z)).all()  # a hole stays a hole and does not grow
-    # the same numbers as MorphoDEM, where the sum runs over every neighbour
-    np.testing.assert_allclose(got, local_models.slrm(z, window=2 * radius + 1, cell_size=cell), atol=1e-6)
-
-
-def test_a_separable_filter_would_give_other_numbers():
-    """The circle of MorphoDEM's filter is not a product of rows and columns: why the transforms are used."""
-    z = _rough(90, 120)
-    z = np.where(np.isfinite(z), z, 412.0)
-    square = z - relief_filters.smoothed(z, (6.0, 6.0), 12)
-    inside = (slice(15, -15), slice(15, -15))
-    assert np.abs(square - relief_filters.local_relief(z, 12))[inside].max() > 1e-3
 
 
 def _hesse(z, residual, radius):
@@ -154,21 +142,17 @@ def test_hesse_local_relief():
         want, lone = _hesse(z, relief_filters._residual(z, radius, (1, 1)), radius)
         np.testing.assert_allclose(got[~lone], want[~lone], atol=2e-4)
         assert (np.isnan(got) == np.isnan(z)).all()
-        # MorphoDEM cuts the circle on the crossing itself, not on the middle of its edge: a hair of difference
-        off = np.abs(got - local_models.lrm_hesse(z, window=2 * radius + 1))[~lone]
-        assert np.nanmedian(off) < 1e-3 and np.nanpercentile(off, 95) < 0.02
     # a mound wider than the size keeps more of its height than in the simple relief
     x, y = _xy(200, 200, 0.5)
     mound = 100 + 0.03 * x + np.clip(1 - ((x - 50) ** 2 + (y - 50) ** 2) / 8 ** 2, 0, 1)
-    simple = relief_filters.local_relief(mound, 20)[100, 100]
+    simple = relief_filters._residual(mound, 20, (1, 1))[100, 100]
     hesse = relief_filters.local_relief_hesse(mound, 20)[100, 100]
     assert simple < hesse - 0.05 and hesse < 1.0
-    # in the middle of a mound wider than the circle no crossing is in reach: no step there, as MorphoDEM has
+    # in the middle of a mound wider than the circle no crossing is in reach: no step there, as the simple relief would leave
     wide = 100 + np.clip(1 - ((x - 50) ** 2 + (y - 50) ** 2) / 16 ** 2, 0, 1)
-    ours, theirs = relief_filters.local_relief_hesse(wide, 12), local_models.lrm_hesse(wide, window=25)
+    ours, plain = relief_filters.local_relief_hesse(wide, 12), relief_filters._residual(wide, 12, (1, 1))
     row = slice(60, 141)
-    assert np.abs(np.diff(theirs[100, row])).max() > 0.3 > 0.1 > np.abs(np.diff(ours[100, row])).max()
-    assert ours[100, 100] > 0.6
+    assert np.abs(np.diff(ours[100, row])).max() < 0.1 and ours[100, 100] > 0.6 > 0.2 > plain[100, 100]
     assert np.abs(relief_filters.local_relief_hesse(np.full((40, 40), 7.0), 5)).max() == 0.0
 
 
@@ -198,7 +182,7 @@ def test_every_map_of_a_plane_is_the_closed_form():
     x, _y = _xy(120, 120, 1.0)
     z = 50 - s * x
     inside = (slice(40, -40), slice(40, -40))  # the widest window reads 36 cells
-    for key in ("slrm", "lrm_hesse", "msrm", "openness_diff", "local_dominance"):
+    for key in ("lrm_hesse", "openness_diff", "local_dominance"):
         assert np.abs(_compute(key, z, 4)[inside]).max() < 2e-4, key
     assert np.abs(_compute("mstp", z, 3)[(slice(None), *inside)]).max() < 1e-6
     # the horizon of each ray, in the direction of the cell it reads, is the fall of the plane along it
@@ -209,10 +193,7 @@ def test_every_map_of_a_plane_is_the_closed_form():
         steps = {(round(-math.cos(a) * d), round(math.sin(a) * d)) for d in range(1, 11)}
         angles.append(max(math.atan(-s * dc / math.hypot(dr, dc)) for dr, dc in steps if (dr, dc) != (0, 0)))
     angles = np.array(angles)
-    assert _compute("openness_pos", z, 4)[60, 60] == pytest.approx(90 - np.degrees(angles).mean(), abs=1e-3)
-    assert _compute("openness_neg", z, 4)[60, 60] == pytest.approx(90 - np.degrees(angles).mean(), abs=1e-3)
     sky = 1 - np.sin(np.maximum(angles, 0))
-    assert _compute("svf", z, 4)[60, 60] == pytest.approx(sky.mean(), abs=1e-5)
     weight = 0.5 * (1 + np.cos(2 * (2 * np.pi * np.arange(16) / 16 - math.radians(90))))
     assert _compute("svf_anisotropic", z, 4, azimuth=90)[60, 60] == pytest.approx((sky * weight).sum() / weight.sum(), abs=1e-5)
     slope, diff = _compute("rrim", z, 4)
@@ -224,31 +205,6 @@ def test_every_map_of_a_plane_is_the_closed_form():
     assert _compute("vat", z, 4)[60, 60] == pytest.approx(blend, abs=1e-4)
 
 
-def test_the_multidirectional_hillshade_is_not_a_map_of_the_slope():
-    """The mean of lights all round is the cosine of the slope alone - level ground the lightest, as on gentle land
-    everything; Mark's weights keep the direction."""
-    x, y = _xy(60, 60, 1.0)
-    east, north, level = 10 - 0.2 * x, 10 + 0.2 * y, np.full((60, 60), 3.0)
-    plain = [md.multidirectional_hillshade(z.astype(np.float32), directions=8)[30, 30] for z in (east, north, level)]
-    assert plain[0] == pytest.approx(plain[1], abs=1e-2) and plain[2] == pytest.approx(255 * math.sin(math.pi / 4), abs=1e-2)
-    assert plain[0] == pytest.approx(255 * math.sin(math.pi / 4) * math.cos(math.atan(0.2)), abs=1e-2)
-    got = [_compute("multi_hillshade", z, 2)[30, 30] for z in (east, 10 - 0.2 * y, 10 + 0.2 * x, level)]
-    assert got[3] == pytest.approx(0.5, abs=1e-6)  # a middle grey
-
-    def expected(s, aspect):  # the fall of the ground towards ``aspect``
-        out = 0.0
-        for az in (225, 270, 315, 0):
-            k = math.sin(math.radians(aspect - az)) ** 2 / 2
-            out += k * max(0, (0.5 + math.cos(math.radians(30)) * s * math.cos(math.radians(az - aspect))) / math.hypot(1, s))
-        return out
-
-    # the grid counts y downwards: 10 - 0.2 y falls to the south
-    assert got[0] == pytest.approx(expected(0.2, 90), abs=1e-5)
-    assert got[1] == pytest.approx(expected(0.2, 180), abs=1e-5)
-    assert got[2] == pytest.approx(expected(0.2, 270), abs=1e-5)
-    assert got[2] > got[0] + 0.05  # a slope to the west is lit, one to the east is in the shade
-
-
 def test_signs_on_a_mound_a_ditch_and_a_wall():
     x, y = _xy(160, 240, 0.25)
     mound = np.clip(1 - ((x - 15) ** 2 + (y - 20) ** 2) / 1.5 ** 2, 0, 1) * 0.6
@@ -256,13 +212,12 @@ def test_signs_on_a_mound_a_ditch_and_a_wall():
     wall = 0.4 * (abs(x - 45) < 0.75)
     z = 200 + 0.03 * y + mound + ditch + wall
     top, bottom, on, level = (80, 59), (80, 119), (80, 179), (80, 89)
-    for key in ("slrm", "lrm_hesse", "msrm", "local_dominance", "openness_diff", "openness_pos", "vat"):
+    for key in ("lrm_hesse", "local_dominance", "openness_diff", "vat"):
         v = _compute(key, z, 2, 0.25)
         assert v[top] > v[level] > v[bottom], key
-        assert v[on] > v[level] or key in ("openness_pos", "vat"), key  # the flat top of a wall sees the sky as level ground does
-    neg = _compute("openness_neg", z, 2, 0.25)
-    assert neg[level] > neg[on] + 5
-    assert _compute("svf", z, 2, 0.25)[bottom] < 0.97 < _compute("svf", z, 2, 0.25)[on]
+        assert v[on] > v[level] or key == "vat", key  # the flat top of a wall sees the sky as level ground does
+    sky = _compute("svf_anisotropic", z, 2, 0.25, azimuth=90)
+    assert sky[bottom] < 0.97 < sky[on]
     # MorphoDEM's own local dominance has the opposite sign (the angle up to the surroundings): here turned
     raw = rvt.local_dominance(z.astype(np.float32), min_radius=10, max_radius=20, cell_size=(0.25, 0.25))
     assert raw[top] < 0 < raw[bottom]
@@ -291,17 +246,6 @@ def test_local_dominance_against_loops():
         assert got[r0, c0] == pytest.approx(np.mean(angles), abs=1e-3)
 
 
-def test_the_multi_scale_relief_is_worth_its_place():
-    """With windows of twice, six and eighteen times the size a mound ten times wider than the walls is still there, where
-    the local relief has lost it; with windows close to one another (MorphoDEM's 5, 11 and 21 cells) it is lost too."""
-    x, y = _xy(400, 400, 0.25)
-    z = 100 + np.clip(1 - ((x - 50) ** 2 + (y - 50) ** 2) / 10 ** 2, 0, 1) + 0.4 * (abs(x - 85) < 1.0)
-    slrm, msrm = _compute("slrm", z, 2, 0.25), _compute("msrm", z, 2, 0.25)
-    assert slrm[200, 200] < 0.12 and msrm[200, 200] > 0.35
-    assert msrm[200, 340] > 0.2  # the wall too
-    assert rvt.msrm(z)[200, 200] < 0.05
-
-
 def test_the_light_smoothing_is_worth_its_place():
     """A wall of 20-50 cm under the grain of a photogrammetric DEM (3 cm): how much of the map without grain is left,
     with no smoothing, with the one given and with one far too strong."""
@@ -317,13 +261,13 @@ def test_the_light_smoothing_is_worth_its_place():
                 e = np.random.default_rng(5).normal(0, 1, x.shape)
                 e = gaussian_filter(e, grain) if grain else e
                 z = ground + 0.03 * e / e.std()
-                for key in ("openness_pos", "openness_diff", "svf"):
+                for key in ("openness_diff", "svf_anisotropic", "vat"):
                     inside = (slice(50, -50), slice(90, -90))
                     clean = _compute(key, ground, size, cell)[inside].ravel()
                     for share in (0.0, relief.SMOOTH, 0.5):
                         v = _compute(key, z, size, cell, share * size)[inside].ravel()
                         scores.setdefault((key, share), []).append(np.corrcoef(v, clean)[0, 1])
-    for key in ("openness_pos", "openness_diff", "svf"):
+    for key in ("openness_diff", "svf_anisotropic", "vat"):
         none, given, strong = (np.mean(scores[key, s]) for s in (0.0, relief.SMOOTH, 0.5))
         assert given > none + 0.2 and given > strong + 0.03, (key, none, given, strong)
 
@@ -388,7 +332,7 @@ def test_tiles_leave_no_seam_and_holes_stay(tmp_path, monkeypatch, key):
     from scipy.ndimage import binary_dilation
 
     grown = binary_dilation(~np.isfinite(z), np.ones((3, 3)))
-    if key in ("slrm", "lrm_hesse", "msrm", "mstp", "local_dominance", "svf_anisotropic"):
+    if key in ("lrm_hesse", "mstp", "local_dominance", "svf_anisotropic"):
         assert empty.sum() == (~np.isfinite(z)).sum()
     assert not (empty & ~grown).any()  # the maps made of slopes and horizons lose the ring of cells around a hole
     assert len(terrain.entries(ch)) == 1 and not list((ch.data_dir / "terrain" / "_work").glob("relief*"))
@@ -414,43 +358,43 @@ def test_the_hillshade_pca_is_the_one_of_the_whole_dem(tmp_path):
 def test_a_coarser_cell_and_a_numeric_nodata(tmp_path):
     z = _rough(201, 333, 0.25)
     _doc, ch = _chunk(tmp_path, z, 0.25, nodata=-32767.0)
-    e = relief.microrelief(ch, "slrm", 2.0, cell_m=1.0)
-    assert e["id"] == "relief_slrm_2_c1" and e["name"] == "Rilievo locale (SLRM) 2 m, cella 1 m" and e["params"]["coarse"]
+    e = relief.microrelief(ch, "lrm_hesse", 2.0, cell_m=1.0)
+    assert e["id"] == "relief_lrm_hesse_2_c1" and e["name"] == "Rilievo locale di Hesse (LRM) 2 m, cella 1 m" and e["params"]["coarse"]
     got = _raw(ch, e["id"])[0][0]
     assert got.shape == z.shape and np.isnan(got[~np.isfinite(z)]).all()
     assert np.isfinite(got[np.isfinite(z)]).mean() > 0.999
     # the DEM averaged by hand, the map there, its value at the centre of a coarse cell between four of the DEM's
     with np.errstate(all="ignore"), pytest.warns(RuntimeWarning):  # blocks without data
         big = np.nanmean(z[:200, :332].reshape(50, 4, 83, 4), axis=(1, 3))
-    want = relief_filters.local_relief(big, 5)
+    want = relief_filters.local_relief_hesse(big, 5)
     # the four cells of the DEM around the centre of a coarse one, an eighth of it away on each side
     near = np.array([0.0625, 0.875, 0.0625])
     assert got[121:123, 201:203].mean() == pytest.approx(near @ want[29:32, 49:52] @ near, abs=1e-4)
-    fine = relief.microrelief(ch, "slrm", 2.0, cell_m=0.1)
-    assert fine["id"] == "relief_slrm_2" and "0.1 m" in fine["note"] and not fine["params"]["coarse"]
+    fine = relief.microrelief(ch, "lrm_hesse", 2.0, cell_m=0.1)
+    assert fine["id"] == "relief_lrm_hesse_2" and "0.1 m" in fine["note"] and not fine["params"]["coarse"]
 
 
 def test_sizes_are_in_metres(tmp_path):
-    plan = relief.Plan("slrm", 2.0, (0.25, 0.25))
-    assert plan.radius == 20 and relief.Plan("slrm", 2.0, (0.5, 0.5)).radius == 10
-    assert relief.Plan("msrm", 2.0, (0.25, 0.25)).windows == [17, 49, 145]
+    plan = relief.Plan("lrm_hesse", 2.0, (0.25, 0.25))
+    assert plan.radius == 20 and relief.Plan("lrm_hesse", 2.0, (0.5, 0.5)).radius == 10
+    assert relief.Plan("mstp", 2.0, (0.25, 0.25)).windows == [17, 49, 145]
     assert relief.suggested_cell(2.0) == 0.1 and relief.suggested_cell(15.0) == 0.5 and relief.suggested_cell(1.0) == 0.05
     with pytest.raises(ValueError, match="cella di calcolo più grande"):
-        relief.Plan("svf", 20.0, (0.02, 0.02))
+        relief.Plan("vat", 20.0, (0.02, 0.02))
     _doc, ch = _chunk(tmp_path, _rough(40, 40), 1e-5, crs="EPSG:4326")
     with pytest.raises(RuntimeError, match="gradi"):
-        relief.microrelief(ch, "slrm", 2.0)
+        relief.microrelief(ch, "lrm_hesse", 2.0)
     with pytest.raises(ValueError):
-        relief.microrelief(ch, "slrm", 0.0)
+        relief.microrelief(ch, "lrm_hesse", 0.0)
     with pytest.raises(ValueError, match="unknown map"):
-        relief.microrelief(ch, "tpi", 2.0)
+        relief.microrelief(ch, "slrm", 2.0)  # the program's
 
 
 def test_cancelled_it_leaves_what_was_there(tmp_path, monkeypatch):
     from pyarchinit_photogrammetry.core.progress import Cancelled, Progress
 
     _doc, ch = _chunk(tmp_path, _rough())
-    first = relief.microrelief(ch, "svf", 2.0)
+    first = relief.microrelief(ch, "vat", 2.0)
     before = _raw(ch, first["id"])[0]
     monkeypatch.setattr(relief, "TILE", 32)
     seen = []
@@ -462,22 +406,98 @@ def test_cancelled_it_leaves_what_was_there(tmp_path, monkeypatch):
 
     p = Progress(stop)
     with pytest.raises(Cancelled):
-        relief.microrelief(ch, "svf", 2.0, progress=p)
+        relief.microrelief(ch, "vat", 2.0, progress=p)
     assert 0.3 < max(seen) < 0.6 and seen == sorted(seen)
     np.testing.assert_array_equal(_raw(ch, first["id"])[0], before)
     assert len(terrain.entries(ch)) == 1 and not list((ch.data_dir / "terrain" / "_work").glob("relief*"))
 
 
 # ------------------------------------------------------------------ the products in the project
-def test_first_choices_names_and_the_places_of_the_products(tmp_path):
+def _file(ch, method):
+    import rasterio
+
+    with rasterio.open(ch.product_path(method)) as src:
+        return src.read(1, masked=True).filled(np.nan)
+
+
+def test_a_first_choice_makes_the_maps_of_the_program_too(tmp_path):
+    """slrm and msrm are the program's products, with its own sizes; a second time they are taken as they are."""
+    from pyarchinit_photogrammetry.archaeo import relief as own
+
+    z = _rough()
+    _doc, ch = _chunk(tmp_path, z)
+    made = relief.make(ch, "walls")
+    assert [e.get("program") or e["id"] for e in made] == ["slrm", "msrm", "relief_local_dominance_2"]
+    assert [e["id"] for e in terrain.entries(ch)] == ["relief_local_dominance_2"]  # one set of each name in the project
+    rec = ch.meta["relief"]
+    assert rec["slrm"]["radius_m"] == 5.0 and (rec["msrm"]["min_size_m"], rec["msrm"]["max_size_m"]) == (2.0, 20.0)
+    np.testing.assert_allclose(_file(ch, "slrm"), own.compute(z.astype(np.float32).astype(float), 0.5, "slrm", 5.0), atol=1e-4)
+    stamp = ch.product_path("slrm").stat().st_mtime_ns
+    again = relief.make(ch, "walls")
+    assert [e["reused"] for e in again[:2]] == [True, True] and ch.product_path("slrm").stat().st_mtime_ns == stamp
+
+
+def test_a_map_of_another_radius_is_never_overwritten(tmp_path):
+    _doc, ch = _chunk(tmp_path, _rough())
+    ch.build_relief("slrm", radius=3.0)
+    ch.build_relief("msrm", min_size=1.0, max_size=8.0)
+    before = {m: (_file(ch, m), dict(ch.meta["relief"][m])) for m in ("slrm", "msrm")}
+    made = relief.make(ch, "walls")
+    # Hesse's local relief, the plugin's own, in place of slrm; nothing in place of msrm: both said
+    assert [e["id"] for e in made] == ["relief_lrm_hesse_2", "relief_local_dominance_2"]
+    note = made[0]["note"]
+    assert "3 m" in note and "Rilievo locale di Hesse" in note and "MSRM" in note
+    for m, (values, record) in before.items():
+        np.testing.assert_array_equal(_file(ch, m), values)
+        assert ch.meta["relief"][m] == record
+    assert relief.make(ch, "mounds", size_m=6.0)[0]["id"] == "relief_lrm_hesse_6"
+
+
+def test_a_map_of_the_program_is_made_again_when_the_dem_is_another(tmp_path):
+    import os
+    import rasterio
+
+    _doc, ch = _chunk(tmp_path, _rough())
+    relief.make(ch, "walls")
+    old = _file(ch, "slrm")
+    with rasterio.open(ch.dem_path, "r+") as dst:  # the same grid, other ground; the file no newer than the map
+        dst.write(_rough(seed=9).astype(np.float32), 1)
+    os.utime(ch.dem_path, (1, 1))
+    made = relief.make(ch, "walls")
+    assert not made[0]["reused"] and np.nanmax(np.abs(_file(ch, "slrm") - old)) > 0.01
+    assert relief.make(ch, "walls")[0]["reused"]
+    ch.product_path("slrm").unlink()
+    assert not relief.make(ch, "walls")[0]["reused"]
+
+
+def test_a_dem_too_fine_for_the_radius_of_the_program(tmp_path):
+    """The program searches 400 cells at most and would say another radius than the one it used."""
+    _doc, ch = _chunk(tmp_path, _rough(60, 70, 0.02), 0.02)
+    made = relief.make(ch, "mounds", size_m=4.0)  # 10 m are 500 cells
+    assert made[0]["id"] == "relief_lrm_hesse_4_c0_2" and "400" in made[0]["note"] and "slrm" not in ch.products
+
+
+def test_cancelled_a_map_of_the_program_leaves_nothing(tmp_path, monkeypatch):
+    _doc, ch = _chunk(tmp_path, _rough())
+
+    def broken(method, **_k):
+        (ch.data_dir / "terrain").mkdir(exist_ok=True)
+        (ch.data_dir / "terrain" / f"{method}.tif").write_bytes(b"half")
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(ch, "build_relief", broken)
+    with pytest.raises(RuntimeError, match="stopped"):
+        relief.make(ch, "walls")
+    assert not list((ch.data_dir / "terrain").glob("*.tif")) and terrain.entries(ch) == []
+
+
+def test_names_and_the_places_of_the_products(tmp_path):
     import rasterio
     from pyarchinit_photogrammetry.gui import i18n
 
     doc, ch = _chunk(tmp_path, _rough(), crs=None)  # a local project
-    made = relief.make(ch, "walls")
-    assert [e["id"] for e in made] == ["relief_slrm_2", "relief_msrm_2", "relief_local_dominance_2"]
     wide = relief.make(ch, "mounds", size_m=20.0)  # twenty cells across the feature are enough: 1 m
-    assert [e["id"] for e in wide] == ["relief_slrm_20_c1", "relief_openness_diff_20_c1", "relief_rrim_20_c1"]
+    assert [e.get("program") or e["id"] for e in wide] == ["slrm", "relief_openness_diff_20_c1", "relief_rrim_20_c1"]
     asvf = relief.microrelief(ch, "svf_anisotropic", 2.0, smooth_m=0.5, azimuth=45.0)
     assert asvf["id"] == "relief_svf_anisotropic_2_s0_5_az45"
     assert asvf["name"] == "Cielo visibile lungo un asse (ASVF) 2 m, azimut 45°, levigatura 0.5 m"
@@ -485,23 +505,29 @@ def test_first_choices_names_and_the_places_of_the_products(tmp_path):
     try:
         i18n.set_current("en")
         assert terrain.display_name(wide[2]) == "Red relief image map (RRIM) 20 m, cell 1 m"
-        assert "It makes: Local relief (SLRM), " in relief.says("walls")
+        assert "It makes: Local relief (SLRM, the program's), " in relief.says("walls")
+        assert "Tools > DEM and terrain > Relief visualisations" in relief.elsewhere()
     finally:
         i18n.set_current(before)
+    assert "Strumenti > DEM e terreno > Visualizzazioni del rilievo" in relief.elsewhere()
     for key in list(relief.MAPS) + list(relief.PRESETS):
         assert len(relief.says(key)) > 40
-    # the program's own relief products live in the same folder under other names
-    own = ch.build_relief("slrm", radius=2.0)
-    assert own.name == "slrm.tif" and terrain.entry(ch, "relief_slrm_2") is not None
-    e = terrain.entry(ch, "relief_slrm_2")
     out = export.export_raster(ch, "relief_rrim_20_c1", tmp_path / "rossa.tif")
     with rasterio.open(out) as src:
         assert src.count == 3 and src.dtypes == ("uint8",) * 3 and src.crs is None
     doc.save()
     again = ppg.Document.open(doc.path).chunk
-    assert len(terrain.entries(again)) == 7 and terrain.entry(again, e["id"])["stats"]["p98"] == e["stats"]["p98"]
-    gone = terrain.remove(ch, "relief_slrm_2")
-    assert [g.replace("\\", "/") for g in gone] == ["terrain/relief_slrm_2.tif"] and own.exists()
+    e = terrain.entry(ch, "relief_openness_diff_20_c1")
+    assert len(terrain.entries(again)) == 3 and terrain.entry(again, e["id"])["stats"]["p98"] == e["stats"]["p98"]
+    gone = terrain.remove(ch, e["id"])
+    assert [g.replace("\\", "/") for g in gone] == ["terrain/relief_openness_diff_20_c1.tif"]
+    assert ch.product_path("slrm").exists()
+
+
+def test_the_maps_of_the_plugin_are_not_those_of_the_program():
+    from pyarchinit_photogrammetry.archaeo.relief import METHODS
+
+    assert not set(relief.MAPS) & set(METHODS) and len(relief.MAPS) == 8
 
 
 def test_the_register_the_web_site_qgis_and_the_calculator(tmp_path):
@@ -509,12 +535,12 @@ def test_the_register_the_web_site_qgis_and_the_calculator(tmp_path):
 
     layers = pytest.importorskip("pyarchinit_photogrammetry.core.layers")
     doc, ch = _chunk(tmp_path, _rough())
-    for key in ("slrm", "openness_neg", "rrim", "mstp", "svf"):
+    for key in ("lrm_hesse", "openness_diff", "rrim", "mstp"):
         relief.microrelief(ch, key, 2.0)
     recs = {r["id"]: r for r in layers.stored(ch)}
-    assert recs["terrain:relief_slrm_2"]["legend"] == {"ramp": "diverging", "symmetric": True}
-    assert recs["terrain:relief_slrm_2"]["units"] == "m"
-    assert recs["terrain:relief_openness_neg_2"]["legend"]["ramp"] == ["#ffffff", "#000000"]
+    assert recs["terrain:relief_lrm_hesse_2"]["legend"] == {"ramp": "diverging", "symmetric": True}
+    assert recs["terrain:relief_lrm_hesse_2"]["units"] == "m"
+    assert recs["terrain:relief_openness_diff_2"]["units"] == "°"
     red = recs["terrain:relief_rrim_2"]
     assert red["kind"] == "rgb" and red["band"] is None and "legend" not in red
     assert red["name"] == {"it": "Mappa rossa del rilievo (RRIM) 2 m", "en": "Red relief image map (RRIM) 2 m"}
@@ -522,18 +548,18 @@ def test_the_register_the_web_site_qgis_and_the_calculator(tmp_path):
 
     assert "terrain_relief_rrim_2" in {r.name for r in rastercalc.rasters(ch)}
     doc.save()
-    path = doc.export_site(tmp_path / "sito", products=["dem"], rasters=["terrain:relief_rrim_2", "terrain:relief_slrm_2",
-                                                                       "terrain:relief_openness_neg_2"])
+    path = doc.export_site(tmp_path / "sito", products=["dem"], rasters=["terrain:relief_rrim_2", "terrain:relief_lrm_hesse_2",
+                                                                       "terrain:relief_openness_diff_2"])
     got = {lay["id"]: lay for lay in json.loads(path.read_text(encoding="utf-8"))["chunks"][0]["layers"]}
     assert got["raster-terrain_relief_rrim_2"]["legend"] == {"kind": "rgb"}
-    assert got["raster-terrain_relief_openness_neg_2"]["legend"]["colours"] == ["#ffffff", "#000000"]
-    assert got["raster-terrain_relief_slrm_2"]["legend"]["min"] < 0
+    assert "raster-terrain_relief_openness_diff_2" in got
+    assert got["raster-terrain_relief_lrm_hesse_2"]["legend"]["min"] < 0
     rasters, _v = export.qgis_entries(ch)
     by = {r["name"]: r for r in rasters}
     red = by["Terreno: Mappa rossa del rilievo (RRIM) 2 m"]
     assert not {"ramp", "limits", "band", "bands"} & set(red)  # QGIS shows its three bands as they are
-    assert by["Terreno: Apertura negativa 2 m"]["ramp"] == "grey_inverted"
-    assert by["Terreno: Rilievo locale (SLRM) 2 m"]["ramp"] == "diverging"
+    assert by["Terreno: Differenza delle aperture 2 m"]["ramp"] == "grey"
+    assert by["Terreno: Rilievo locale di Hesse (LRM) 2 m"]["ramp"] == "diverging"
 
 
 def test_colours_of_the_overlay():
@@ -561,13 +587,13 @@ def test_command(tmp_path, capsys):
     assert plugin.command("relief", str(doc.path), "svf_anisotropic", "--size", "1.5", "--azimuth", "90", "--smooth", "0") == 0
     assert plugin.command("relief", str(doc.path), "rrim", "--size", "3", "--cell", "1") == 0
     out = capsys.readouterr().out
-    assert '"relief_msrm_2"' in out
+    assert '"program": "msrm"' in out
     ids = [e["id"] for e in terrain.entries(ppg.Document.open(doc.path).chunk)]
-    assert ids == ["relief_slrm_2", "relief_msrm_2", "relief_local_dominance_2", "relief_svf_anisotropic_1_5_s0_az90",
-                   "relief_rrim_3_c1"]
+    assert ids == ["relief_local_dominance_2", "relief_svf_anisotropic_1_5_s0_az90", "relief_rrim_3_c1"]
+    assert "slrm" in ppg.Document.open(doc.path).chunk.products
     assert plugin.command("relief", "maps") == 0  # without a project: the maps and what they show
     listed = capsys.readouterr().out
-    assert all(k in listed for k in list(relief.MAPS) + list(relief.PRESETS))
+    assert all(k in listed for k in list(relief.MAPS) + list(relief.PRESETS)) and "ppg relief" in listed
 
 
 def test_the_pane_and_the_overlay(tmp_path, monkeypatch):
@@ -596,6 +622,7 @@ def test_the_pane_and_the_overlay(tmp_path, monkeypatch):
         assert plugin.pane.b_relief.text() == "Microrilievo..."
         # the dialog: the sentence of the map chosen, the size of a first choice, the azimuth only where it counts
         d = pane_module.ReliefDialog(0.5, w)
+        assert d.l_elsewhere.text() == relief.elsewhere() and "Visualizzazioni del rilievo" in plugin.pane.b_relief.toolTip()
         assert d.values()["what"] == "walls" and d.s_size.value() == 2.0 and "Crea:" in d.l_says.text()
         d.c_what.setCurrentIndex(d.c_what.findData("mounds"))
         assert d.s_size.value() == 15.0 and d.l_says.text() == relief.says("mounds")
@@ -616,13 +643,22 @@ def test_the_pane_and_the_overlay(tmp_path, monkeypatch):
         assert plugin.pane.table.item(0, 1).text() == "colori" and not plugin.pane.c_palette.isEnabled()
         assert plugin.pane.l_limits.text() == "Mappa rossa del rilievo (RRIM) 2 m"
         assert w.isWindowModified()
-        relief.microrelief(ch, "openness_neg", 2.0)
+        # a first choice: the map of the program in its workspace, the plugin's over the view
+        monkeypatch.setattr(pane_module.ReliefDialog, "ask",
+                            classmethod(lambda cls, parent, cell: {"what": "walls", "size": 2.0, "cell": 0.0,
+                                                                   "smooth": None, "azimuth": 315.0}))
+        shown, say = [], plugin._done
+        monkeypatch.setattr(plugin, "_done", lambda text, *a: (shown.append(text), say(text, *a)))
+        plugin.pane.b_relief.click()
+        assert plugin.overlay.product_id == plugin.pane.current_id() == "relief_local_dominance_2"
+        assert "Visualizzazioni del rilievo" in shown[0] and "SLRM" in shown[0] and "slrm" in ch.products
+        relief.microrelief(ch, "openness_diff", 2.0)
         plugin.refresh_pane()
         plugin.pane.table.selectRow(1)
         assert plugin.pane.c_palette.isEnabled()
-        plugin.show_overlay("relief_openness_neg_2")
-        assert plugin.overlay.product_id == "relief_openness_neg_2"
-        assert plugin.remove("relief_openness_neg_2", confirm=False) and plugin.overlay.item is None
+        plugin.show_overlay("relief_openness_diff_2")
+        assert plugin.overlay.product_id == "relief_openness_diff_2"
+        assert plugin.remove("relief_openness_diff_2", confirm=False) and plugin.overlay.item is None
         plugin.deactivate()
         plugin.context.release()
     finally:

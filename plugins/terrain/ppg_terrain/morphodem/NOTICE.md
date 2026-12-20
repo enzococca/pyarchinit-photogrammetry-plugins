@@ -13,10 +13,13 @@ reading of files, no network.
 |---|---|---|
 | `execution.py` | `core_py/morphodem_core/execution.py` | none |
 | `terrain.py` | `core_py/morphodem_core/terrain.py` | none |
-| `local_models.py` | `core_py/morphodem_core/local_models.py` | none |
 | `rvt.py` | `core_py/morphodem_core/rvt.py` | none |
 | `rrim_rgb.py` | `_compose_rgb` of `qgis_plugin/rrim_rgb_composer.py` | the function alone, unchanged |
 | `focal.py` | `core_py/morphodem_core/focal.py` | written again, see below |
+
+The files marked "none" are whole, so that they can be compared with the original: some of their functions are not used.
+The program has a sky-view factor, opennesses, a local and a multi-scale relief and a multidirectional hillshade of its own:
+the plugin offers only what the program lacks.
 
 Changes of `focal.py` (2026-12-20): the Rust kernels and the statistic `relief` (unused here) removed; running sums of
 SciPy instead of a view per cell (the same numbers on a DEM without holes, in a time that does not grow with the
@@ -28,16 +31,14 @@ What `ppg_terrain/relief.py` does differently from MorphoDEM, without touching t
 - **local dominance**: the sign is turned. MorphoDEM gives the mean angle from the cell *up* to its surroundings, so a
   mound comes out negative and a ditch positive; the usual reading (Hesse 2016) is the angle at which the cell looks
   *down* on its surroundings: what dominates is positive, bright.
-- **multidirectional hillshade**: not MorphoDEM's. The plain mean of lights evenly spaced over the whole circle is, on any
-  slope the lights all reach, `sin(altitude) * cos(slope)`: the directions cancel out and level ground is the lightest
-  of all. The plugin weights four lights from the west and north (Mark 1992, USGS), each made by `terrain.hillshade`.
-- **simple and Hesse's local relief**: the same formulas computed with Fourier transforms; the tests compare them
-  with `local_models.slrm` and `local_models.lrm_hesse`. In Hesse's, where a feature is wider than the search circle
+- **Hesse's local relief**: the formulas of `local_models.py`, written again with Fourier transforms (that file is not
+  copied). A crossing of zero is within the radius when the middle of its edge is, not when the crossing itself is: against
+  the original the median difference was half a millimetre. Where a feature is wider than the search circle
   MorphoDEM falls back to the simple relief and leaves a step in the middle of the mound: here the trend comes from
   the cells around, up to twice the radius away.
 - **hillshade PCA**: the same component from the covariance summed by tiles; compared with `rvt.hillshade_pca`.
 - **multi-scale topographic position**: three maps of `terrain.dev` as the red, green and blue of a picture (Lindsay et al.
-  2015); `local_models.mstp` gives one signed band and is not used.
+  2015); the `mstp` of MorphoDEM gives one signed band.
 - **red relief**: slope and differential openness coloured by `_compose_rgb`; MorphoDEM's `rrim_baseline` is a grey
   composite of another kind and is not here.
 - **light smoothing**: not in MorphoDEM. The maps that read single cells get a Gaussian of a sixth of the size of the
