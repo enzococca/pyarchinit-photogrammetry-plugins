@@ -214,6 +214,14 @@ def test_the_pane_in_the_window(project, tmp_path, monkeypatch):  # noqa: F811
         assert plugin.context.show_raster("dem", path=ch.data_dir / "anomalies/run-1/concordance.tif")
         app_.processEvents()
         assert plugin.draw("run-1") == 2 and LAYER in w_.ortho_view.layers
+        # the legend of a printed view: the target in two languages, only for a program that has it
+        for new in (True, False):
+            with monkeypatch.context() as m:
+                m.setattr(plugin.context, "supports", lambda f, new=new: new and f == "plate-legend", raising=False)
+                plugin.draw("run-1")
+            said_by = {a.get("_legend") for _i, _l, a in w_.ortho_view.layers[LAYER]["features"]}
+            assert said_by <= {("Anomalia concordante: muro", "Concordant anomaly: wall"),
+                               ("Anomalia concordante: fossato", "Concordant anomaly: ditch")} if new else said_by == {None}
         # the web site: refused at the warning, the box goes back; confirmed, the run is published
         answers[:] = [QMessageBox.StandardButton.No]
         p.site.setChecked(True)

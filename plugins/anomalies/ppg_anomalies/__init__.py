@@ -21,7 +21,7 @@ import logging
 
 from pyarchinit_photogrammetry.plugins import Plugin
 
-from .texts import LAYER, site_warning, t
+from .texts import LAYER, TARGETS, site_warning, t
 
 __version__ = "0.1.0"
 FEATURE = "layer-register"
@@ -235,12 +235,15 @@ class AnomaliesPlugin(Plugin):
         if LAYER in view.layers:
             view.remove_layer(LAYER)
         polys = runs.polygons_of(chunk, run_id)
+        named = getattr(self.context, "supports", lambda _f: False)("plate-legend")  # the legend of a printed view
+        names = {k: (f"Anomalia concordante: {it}", f"Concordant anomaly: {en}") for k, (it, en) in TARGETS.items() if named}
         with view.batch():
             for p in polys:
                 for g in getattr(p["geometry"], "geoms", [p["geometry"]]):
                     view.add_polygon(list(g.exterior.coords), label=str(p.get("id") or ""),
                                      color=runs.COLOURS.get(p.get("target"), "#ff7f0e"), fill_alpha=50, layer=LAYER,
-                                     attrs={k: v for k, v in p.items() if k != "geometry"})
+                                     attrs={**{k: v for k, v in p.items() if k != "geometry"},
+                                            **({"_legend": names[p["target"]]} if p.get("target") in names else {})})
         return len(polys)
 
     def export_dialog(self, run_id: str) -> None:
