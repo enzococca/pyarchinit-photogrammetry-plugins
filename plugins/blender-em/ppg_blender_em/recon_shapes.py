@@ -5,6 +5,8 @@ Only numbers: nothing here knows of Blender. The faces of a solid look outwards 
 closed and has a volume; a model that lists them one by one gets the sides of a curved wall wrong."""
 from __future__ import annotations
 
+import functools
+import hashlib
 import math
 
 import numpy as np
@@ -20,6 +22,7 @@ CORNERS = 60  # of an outline told to the model
 PIECES = 8  # holes, and stretches, told to the model
 MIN = 0.001  # metres: what is thinner is no wall, what is shorter no side
 ROUND = 0.01  # degrees: a ring that stops so near its start goes all round
+KEPT = 16  # meshes whose plan is remembered
 SPECK = 1e-4  # square metres: what is smaller in a plan is of how it was made
 
 Shape = tuple[list[list[float]], list[list[int]]]
@@ -306,6 +309,33 @@ def thick(polygon) -> bool:
     return not polygon.buffer(-MIN / 2 + 1e-9).is_empty
 
 
+def _recalled(make):
+    """``make(vertices, faces)`` worked out once for a mesh: the plan of a large proxy takes seconds, and each solid on it and each proposal asks
+    for it. The last KEPT meshes are kept."""
+    kept: dict[str, object] = {}
+
+    @functools.wraps(make)
+    def recalled(vertices, faces):
+        v, f = np.ascontiguousarray(vertices, np.float64), np.ascontiguousarray(faces, np.int64)
+        key = hashlib.blake2b(v.tobytes() + b"|" + f.tobytes(), digest_size=16).hexdigest()
+        if key not in kept:
+            made = make(vertices, faces)
+            while len(kept) >= KEPT:
+                kept.pop(next(iter(kept)), None)
+            kept[key] = made
+            return made
+        return kept[key]
+
+    return recalled
+
+
+@_recalled
+def remains_of(vertices, faces) -> recon_batter.Remains:
+    """The :class:`.recon_batter.Remains` of a mesh."""
+    return recon_batter.Remains(vertices, faces)
+
+
+@_recalled
 def footprint(vertices, faces) -> Polygon | MultiPolygon | None:
     """What a solid covers seen from above, with its holes and all its stretches, the largest first; None when it covers nothing."""
     triangles = np.asarray(vertices, float)[np.asarray(faces, np.int64)][:, :, :2]
@@ -423,7 +453,7 @@ def lower(count: int) -> str:
 def standing(vertices, faces, z: float | None = None):
     """The plan for a solid that starts at ``z`` on top of the remains, the height it is of, and the remains; of what does not stand
     - a layer, a heap - the plan seen from above, and no height. ``z`` None: that of the top."""
-    remains = recon_batter.Remains(vertices, faces)
+    remains = remains_of(vertices, faces)
     if remains.top is None:
         return footprint(vertices, faces), None, remains
     return (*remains.plan(remains.top if z is None else z), remains)

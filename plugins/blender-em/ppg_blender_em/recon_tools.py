@@ -877,11 +877,15 @@ class LiveSession:
 
         @functools.cache
         def remains(name: str):
-            return recon_batter.Remains(*self._proxy(name, scene["objects"]))
+            return recon_shapes.remains_of(*self._proxy(name, scene["objects"]))
 
         @functools.cache
         def axis(name: str):
-            return recon_batter.measured(remains(name), recon_shapes.circle).get("axis") if remains(name).top is not None else None
+            if (found := remains(name)).top is None:
+                return None
+            if found.axis is None:
+                found.axis = recon_batter.measured(found, recon_shapes.circle).get("axis") or ()
+            return found.axis or None
 
         @functools.cache
         def boxes() -> dict:

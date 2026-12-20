@@ -1070,3 +1070,19 @@ def test_a_top_and_a_batter_are_not_together(session, blender):
 def test_the_top_and_the_oval_are_in_the_description():
     build = next(d for n, d, _ in recon_tools._offered() if n == "build")
     assert "oval" in build and "top" in build and "along" in build and "over" in build
+
+
+def test_the_plan_of_a_proxy_is_worked_out_once(monkeypatch):
+    made = []
+    monkeypatch.setattr(recon_shapes.recon_batter, "Remains", lambda *a, real=recon_shapes.recon_batter.Remains: made.append(1) or real(*a))
+    v, f, _ = box()
+    v = np.asarray(v, float) + [11.3, 0, 0]  # of no other test
+    f = [t for face in f for t in triangles(v, list(face))]
+    recon_shapes.standing(v, f), recon_shapes.standing(v.copy(), [*f], 0.5)
+    assert len(made) == 1
+    taller = v * [1, 1, 2]
+    assert recon_shapes.standing(taller, f)[2].high == pytest.approx(v[:, 2].max() * 2) and len(made) == 2  # another shape, not the one of before
+    for k in range(recon_shapes.KEPT + 3):
+        recon_shapes.standing(v + [k + 20, 0, 0], f)
+    recon_shapes.standing(v, f)
+    assert len(made) == recon_shapes.KEPT + 6
