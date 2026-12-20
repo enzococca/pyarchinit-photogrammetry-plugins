@@ -25,7 +25,7 @@ except Exception:  # noqa: BLE001 - this file alone: the name the looks have
 
 NAME = "look"
 STANDS = "ppg_stands"  # on a solid that stands on the head of its remains (:mod:`.recon_guard`)
-PIECE = 4.0  # metres: an island of the texture may always be so long
+POOR, PIECE = 0.45, 4.0  # of a texture: filled less than this its islands are cut; metres: one may always be so long
 PLAN, PLAN_TEXEL = 2048, 0.005  # the side of the picture of the plan, at most, and the metres in a pixel of it
 DATA = ("objects", "meshes", "materials", "images", "cameras", "scenes", "worlds", "node_groups", "textures", "lights",
         "collections", "actions")  # what a bake could leave, removed when it is new
@@ -93,29 +93,49 @@ def _thinned(obj, scene, faces: int) -> int:
     return n
 
 
-def _parted(obj, unseen) -> None:
-    """The islands of ``obj`` cut where they are long beside the whole: the top of a wall that goes round a place is one island as large as the
-    place, and leaves the texture empty. The faces ``unseen`` made smaller."""
-    mesh = obj.data
-    count, middle, area = np.empty(len(mesh.polygons), np.int32), np.empty(len(mesh.polygons) * 3, np.float32), np.empty(len(mesh.polygons), np.float32)
+def _uvs(mesh) -> np.ndarray:
+    uv = np.empty(len(mesh.loops) * 2, np.float32)
+    mesh.uv_layers.active.data.foreach_get("uv", uv)
+    return uv.reshape(-1, 2)
+
+
+def _counts(mesh) -> np.ndarray:
+    count = np.empty(len(mesh.polygons), np.int32)
     mesh.polygons.foreach_get("loop_total", count)
+    return count
+
+
+def _filled(mesh) -> float:
+    """The part of the texture that the faces of ``mesh`` take."""
+    uv, count = _uvs(mesh).astype(float), _counts(mesh)
+    first = np.cumsum(count) - count
+    after = np.arange(len(uv)) + 1
+    after[first + count - 1] = first
+    return float(np.abs(np.add.reduceat(uv[:, 0] * uv[after, 1] - uv[after, 0] * uv[:, 1], first)).sum() / 2)
+
+
+def _parted(mesh) -> None:
+    """The islands of ``mesh`` cut where they are long beside the whole: the top of a wall that goes round a place is one island as large as
+    the place, and leaves the texture empty."""
+    middle, area = np.empty(len(mesh.polygons) * 3, np.float32), np.empty(len(mesh.polygons), np.float32)
     mesh.polygons.foreach_get("center", middle)
     mesh.polygons.foreach_get("area", area)
-    layer = mesh.uv_layers.active.data
-    uv = np.empty(len(layer) * 2, np.float32)
-    layer.foreach_get("uv", uv)
-    uv, middle = uv.reshape(-1, 2), middle.reshape(-1, 3)
-    if unseen is not None:
-        uv[np.repeat(unseen, count)] *= 0.25
+    uv, middle = _uvs(mesh), middle.reshape(-1, 3)
     piece = max(PIECE, 0.5 * math.sqrt(float(area.sum())))
     _, part = np.unique(np.floor((middle - middle.min(0)) / piece).astype(int), axis=0, return_inverse=True)
-    uv[:, 0] += 2.0 * np.repeat(part.reshape(-1), count)  # apart, they are packed apart
-    layer.foreach_set("uv", uv.ravel())
+    uv[:, 0] += 2.0 * np.repeat(part.reshape(-1), _counts(mesh))  # apart, they are packed apart
+    mesh.uv_layers.active.data.foreach_set("uv", uv.ravel())
 
 
 def _unwrap(obj, window, scene, layer, side: int, unseen=None) -> None:
     """UVs on ``obj`` by islands, all at one scale and 4 pixels apart on a texture of ``side``; packed like a lightmap when that fails. The faces ``unseen``,
     those that lie on the remains, take a sixteenth of the room."""
+    def pack():
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.uv.select_all(action="SELECT")
+        bpy.ops.uv.pack_islands(rotate=True, scale=True, margin_method="FRACTION", margin=4 / side)
+        bpy.ops.object.mode_set(mode="OBJECT")
+
     for kind in (obj.data.vertices, obj.data.edges, obj.data.polygons):  # all of it, before edit mode
         kind.foreach_set("select", [True] * len(kind))
     layer.objects.active = obj
@@ -128,10 +148,19 @@ def _unwrap(obj, window, scene, layer, side: int, unseen=None) -> None:
                 bpy.ops.uv.smart_project(angle_limit=math.radians(50), island_margin=4 / side)
                 bpy.ops.uv.average_islands_scale()
                 bpy.ops.object.mode_set(mode="OBJECT")
-                _parted(obj, unseen)
+                mesh = obj.data
+                if unseen is not None:
+                    uv = _uvs(mesh)
+                    uv[np.repeat(unseen, _counts(mesh))] *= 0.25
+                    mesh.uv_layers.active.data.foreach_set("uv", uv.ravel())
+                pack()
+                if (whole := _filled(mesh)) < POOR:
+                    kept = _uvs(mesh)
+                    _parted(mesh)
+                    pack()
+                    if _filled(mesh) < whole:  # many small things: more pieces, more room between them
+                        mesh.uv_layers.active.data.foreach_set("uv", kept.ravel())
                 bpy.ops.object.mode_set(mode="EDIT")
-                bpy.ops.uv.select_all(action="SELECT")
-                bpy.ops.uv.pack_islands(rotate=True, scale=True, margin_method="FRACTION", margin=4 / side)
             except Exception:  # noqa: BLE001 - a shape it cannot cut: one island a face
                 bpy.ops.uv.lightmap_pack()
         finally:
