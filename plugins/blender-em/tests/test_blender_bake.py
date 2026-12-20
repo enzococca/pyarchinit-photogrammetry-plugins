@@ -296,3 +296,25 @@ def test_the_program_takes_it(dig):
     kept = [(entry, trimesh.load(dig.chunk.data_dir / entry["file"]))]
     notes = []
     assert len(sr.check(dig.chunk, kept, notes)) == 1 and notes == []
+
+
+def test_a_large_texture_and_an_underside_that_is_not_seen(dig):
+    """The side asked for is made; on a hypothesis that stands on the remains the underside takes little of it, and the rest is sharper."""
+    import trimesh
+
+    def wall(name: str) -> tuple[float, int]:
+        out = bake(dig, [name], side=2048)
+        assert "error" not in out and out["side"] == 2048, out
+        gltf, blob = parse(dig.tmp / "look.glb")
+        mesh = trimesh.load(io.BytesIO(_glb(gltf, blob)), file_type="glb", force="mesh")
+        uv = np.asarray(mesh.visual.uv, float)[np.asarray(mesh.faces)]
+        a, b = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
+        share = np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) / 2 / mesh.area_faces
+        assert uv.min() >= 0 and uv.max() <= 1
+        return float(np.median(share[mesh.face_normals[:, 1] > -0.7])), float(share[mesh.face_normals[:, 1] < -0.7].mean() / share.max())
+
+    sharp, under = wall("Muro di Livia")
+    assert under > 0.5
+    dig.run("bpy.data.objects[name]['ppg_stands'] = '{}'", name="Muro di Livia")
+    sharper, under = wall("Muro di Livia")
+    assert under < 0.1 and sharper > sharp

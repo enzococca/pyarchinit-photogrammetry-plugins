@@ -245,6 +245,25 @@ def test_a_name_that_climbs_is_not_followed(dig):
     assert not (dig.chunk.data_dir / "proxies/looks").exists()
 
 
+# -- how large a texture ------------------------------------------------------------------------------------------------------------
+
+def test_the_side_of_a_texture_is_of_the_surface():
+    """7 mm a pixel where there is room; never over what the site takes, alone or together."""
+    (wall, tower), small = site_look.sides({"wall": 30.0, "tower": 700.0}).values(), site_look.sides({"stone": 0.1})["stone"]
+    assert small == site_look.LEAST and tower == site_look.SIDE and 30.0 / 0.6 / wall**2 <= 0.007**2 * 1.001 and wall < 1200
+    many = site_look.sides({str(k): 500.0 for k in range(12)})
+    assert sum(v * v for v in many.values()) <= site_look.PIXELS and len({*many.values()}) == 1 and many["0"] > 1400
+    assert {*site_look.sides({str(k): 1.0 for k in range(500)}).values()} == {site_look.LEAST}
+    assert site_look.sides({}) == {}
+
+
+def test_the_surface_of_a_mesh(tmp_path):
+    import trimesh
+
+    trimesh.creation.box(extents=(1, 2, 3)).export(tmp_path / "a.ply")
+    assert site_look.surface(tmp_path / "a.ply") == pytest.approx(22.0) and site_look.surface(tmp_path / "none.ply") == 0.0
+
+
 # -- the bake asked of Blender -----------------------------------------------------------------------------------------------------
 
 def test_from_answer_adds_the_shift():
@@ -257,7 +276,7 @@ def _baked(asked, path):
     """Blender that bakes: the two files where it is told, and what it made."""
     from looks import look_glb, png_rgba
 
-    assert asked["what"] == "bake" and asked["faces"] == site_look.FACES and asked["side"] == site_look.SIDE
+    assert asked["what"] == "bake" and asked["faces"] == site_look.FACES and site_look.LEAST <= asked["side"] <= site_look.SIDE
     Path(asked["glb"]).write_bytes(look_glb())
     Path(asked["png"]).write_bytes(png_rgba(512, 128))
     return {"origin": [2.0, 0.0, 1.0], "plan_bounds": [0.4, -0.1, 3.6, 0.7], "faces": 12, "side": 1024}

@@ -457,6 +457,10 @@ class Steps:
                             "The Blender scene is not linked to the EM project: update it from the PPG panel, then try again"))
         seen = session.state()
         standing = {p.id: p.objects for p in Ledger(now.folders).all() if live(p)}
+        # the looks of the chunk share what the site takes, also when only one of them is baked again
+        areas = {p.id: site_look.surface(held[0][0].data_dir / str(held[0][1].get("file"))) for p in Ledger(now.folders).all()
+                 if p.state == ACCEPTED and self._here(p, now.matrix) and (held := self._entries(p, now))}
+        side = site_look.sides(areas)
         for p in chosen:
             if not self._entries(p, now):
                 refused[p.unit] = t("la sua geometria non è nel chunk: premi prima «Riprova»", "its geometry is not in the chunk: press 'Retry' first")
@@ -476,7 +480,7 @@ class Steps:
                 continue
             stem = _UNSAFE.sub("_", p.unit)
             try:
-                site_look.ask_bake(now.folders, p, [called[n] for n in p.objects if n in called], stem, shift, epoch_name(p, now.matrix), check)
+                site_look.ask_bake(now.folders, p, [called[n] for n in p.objects if n in called], stem, shift, epoch_name(p, now.matrix), check, side[p.id])
             except Refused as exc:
                 refused[p.unit] = str(exc)
                 continue
