@@ -5,7 +5,7 @@
 **[Guida per l'utente](https://enzococca.github.io/pyarchinit-photogrammetry/it/plugins/terrain/)**: il DEM da preparare, le
 analisi passo per passo, come leggere i risultati.
 
-Un plugin di [pyarchinit-photogrammetry](https://github.com/enzococca/pyarchinit-photogrammetry): le analisi del terreno di
+Un plugin di [pyarchinit-photogrammetry](https://github.com/enzococca/pyarchinit-photogrammetry) (1.3.4 o successivo): le analisi del terreno di
 [WhiteboxTools](https://www.whiteboxgeo.com/) e le mappe di microrilievo di
 [MorphoDEM](https://github.com/jordan-zav/MorphoDEM) sul DEM del chunk, con i risultati di nuovo nel progetto.
 
@@ -43,14 +43,15 @@ dimensione), le finestre e la levigatura. Le scelte per cominciare creano tre ma
 | `mounds` - dossi e fossati, 15 m | rilievo locale | differenza delle aperture, mappa rossa |
 
 Quelle del programma vanno fra i suoi prodotti, nell'area di lavoro: il rilievo locale con un raggio di 2,5 volte la
-dimensione, quello multiscala per strutture dalla dimensione a dieci volte tanto. Una già fatta con le stesse misure dallo
-stesso DEM viene presa com'è. Il progetto ne tiene una per tipo, quindi **una fatta con altre misure non viene mai
+dimensione, quello multiscala per strutture dalla dimensione a dieci volte tanto. Una chiesta dal plugin con le stesse
+misure, da un DEM il cui contenuto non è cambiato, viene presa com'è; altrimenti è rifatta. Il progetto ne tiene una per tipo, quindi **una fatta con altre misure non viene mai
 sovrascritta**: il plugin crea il rilievo locale di Hesse al posto del rilievo locale, salta quello multiscala, e lo dice. Lo
-stesso quando il DEM è troppo fine per le 400 celle in cui cerca il programma.
+stesso quando il DEM è troppo fine per le 400 celle in cui cerca il programma. Una scelta fermata o fallita a metà lascia il progetto
+com'era.
 
 | Mappa | `relief ...` | Che cosa mostra |
 |---|---|---|
-| Rilievo locale di Hesse (LRM) | `lrm_hesse` | il DEM senza la pendenza del terreno, in metri, come il rilievo locale del programma, ma con il terreno preso dove non c'è rilievo: altezze migliori |
+| Rilievo locale di Hesse (LRM) | `lrm_hesse` | il DEM senza la pendenza del terreno, come il rilievo locale del programma, ma con il terreno preso dove il rilievo è nullo |
 | Differenza delle aperture | `openness_diff` | positiva meno negativa: creste chiare e avvallamenti scuri, senza una luce |
 | Cielo visibile lungo un asse | `svf_anisotropic` | la parte di cielo visibile, pesata lungo un asse (`--azimuth`) |
 | Ombreggiature, PCA | `hillshade_pca` | ciò che più distingue sedici luci, in una mappa |
@@ -59,8 +60,14 @@ stesso quando il DEM è troppo fine per le 400 celle in cui cerca il programma.
 | Mappa rossa (RRIM) | `rrim` | a colori: rosso dove è ripido, chiaro sulle creste, scuro nei fossi |
 | Fusione archeologica | `vat` | ombreggiatura, pendenza, apertura e cielo visibile in parti uguali: una VAT semplificata |
 
+**Tutti e due i rilievi locali danno meno dell'altezza vera**: su un muro largo quanto la dimensione circa il 70 % quello di
+Hesse, l'80 % quello del programma. Le altezze si misurano sul DEM, non su queste mappe. Su un terreno molto liscio, in pendenza e
+curvo, quello di Hesse non trova rilievo nullo a portata e mostra gradini e gobbe che non ci sono: usa quello del programma.
+
 * `--cell` calcola sulla media del DEM in celle più grandi; le scelte per cominciare la prendono da sé quando il DEM è più
-  fine del necessario.
+  fine del necessario. Le mappe del programma (rilievo locale e multiscala) restano sempre sulle celle del DEM. Una ricerca
+  troppo ampia per la memoria passa da sé a una cella più grande, e lo dice.
+* Le dimensioni sono in metri anche con un DEM in piedi; le altezze restano nell'unità del DEM.
 * `--smooth`: le mappe che leggono le singole celle (tutte tranne `lrm_hesse` e `local_dominance`) levigano prima la grana del DEM, di un sesto della dimensione; 0 per
   non farlo.
 * Il DEM è lavorato a riquadri, senza giunture. I vuoti restano vuoti; le mappe fatte di pendenze e orizzonti perdono
@@ -70,5 +77,5 @@ stesso quando il DEM è troppo fine per le 400 celle in cui cerca il programma.
 * Che cosa cambia rispetto a MorphoDEM, e perché, è in [NOTICE.md](ppg_terrain/morphodem/NOTICE.md).
 
 Licenza: da questa versione il plugin come distribuito è sotto **GPL-3.0-or-later**, perché contiene moduli di MorphoDEM
-(Jordan Zavaleta, GPL-3.0-or-later, `ppg_terrain/morphodem/` con licenza e avviso); i file propri del plugin restano sotto
-GPL-2.0-or-later. WhiteboxTools è sotto licenza MIT e si scarica da whiteboxgeo.com.
+(Jordan Zavaleta, GPL-3.0-or-later, `ppg_terrain/morphodem/` con licenza e avviso) e `relief_filters.py`, che ne è un adattamento; gli altri file del
+plugin si possono usare anche sotto GPL-2.0-or-later. WhiteboxTools è sotto licenza MIT e si scarica da whiteboxgeo.com.

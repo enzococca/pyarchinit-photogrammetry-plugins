@@ -5,7 +5,7 @@
 **[User guide](https://enzococca.github.io/pyarchinit-photogrammetry/plugins/terrain/)**: the DEM to prepare, the analyses step by step, how to read the results.
 
 A plugin of [pyarchinit-photogrammetry](https://github.com/enzococca/pyarchinit-photogrammetry)
-(1.2.2 or later): the terrain analyses of the DEM that
+(1.3.4 or later): the terrain analyses of the DEM that
 [WhiteboxTools](https://www.whiteboxgeo.com/) makes, on the DEM of the chunk and back into the
 project. WhiteboxTools (John Lindsay, University of Guelph, MIT) is a program: its binary for this
 computer (macOS Apple Silicon and Intel, Windows, Linux) is downloaded once into the plugin's
@@ -75,14 +75,14 @@ and the light smoothing come from it. The first choices make three maps each:
 | `mounds` - mounds and ditches, 15 m | local relief | difference of the opennesses, red relief |
 
 The program's land among its own products, in the workspace: the local relief with a radius of 2.5 times the size, the
-multi-scale one for features from the size to ten times it. One made already with the same sizes from the same DEM is taken as
-it is. The project holds one of each, so **one made with other sizes is never overwritten**: the plugin makes Hesse's local
+multi-scale one for features from the size to ten times it. One the plugin asked for with the same sizes, from a DEM whose
+contents have not changed, is taken as it is; otherwise it is made again. The project holds one of each, so **one made with other sizes is never overwritten**: the plugin makes Hesse's local
 relief in place of the local relief, skips the multi-scale one, and says so. The same when the DEM is too fine for the 400
-cells the program searches.
+cells the program searches. A first choice stopped or failed half-way leaves the project as it was.
 
 | Map | `relief ...` | What it shows |
 |---|---|---|
-| Local relief of Hesse (LRM) | `lrm_hesse` | the DEM without the slope of the land, in metres, as the program's local relief, but with the ground taken where nothing stands out: better heights |
+| Local relief of Hesse (LRM) | `lrm_hesse` | the DEM without the slope of the land, as the program's local relief, but with the ground taken where the relief is nil |
 | Difference of the opennesses | `openness_diff` | positive minus negative: ridges light and hollows dark, with no light |
 | Anisotropic sky-view factor | `svf_anisotropic` | the share of sky seen, weighed along an axis (`--azimuth`) |
 | Hillshade PCA | `hillshade_pca` | what most sets sixteen lights apart, in one map |
@@ -91,8 +91,14 @@ cells the program searches.
 | Red relief (RRIM) | `rrim` | in colours: red where steep, light on ridges, dark in ditches |
 | Archaeological blend | `vat` | hillshade, slope, openness and sky-view factor in equal parts: a simplified VAT |
 
+**Both local reliefs give less than the true height**: on a wall as wide as the size about 70 % with Hesse's, 80 % with the
+program's. Measure heights on the DEM, not on these maps. On very smooth ground that slopes and bends Hesse's finds no nil
+relief in reach and shows steps and swells that are not there: use the program's.
+
 * `--cell` computes on the mean of the DEM over larger cells, as for the other metrics; the first choices take one by
-  themselves when the DEM is finer than they need.
+  themselves when the DEM is finer than they need. The program's maps (local and multi-scale relief) are always on the cells of
+  the DEM. A search too wide for the memory moves to a coarser cell by itself and says so.
+* Sizes are in metres also when the DEM is in feet; heights stay in the unit of the DEM.
 * `--smooth`: the maps that read single cells (all but `lrm_hesse` and `local_dominance`) smooth the grain of the
   DEM first, by a sixth of the size; 0 for none.
 * The DEM is worked in tiles, without seams. Holes stay holes; the maps made of slopes and horizons also lose the ring of
@@ -107,5 +113,5 @@ The products live in `<chunk data>/terrain/` on the grid and in the frame of the
 project stays local: the tools read a copy with a stand-in CRS) and in `chunk.meta["terrain"]`.
 
 Licence: from this version the plugin as distributed is under **GPL-3.0-or-later**, because it carries modules of
-MorphoDEM (Jordan Zavaleta, GPL-3.0-or-later, `ppg_terrain/morphodem/` with its licence and notice); the plugin's own
-files stay under GPL-2.0-or-later. WhiteboxTools is MIT-licensed and downloaded from whiteboxgeo.com.
+MorphoDEM (Jordan Zavaleta, GPL-3.0-or-later, `ppg_terrain/morphodem/` with its licence and notice) and `relief_filters.py`, adapted from it; the plugin's other
+files may also be used under GPL-2.0-or-later. WhiteboxTools is MIT-licensed and downloaded from whiteboxgeo.com.
