@@ -333,9 +333,11 @@ class Sentinel2Plugin(Plugin):
         rings = self._area_rings(chunk)
         if not rings:
             return
+        named = getattr(self.context, "supports", lambda _f: False)("plate-legend")  # the legend of a printed view
         with view.batch():  # no labels on the map: both would sit in the middle of the view
             for ring, label, colour in rings:
-                view.add_polygon(ring, label="", color=colour, fill_alpha=0, layer=name, attrs={"descrizione": label})
+                view.add_polygon(ring, label="", color=colour, fill_alpha=0, layer=name,
+                                 attrs={"descrizione": label, **({"_legend": label} if named else {})})
 
     def _raster_loaded(self) -> None:
         """Another raster (or a frame) in the view: the area and the overlay drawn again on it."""
