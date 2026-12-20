@@ -62,7 +62,8 @@ com'era.
 
 **Tutti e due i rilievi locali danno meno dell'altezza vera**: su un muro largo quanto la dimensione circa il 70 % quello di
 Hesse, l'80 % quello del programma. Le altezze si misurano sul DEM, non su queste mappe. Su un terreno molto liscio, in pendenza e
-curvo, quello di Hesse non trova rilievo nullo a portata e mostra gradini e gobbe che non ci sono: usa quello del programma.
+curvo, quello di Hesse non trova rilievo nullo a portata e mostra gradini e gobbe che non ci sono: usa quello del programma. Anche il centro di un dosso più
+largo di cinque volte la dimensione si abbassa di colpo: indica la dimensione del dosso.
 
 * `--cell` calcola sulla media del DEM in celle più grandi; le scelte per cominciare la prendono da sé quando il DEM è più
   fine del necessario. Le mappe del programma (rilievo locale e multiscala) restano sempre sulle celle del DEM. Una ricerca

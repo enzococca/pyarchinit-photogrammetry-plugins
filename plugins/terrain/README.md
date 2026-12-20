@@ -93,7 +93,8 @@ cells the program searches. A first choice stopped or failed half-way leaves the
 
 **Both local reliefs give less than the true height**: on a wall as wide as the size about 70 % with Hesse's, 80 % with the
 program's. Measure heights on the DEM, not on these maps. On very smooth ground that slopes and bends Hesse's finds no nil
-relief in reach and shows steps and swells that are not there: use the program's.
+relief in reach and shows steps and swells that are not there: use the program's. The middle of a mound wider than
+five times the size drops in a step as well: give the size of the mound.
 
 * `--cell` computes on the mean of the DEM over larger cells, as for the other metrics; the first choices take one by
   themselves when the DEM is finer than they need. The program's maps (local and multi-scale relief) are always on the cells of
