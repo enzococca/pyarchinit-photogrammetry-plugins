@@ -237,6 +237,7 @@ class LiveSession:
         self._token, self._count = uuid.uuid4().hex[:8], 0
         self._builds: list[_Build] = []
         self._doubted: set[tuple] = set()  # the proposals refused once, by turn
+        self._unread: list[str] = []  # the units whose preserved faces the last proposal could not measure
         self._heads: dict[tuple, recon_head.Head] = {}  # the surface of the survey, by its file
         self._deleted: set[str] = set()  # by the builds of this session
         self._late: _Build | None = None  # sent, and not known to have ended
@@ -629,8 +630,8 @@ class LiveSession:
             raise changed
         return vertices, faces
 
-    def _head(self, name: str, box: tuple, objects: dict) -> tuple[recon_head.Head, str]:
-        """The highest surface about the unit whose proxy is ``name`` within ``box``, cleaned, and where it was read: "survey", from the model of the
+    def _head(self, name: str, box: tuple, objects: dict, plant: float = recon_head.PLANT) -> tuple[recon_head.Head, str]:
+        """The highest surface about the unit whose proxy is ``name`` within ``box``, cleaned of what is thinner than ``plant``, and where it was read: "survey", from the model of the
         chunk as it is, or "proxy" where there is none, with the foot of the proxy for a ground."""
         vertices, faces = self._proxy(name, objects)
         survey: dict[Path, list[str]] = {}
@@ -643,13 +644,13 @@ class LiveSession:
         for path, names in survey.items():
             boxes = self._boxes(names).values()
             ends = [np.min([low for low, _ in boxes], axis=0), np.max([high for _, high in boxes], axis=0)]
-            if (used.min(0)[:2] < ends[1][:2]).all() and (used.max(0)[:2] > ends[0][:2]).all() and (head := self._surveyed(path, ends, box)) is not None:
+            if (used.min(0)[:2] < ends[1][:2]).all() and (used.max(0)[:2] > ends[0][:2]).all() and (head := self._surveyed(path, ends, box, plant)) is not None:
                 return head, "survey"
         head = recon_head.raster(vertices, faces, box)
         head.z = np.where(np.isfinite(head.z), head.z, used[:, 2].min())
-        return head.cleaned(), "proxy"
+        return head.cleaned(plant), "proxy"
 
-    def _surveyed(self, path: Path, ends: list, box: tuple) -> recon_head.Head | None:
+    def _surveyed(self, path: Path, ends: list, box: tuple, plant: float) -> recon_head.Head | None:
         """The survey in ``path`` within ``box``; None when it has nothing there, or was moved in Blender, where it fills ``ends``. A small one is read once."""
         stamp = path, path.stat().st_mtime_ns
         small = float(np.prod(np.asarray(ends[1])[:2] - np.asarray(ends[0])[:2])) < recon_head.CELLS * recon_head.CELL**2
@@ -672,12 +673,13 @@ class LiveSession:
             i1, j1 = (int(math.ceil((b - a) / head.cell)) for a, b in zip((head.x0, head.y0), box[2:]))
             z, low = (q[j0:max(j1, 0), i0:max(i1, 0)] for q in (head.z, head.low))
             head = recon_head.Head(z, head.x0 + i0 * head.cell, head.y0 + j0 * head.cell, head.cell, low)
-        return head.cleaned() if min(head.z.shape) > 1 and np.isfinite(head.z).any() else None
+        return head.cleaned(plant) if min(head.z.shape) > 1 and np.isfinite(head.z).any() else None
 
     def _hides(self, names: list[str], units: list[dict], known: dict) -> dict[str, dict]:
         """How much of the preserved faces of each of the ``units`` the objects ``names`` hide, by its name: see :func:`.recon_head.hidden`.
-        Nothing for a unit whose proxy or whose faces are not known."""
+        Nothing for a unit whose proxy or whose faces are not known: those are in ``_unread``."""
         names, called, out = [n for n in names if known[n]["type"] == "MESH"], {u["id"]: u["name"] for u in units}, {}
+        self._unread = []
         for proxy, o in known.items() if names and not recon_shapes.older() else ():
             unit = str(o["props"].get(LINK + "node_id"))
             if o["props"].get(LINK + "kind") != "proxy" or unit not in called:
@@ -686,15 +688,18 @@ class LiveSession:
                 plan = recon_shapes.footprint(*self._proxy(proxy, known))
                 if plan is None:
                     continue
+                thin = recon_head.plant(plan)
                 x0, y0, x1, y1 = (plan := plan.buffer(0.3)).bounds
-                points, ways, areas, away = recon_head.faces(self._head(proxy, (x0 - 1, y0 - 1, x1 + 1, y1 + 1), known)[0], plan)
+                points, ways, areas, away, ends = recon_head.faces(self._head(proxy, (x0 - 1, y0 - 1, x1 + 1, y1 + 1), known, thin)[0], plan)
             except (Refused, ValueError) as exc:  # changed in Blender: its faces are not known
                 log.debug("%s: its preserved faces are not read: %s", proxy, exc)
+                self._unread.append(called[unit])
                 continue
             if areas.sum() < 0.5:
+                self._unread.append(called[unit])
                 continue
             some = np.random.default_rng(0).choice(len(areas), min(RAYS, len(areas)), p=areas / areas.sum(), replace=True)
-            found = recon_head.hidden((points[some], ways[some], np.ones(len(some)), away[some]), lambda o, w, reach: self._struck(names, o, w, reach))
+            found = recon_head.hidden((points[some], ways[some], np.ones(len(some)), away[some], ends[some]), lambda o, w, reach: self._struck(names, o, w, reach))
             out[called[unit]] = {"hidden": found["share"], "outside": found["outside"], "inside": found["inside"], "faces_m2": round(float(areas.sum()), 1)}
         return out
 
@@ -898,7 +903,7 @@ class LiveSession:
         def mine(what: str, unit: str) -> bool:
             return what in chosen
 
-        return outline, axis, mine, below, self._ground, lambda name, box: self._head(name, box, scene["objects"])
+        return outline, axis, mine, below, self._ground, lambda name, box, plant: self._head(name, box, scene["objects"], plant)
 
     def _build(self, arguments: dict) -> dict:
         arguments = self._meant(arguments)
@@ -1140,6 +1145,10 @@ class LiveSession:
             answer["look"] = recon_aspect.name_of(answer["look"], self.matrix)
         if doubt:
             answer["warnings"] = [*answer.get("warnings", []), doubt]
+        if self._unread:
+            answer["not_measured"] = t("quanto copre di {0} non è stato misurato: non se ne leggono facce conservate alte almeno 30 cm, o il suo proxy è cambiato in Blender. Guarda tu",
+                                       "how much of {0} it covers was not measured: no preserved faces at least 30 cm high are read, or its proxy has changed in Blender. Look yourself").format(
+                ", ".join(dict.fromkeys(self._unread)))
         if context:
             answer["left_out"] = context
         return answer
@@ -1159,7 +1168,8 @@ class LiveSession:
             return ""
         boxes = self._boxes([*names, *proxies])
         low, high = np.min([boxes[n][0] for n in names], axis=0) - 0.02, np.max([boxes[n][1] for n in names], axis=0) + 0.02
-        inside = [n for n in proxies if not all(n == (_mark_of(known[x]["props"].get(STANDS), a_standing) or {}).get("unit") for x in names) and (np.array(boxes[n][0]) >= low).all() and (np.array(boxes[n][1]) <= high).all()]
+        stands = [_mark_of(known[x]["props"].get(STANDS), a_standing) or {} for x in names]
+        inside = [n for n in proxies if not all(n == m.get("unit") and m["found"] >= 0.1 for m in stands) and (np.array(boxes[n][0]) >= low).all() and (np.array(boxes[n][1]) <= high).all()]
         return t("Questi oggetti occupano anche il posto dei resti ({0}) ma sono proposti come parte mancante (part=missing), e il volume li conterebbe: "
                  "se deve essere solo ciò che manca rifalli da dove finiscono i resti, se rifanno tutta l'unità proponili con part=whole. Se i resti "
                  "ne sono davvero fuori, ripeti la proposta com'è",

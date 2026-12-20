@@ -140,3 +140,41 @@ def test_the_plan_is_traced_on_the_remains(session, blender):  # noqa: F811
     assert mark["upright"] is True and 0.05 < mark["traced_m"] < 0.3 and recon_guard.a_standing(mark) and "ricalcata" in recon_guard.standing_on(mark)
     assert "ricalcata" in json.dumps(said, ensure_ascii=False)
     assert not recon_guard.a_standing({**mark, "traced_m": "x"})
+
+
+def remains(blender, *parts):  # noqa: F811
+    """The survey of the plans ``parts``, each with its height, on a level ground."""
+    v, f = [], []
+    x0, y0, x1, y1 = (f_(p.bounds[k] for p, _ in parts) for k, f_ in enumerate((min, min, max, max)))
+    for part, low, high in ((rectangle(x0 - 3, y0 - 3, x1 + 3, y1 + 3), -0.5, 0), *((p, 0, h) for p, h in parts)):
+        shape = recon_shapes.prism(part, low, high)
+        f += [[a + len(v) for a in t] for face in shape[1] for t in ([face[0], face[k], face[k + 1]] for k in range(1, len(face) - 1))]
+        v += shape[0]
+    scene.write_proxy_glb(blender.folders.base / "survey.glb", "Rilievo", np.array(v), np.array(f), (0, 0, 0))
+    blender.shapes["Rilievo"] = np.array(v, float), np.array(f), np.eye(4)
+
+
+def test_a_thin_wall_is_read_as_a_wall(session, blender):  # noqa: F811
+    thin = rectangle(0, 0, 8, 0.25)
+    put(blender, "US12", thin, 0, 2)
+    remains(blender, (thin, 2))
+    run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": "US12", "z": [-0.2, 4], "on": "US12"}, epoch="Fase II")
+    _, mesh = made(blender, "Alzata")
+    assert mesh.volume == pytest.approx(4, rel=0.1) and json.loads(blender.objects["Alzata"]["props"][STANDS])["found"] > 0.8
+    (found,) = propose(session, "Alzata")["hides"].values()
+    assert found["hidden"] < 0.02 and found["faces_m2"] > 20
+
+
+def test_a_plan_where_there_are_no_remains_is_told(session, blender):  # noqa: F811
+    surveyed(blender)
+    said = run(session, "build", tool="solid", arguments={"name": "Altrove", "outline": [[0, 2.2], [8, 2.2], [8, 3.2], [0, 3.2]], "z": [-0.2, 4], "on": "US12"}, epoch="Fase II")
+    assert "quasi nessuna faccia" in json.dumps(said, ensure_ascii=False)
+
+
+def test_remains_without_faces_are_not_said_to_be_free(session, blender):  # noqa: F811
+    put(blender, "US12", PLAN, 0, 0.1)
+    remains(blender, (PLAN, 0.1))
+    run(session, "build", tool="solid", arguments={"name": "Tutto", "outline": "US12", "z": [0.2, 4]}, epoch="Fase II")
+    made(blender, "Tutto")
+    told = propose(session, "Tutto")
+    assert "hides" not in told and "US12" in told["not_measured"]

@@ -746,18 +746,28 @@ def an_axis(mark) -> bool:
         all(isinstance(v := mark.get(k), (int, float)) and not isinstance(v, bool) and math.isfinite(v) for k in ("degrees", "towards", "since", *(["least"] if "least" in mark else [])))
 
 
+def _thick(mark: dict) -> str:
+    """In words, the thickness of a wall traced on both its faces, and for how long its inner one is not preserved."""
+    thick = mark.get("thick_m")
+    if not thick:
+        return ""
+    said_ = t(", spessore {0} m (minimo / mediana / massimo)", ", thickness {0} m (least / median / most)").format(" / ".join(written(v, 2) for v in thick))
+    return said_ + (t(", faccia interna non conservata, e raccordata, per {0} m su {1}", ", its inner face not preserved, and joined, along {0} m of {1}").format(
+        written(mark["joined_m"][0], 1), written(mark["joined_m"][1], 1)) if mark.get("joined_m", [0])[0] >= 0.5 else "")
+
+
 def standing_on(mark: dict) -> str:
     """In words, how a solid stands on the head of its remains."""
-    said_ = t("Poggia sulla testa dei resti di {0}, letta {1}: facce conservate seguite per il {2}% del contorno, luce al piede al più {3} cm, incastro {4} cm",
-             "It stands on the head of the remains of {0}, read {1}: preserved faces followed along {2}% of the outline, gap at the foot {3} cm at most, sunk {4} cm").format(
+    said_ = t("Poggia sulla testa dei resti di {0}, letta {1}: facce conservate seguite per il {2}% del contorno, luce al piede {3} cm, incastro {4} cm (95% / massimo)",
+             "It stands on the head of the remains of {0}, read {1}: preserved faces followed along {2}% of the outline, gap at the foot {3} cm, sunk {4} cm (95% / most)").format(
         mark["unit"], t("dal rilievo", "from the survey") if mark.get("source") == "survey" else t("dal proxy", "from the proxy"), written(100 * mark["found"], 0),
-        written(100 * mark["gap_m"], 1), written(100 * mark["overlap_m"], 1))
+        *(" / ".join(written(100 * mark[k], 0) for k in (f"{what}_m", f"{what}_most_m") if k in mark) for what in ("gap", "overlap")))
     if not mark.get("upright"):
         return said_
     cm = lambda values: " / ".join(written(100 * v, 0) for v in values)  # noqa: E731
     if mark.get("traced_m") is not None:
-        said_ += t("; pianta ricalcata sul bordo conservato, spostata al più di {0} cm da quella data",
-                   "; plan traced on the preserved edge, moved by {0} cm at most from the one given").format(written(100 * mark["traced_m"], 0))
+        said_ += t("; pianta ricalcata sul bordo conservato, spostata al più di {0} cm da quella data{1}",
+                   "; plan traced on the preserved edge, moved by {0} cm at most from the one given{1}").format(written(100 * mark["traced_m"], 0), _thick(mark))
     return said_ + t("; facce verticali: risega dei resti in vista {0} cm, sporgenza sui resti {1} cm (mediana / 95% / massimo), pianta rientrata al più di {2} cm per non sporgere",
                      "; upright faces: ledge of the remains in sight {0} cm, overhang {1} cm (median / 95% / most), plan brought in by {2} cm at most so as not to hang").format(
         cm(mark["ledge_m"]), cm(mark["hang_m"]), written(100 * mark["into_m"], 0))
@@ -767,7 +777,12 @@ def a_standing(mark) -> bool:
     """Whether ``mark`` is one that :func:`standing_on` reads."""
     if not isinstance(mark, dict) or not isinstance(mark.get("unit"), str):
         return False
-    numbers = [mark.get(k) for k in ("found", "gap_m", "overlap_m")]
+    numbers = [mark.get(k) for k in ("found", "gap_m", "overlap_m")] + [mark[k] for k in ("gap_most_m", "overlap_most_m") if k in mark]
+    for k, size in (("thick_m", 3), ("joined_m", 2)):
+        if k in mark:
+            if not isinstance(mark[k], list) or len(mark[k]) != size:
+                return False
+            numbers += mark[k]
     if mark.get("upright"):
         three = [mark.get(k) for k in ("ledge_m", "hang_m")]
         if not all(isinstance(v, list) and len(v) == 3 for v in three):
@@ -1271,16 +1286,19 @@ class _Judge:
             raise Refused(t("solid on: la testa dei resti di «{0}» non si legge", "solid on: the head of the remains of '{0}' cannot be read").format(unit[:80]))
         reach = recon_head.REACH + 0.5
         x0, y0, x1, y1 = flat.bounds
-        head, source = self.head(unit, (x0 - reach, y0 - reach, x1 + reach, y1 + reach))
+        head, source = self.head(unit, (x0 - reach, y0 - reach, x1 + reach, y1 + reach), recon_head.plant(flat))
         if isinstance(args.get("outline"), str) and not (self.off and self.off["made"]):  # the plan of a proxy goes round its cells
             flat = recon_shapes.tidy(flat.simplify(0.1))
         parts = [p for p in shapely.get_parts(flat) if recon_shapes.thick(p)]
         whole, shape, joints, high, moved = sum(p.length for p in parts), ([], []), [], 0, 0.0
+        traces = []
         for part in parts:
             near = 0.3 if isinstance(args.get("outline"), str) else recon_head.REACH  # drawn on the remains, it is near their faces
             try:
                 if trace:
-                    given, part = part, recon_head.followed(part, head, near)
+                    given, told = part, {}
+                    part = recon_head.followed(part, head, near, told)
+                    traces.append(told)
                     moved, near = max(moved, shapely.hausdorff_distance(given.exterior, part.exterior, densify=0.05)), min(near, recon_head.TRACED)
                 made, joint, _ = recon_head.standing(part, z[1], head, z[0], most=max(1500, int(recon_head.FACES * part.length / whole)), reach=near, upright=upright, hold=trace)
             except recon_head.Covered:
@@ -1297,14 +1315,20 @@ class _Judge:
                           .format(unit[:80], z[1]))
         of = sum(n for n, _ in joints)
         self.rests = {"unit": unit, "source": source, "found": round(sum(n * j.found for n, j in joints) / of, 3), "gap_m": max(j.gap[0] for _, j in joints),
-                      "overlap_m": max(j.overlap[0] for _, j in joints), "aside_m": max(j.aside[0] for _, j in joints), "step_m": max(j.step for _, j in joints), "upright": upright}
+                      "overlap_m": max(j.overlap[0] for _, j in joints), "gap_most_m": max(j.gap[1] for _, j in joints),
+                      "overlap_most_m": max(j.overlap[1] for _, j in joints), "aside_m": max(j.aside[0] for _, j in joints), "step_m": max(j.step for _, j in joints), "upright": upright}
         if upright:  # the middle one by the length of each part, the others the worst
             self.rests |= {f"{k}_m": [round(sum(n * getattr(j, k)[0] for n, j in joints) / of, 4), *(max(getattr(j, k)[q] for _, j in joints) for q in (1, 2))] for k in ("ledge", "hang")}
             self.rests["into_m"] = max(j.into for _, j in joints)
         if trace:
             self.rests["traced_m"] = round(moved, 3)
+            self.rests["thick_m"] = [f(w["thick"][k] for w in traces) for k, f in enumerate((min, lambda x: sorted(x)[len(traces) // 2], max))]
+            self.rests["joined_m"] = [round(sum(w[k] for w in traces), 1) for k in ("joined", "of")]
         self.stood = None
         said_ = [_lower(standing_on(self.rests))]
+        if self.rests["found"] < 0.1:
+            said_.append(t("quasi nessuna faccia conservata sotto il contorno: o il muro lì è scomparso, o la pianta è in un altro posto, e allora copre ciò che esiste. Controlla",
+                           "hardly any preserved face under the outline: either the wall is gone there, or the plan is in another place, and then covers what exists. Check it"))
         short, floats = sum(j.short for _, j in joints), sum(j.floats for _, j in joints)
         if high or short > 0.5:
             said_.append(t("i resti arrivano alla sommità data, o la superano, per {0} m del contorno", "the remains reach the top given, or pass it, along {0} m of the outline").format(written(short, 1))
