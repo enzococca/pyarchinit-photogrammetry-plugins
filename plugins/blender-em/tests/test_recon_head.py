@@ -1,0 +1,157 @@
+"""A wall on the head of its remains, on walls made here: leaning, broken, with plants, curved."""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+shapely = pytest.importorskip("shapely", minversion="2.1")
+trimesh = pytest.importorskip("trimesh")
+from shapely.geometry import LineString, box  # noqa: E402
+
+from ppg_blender_em import recon_head as rh  # noqa: E402
+from ppg_blender_em import recon_shapes  # noqa: E402
+
+TOP = 5.0
+
+
+def ground(height, bounds, cell=rh.CELL) -> rh.Head:
+    x0, y0, x1, y1 = bounds
+    xs, ys = np.arange(x0 + cell / 2, x1, cell), np.arange(y0 + cell / 2, y1, cell)
+    return rh.Head(height(*np.meshgrid(xs, ys)), x0, y0, cell)
+
+
+def wall(x, y, lean=0.1, breach=True, crest=lambda x: 2 + 0.25 * np.sign(np.sin(3 * x)) + 0.1 * np.sin(11 * x)):
+    """A wall 1 m thick along x from 0 to 10, its outer face (y = 0 at the ground) leaning in by ``lean`` a metre, with a breach from 4 to 6."""
+    h = crest(x)
+    out = np.clip(y / lean, 0, None) if lean else np.where(y >= 0, 99.0, 0)
+    z = np.where(y <= 1.0, np.minimum(h, out), 0.0)
+    z = np.where((x < 0) | (x > 10) | (breach & (x > 4) & (x < 6)), 0.0, z)
+    return np.where(y < 0, 0.0, z)
+
+
+BOUNDS = (-2, -2, 12, 3)
+PLAN = box(0, 0, 10, 1)
+
+
+def solid(shape) -> "trimesh.Trimesh":
+    mesh = trimesh.Trimesh(*shape, process=False)
+    assert mesh.is_watertight and mesh.is_winding_consistent and mesh.volume > 0 and len(mesh.split()) == 1
+    return mesh
+
+
+def across(shape, x: float, z: float) -> tuple[float, float]:
+    """The front and the back of a shape along the line at ``x`` and ``z``."""
+    a, b = np.moveaxis(trimesh.intersections.mesh_plane(trimesh.Trimesh(*shape, process=False), [1, 0, 0], [x, 0, 0]), 1, 0)
+    on = (a[:, 2] - z) * (b[:, 2] - z) < 0
+    y = a[on, 1] + (b - a)[on, 1] * (z - a[on, 2]) / (b - a)[on, 2]
+    return y.min(), y.max()
+
+
+def hides(head, within, shape):
+    return rh.hidden(rh.faces(head, within), lambda o, w, reach: rh.struck(shape, o, w, reach))
+
+
+def test_raster_of_a_mesh_and_its_heights():
+    v = [[0, 0, 1], [2, 0, 1], [2, 2, 3], [0, 2, 3], [0, 0, 0], [2, 0, 0], [2, 2, 0]]
+    head = rh.raster(v, [[0, 1, 2], [0, 2, 3], [4, 5, 6]], (-0.5, 0, 2, 2), 0.05)
+    assert np.isnan(head.z[:, :9]).all()
+    assert head.cleaned().at([[1.0, 1.0], [0.5, 1.5]]) == pytest.approx([2.0, 2.5], abs=1e-4)
+
+
+def test_a_plant_and_a_hole_are_not_the_head():
+    def height(x, y):
+        z = wall(x, y, breach=False, crest=lambda x: np.full_like(x, 2.0))
+        z = np.where(np.hypot(x - 3, y - 0.6) < 0.07, 3.4, z)
+        return np.where(np.hypot(x - 7, y - 0.6) < 0.1, np.nan, z)
+    head = ground(height, BOUNDS).cleaned()
+    assert head.at([[3.0, 0.6], [7.0, 0.6]]) == pytest.approx([2.0, 2.0], abs=0.06)
+
+
+def test_wall_stands_on_an_irregular_head_and_hides_nothing():
+    head = ground(wall, BOUNDS).cleaned()
+    shape, joint, _ = rh.standing(PLAN, TOP, head)
+    mesh = solid(shape)
+    whole = recon_shapes.prism(PLAN.buffer(0.1), 0, TOP)
+    before, after = hides(head, PLAN.buffer(0.3), whole), hides(head, PLAN.buffer(0.3), shape)
+    assert before["share"] > 0.9 and after["share"] < 0.02
+    assert joint.gap[1] < 0.02 and joint.overlap[0] < 0.06 and joint.aside[0] < 0.03
+    # in the breach it comes down to the ground, which the old wall and the new one share
+    assert mesh.bounds[0][2] == pytest.approx(-rh.SINK - rh.LIP, abs=0.01) and mesh.bounds[1][2] == TOP
+    xs, ys = np.meshgrid(np.arange(0.0125, 10, 0.025), np.arange(0.0125, 1, 0.025))
+    missing = float((TOP - wall(xs, ys))[(ys > 0.2)].sum() * 0.025**2)
+    assert mesh.volume == pytest.approx(missing, rel=0.15)  # the new face is upright from the leaning one
+
+
+def test_new_face_begins_on_the_old_one_and_is_never_further_out():
+    head = ground(lambda x, y: wall(x, y, lean=0.15, breach=False), BOUNDS).cleaned()
+    shape, _, sides = rh.standing(PLAN, TOP, head)
+    v = np.array(shape[0])
+    front = v[(v[:, 1] < 0.6) & (v[:, 0] > 0.5) & (v[:, 0] < 9.5)]
+    crest = 2 + 0.25 * np.sign(np.sin(3 * front[:, 0])) + 0.1 * np.sin(11 * front[:, 0])
+    assert (front[:, 1] > 0.15 * crest - 0.06).mean() > 0.97  # the face leans in by 0.15 a metre
+    assert (front[:, 1] > 0.15 * 1.55 - 0.05).all()
+
+
+def test_a_wall_out_of_the_outline_goes_back_to_it_without_a_shelf():
+    """The preserved face is 30 cm further out than the regular outline: flush at the head, on the outline above."""
+    head = ground(lambda x, y: wall(x, y + 0.3, lean=0, breach=False, crest=lambda x: np.full_like(x, 2.0)), (-2, -2, 12, 3)).cleaned()
+    shape, joint, sides = rh.standing(PLAN, TOP, head)
+    for x in (2.013, 5.013, 8.013):
+        assert across(shape, x, 1.99)[0] == pytest.approx(-0.3, abs=0.03)
+        assert across(shape, x, TOP - 0.1)[0] == pytest.approx(0.0, abs=0.01)
+    tri = trimesh.Trimesh(*shape, process=False)
+    out = tri.face_normals[(tri.triangles_center[:, 1] < 0.3) & (tri.triangles_center[:, 2] > 2.05) & (np.abs(tri.triangles_center[:, 0] - 5) < 4) & (tri.triangles_center[:, 2] < TOP - 0.01)]
+    assert out[:, 2].max() < 0.5  # 30 degrees from upright at most: no shelf
+
+
+def test_the_buried_face_follows_the_other_one():
+    """Inside, the fill is as high as the head: there is no face there, and the thickness is held."""
+    def height(x, y):
+        z = np.where(y >= 0.3, 2.0, 0.0)
+        return np.where((x < -1) | (x > 11), 0.0, z)
+    shape, _, _ = rh.standing(PLAN, TOP, ground(height, (-2, -2, 12, 4)).cleaned())
+    front, back = across(shape, 5.013, TOP - 0.1)
+    assert front == pytest.approx(0.3, abs=0.03) and back == pytest.approx(1.3, abs=0.05)
+
+
+def test_ring_with_noise():
+    rng = np.random.default_rng(4)
+    noise = rng.normal(0, 0.01, (520, 520))
+    ring = recon_shapes.oval((0, 0), (5, 4.4), 30, 0.9)
+
+    def height(x, y):
+        r, a = np.hypot(x, y), np.arctan2(y, x)
+        edge = shapely.contains_xy(ring.buffer(0.0), x, y) | shapely.contains_xy(ring.buffer(0.15), x, y) & (np.sin(3 * a) > 0)
+        return np.where(edge & ~((a > 1) & (a < 1.4)), 1.5 + 0.3 * np.sin(5 * a), 0.0) + noise[:x.shape[0], :x.shape[1]] + 0 * r
+    head = ground(height, (-6.5, -6.5, 6.5, 6.5)).cleaned()
+    shape, joint, _ = rh.standing(ring, 4.0, head)
+    solid(shape)
+    assert len(shape[1]) <= rh.FACES
+    after = hides(head, ring.buffer(0.4), shape)
+    assert after["outside"] < 0.02 and after["inside"] < 0.02 and after["area"] > 50
+    assert joint.gap[0] < 0.01
+
+
+def test_one_outline_crossing_gaps_and_a_curve():
+    path = LineString([(0, 0), (4, 0), (8, 2), (9, 6)]).buffer(0.4, cap_style="flat", join_style="mitre")
+
+    def height(x, y):
+        on = shapely.contains_xy(path, x, y) & ~((x > 5) & (x < 6.5))
+        return np.where(on, 1.2, 0.02 * x)
+    head = ground(height, (-2, -2, 11, 8)).cleaned()
+    shape, _, _ = rh.standing(path, 3.0, head)
+    solid(shape)
+    assert hides(head, path.buffer(0.2), shape)["share"] < 0.02
+
+
+def test_nothing_goes_below_the_lowest_and_remains_higher_than_the_top_are_said():
+    head = ground(lambda x, y: wall(x, y, lean=0, crest=lambda x: np.where(x > 8, 6.0, 2.0)), BOUNDS).cleaned()
+    shape, joint, _ = rh.standing(PLAN, TOP, head, lowest=0.5)
+    assert np.array(shape[0])[:, 2].min() == 0.5 and joint.floats > 2 and joint.short > 2
+    with pytest.raises(ValueError):
+        rh.standing(PLAN, 1.0, ground(lambda x, y: 0 * x + 2, BOUNDS))
+
+
+def test_rays():
+    cube = recon_shapes.prism(box(0, 0, 1, 1), 0, 1)
+    assert rh.struck(cube, [[-1, 0.5, 0.5], [-1, 0.5, 2], [0.5, 0.5, 0.5], [-3, 0.5, 0.5]], [[1, 0, 0]] * 4, 1.5).tolist() == [True, False, True, False]
