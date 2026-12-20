@@ -82,7 +82,7 @@ cells the program searches. A first choice stopped or failed half-way leaves the
 
 | Map | `relief ...` | What it shows |
 |---|---|---|
-| Local relief of Hesse (LRM) | `lrm_hesse` | the DEM without the slope of the land, as the program's local relief, but with the ground taken where the relief is nil |
+| Local relief of Hesse (LRM) | `lrm_hesse` | the DEM without the slope of the land, as the program's local relief, but with the ground taken where the relief is nil: to check whether the ditch beside a wall is real, its false halo is about half; to find walls use the program's |
 | Difference of the opennesses | `openness_diff` | positive minus negative: ridges light and hollows dark, with no light |
 | Anisotropic sky-view factor | `svf_anisotropic` | the share of sky seen, weighed along an axis (`--azimuth`) |
 | Hillshade PCA | `hillshade_pca` | what most sets sixteen lights apart, in one map |
@@ -99,7 +99,8 @@ five times the size drops in a step as well: give the size of the mound.
 * `--cell` computes on the mean of the DEM over larger cells, as for the other metrics; the first choices take one by
   themselves when the DEM is finer than they need. The program's maps (local and multi-scale relief) are always on the cells of
   the DEM. A search too wide for the memory moves to a coarser cell by itself and says so.
-* Sizes are in metres also when the DEM is in feet; heights stay in the unit of the DEM.
+* Sizes are in metres also when the DEM is in feet; heights stay in the unit of the DEM, taken to be the
+  horizontal unit of its CRS.
 * `--smooth`: the maps that read single cells (all but `lrm_hesse` and `local_dominance`) smooth the grain of the
   DEM first, by a sixth of the size; 0 for none.
 * The DEM is worked in tiles, without seams. Holes stay holes; the maps made of slopes and horizons also lose the ring of

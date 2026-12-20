@@ -51,7 +51,7 @@ com'era.
 
 | Mappa | `relief ...` | Che cosa mostra |
 |---|---|---|
-| Rilievo locale di Hesse (LRM) | `lrm_hesse` | il DEM senza la pendenza del terreno, come il rilievo locale del programma, ma con il terreno preso dove il rilievo è nullo |
+| Rilievo locale di Hesse (LRM) | `lrm_hesse` | il DEM senza la pendenza del terreno, come il rilievo locale del programma, ma con il terreno preso dove il rilievo è nullo: per controllare se il fosso accanto a un muro è vero, il suo alone falso è circa la metà; per trovare i muri usa quello del programma |
 | Differenza delle aperture | `openness_diff` | positiva meno negativa: creste chiare e avvallamenti scuri, senza una luce |
 | Cielo visibile lungo un asse | `svf_anisotropic` | la parte di cielo visibile, pesata lungo un asse (`--azimuth`) |
 | Ombreggiature, PCA | `hillshade_pca` | ciò che più distingue sedici luci, in una mappa |
@@ -68,7 +68,8 @@ largo di cinque volte la dimensione si abbassa di colpo: indica la dimensione de
 * `--cell` calcola sulla media del DEM in celle più grandi; le scelte per cominciare la prendono da sé quando il DEM è più
   fine del necessario. Le mappe del programma (rilievo locale e multiscala) restano sempre sulle celle del DEM. Una ricerca
   troppo ampia per la memoria passa da sé a una cella più grande, e lo dice.
-* Le dimensioni sono in metri anche con un DEM in piedi; le altezze restano nell'unità del DEM.
+* Le dimensioni sono in metri anche con un DEM in piedi; le altezze restano nell'unità del DEM, che si
+  suppone quella orizzontale del suo CRS.
 * `--smooth`: le mappe che leggono le singole celle (tutte tranne `lrm_hesse` e `local_dominance`) levigano prima la grana del DEM, di un sesto della dimensione; 0 per
   non farlo.
 * Il DEM è lavorato a riquadri, senza giunture. I vuoti restano vuoti; le mappe fatte di pendenze e orizzonti perdono
