@@ -5,9 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ppg-terrain"
 version = "0.2.0"
-description = "pyarchinit-photogrammetry plugin: terrain analysis of the DEM with WhiteboxTools - hydrology (streams and basins), geomorphometry (TPI, geomorphons, curvature, ruggedness, daylight), nested depressions and mounds, viewshed"
+description = "pyarchinit-photogrammetry plugin: terrain analysis of the DEM with WhiteboxTools - hydrology (streams and basins), geomorphometry (TPI, geomorphons, curvature, ruggedness, daylight), nested depressions and mounds, viewshed - and micro-relief maps (local relief, local dominance, openness, sky-view factor, red relief) with the modules of MorphoDEM"
 readme = "README.md"
-license = "GPL-2.0-or-later"
+# the plugin's own files are GPL-2.0-or-later (LICENSE); ppg_terrain/morphodem is MorphoDEM, GPL-3.0-or-later (its LICENSE
+# and NOTICE.md): the plugin as distributed is under GPL-3.0-or-later
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "ppg_terrain/morphodem/LICENSE", "ppg_terrain/morphodem/NOTICE.md"]
 authors = [{ name = "Enzo Cocca", email = "enzo.ccc@gmail.com" }]
 requires-python = ">=3.10"
 # WhiteboxTools is a program (MIT), downloaded once into the plugin's folder: no Python dependency
@@ -20,4 +23,7 @@ Homepage = "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/tree/
 terrain = "ppg_terrain:TerrainPlugin"
 
 [tool.setuptools]
-packages = ["ppg_terrain"]
+packages = ["ppg_terrain", "ppg_terrain.morphodem"]
+
+[tool.setuptools.package-data]
+"ppg_terrain.morphodem" = ["LICENSE", "NOTICE.md"]
