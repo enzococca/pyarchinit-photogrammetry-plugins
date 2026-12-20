@@ -382,7 +382,7 @@ epochs, their colours and the type, number and area of the units go to the site:
 with no em.json linked (or one that cannot be read) is published as before; what EMtools sent live is not
 used. On an older program the plugin works as 0.1.3 did.
 
-With a program after 2.5.1 each accepted hypothesis also has its name in the list of the 3D view - the one it was accepted with, as it was written - and
+With the program 2.5.2 or later each accepted hypothesis also has its name in the list of the 3D view - the one it was accepted with, as it was written - and
 stands with those of the same unit (*Completes USM 12*, *Rests on USM 12*: the type and the number only, since what the unit is stays in its record, which you may not publish), so that a wall, a roof or a stair can be hidden by itself or with its kind.
 A name in which there is a person known to the project, a folder or a position is not given, and the log says for which hypothesis when the site is made.
 

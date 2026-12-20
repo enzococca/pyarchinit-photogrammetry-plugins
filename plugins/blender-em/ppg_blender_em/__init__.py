@@ -45,7 +45,7 @@ from .emjson import META  # chunk.meta: the em.json linked and the EM project of
 from .hypotheses import hypotheses  # noqa: F401 - for the other plugins
 from .texts import number, plural, t
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 LIVE_MS = 2000  # how often the live update looks at the chunk
 
 
