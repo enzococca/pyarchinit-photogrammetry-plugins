@@ -589,6 +589,65 @@ def test_numbers_that_mean_nothing_are_refused(tmp_path, how):
     assert list(ch.products) == ["dem"]
 
 
+def test_a_map_held_open_by_another_program_is_replaced(tmp_path, monkeypatch):
+    """Windows refuses the plain replace of a file RustGIS or QGIS holds open: the program's own way is taken."""
+    import os
+    import shutil
+    from pyarchinit_photogrammetry.io import files
+
+    _doc, ch = _chunk(tmp_path, _rough())
+    relief.make(ch, "walls")
+    _edit(ch, lambda a: np.add(a, 1.0 * (np.arange(a.shape[1]) > 60), out=a, casting="unsafe"))
+    plain, used = os.replace, []
+
+    def refused(*_):
+        raise PermissionError(13, "held open")
+
+    def through(src, dst):
+        used.append(dst.name)
+        plain(src, dst)
+
+    monkeypatch.setattr(relief.os, "replace", refused)
+    monkeypatch.setattr(files, "replace_file", through)
+    monkeypatch.setattr(shutil, "copyfile", refused)
+    assert not relief.make(ch, "walls")[0]["reused"] and "relief_local_dominance_2.tif" in used
+    # an older program has no replace_file: the plain one
+    monkeypatch.delattr(files, "replace_file")
+    monkeypatch.setattr(relief.os, "replace", through)
+    used.clear()
+    relief.microrelief(ch, "local_dominance", 2.0)
+    assert used == ["relief_local_dominance_2.tif"]
+
+
+def test_what_gdal_kept_beside_the_old_map_goes_with_it(tmp_path):
+    """The statistics of the old map would set the colours of the new one, its overviews show it from afar."""
+    from pyarchinit_photogrammetry.core.progress import Cancelled, Progress
+
+    _doc, ch = _chunk(tmp_path, _rough())
+    made = relief.make(ch, "walls")
+    folder = ch.data_dir / "terrain"
+    maps = [f"{made[0]['program']}.tif", f"{made[2]['id']}.tif"]
+    beside = [folder / (m + x) for m in maps for x in (".aux.xml", ".ovr")]
+    for f in beside:
+        f.write_text("old")
+    _edit(ch, lambda a: np.add(a, 1.0 * (np.arange(a.shape[1]) > 60), out=a, casting="unsafe"))
+    p = Progress(lambda _f, m: p.cancel() if "Dominanza" in m else None)
+    with pytest.raises(Cancelled):
+        relief.make(ch, "walls", progress=p)
+    assert all(f.exists() for f in beside)  # the old maps are back, with theirs
+    relief.make(ch, "walls")
+    assert not any(f.exists() for f in beside) and not list((folder / "_work").glob("*"))
+
+
+def test_hesse_in_place_of_the_programs_map_says_what_it_is_worth(tmp_path):
+    _doc, ch = _chunk(tmp_path, _rough())
+    ch.build_relief("slrm", radius=9.0)
+    made = relief.make(ch, "walls")
+    assert made[0]["id"].startswith("relief_lrm_hesse") and "pendii molto lisci" in made[0]["note"]
+    text = relief.says("lrm_hesse")
+    assert "fosso accanto a un muro" in text and "pendii molto lisci" in text
+
+
 def test_names_and_the_places_of_the_products(tmp_path):
     import rasterio
     from pyarchinit_photogrammetry.gui import i18n

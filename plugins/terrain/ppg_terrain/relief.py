@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import logging
 import math
 import os
 import shutil
@@ -41,10 +42,12 @@ HEAVY = ("lrm_hesse", "hillshade_pca", "svf_anisotropic", "vat", "mstp")  # many
 MAPS = {
     # key: (name it, name en, kind of the values, smoothed, what it shows it, en)
     "lrm_hesse": ("Rilievo locale di Hesse (LRM)", "Local relief of Hesse (LRM)", "diverging", False,
-                  "Rosso ciò che sporge, blu ciò che è incavato; il terreno è preso dove il rilievo è nullo. Altezze minori del vero "
-                  "(circa il 70 % per un muro). Su pendii molto lisci mostra rilievi che non ci sono: lì usa quello del programma.",
-                  "Red what stands out, blue what is sunk; the ground is taken where the relief is nil. Heights below the true "
-                  "ones (about 70 % for a wall). On very smooth slopes it shows relief that is not there: use the program's."),
+                  "Per controllare se il fosso accanto a un muro è vero: il suo alone falso è circa la metà; per trovare i muri usa "
+                  "quello del programma. Altezze minori del vero (circa il 70 % per un muro). Su pendii molto lisci mostra "
+                  "rilievi che non ci sono.",
+                  "To check whether the ditch beside a wall is real: its false halo is about half; to find walls use the program's. "
+                  "Heights below the true ones (about 70 % for a wall). On very smooth slopes it shows relief that is not "
+                  "there."),
     "local_dominance": ("Dominanza locale", "Local dominance", "grey", False,
                         "Quanto ogni punto guarda dall'alto ciò che ha intorno: chiari muri e dossi, scuri fossi e "
                         "conche. Buona su terreni quasi piani.",
@@ -390,13 +393,44 @@ class _Undo:
 
     def done(self) -> None:
         for p in self.kept:
-            p.unlink(missing_ok=True)
+            _drop(p)
+
+
+BESIDE = (".aux.xml", ".ovr")  # what GDAL keeps beside a map: its statistics, which set its colours, and its overviews
+
+
+def _drop(path: Path) -> None:
+    """``path`` and what GDAL keeps beside it deleted."""
+    path.unlink(missing_ok=True)
+    for x in BESIDE:
+        try:
+            Path(f"{path}{x}").unlink(missing_ok=True)
+        except OSError as exc:  # Windows, held open by another program
+            logging.getLogger("pyarchinit_photogrammetry").warning("terrain: %s%s not deleted: %s", path.name, x, exc)
+
+
+def _put(source: Path, target: Path) -> None:
+    """``source`` in the place of ``target``, what GDAL keeps beside it with it: nothing of the old map is left."""
+    try:
+        from pyarchinit_photogrammetry.io.files import replace_file  # Windows: also under RustGIS or QGIS reading the map
+    except ImportError:  # an older program
+        replace_file = os.replace
+    replace_file(source, target)
+    for x in BESIDE:
+        old, new = Path(f"{source}{x}"), Path(f"{target}{x}")
+        try:
+            if old.exists():
+                replace_file(old, new)
+            else:
+                new.unlink(missing_ok=True)
+        except OSError as exc:
+            logging.getLogger("pyarchinit_photogrammetry").warning("terrain: %s not brought up to date: %s", new.name, exc)
 
 
 def _shift(source: Path, target: Path) -> None:
     try:
-        os.replace(source, target)
-    except PermissionError:  # Windows, a file a view holds open: its contents
+        _put(source, target)
+    except PermissionError:  # held open by a program that lets nobody move it: its contents
         shutil.copyfile(source, target)
 
 
@@ -520,7 +554,7 @@ def microrelief(chunk, key: str = "lrm_hesse", size_m: float = 2.0, cell_m: floa
             place = next((i for i, x in enumerate(terrain.entries(chunk)) if x.get("id") == pid), None)
             kept = undo.aside(chunk, out)
             undo.steps.append(lambda: _unmake(chunk, pid, out, old, place, kept))
-        os.replace(last, out)
+        _put(last, out)
     finally:
         for p in (grid, first, last):
             p.unlink(missing_ok=True)
@@ -626,7 +660,7 @@ def _unmake(chunk, pid: str, out: Path, old: dict | None, place: int | None, kep
     if kept is not None:
         _shift(kept, out)
     else:
-        out.unlink(missing_ok=True)
+        _drop(out)
     if old is not None:
         chunk.meta["terrain"]["products"].insert(place, old)
         register.publish(chunk, old)
@@ -686,7 +720,7 @@ def _of_the_program(chunk, method: str, size_m: float, dem: str, progress, undo:
     kept = undo.aside(chunk, out)  # it writes over the map there is: half of it, if it is stopped
 
     def back():
-        out.unlink(missing_ok=True) if kept is None else _shift(kept, out)
+        _drop(out) if kept is None else _shift(kept, out)
         for where, value in old:
             if value is None:
                 where.pop(method, None)
@@ -737,7 +771,9 @@ def make(chunk, what: str, size_m: float | None = None, cell_m: float = 0.0, smo
                     notes.append(why)
                     continue
                 key = "lrm_hesse"
-                notes.append(why + "; " + t("al suo posto: {0}", "in its place: {0}").format(t(*MAPS[key][:2])))
+                notes.append(why + "; " + t("al suo posto: {0}; su pendii molto lisci mostra rilievi che non ci sono",
+                                              "in its place: {0}; on very smooth slopes it shows relief that is not there"
+                                              ).format(t(*MAPS[key][:2])))
             e = dict(microrelief(chunk, key, size, cell_m, smooth_m, azimuth, part, undo))
             if e.get("note"):
                 notes.append(e.pop("note"))
