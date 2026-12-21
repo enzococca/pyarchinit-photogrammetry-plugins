@@ -955,3 +955,21 @@ def test_high_resolution_is_off_by_default():
     assert normal["quota"] < design.MAX_HEIGHT and normal["gsd"] == pytest.approx(3.0, abs=0.05)
     high = design.design(AREA, "orto", 3.0, high=True)
     assert high["piano"]["alta"] is True and high["quota"] == design.MAX_HEIGHT
+
+
+def test_the_names_of_a_new_design_in_english(monkeypatch):
+    """The blocks a design makes and the legs of its files are named in the language of the interface; the names of
+    a plan already made are its own and stay."""
+    from ppg_flightplan import plan as pl
+    from ppg_flightplan import texts
+
+    monkeypatch.setattr(texts, "lang", lambda: "en")
+    r = design.design(AREA, "modello3d", 2.0, double_grid=True, obliques=True)
+    names = [b["nome"] for b in r["piano"]["blocchi"]]
+    assert names[0] == "A nadir" and names[1].startswith("A2 nadir ") and "nadirale" not in " ".join(names)
+    assert any(n.startswith("B oblique ") for n in names) and any(n.startswith("C oblique ") for n in names)
+    legs = [leg.file_name for leg in pl.plan_legs(r["piano"])]
+    assert any("-leg1" in n for n in legs) and not any("tratta" in n for n in legs)
+    monkeypatch.setattr(texts, "lang", lambda: "it")
+    assert all("tratta" in n or "-leg" not in n for n in (leg.file_name for leg in pl.plan_legs(r["piano"])))
+    assert r["piano"]["blocchi"][0]["nome"] == "A nadir"  # a plan made in English keeps its names

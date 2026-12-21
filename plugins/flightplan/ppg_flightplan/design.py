@@ -229,7 +229,7 @@ def design(area: list[LatLon], goal_id: str, value: float, camera: str = "mini4p
     side = goal_side if side is None else int(side)
     speed = 5.0 if speed is None else float(speed)
     blocks = [{
-        "tipo": "griglia", "nome": "A nadirale", "area": [list(p) for p in area], "quota": height,
+        "tipo": "griglia", "nome": t("A nadirale", "A nadir"), "area": [list(p) for p in area], "quota": height,
         "inclinazione": -90, "avanti": front, "lato": side, "orientamento": heading,
         "velocita": speed, "modo": mode, "alta": high, "attivo": True,
     }]
@@ -246,7 +246,8 @@ def design(area: list[LatLon], goal_id: str, value: float, camera: str = "mini4p
                          "{3:g} m/s.").format(heading, front, side, speed))
     if double_grid:
         crossed = (heading + 90) % 180
-        blocks.append(dict(blocks[0], nome=f"A2 nadirale {crossed}°", orientamento=crossed,
+        blocks.append(dict(blocks[0], nome=t("A2 nadirale {0}°", "A2 nadir {0}°").format(crossed),
+                           orientamento=crossed,
                            area=[list(p) for p in area]))
         reasons.append(t("Seconda griglia nadirale incrociata a {0}°: le strisciate nei due versi legano meglio "
                          "il blocco e vedono le pareti da due lati.",
@@ -254,7 +255,8 @@ def design(area: list[LatLon], goal_id: str, value: float, camera: str = "mini4p
                          "and see the walls from two sides.").format(crossed))
     with_obliques = o["obliqui"] if obliques is None else bool(obliques)
     if with_obliques:
-        for block_name, direction in (("B obliquo", heading), ("C obliquo", (heading + 90) % 180)):
+        for block_name, direction in ((t("B obliquo", "B oblique"), heading),
+                                     (t("C obliquo", "C oblique"), (heading + 90) % 180)):
             blocks.append({
                 "tipo": "griglia", "nome": f"{block_name} {direction}°", "area": [list(p) for p in area],
                 "quota": height, "inclinazione": -45, "avanti": 85, "lato": 75, "orientamento": direction,
