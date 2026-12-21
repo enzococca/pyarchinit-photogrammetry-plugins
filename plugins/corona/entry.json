@@ -1,0 +1,12 @@
+{
+  "title": "CORONA",
+  "description": "Historical orthophotos and DEMs from the declassified CORONA KH-4, KH-4A and KH-4B stereo scans (NITF, GeoTIFF), site by site: the fore and aft frames paired by their corners, a box of a few km around the site, the panoramic cameras oriented with NASA Ames Stereo Pipeline (downloaded once; macOS and Linux) and aligned to Copernicus GLO-30 or your own DEM; orthophoto 2 m, DEM 5 and 10 m and the difference from the modern DEM in the register of the layers, each with the accuracy measured on stable ground",
+  "i18n": {
+    "it": {
+      "title": "CORONA",
+      "description": "Ortofoto e DEM storici dalle scansioni stereo declassificate CORONA KH-4, KH-4A e KH-4B (NITF, GeoTIFF), sito per sito: i fotogrammi avanti e indietro accoppiati dai loro angoli, un riquadro di pochi km attorno al sito, le camere panoramiche orientate con NASA Ames Stereo Pipeline (scaricato una volta; macOS e Linux) e allineate a Copernicus GLO-30 o a un tuo DEM; ortofoto 2 m, DEM 5 e 10 m e la differenza dal DEM moderno nel registro dei livelli, ciascuno con l'accuratezza misurata sul terreno stabile"
+    }
+  },
+  "min_app": "2.2.0",
+  "requires": []
+}
