@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ppg-corona"
+version = "0.1.0"
+description = "pyarchinit-photogrammetry plugin: historical orthophotos and DEMs from the declassified CORONA KH-4, KH-4A and KH-4B stereo scans, site by site, with NASA Ames Stereo Pipeline (downloaded once) and aligned to a modern DEM; the accuracy measured on stable ground and stated with every product"
+readme = "README.md"
+license = "GPL-2.0-or-later"
+authors = [{ name = "Enzo Cocca", email = "enzo.ccc@gmail.com" }]
+requires-python = ">=3.10"
+# Ames Stereo Pipeline (Apache-2.0) is a program, downloaded once into a folder without spaces: no Python
+# dependency beyond what the program carries (numpy, rasterio, pyproj, shapely)
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/tree/main/plugins/corona"
+
+[project.entry-points."pyarchinit_photogrammetry.plugins"]
+corona = "ppg_corona:CoronaPlugin"
+
+[tool.setuptools]
+packages = ["ppg_corona"]
