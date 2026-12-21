@@ -264,7 +264,7 @@
     },
     {
       "name": "powerlines",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "title": "Powerlines",
       "description": "Overhead powerlines in the dense cloud: conductors as catenaries with length, sag, clearance from the ground and distance from obstacles, the poles, the points classified; GeoPackage, DXF and CSV exports",
       "i18n": {
@@ -279,8 +279,8 @@
       "api": 1,
       "min_app": "1.1.0",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/powerlines-v0.1.1/ppg_powerlines-0.1.1-py3-none-any.whl",
-      "sha256": "154178b22afb45477fad916dff9ae59bb82302341119fe31c84ca2116f98810d"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/powerlines-v0.1.2/ppg_powerlines-0.1.2-py3-none-any.whl",
+      "sha256": "bebf277f60360ef940311874744f907730865f273ae6e98e4d825d3688be8dbd"
     },
     {
       "name": "roboflow",
