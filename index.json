@@ -44,7 +44,7 @@
     },
     {
       "name": "blender-em",
-      "version": "0.6.0",
+      "version": "0.6.1",
       "title": "Blender and EMtools",
       "description": "Unit proxies, survey and cameras with their photos into an Extended Matrix project, named after the em.json nodes (PyArchInit, EMStudio or from the database); Blender kept up to date, its proxies back with their volume; selection shared with EMtools 1.6; reconstructions built by the assistant on request, hypotheses or realistic, with their look on the web site and outline on restoration elevations",
       "i18n": {
@@ -59,8 +59,8 @@
       "api": 1,
       "min_app": "2.4.0",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/blender-em-v0.6.0/ppg_blender_em-0.6.0-py3-none-any.whl",
-      "sha256": "22c0797da4c92f567e594d6ff148b2ba1c716c23d2796639a3a01ced3e61791d"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/blender-em-v0.6.1/ppg_blender_em-0.6.1-py3-none-any.whl",
+      "sha256": "0a47b6acff68fbef4c5718c25ce401c176a6f79089229464a9524bf771adb344"
     },
     {
       "name": "conservation",
