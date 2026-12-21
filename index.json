@@ -64,7 +64,7 @@
     },
     {
       "name": "conservation",
-      "version": "0.6.0",
+      "version": "0.6.1",
       "title": "Conservation",
       "description": "Decay mapping on the program's elevations, walls traced on the plan too: ICOMOS-ISCS, UNI 11182, local masonry terms, EN 15898 interventions; campaigns with EN 16096 classes chosen by the surveyor; areas, cracks, treatments with photos and units; restoration elevations: original, restored, lost and hypothesis; plates, tables, GeoPackages, QGIS styles, PyArchInit, IFC 4.3 also in the project's IFC",
       "i18n": {
@@ -79,8 +79,8 @@
       "api": 1,
       "min_app": "1.7.8",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/conservation-v0.6.0/ppg_conservation-0.6.0-py3-none-any.whl",
-      "sha256": "a69621d77839b6cf41380982b9241af4c0ddcd6a94ca0a0465481d2076a85b0f"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/conservation-v0.6.1/ppg_conservation-0.6.1-py3-none-any.whl",
+      "sha256": "a8e74b26ebb0eef738f1f8d5dfeb3e42cfd9403cb14d84f82cb2ce6d1bc203c8"
     },
     {
       "name": "flightplan",
