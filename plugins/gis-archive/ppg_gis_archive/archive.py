@@ -50,6 +50,11 @@ from . import t
 LAYERS = ("quote", "curve", "us", "sezioni", "pietre", "marker")
 RASTERS = ("dem", "ortofoto")
 EVERYTHING = LAYERS + RASTERS
+# what each table holds, in words (Italian, English): the names of the tables are a stored schema and never change
+NAMES = {"quote": ("Quote", "Spot heights"), "curve": ("Curve di livello", "Contour lines"),
+         "us": ("US disegnate", "Units drawn"), "sezioni": ("Sezioni", "Sections"), "pietre": ("Pietre", "Stones"),
+         "marker": ("Marker", "Markers"), "dem": ("DEM", "DEM"), "ortofoto": ("Ortofoto", "Orthomosaic"),
+         "raster": ("Impronte dei raster", "Raster footprints")}
 TILE = 256  # side of the raster tiles written into PostGIS
 ID_KEY = "gis_archive"  # doc.meta[ID_KEY] = {"id": ..., "file": ...}: who the project is in the archives
 MAX_NAME = 63  # PostgreSQL cuts longer table names
@@ -917,8 +922,8 @@ def archive(doc, target: str, what=EVERYTHING, chunk=None, interval: float | Non
     footprint only); ``max_side`` reduces the copies (0: full resolution). The archive id of the
     project goes into ``doc.meta["gis_archive"]`` unless ``remember`` is False (it is in the result
     anyway: ``identity``, and ``project_changed`` says whether the project has to keep a new one).
-    Returns ``{"target", "kind", "tables": {table: rows}, "rasters": [...], "warnings": [...],
-    "identity", "project_changed"}``."""
+    Returns ``{"target", "kind", "tables": {table: rows}, "contents": {table: key of NAMES}, "rasters": [...],
+    "warnings": [...], "identity", "project_changed"}``."""
     from pyarchinit_photogrammetry.core.crs import epsg_code
 
     progress = progress or (lambda *a: None)
@@ -941,7 +946,9 @@ def archive(doc, target: str, what=EVERYTHING, chunk=None, interval: float | Non
         if remember and changed:
             doc.meta[ID_KEY] = dict(identity)
         layers, raster_list = collect(doc, chunk, what, interval, progress, key=key, notes=warnings)
+        contents = {}  # table -> what it holds (a key of NAMES)
         for layer in layers:
+            contents[f"{prefix}{layer.name}"] = layer.name
             layer.name = f"{prefix}{layer.name}"
         n = max(1, len(layers) + len(raster_list))
         for i, layer in enumerate(layers):
@@ -963,11 +970,12 @@ def archive(doc, target: str, what=EVERYTHING, chunk=None, interval: float | Non
         if kinds:  # also when there are none: the rows of an earlier archive of these products go
             layer = raster_layer(done, key, kinds)
             layer.name = rows_table
+            contents[rows_table] = "raster"
             report[layer.name] = db.write(layer, crs, replace)
     finally:
         db.close()
     progress(1.0, t("archivio scritto", "archive written"))
-    return {"target": str(target), "kind": db.kind, "tables": report,
+    return {"target": str(target), "kind": db.kind, "tables": report, "contents": contents,
             "rasters": [{"kind": r["kind"], "file": str(r["path"]), "table": r.get("table") or "",
                          "resolution": (r.get("copy") or {}).get("resolution")} for r in raster_list],
             "warnings": warnings, "identity": identity, "project_changed": changed}

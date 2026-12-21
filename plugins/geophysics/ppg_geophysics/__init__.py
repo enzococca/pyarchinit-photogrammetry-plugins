@@ -378,9 +378,16 @@ class GeophysicsPlugin(ErtMixin, Plugin):
         grid_id = grid_id or (self.pane.selected_id() if self.pane else None)
         if not grid_id:
             return
-        if chunk.crs == "LOCAL":
-            self._message("warning", t("Il chunk non è georeferenziato: la griglia resterebbe in metri locali.",
-                                       "The chunk is not georeferenced: the grid would stay in local metres."))
+        if chunk.crs == "LOCAL":  # on purpose: a grid is placed in the system of the chunk, and a local chunk has none
+            self._message("warning", t(
+                "La griglia si georeferenzia nel sistema di riferimento del chunk, e questo chunk è in coordinate "
+                "locali: la griglia resterebbe nei suoi metri locali e non si potrebbe sovrapporre all'ortofoto o al "
+                "DEM. Georeferenzia prima il chunk (marker con le coordinate nel pannello Riferimenti, oppure foto "
+                "con il GPS, poi Aggiorna), poi posa la griglia.",
+                "The grid is georeferenced in the coordinate system of the chunk, and this chunk is in local "
+                "coordinates: the grid would stay in its own local metres and could not be laid over the orthophoto "
+                "or the DEM. Georeference the chunk first (markers with coordinates in the Reference pane, or photos "
+                "with GPS, then Update), then place the grid."))
             return
         g = grids_mod.load_grid(chunk, grid_id)
         markers = self._marker_positions(chunk)

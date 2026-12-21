@@ -19,7 +19,7 @@ from pathlib import Path
 
 from pyarchinit_photogrammetry.plugins import Plugin
 
-from .texts import t, warning_text
+from .texts import NAME, t, warning_text
 from .window import WindowPart, copy_legs
 
 __version__ = "0.2.0"
@@ -37,6 +37,11 @@ class FlightPlanPlugin(WindowPart, Plugin):
                    "scatti, tempi e batterie, volo che segue il terreno, i file per i droni")
 
     def __init__(self):
+        # the Plugins menu and the list of plugins in the language of the interface
+        self.title = t(*NAME)
+        self.description = t(self.description, "Flight plans for drone surveys: area, camera, GSD and height, "
+                                               "overlaps, strips, shots, times and batteries, terrain following, "
+                                               "the files for the drones")
         self.context = None
         self.pane = None
         self._window_init()

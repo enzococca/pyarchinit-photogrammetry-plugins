@@ -92,16 +92,17 @@ def do_plate(plugin) -> None:
     from . import outputs, records
 
     chunk, entry, c = plugin._need_campaign()
-    scales = [t("automatica", "automatic")] + [f"1:{n}" for n in outputs.SCALES]
+    # (value, label) pairs, as ParamDialog wants them: 0 is the automatic scale
+    scales = [(0, t("automatica", "automatic"))] + [(int(n), f"1:{n}") for n in outputs.SCALES]
     default = str(records.campaign_folder(chunk, entry["id"], c["id"]))
     v = plugin._ask(t("Tavola della campagna", "Plate of the campaign"),
-                    [Field("scale", t("Scala", "Scale"), scales[0], choices=scales),
+                    [Field("scale", t("Scala", "Scale"), 0, choices=scales),
                      Field("frame", t("Cosa inquadrare", "What to frame"), PLATE_FRAMES[0][0],
                            choices=[(k, t(*words)) for k, words in PLATE_FRAMES]),
                      Field("folder", t("Cartella", "Folder"), default, kind="dir")])
     if v is None:
         return
-    scale = None if v["scale"] == scales[0] else int(str(v["scale"]).split(":")[1])
+    scale = int(v["scale"] or 0) or None
     folder = Path(v["folder"] or default)
     stem = f"{outputs._stem(outputs._context(chunk, c['id']))}_{t('tavola', 'plate')}"
 

@@ -26,9 +26,8 @@ non-manifold vertices and edges MeshLab left, if any. The properties
 MeshLab cannot carry (the confidence of the vertices, any other) come back from the vertex of the
 model each new vertex is nearest to; the colours are MeshLab's, interpolated on new vertices.
 When MeshLab changes nothing (no hole that small, nothing to repair) the model stays as it is and
-no version is added. The new version is named after what MeshLab did (`MeshLab: decimazione a
-200.000 facce (texture conservata)`, stored in Italian as the program's own names), or as you name
-it; the project is saved with it, as the program does after its own processing steps.
+no version is added. The new version is named after what MeshLab did, in the language of the
+interface (`MeshLab: decimation to 200,000 faces (texture kept)`), or as you name it; the project is saved with it, as the program does after its own processing steps.
 
 What the program already does stays the program's: the mesh from the dense cloud or the depth maps
 (Poisson), the cleaning of the model by confidence, detached pieces and stretched triangles, the

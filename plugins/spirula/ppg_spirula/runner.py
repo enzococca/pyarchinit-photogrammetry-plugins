@@ -455,7 +455,8 @@ def mesh(chunk, spirula, formats=("ply",), colour: str = "vertex", texture_size:
     ply = next((p for p in files if p.suffix.lower() == ".ply"), None)
     version = None
     if ply is not None:
-        version = keep_model_version(chunk, ply, f"Mesh dallo splat (Spirula, {run_dir.name})",
+        version = keep_model_version(chunk, ply, t(f"Mesh dallo splat (Spirula, {run_dir.name})",
+                                                    f"Mesh from the splat (Spirula, {run_dir.name})"),
                                      {"source": "spirula", "run": run_dir.name, "colour": colour})
     progress(1.0, f"Mesh: {', '.join(p.name for p in files)}")
     return {"files": files, "version": version, "run_dir": run_dir}

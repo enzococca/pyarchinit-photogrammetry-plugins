@@ -147,10 +147,13 @@ class MasonryPlugin(Plugin):
         except (NotReady, ValueError, RuntimeError) as exc:
             self._message("warning", str(exc))
 
-    def _run(self, title: str, job, done) -> None:
+    def _run(self, title: str, job, done, save: bool = True) -> None:
+        """``job`` in the background, then ``done``. A step that changes the project saves it at its end, as the
+        program's own processing steps do; ``save=False`` for what only writes files or a database (plates,
+        exports, IFC, QGIS, PyArchInit): it never writes the project the user has not asked to save."""
         window = self.context.window
         if window is not None and hasattr(window, "run_task"):
-            window.run_task(title, job, done, refresh=False, save=True)
+            window.run_task(title, job, done, refresh=False, save=save)
         else:
             self.context.run(title, job, done)
 
@@ -1018,7 +1021,7 @@ class MasonryPlugin(Plugin):
                                                           if r["skipped"] else "")))
 
         self._run(t("Salvataggio in PyArchInit", "Saving in PyArchInit"),
-                  lambda _p: usm.save(pa, chunk, rec["id"], entry["id"], accepted), done)
+                  lambda _p: usm.save(pa, chunk, rec["id"], entry["id"], accepted), done, save=False)
 
     # ------------------------------------------------------------------ plates and exports
     def _do_plate(self) -> None:
@@ -1046,7 +1049,7 @@ class MasonryPlugin(Plugin):
 
         self._run(t("Tavola della faccia", "Plate of the face"), lambda _p: outputs.plate(
             chunk, rec["id"], entry["id"], scale=int(v.get("scale") or 0) or None,
-            contours=bool(v.get("contours", True))), done)
+            contours=bool(v.get("contours", True))), done, save=False)
 
     def _do_export_all(self) -> None:
         from PySide6.QtWidgets import QFileDialog
@@ -1064,7 +1067,7 @@ class MasonryPlugin(Plugin):
                   lambda _p: outputs.export_face(chunk, rec["id"], entry["id"], folder),
                   lambda out: self._message("information", t(f"{len(out)} file della faccia «{entry['name']}» in "
                                                              f"{folder}.", f"{len(out)} files of the face "
-                                                             f"«{entry['name']}» in {folder}.")))
+                                                             f"«{entry['name']}» in {folder}.")), save=False)
 
     def _do_ifc(self) -> None:
         from PySide6.QtWidgets import QFileDialog
@@ -1100,7 +1103,7 @@ class MasonryPlugin(Plugin):
                   lambda r: (thickness and self.context.mark_modified()) or self._message("information", t(
                       f"IFC del muro in {r['path']}: spessore {metres(r['thickness'])} ({r['source']}), "
                       f"{r['parts']} USM, {r['relations']} rapporti.", f"Wall IFC in {r['path']}: thickness "
-                      f"{metres(r['thickness'])} ({r['source']}), {r['parts']} USM, {r['relations']} relationships.")))
+                      f"{metres(r['thickness'])} ({r['source']}), {r['parts']} USM, {r['relations']} relationships.")), save=False)
 
     def _export_ifc(self, chunk, path, progress=None):
         """*File > Esporta > Muro (IFC)*: the wall chosen in the pane (else the first); a wall whose thickness is not
@@ -1195,7 +1198,7 @@ class MasonryPlugin(Plugin):
         self._run(t("Apertura in QGIS", "Opening in QGIS"), job,
                   lambda project: self._message("information", t(f"Progetto QGIS della faccia: {project} (coordinate "
                                                                  "della faccia, in metri).", f"QGIS project of the "
-                                                                 f"face: {project} (the face's coordinates, metres).")))
+                                                                 f"face: {project} (the face's coordinates, metres).")), save=False)
 
     # ------------------------------------------------------------------ the workspace
     def _tree_items(self, chunk) -> list:

@@ -32,7 +32,7 @@ from pathlib import Path
 import numpy as np
 
 from . import runner
-from .texts import REPAIR_STEPS, SMOOTHING, italian, length_decimals, number, plural, short, t, title
+from .texts import REPAIR_STEPS, SMOOTHING, length_decimals, number, plural, short, t, title
 
 OPERATIONS = ("decimate", "remesh", "smooth", "close_holes", "repair")
 TEMP_PREFIX = ".mesh-tools-"
@@ -417,20 +417,26 @@ def resolve(op: str, params: dict | None, info: dict) -> tuple[dict, dict]:
 
 
 def version_name(op: str, p: dict, chunk=None) -> str:
-    """The name of the new version of the model (Italian: stored in the project, as the program's)."""
+    """The name of the new version of the model, in the language of the interface (a name already kept in the
+    project stays as it was written)."""
     if op == "decimate":
-        return f"MeshLab: decimazione a {italian(p['target_faces'])} facce" + (" (texture conservata)" if p.get("texture")
-                                                                             else "")
+        faces = number(p["target_faces"])
+        name = t(f"MeshLab: decimazione a {faces} facce", f"MeshLab: decimation to {faces} faces")
+        return name + (t(" (texture conservata)", " (texture kept)") if p.get("texture") else "")
     if op == "remesh":
-        u = unit(chunk, stored=True) if chunk is not None else "m"
-        return f"MeshLab: rimaglia isotropa, lato {short(p['edge_length'], stored=True)} {u}"
+        u = unit(chunk) if chunk is not None else "m"
+        edge = short(p["edge_length"])
+        return t(f"MeshLab: rimaglia isotropa, lato {edge} {u}", f"MeshLab: isotropic remeshing, edge {edge} {u}")
     if op == "smooth":
         steps = int(p["steps"])
-        return f"MeshLab: levigatura {SMOOTHING[p['method']][0]}, {steps} {'passo' if steps == 1 else 'passi'}"
+        method = t(*SMOOTHING[p["method"]])
+        return t(f"MeshLab: levigatura {method}, {steps} {plural(steps, 'passo', 'passi')}",
+                 f"MeshLab: {method} smoothing, {steps} {plural(steps, 'step', 'steps')}")
     if op == "close_holes":
-        return (f"MeshLab: buchi chiusi fino a {italian(int(p['max_hole_edges']))} lati"
-                + ("" if p.get("keep_outline", True) else ", contorno compreso"))
-    return "MeshLab: topologia riparata"
+        edges = number(int(p["max_hole_edges"]))
+        name = t(f"MeshLab: buchi chiusi fino a {edges} lati", f"MeshLab: holes closed up to {edges} edges")
+        return name + ("" if p.get("keep_outline", True) else t(", contorno compreso", ", outline included"))
+    return t("MeshLab: topologia riparata", "MeshLab: topology repaired")
 
 
 def _changed(op: str, step: dict, welded: int) -> bool:

@@ -187,6 +187,16 @@ def test_train_mesh_and_open(tmp_path, fake_spirula):
     assert len(kept) == 1 and kept[0]["name"].startswith("Mesh dallo splat") and out["version"] == kept[0]
     assert versions.version_file(chunk, "model", kept[0]["id"]).exists()
     assert chunk.meta["splat"]["mesh"] == ["spirula/runs/prova/mesh.glb", "spirula/runs/prova/mesh.ply"]
+    # with the English interface a new version is named in English, the one already kept stays as it was
+    from pyarchinit_photogrammetry.gui import i18n
+
+    try:
+        i18n.set_current("en")
+        again = runner.mesh(chunk, fake_spirula, formats=["ply"], colour="vertex")
+    finally:
+        i18n.set_current(None)
+    assert again["version"]["name"] == "Mesh from the splat (Spirula, prova)"
+    assert [v["name"] for v in versions.versions(chunk, "model")].count("Mesh dallo splat (Spirula, prova)") == 1
     runner.open_viewer(fake_spirula, splat)
     import time
 

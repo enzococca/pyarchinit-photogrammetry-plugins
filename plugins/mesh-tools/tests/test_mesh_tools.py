@@ -588,6 +588,8 @@ def test_the_pane_in_the_window(tmp_path, fake):
         w.close()
 
 
+
+
 def test_texts_in_the_language_of_the_interface(tmp_path, fake):
     from pyarchinit_photogrammetry.gui import i18n
 
@@ -601,8 +603,14 @@ def test_texts_in_the_language_of_the_interface(tmp_path, fake):
         rows = dict(model.measure_rows(report["measures"]))
         assert rows["Closed (watertight)"] == "no" and rows["Faces"] == "1,200"
         assert "is not installed" in environment.status_text() or "MeshLab: pymeshlab" in environment.status_text()
+        # a new version is named in the language of the interface (the names already kept stay as they are)
+        assert report["name"] == "MeshLab: decimation to 1,200 faces (texture kept)"
+        assert model.version_name("remesh", {"edge_length": 0.02}) == "MeshLab: isotropic remeshing, edge 0.02 m"
+        assert model.version_name("smooth", {"method": "taubin", "steps": 10}) == "MeshLab: Taubin smoothing, 10 steps"
+        assert model.version_name("smooth", {"method": "hc", "steps": 1}) == "MeshLab: HC Laplacian smoothing, 1 step"
+        assert (model.version_name("close_holes", {"max_hole_edges": 5000, "keep_outline": False})
+                == "MeshLab: holes closed up to 5,000 edges, outline included")
+        assert model.version_name("repair", {}) == "MeshLab: topology repaired"
     finally:
         i18n.set_current(before)
-    # the name of the version is stored in Italian, as data: the project reads the same in both languages
-    assert report["name"] == "MeshLab: decimazione a 1.200 facce (texture conservata)"
     assert model.report_text(report).endswith("→ 1.200 facce; texture conservata")

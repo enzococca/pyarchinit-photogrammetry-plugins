@@ -145,11 +145,18 @@ class GisArchivePlugin(Plugin):
 
 def summary(report: dict) -> str:
     """What was written, in words."""
+    from .archive import NAMES
+
+    def name(key):
+        return t(*NAMES[key]) if key in NAMES else key
+
     lines = [t(f"Archivio {report['kind']}: {report['target']}", f"{report['kind']} archive: {report['target']}")]
+    contents = report.get("contents") or {}
     for table, rows in report["tables"].items():
-        lines.append(f"  {table}: {rows} " + t("righe", "rows"))
+        what = f" ({name(contents[table])})" if table in contents else ""  # the table's name is stored: kept as is
+        lines.append(f"  {table}: {rows} " + t("righe", "rows") + what)
     for r in report["rasters"]:
         where = (t("tabella ", "table ") + r["table"]) if r["table"] else t("solo riferimento", "reference only")
-        lines.append(f"  {r['kind']}: {where}")
+        lines.append(f"  {name(r['kind'])}: {where}")
     lines += [t("Attenzione: ", "Note: ") + w for w in report["warnings"]]
     return "\n".join(lines)

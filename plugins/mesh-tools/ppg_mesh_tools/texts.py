@@ -1,8 +1,8 @@
 """Texts of the plugin in the language of the interface, and the numbers as Italian writes them.
 
-The names of the versions of the model are stored in the project in Italian (they are data, as
-the names the program gives to its own versions); everything the pane, the dialogs and the
-messages show follows the language of the interface. The program's catalogue of English texts
+Everything the pane, the dialogs and the messages show follows the language of the interface, and
+so does the name of a new version of the model (a name already kept in the project stays as it was
+written). The program's catalogue of English texts
 belongs to the program, so the plugin keeps its own small Italian-English pairs, ``t(it, en)``.
 """
 from __future__ import annotations

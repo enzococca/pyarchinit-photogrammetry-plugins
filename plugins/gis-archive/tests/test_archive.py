@@ -503,3 +503,27 @@ def test_drawings_kept_with_elevations_stay_out(tmp_path):
     assert next(w for w in report["warnings"] if "prospetti" in w).startswith("1 disegno fatto")
     report = arc.archive(doc, str(tmp_path / "marker.gpkg"), what=["marker"])
     assert not [w for w in report["warnings"] if "prospetti" in w]
+
+
+def test_the_summary_in_the_language_of_the_interface(tmp_path):
+    """With the English interface the result reads in English: the tables keep their stored names (a schema), each
+    with what it holds in words, and the rasters are named in English."""
+    from pyarchinit_photogrammetry.gui import i18n
+
+    from ppg_gis_archive import summary
+
+    doc = _project(tmp_path)
+    before = i18n.current()
+    try:
+        i18n.set_current("en")
+        text = summary(arc.archive(doc, str(tmp_path / "archivio.gpkg"), interval=0.5))
+    finally:
+        i18n.set_current(before)
+    assert text.startswith("GeoPackage archive: ")
+    assert "  ppg_quote: 2 rows (Spot heights)" in text and "  ppg_pietre: 2 rows (Stones)" in text
+    assert "  ppg_raster: 2 rows (Raster footprints)" in text
+    assert "  Orthomosaic: table PPG_ORTOFOTO_SCAVO_CHUNK_1" in text and "  DEM: table PPG_DEM_SCAVO_CHUNK_1" in text
+    for italian in ("righe", "tabella", "ortofoto:", "Quote", "Pietre", "Archivio"):
+        assert italian not in text
+    text = summary(arc.archive(doc, str(tmp_path / "archivio.gpkg"), interval=0.5))  # Italian as before
+    assert "  ppg_quote: 2 righe (Quote)" in text and "  Ortofoto: tabella PPG_ORTOFOTO_SCAVO_CHUNK_1" in text
