@@ -20,7 +20,7 @@ there. The steps (from the trial on a KH-4B pair, after the KH-9 recipe of the A
 8. ``site_final``: the box mapprojected at 2 m with the aligned cameras (with cameras still off, the edge of the
    box fell outside the stereo overlap and made a blunder), ``asp_mgm`` stereo, a last small alignment, DEMs at 5
    and 10 m, the orthophoto of the forward frame at 2 m on the CORONA DEM;
-9. ``distortion`` (on by default): the cameras as CSM linescan cameras cropped to the box, ``dem2gcp`` (ground control
+9. ``distortion`` (off by default): the cameras as CSM linescan cameras cropped to the box, ``dem2gcp`` (ground control
    from the hillshades of the CORONA and the reference DEMs) and ``jitter_solve`` (a pose every 300 lines), stereo
    again, its DEMs and orthophoto: removes the bands of the film distortion near the control;
 10. ``check``: the hold-out check, four ways: aligned (and corrected) with the reference of one half of the box only,
@@ -64,7 +64,7 @@ class ChainError(RuntimeError):
 
 def default_config() -> dict:
     return {"forward": None, "aft": None, "forward_corners": None, "aft_corners": None, "box": None,
-            "reference": {"kind": "copernicus"}, "distortion": True, "pitch": None, "focal": 0.6096,
+            "reference": {"kind": "copernicus"}, "distortion": False, "pitch": None, "focal": 0.6096,
             "mission": "", "date": None, "system": "", "label": ""}
 
 

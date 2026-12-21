@@ -450,8 +450,8 @@ class CoronaPlugin(Plugin):
         r.add_argument("--reference", help="a DEM of your own (GeoTIFF) for the box; default Copernicus GLO-30")
         r.add_argument("--datum", default="egm2008", choices=("egm2008", "egm96", "ellipsoid"),
                        help="the heights of --reference")
-        r.add_argument("--distortion", action=argparse.BooleanOptionalAction, default=True,
-                       help="correct the film distortion (jitter_solve; on by default)")
+        r.add_argument("--distortion", action=argparse.BooleanOptionalAction, default=False,
+                       help="correct the film distortion (jitter_solve; experimental, off by default)")
         r.add_argument("--date", help="the date of the photographs (YYYY-MM-DD, from the USGS metadata)")
         r.add_argument("--work", help="a folder for the work files (default: inside the project)")
         r.add_argument("--chunk", help="the label of the chunk (default: the active one)")

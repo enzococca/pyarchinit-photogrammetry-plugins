@@ -35,10 +35,10 @@ accuratezza è misurata, mai presunta.
    * La focale e il moto del film rifiniti, con le quote del riferimento.
    * Il riquadro a piena risoluzione: un primo passaggio a 4 m con un margine, poi le camere allineate e un
      passaggio finale a 2 m.
-   * Attiva di base: la correzione della deformazione del film (camere CSM linescan, `jitter_solve` con punti di
+   * Sperimentale, spenta di base (`--distortion`): la correzione della deformazione del film (camere CSM linescan, `jitter_solve` con punti di
      controllo ricavati dal DEM di riferimento). Con la sua verifica richiede circa 35 minuti in più su un riquadro
      di 8 km. I DEM e l'ortofoto corretti sono consegnati solo se migliorano la metà del riquadro tenuta fuori dal
-     controllo; altrimenti entrambe le cifre vanno nella nota. `--no-distortion` la spegne.
+     controllo; altrimenti entrambe le cifre vanno nella nota.
 
    Ogni strumento scrive il suo log in `logs/` (`NN-strumento.log`, con il comando).
 6. **Prodotti.** In `<cartella del chunk>/corona/<run>/products/`, tutti con quote sul geoide EGM2008:

@@ -129,10 +129,10 @@ def test_the_command_from_the_scans_to_the_products(tmp_path, fake, scans_pair, 
     assert not fake.commands
     capsys.readouterr()
     assert plugin.command("run", str(doc_path), "--forward", str(scans_pair[0]), "--aft", str(scans_pair[1]),
-                          "--centre", "11.2", "20.35", "--size", "8", "--date", "1967-05-20") == 0
+                          "--centre", "11.2", "20.35", "--size", "8", "--date", "1967-05-20", "--distortion") == 0
     out = json.loads(capsys.readouterr().out)
     assert out["id"] == "run-1" and out["label"] == "DS1117 KH-4B 1967-05-20"
-    assert fake.calls("jitter_solve")  # the correction of the film distortion is on by default
+    assert fake.calls("jitter_solve")  # the correction of the film distortion, asked for
     assert out["accuracy"]["fitted_nmad"] == pytest.approx(fake.corrected_noise, rel=0.1)
     assert "NMAD" in out["note"] and "1967-05-20" in out["note"] and "experimental for KH-4B" in out["note"]
     doc = ppg.Document.open(doc_path)
@@ -175,7 +175,7 @@ def test_a_stopped_run_goes_on(tmp_path, fake, scans_pair, doc_path, capsys):
     plugin = _plugin(tmp_path)
     fake.fail = {"pc_align": "ERROR: too few points"}
     args = ["run", str(doc_path), "--forward", str(scans_pair[0]), "--aft", str(scans_pair[1]), "--centre", "11.2",
-            "20.35", "--work", str(tmp_path / "elsewhere"), "--no-distortion"]
+            "20.35", "--work", str(tmp_path / "elsewhere")]
     with pytest.raises(asp.ToolError):
         plugin.command(*args)
     fake.fail = {}
@@ -183,7 +183,7 @@ def test_a_stopped_run_goes_on(tmp_path, fake, scans_pair, doc_path, capsys):
     out = json.loads(capsys.readouterr().out)
     assert out["id"] == "run-1" and out["products"]["dem10"] == "corona/run-1/products/corona_dem10.tif"
     assert (tmp_path / "elsewhere").is_dir()
-    assert not fake.calls("jitter_solve")  # --no-distortion kept by the resumed run
+    assert not fake.calls("jitter_solve")  # off by default, and still off in the resumed run
 
 
 def _run_args(doc_path, scans_pair, *more):
@@ -275,7 +275,7 @@ def test_the_pane(tmp_path):
     _app = QApplication.instance() or QApplication([])
     p = CoronaPane()
     assert all(s == TODO for s in p.states.values())
-    assert p.distortion() is True  # on by default, the box can turn it off
+    assert p.distortion() is False  # off by default, the box can turn it on
     p.set_asp("Ames Stereo Pipeline 3.8.0", "/opt/asp/bin", can_install=False, ready=True)
     assert p.states["asp"] == DONE and p.install_button.isHidden()
     f = synth.write_nitf(tmp_path / "DS1117-9999DF501.ntf", synth.FWD_CORNERS, width=320, height=32)

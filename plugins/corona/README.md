@@ -33,10 +33,10 @@ and its accuracy is measured, never assumed.
    * The focal length and the film motion refined, with the heights of the reference.
    * The box at full resolution: a first pass at 4 m with a margin, then the cameras aligned and a final pass
      at 2 m.
-   * On by default: correct the film distortion (CSM linescan cameras, `jitter_solve` with control points made
+   * Experimental, off by default (`--distortion`): correct the film distortion (CSM linescan cameras, `jitter_solve` with control points made
      from the reference DEM). With its check it takes about 35 minutes more on an 8 km box. The corrected DEMs
      and orthophoto are delivered only when they improve the half of the box left out of the control; otherwise
-     both figures go into the note. `--no-distortion` turns it off.
+     both figures go into the note.
 
    Each tool writes its log in `logs/` (`NN-tool.log`, with the command).
 6. **Products.** In `<chunk data>/corona/<run>/products/`, all with heights above the EGM2008 geoid:

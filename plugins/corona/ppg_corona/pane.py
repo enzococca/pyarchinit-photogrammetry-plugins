@@ -154,12 +154,13 @@ class CoronaPane(QWidget):
         # 5. process
         g = self._group("process", lay)
         form = QFormLayout(g)
-        self.distortion_check = QCheckBox(t("Correggi la deformazione del film", "Correct the film distortion"))
+        self.distortion_check = QCheckBox(t("Correggi la deformazione del film (sperimentale)",
+                                             "Correct the film distortion (experimental)"))
         self.distortion_check.setToolTip(t("jitter_solve con punti dal DEM di riferimento: tolte le ondulazioni del "
                                            "film; tenuta solo se migliora la metà del riquadro non usata (circa +35 min)",
                                            "jitter_solve with points from the reference DEM: the waves of the film "
                                            "go; kept only when it improves the half of the box left out (about +35 min)"))
-        self.distortion_check.setChecked(True)
+        self.distortion_check.setChecked(False)
         form.addRow(self.distortion_check)
         self.date_edit = QLineEdit()
         self.date_edit.setPlaceholderText(t("AAAA-MM-GG (dai metadati USGS)", "YYYY-MM-DD (from the USGS metadata)"))
