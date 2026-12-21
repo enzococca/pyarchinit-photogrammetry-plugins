@@ -19,6 +19,7 @@ from .camera import Camera, camera
 from .geometry import LatLon, centroid, densify, distance, simplify
 from .route import Route, grid, ring
 from . import specials as _specials
+from .texts import t
 
 # Farther than this from the flight a takeoff point is not a takeoff: it was left there by another plan.
 FAR_TAKEOFF_M = 2000.0
@@ -277,7 +278,7 @@ def plan_legs(piano: dict, specials: bool = True) -> list[PlanLeg]:
         legs = p.legs(minutes)
         for leg in legs:
             name = f"{base}-{k + 1}-{slug(p.name)}" if len(on) > 1 else base
-            file_name = name if len(legs) == 1 else f"{name}-tratta{leg.number}"
+            file_name = name if len(legs) == 1 else f"{name}-{t('tratta', 'leg')}{leg.number}"
             key = f"{i}-{leg.number}"
             d = takeoffs.get(key)
             takeoff = (float(d[0]), float(d[1])) if d else general
