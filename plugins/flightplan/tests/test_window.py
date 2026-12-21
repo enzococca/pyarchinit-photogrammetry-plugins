@@ -702,3 +702,20 @@ def test_no_plan_layers_on_an_elevation(gui):
         assert plugin._shown_elevation() is None
     finally:
         plugin.context = real
+
+
+def test_the_menu_title_in_the_language_of_the_interface():
+    """The Plugins menu names the plugin in the language of the interface (it was "Piani di volo" in English)."""
+    from pyarchinit_photogrammetry.gui import i18n
+
+    from ppg_flightplan import FlightPlanPlugin
+
+    before = i18n.current()
+    try:
+        i18n.set_current("en")
+        plugin = FlightPlanPlugin()
+        assert plugin.title == "Flight plans" and plugin.description.startswith("Flight plans for drone surveys")
+        i18n.set_current("it")
+        assert FlightPlanPlugin().title == "Piani di volo"
+    finally:
+        i18n.set_current(before)
