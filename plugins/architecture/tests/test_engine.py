@@ -263,3 +263,18 @@ def test_no_wall_face_measures_from_the_deepest_point_and_says_so():
     area = abs(engine.polygon_area(np.column_stack([CORNICE[:, 0], CORNICE[:, 1]])))
     assert cut["front_area"] == pytest.approx(area, rel=1e-6)
     assert abs(engine.polygon_area(cut["section"])) == pytest.approx(area + 0.05 * 0.25, rel=1e-6)
+
+
+def test_a_dense_part_is_thinned_to_a_budget_of_faces_and_keeps_its_profile():
+    mesh, base, d = column_mesh(segments=600, rings=300, tilt_deg=0.0)  # 360 000 faces
+    v, f = engine.thin_mesh(mesh.vertices, mesh.faces, 40000)
+    assert 1000 < len(f) <= 40000
+    assert len(v) == len(np.unique(f))  # no vertex left without a face
+    assert np.all(v.min(axis=0) >= mesh.vertices.min(axis=0) - 1e-9)
+    assert np.all(v.max(axis=0) <= mesh.vertices.max(axis=0) + 1e-9)
+    p, dd, rms = engine.column_axis(v, f)
+    meas = engine.column_profile(v, f, p, dd, rms=rms)
+    assert abs(np.median(meas.radii) - np.median(column_radius(meas.heights))) < 0.003
+    # a part within the budget is left as it is
+    same_v, same_f = engine.thin_mesh(mesh.vertices, mesh.faces, len(mesh.faces))
+    assert len(same_f) == len(mesh.faces) and np.array_equal(same_v, mesh.vertices)

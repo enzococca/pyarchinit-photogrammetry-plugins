@@ -80,6 +80,36 @@ def select_faces(vertices, faces, polygon=None, zmin=None, zmax=None, box=None):
     return v[used], renum[f[keep]]
 
 
+def thin_mesh(vertices, faces, max_faces: int):
+    """The mesh with ``max_faces`` faces at most, by vertex clustering: the vertices in a cell of a regular grid
+    become their mean, the faces left with two corners in a cell (and the repeated ones) go. The cell grows from
+    the size that would give about ``max_faces`` faces until the budget holds. A mesh within the budget is returned
+    as it is. Returns ``(vertices, faces)``; every vertex returned belongs to a face."""
+    v = np.asarray(vertices, np.float64)
+    f = np.asarray(faces, np.int64)
+    if len(f) <= max_faces or not len(f):
+        return v, f
+    lo = v.min(axis=0)
+    cell = mesh_resolution(v, f) * np.sqrt(len(f) / float(max_faces))
+    for _ in range(40):
+        key = np.floor((v - lo) / cell).astype(np.int64)
+        _u, cluster = np.unique(key, axis=0, return_inverse=True)
+        cluster = cluster.ravel()
+        nf = cluster[f]
+        nf = nf[(nf[:, 0] != nf[:, 1]) & (nf[:, 1] != nf[:, 2]) & (nf[:, 0] != nf[:, 2])]
+        first = np.unique(np.sort(nf, axis=1), axis=0, return_index=True)[1]
+        nf = nf[np.sort(first)]  # the orientation of each face kept
+        if len(nf) <= max_faces:
+            break
+        cell *= 1.25
+    count = np.bincount(cluster)
+    centre = np.column_stack([np.bincount(cluster, weights=v[:, k]) for k in range(3)]) / count[:, None]
+    used = np.unique(nf)
+    renum = -np.ones(len(centre), np.int64)
+    renum[used] = np.arange(len(used))
+    return centre[used], renum[nf]
+
+
 def points_in_polygon(xy, polygon) -> np.ndarray:
     """Which plan points are inside ``polygon`` ((N, 2) vertices or a shapely polygon)."""
     import shapely
