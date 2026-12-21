@@ -265,6 +265,18 @@ def test_no_wall_face_measures_from_the_deepest_point_and_says_so():
     assert abs(engine.polygon_area(cut["section"])) == pytest.approx(area + 0.05 * 0.25, rel=1e-6)
 
 
+def test_the_axis_from_the_normals_of_a_thinned_part_refined_on_the_whole_part():
+    """``normals``: a lighter mesh of the same part for the costly first guess; the refinement and the choice of
+    the start on the part itself: the same axis as the whole part's own search."""
+    mesh, base, d = column_mesh(segments=400, rings=150, tilt_deg=6.0)
+    tv, tf = engine.thin_mesh(mesh.vertices, mesh.faces, 20000)
+    p, dd, rms = engine.column_axis(mesh.vertices, mesh.faces, normals=(tv, tf))
+    p0, d0, rms0 = engine.column_axis(mesh.vertices, mesh.faces)
+    assert np.degrees(np.arccos(min(1.0, abs(float(dd @ d))))) < 0.2
+    assert np.degrees(np.arccos(min(1.0, abs(float(dd @ d0))))) < 0.2
+    assert rms == pytest.approx(rms0, abs=1e-4)
+
+
 def test_a_dense_part_is_thinned_to_a_budget_of_faces_and_keeps_its_profile():
     mesh, base, d = column_mesh(segments=600, rings=300, tilt_deg=0.0)  # 360 000 faces
     v, f = engine.thin_mesh(mesh.vertices, mesh.faces, 40000)

@@ -244,9 +244,11 @@ def refine_axis(vertices, point, direction, slices: int = 24, iterations: int = 
     return p, d, rms_all
 
 
-def column_axis(vertices, faces, initial=None):
+def column_axis(vertices, faces, initial=None, normals=None):
     """The axis of a column part: ``(point, direction, rms)``. ``initial`` ``(point, direction)`` skips the
-    search (the axis of another element: "same axis as element X"). Two starts, each refined on the circles of
+    search (the axis of another element: "same axis as element X"). ``normals`` ``(vertices, faces)``: a lighter
+    mesh of the same part (:func:`thin_mesh`) for the costly guess from the normals; the starts are refined and
+    compared on the part itself. Two starts, each refined on the circles of
     its slices: the axis the pottery finds from the normals (any direction: a fallen shaft) and the vertical through
     the middle of the part (a standing column, whose normals the fins of a photogrammetric mesh may spoil); the one
     whose slices are rounder wins. The direction points up (positive z) unless the shaft lies flat."""
@@ -260,7 +262,8 @@ def column_axis(vertices, faces, initial=None):
 
             from pyarchinit_photogrammetry.archaeo.pottery import estimate_axis
 
-            ax = estimate_axis(trimesh.Trimesh(v, faces, process=False))
+            nv, nf = (v, faces) if normals is None else normals
+            ax = estimate_axis(trimesh.Trimesh(np.asarray(nv, np.float64), nf, process=False))
             starts.append((ax.point, ax.direction))
         except (ImportError, ValueError):  # the program without its pottery, or too flat for the normals
             pass
