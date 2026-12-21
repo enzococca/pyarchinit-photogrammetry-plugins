@@ -34,10 +34,13 @@ from .texts import t
 KEY = "architecture"
 FOLDER = "architecture"
 TOLERANCE = 0.0005  # of the STL: half a millimetre
-# the faces of the region of a column measured at most: a denser region (a model of millions of faces) is thinned to
-# this by vertex clustering first, so the axis, the profile, the solid and the fit cost what a model of this size
-# does, not what the whole model would (a column on a 7 M face model ran for over 20 minutes; 14 s on 400 000 faces)
-REGION_FACES = 400_000
+# the faces of the region of a column above which the guess of its axis from the normals, the costly step, is made
+# on the region thinned to this by vertex clustering; the axis is refined, the profile measured and the fit made on
+# the region itself. Not lower: on a real tower of 2.3 M faces a guess from 400 000 thinned faces found another axis
+# (slices twice less round, a profile through the axis), while the whole region's search takes 15 s (42 s and 4 GB on
+# a whole model of 7 M faces). A thinned guess that leads to a profile the column cannot have is dropped for the
+# region's own search, as without thinning
+REGION_FACES = 8_000_000
 COLOURS = ((0.85, 0.55, 0.25), (0.35, 0.6, 0.85), (0.55, 0.75, 0.35), (0.8, 0.4, 0.55), (0.6, 0.5, 0.8),
            (0.9, 0.75, 0.3))
 WORKER = None  # (python, script) of another worker for the tests; None: the environment's
@@ -357,9 +360,10 @@ def column(chunk, polygon=None, zmin=None, zmax=None, box=None, knots: int = 12,
         raise NotReady(t("Nella zona scelta il modello ha troppo poche facce per una colonna.",
                          "The model has too few faces in the chosen region for a column."))
     region_faces = len(sf)
-    if region_faces > REGION_FACES:
+    lighter = None
+    if region_faces > REGION_FACES and not same_axis:
         progress(0.06, t("Sfoltimento della zona", "Thinning the region"))
-        sv, sf = engine.thin_mesh(sv, sf, REGION_FACES)
+        lighter = engine.thin_mesh(sv, sf, REGION_FACES)
     progress(0.1, t("Asse della colonna", "Axis of the column"))
     initial = None
     if same_axis:
@@ -372,22 +376,43 @@ def column(chunk, polygon=None, zmin=None, zmax=None, box=None, knots: int = 12,
         d = engine.unit(d)
         rms = float(other["params"].get("axis_rms") or 0.0)
     else:
-        p, d, rms = engine.column_axis(sv, sf)
+        p, d, rms = engine.column_axis(sv, sf, normals=lighter)
+
+    def measure(p, d, rms):
+        meas = engine.column_profile(sv, sf, p, d, rms=rms)
+        part = {"profile": _profile_of(meas),
+                "axis": {"point": meas.point.tolist(), "direction": meas.direction.tolist()}}  # export frame, base
+        _column_params(part, knots, as_measured, meas.point + o, meas.direction, rms, meas.height)
+        return part
+
     progress(0.35, t("Profilo misurato", "Measured profile"))
-    meas = engine.column_profile(sv, sf, p, d, rms=rms)
+    try:
+        part = measure(p, d, rms)
+    except ValueError:  # a profile the column cannot have (through the axis, too few points)
+        if lighter is None:
+            raise
+        # the guess from the thinned region found another axis: the region's own search, as without thinning
+        lighter = None
+        progress(0.36, t("Asse della colonna (tutta la zona)", "Axis of the column (the whole region)"))
+        p, d, rms = engine.column_axis(sv, sf)
+        progress(0.4, t("Profilo misurato", "Measured profile"))
+        part = measure(p, d, rms)
     e = _base_entry(chunk, "column", name, notes, (_rebuild or {}).get("id"))
     e["source"] = {"chunk": chunk.label, "polygon": None if polygon is None else np.asarray(polygon)[:, :2].tolist(),
                    "zmin": zmin, "zmax": zmax, "box": None if box is None else list(map(float, box)),
-                   "same_axis": same_axis, "faces": int(region_faces), "faces_used": int(len(sf))}
-    e["profile"] = {"heights": meas.heights.tolist(), "radii": meas.radii.tolist(), "spread": meas.spread.tolist(),
-                    "step": meas.step}
-    e["axis"] = {"point": (meas.point).tolist(), "direction": meas.direction.tolist()}  # export frame, base point
-    _column_params(e, knots, as_measured, meas.point + o, meas.direction, rms, meas.height)
+                   "same_axis": same_axis, "faces": int(region_faces),
+                   "faces_used": int(len(sf) if lighter is None else len(lighter[1]))}
+    e.update(part)
     if _rebuild:
         if _rebuild.get("knot_radii") is not None and len(_rebuild["knot_radii"]) == len(e["params"]["knot_heights"]):
             _set_knot_radii(e, _rebuild["knot_radii"])
         _edited(e, *(_rebuild.get("edited") or []))
     return _new_element(chunk, e, lambda: _finish_column(chunk, e, sv, progress))
+
+
+def _profile_of(meas) -> dict:
+    return {"heights": meas.heights.tolist(), "radii": meas.radii.tolist(), "spread": meas.spread.tolist(),
+            "step": meas.step}
 
 
 def _column_params(e, knots, as_measured, base_world, direction, rms, height) -> None:
@@ -508,9 +533,7 @@ def _column_points(chunk, e, v, f):
     lbox = None if box is None else np.r_[np.asarray(box[:3]) - o, np.asarray(box[3:]) - o]
     sv, sf = engine.select_faces(v, f, poly, None if src.get("zmin") is None else src["zmin"] - o[2],
                                  None if src.get("zmax") is None else src["zmax"] - o[2], lbox)
-    if len(sf) > REGION_FACES:
-        sv, _sf = engine.thin_mesh(sv, sf, REGION_FACES)
-    return sv
+    return sv  # the region itself, as the column was fitted when it was made
 
 
 # ====================================================================== moulding

@@ -77,6 +77,40 @@ def test_cancelling_kills_the_worker_and_leaves_nothing(tmp_path, fake):
     _nothing_left(tmp_path)
 
 
+def test_the_result_returns_at_once_while_the_worker_or_a_child_keeps_the_output_open(tmp_path, fake, monkeypatch):
+    """The result is in: the runner stops reading. A worker that lingers after its result (OpenCascade tearing down)
+    is stopped; a child of the worker that inherited its output and lives on does not hold the runner either."""
+    import os
+    import signal
+
+    fake("linger")  # the worker sleeps 60 s after its result, its output open
+    t0 = time.monotonic()
+    result = runner.run(_job(tmp_path), tmp_path / "work", python=Path(sys.executable), script=FAKE)
+    assert time.monotonic() - t0 < 15 and result["valid"] and (tmp_path / "solid" / "solid.stl").exists()
+    pid_file = tmp_path / "child.pid"
+    monkeypatch.setenv("PPG_ARCHITECTURE_FAKE_PID", str(pid_file))
+    fake("orphan")  # the worker leaves a child with its output and exits
+    out = tmp_path / "again"
+    job = dict(_job(tmp_path), output=str(out))
+    t0 = time.monotonic()
+    try:
+        result = runner.run(job, tmp_path / "work2", python=Path(sys.executable), script=FAKE)
+        assert time.monotonic() - t0 < 15 and result["valid"] and (out / "solid.stl").exists()
+        os.kill(int(pid_file.read_text()), signal.SIGKILL)
+        fake("fail-orphan")  # no result: the failure is told once the worker has gone, the child still there
+        t0 = time.monotonic()
+        with pytest.raises(runner.WorkerError, match="non è valido|not valid"):
+            runner.run(dict(job, output=str(tmp_path / "third")), tmp_path / "work3", python=Path(sys.executable),
+                       script=FAKE)
+        assert time.monotonic() - t0 < 15
+    finally:
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text()), signal.SIGKILL)
+            except (OSError, ValueError):
+                pass
+
+
 def test_where_cadquery_may_run():
     assert environment.unsupported("win32", "ARM64") and "Windows su ARM" in environment.unsupported("win32", "ARM64")
     assert environment.unsupported("darwin", "arm64") is None

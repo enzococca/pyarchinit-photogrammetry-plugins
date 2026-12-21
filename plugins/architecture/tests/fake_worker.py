@@ -8,7 +8,8 @@ The STEP it writes is a text that says it is fake; the STL is the engine's mesh 
 a mitred sweep, an extruded outline), placed as CadQuery places it. ``PPG_ARCHITECTURE_FAKE`` changes what it does:
 ``fail`` (the solid is "not valid"), ``crash`` (the process dies as on a segmentation fault after writing the STEP:
 the partial folder stays behind), ``sleep`` (a long OpenCascade operation: for cancelling), ``noise`` (lines of
-OpenCascade among the messages).
+OpenCascade among the messages), ``linger`` (alive 60 s after its result, its output open), ``orphan`` (exits after
+leaving a child that holds its output for 60 s; the child's pid in the file ``PPG_ARCHITECTURE_FAKE_PID``; ``fail-orphan`` after a failure).
 """
 from __future__ import annotations
 
@@ -47,10 +48,10 @@ class Shape:
         self.mesh = mesh
 
     def isValid(self):
-        return MODE != "fail" and self.mesh.is_watertight
+        return not MODE.startswith("fail") and self.mesh.is_watertight
 
     def Volume(self):
-        return float(abs(self.mesh.volume)) if MODE != "fail" else 0.0
+        return float(abs(self.mesh.volume)) if not MODE.startswith("fail") else 0.0
 
     def Area(self):
         return float(self.mesh.area)
@@ -123,4 +124,13 @@ sys.modules["cadquery"] = FakeCadQuery  # "import cadquery as cq" inside the wor
 if __name__ == "__main__":
     if MODE == "noise":
         print("BRep_API: command not done (a line of OpenCascade)", flush=True)
-    sys.exit(worker.main(sys.argv[1:]))
+    code = worker.main(sys.argv[1:])
+    sys.stdout.flush()
+    if MODE == "linger":
+        time.sleep(60)
+    elif MODE.endswith("orphan"):
+        import subprocess
+
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], close_fds=False)
+        Path(os.environ["PPG_ARCHITECTURE_FAKE_PID"]).write_text(str(child.pid))
+    sys.exit(code)

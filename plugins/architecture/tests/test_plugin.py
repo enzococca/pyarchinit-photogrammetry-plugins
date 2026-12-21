@@ -172,9 +172,8 @@ def test_elements_from_a_model_in_utm_with_a_rotated_scaled_transform(tmp_path, 
     assert not set(FORBIDDEN) & set(sys.modules)
 
 
-def test_a_column_works_on_its_region_only_and_thins_a_dense_one(tmp_path, fake, monkeypatch):
-    """A model far larger than the column (here a dense ground all around it): what is measured and fitted is the
-    region drawn, thinned to a budget of faces when it is denser than that, never the whole model."""
+def _dense_project(tmp_path: Path):
+    """A column of 120 000 faces on a dense ground (318 402 faces) that reaches far beyond its region."""
     import trimesh
 
     from pyarchinit_photogrammetry.core.geometry import compose_similarity
@@ -199,8 +198,16 @@ def test_a_column_works_on_its_region_only_and_thins_a_dense_one(tmp_path, fake,
     ch._set_product("model", path)
     ch.meta["metric"] = True
     doc.save()
+    return doc, ch
+
+
+def test_a_column_works_on_its_region_only_and_thins_a_dense_one(tmp_path, fake, monkeypatch):
+    """A model far larger than the column (here a dense ground all around it): what is measured and fitted is the
+    region drawn, never the whole model; a region denser than the budget is thinned for the costly first guess of
+    the axis (the normals), while the axis is refined, the profile measured and the fit made on the region itself."""
+    doc, ch = _dense_project(tmp_path)
     seen = {}
-    profile, fit = engine.column_profile, elements.measure_fit
+    profile, fit, guess = engine.column_profile, elements.measure_fit, engine.column_axis
 
     def spy_profile(v, f, *args, **kwargs):
         seen["profile"] = (np.asarray(v).copy(), len(f))
@@ -210,17 +217,50 @@ def test_a_column_works_on_its_region_only_and_thins_a_dense_one(tmp_path, fake,
         seen["fit"] = np.asarray(points).copy()
         return fit(chunk, e, points)
 
+    def spy_axis(v, f, *args, **kwargs):
+        lighter = kwargs.get("normals")
+        seen["axis"] = (len(f), None if lighter is None else len(lighter[1]))
+        return guess(v, f, *args, **kwargs)
+
     monkeypatch.setattr(engine, "column_profile", spy_profile)
+    monkeypatch.setattr(engine, "column_axis", spy_axis)
     monkeypatch.setattr(elements, "measure_fit", spy_fit)
     monkeypatch.setattr(elements, "REGION_FACES", 30000)
     poly = _square(COLUMN_AT, 0.6)
     c = elements.column(ch, polygon=poly, zmin=COLUMN_AT[2] - 0.1, knots=12, name="Colonna")
     o = elements.origin(ch)
     v, faces = seen["profile"]
-    assert faces <= 30000  # thinned: the region had 120 000 faces
+    assert faces == 120000  # the profile on the whole region
+    assert seen["axis"][0] == 120000 and 1000 < seen["axis"][1] <= 30000  # the normals on the thinned one
     assert engine.points_in_polygon(v[:, :2] + o[:2], poly).all()  # nothing of the ground beyond it
     assert len(seen["fit"]) and engine.points_in_polygon(seen["fit"][:, :2] + o[:2], poly).all()
-    assert c["source"]["faces"] == 120000 and c["source"]["faces_used"] == faces
+    assert c["source"]["faces"] == 120000 and c["source"]["faces_used"] == seen["axis"][1]
+    assert abs(c["params"]["radius_base"] - column_radius(0.0)) < 0.003
+    assert abs(c["params"]["height"] - HEIGHT) < 0.005
+
+
+def test_thinning_never_makes_a_column_fail_that_the_whole_region_measures(tmp_path, fake, monkeypatch):
+    """The axis guessed from the thinned region may be another one (a real tower: nearly horizontal, the profile
+    through the axis): the column is then measured again with the whole region's own search, as without thinning."""
+    doc, ch = _dense_project(tmp_path)
+    calls = []
+    guess, curve = engine.column_axis, engine.profile_curve
+
+    def spy_axis(v, f, *args, **kwargs):
+        calls.append(kwargs.get("normals") is not None)
+        return guess(v, f, *args, **kwargs)
+
+    def failing_once(*args, **kwargs):
+        if len(calls) == 1:  # the axis from the thinned region: the failure of the real case
+            raise ValueError("the profile through the knots goes through the axis: a radius is zero or negative")
+        return curve(*args, **kwargs)
+
+    monkeypatch.setattr(engine, "column_axis", spy_axis)
+    monkeypatch.setattr(engine, "profile_curve", failing_once)
+    monkeypatch.setattr(elements, "REGION_FACES", 30000)
+    c = elements.column(ch, polygon=_square(COLUMN_AT, 0.6), zmin=COLUMN_AT[2] - 0.1, knots=12, name="Colonna")
+    assert calls == [True, False]  # thinned first, then the whole region's search
+    assert c["source"]["faces"] == 120000 and c["source"]["faces_used"] == 120000
     assert abs(c["params"]["radius_base"] - column_radius(0.0)) < 0.003
     assert abs(c["params"]["height"] - HEIGHT) < 0.005
 

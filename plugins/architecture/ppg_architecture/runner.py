@@ -8,6 +8,10 @@ without the variables of the program's Python.
 A run that does not finish leaves nothing: the worker writes in ``<output>.partial`` and renames the folder at the
 end; after a failure or a cancel the runner removes both the partial folder and an output folder the worker may have
 renamed just before it was stopped.
+
+Reading stops when the result has arrived (the worker renames its folder before it says so) or when the process has
+gone: a worker that lingers after its result is stopped after a short wait, and a child of it that inherited its
+output and lives on cannot hold the runner (the end of the output is not waited for past a short grace).
 """
 from __future__ import annotations
 
@@ -16,6 +20,7 @@ import queue
 import shutil
 import subprocess
 import threading
+import time
 from collections import deque
 from pathlib import Path
 
@@ -26,6 +31,8 @@ WORKER = Path(__file__).with_name("worker.py")
 PREFIX = "@ppg-architecture "
 POLL = 0.2  # seconds between two looks at the cancel button while the worker says nothing
 KEEP_LINES = 80  # lines of OpenCascade's own output kept for the report of a failure
+AFTER_RESULT = 3.0  # seconds a worker may take to exit once its result is in; then it is stopped
+AFTER_EXIT = 2.0  # seconds to read what the worker wrote before it exited, when its output stays open
 
 
 class WorkerError(RuntimeError):
@@ -122,6 +129,7 @@ def run(job: dict, folder: Path, progress=None, python: Path | None = None, scri
     output_lines: deque = deque(maxlen=KEEP_LINES)
     result = error = hello = last = None
     finished = False
+    exited_at = None
     try:
         try:
             while True:
@@ -129,6 +137,10 @@ def run(job: dict, folder: Path, progress=None, python: Path | None = None, scri
                     line = lines.get(timeout=POLL)
                 except queue.Empty:
                     progress.check()  # the user may cancel while a long step runs and the worker says nothing
+                    if proc.poll() is not None:  # gone, its output perhaps held open by a child of it
+                        exited_at = exited_at or time.monotonic()
+                        if time.monotonic() - exited_at > AFTER_EXIT:
+                            break
                     continue
                 if line is None:
                     break
@@ -146,26 +158,36 @@ def run(job: dict, folder: Path, progress=None, python: Path | None = None, scri
                     hello = msg
                 elif kind == "result":
                     result = msg.get("result")
+                    break  # the solid is written: nothing more to read
                 elif kind == "error":
                     error = msg
-            code = proc.wait()
+            if result is not None:
+                try:
+                    code = proc.wait(timeout=AFTER_RESULT)
+                except subprocess.TimeoutExpired:  # lingering after its result (OpenCascade tearing down)
+                    proc.kill()
+                    proc.wait()
+                    code = 0
+            else:
+                code = proc.wait()
         except BaseException:  # cancelled (or the program stopping): the worker goes at once
             proc.kill()
             proc.wait()
             raise
         finally:
-            reader.join(timeout=5)
-            try:
-                proc.stdout.close()
-            except OSError:
-                pass
+            reader.join(timeout=1)
+            if not reader.is_alive():  # closing under a reader blocked on a pipe a child holds would hang
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
         if error is not None:
             text = str(error.get("error") or "").strip()
             message = f"CadQuery ({phase(str(error.get('phase') or 'start'))}): {text}"
             hint = hint_for(text, output_lines)
             details = str(error.get("traceback") or "") + ("\n" + "\n".join(output_lines) if output_lines else "")
             raise WorkerError(message + ("\n" + hint if hint else ""), error.get("phase"), output_lines, details)
-        if result is None or code != 0:
+        if result is None:  # a result is the worker's own word that its folder is complete
             hint = hint_for("", output_lines)
             raise WorkerError(_crash_text(code, last) + ("\n" + hint if hint else ""), (last or {}).get("phase"),
                               output_lines, "\n".join(output_lines))
