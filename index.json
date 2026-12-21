@@ -364,7 +364,7 @@
     },
     {
       "name": "spirula",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "title": "Spirula",
       "description": "3D Gaussian splatting of the aligned photos with Spirula Studio (Vulkan: NVIDIA, AMD, Intel and Apple GPUs): the splat as a product of the chunk, a mesh from it, the viewer, the installation of Spirula Studio",
       "i18n": {
@@ -379,8 +379,8 @@
       "api": 1,
       "min_app": "1.1.0",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/spirula-v0.1.2/ppg_spirula-0.1.2-py3-none-any.whl",
-      "sha256": "c397128c93223b6a01901640d42d6ff1bfe18c0bee8fb878b5e525ede024e336"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/spirula-v0.1.3/ppg_spirula-0.1.3-py3-none-any.whl",
+      "sha256": "6eeb411ba73e9eea363746a1ec42ce2a5492b9c8889666fd2ed6af9263bd3b7d"
     },
     {
       "name": "terrain",
