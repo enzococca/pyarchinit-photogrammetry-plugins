@@ -24,7 +24,7 @@
     },
     {
       "name": "architecture",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "title": "Architectural elements",
       "description": "Columns by revolution, mouldings swept along a path, arches and barrel vaults from a section, doors and windows (splayed or not, flat or arched), made from the photogrammetric model as STEP (CadQuery, in an environment of its own) and parametric IFC 4.3 solids, openings voiding the project's walls, the measured profile kept and the fit always given: how far the model is from the solid",
       "i18n": {
@@ -39,8 +39,8 @@
       "api": 1,
       "min_app": "1.3.4",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/architecture-v0.3.1/ppg_architecture-0.3.1-py3-none-any.whl",
-      "sha256": "d838ec15c1f1a34cee33a20a1feac69f50005c98e0eb2eaf8ea359364dcdc6dd"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/architecture-v0.3.2/ppg_architecture-0.3.2-py3-none-any.whl",
+      "sha256": "55490c9416f3c7708da12cd55e976c3f0f4827e21919dcc14fa1df47e1bafdb5"
     },
     {
       "name": "blender-em",
