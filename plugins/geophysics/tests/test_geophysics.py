@@ -922,3 +922,33 @@ def test_old_turned_grids_are_copied_in_the_background(tmp_path, monkeypatch):
     done(fn(lambda *a: None))
     assert [r["id"] for r in layers.stored(ch)] == [f"geophysics:{e['id']}_north"] and marked == [1]
     assert (ch.data_dir / register.north_file(e)).is_file() and len(tasks) == 1
+
+
+@pytest.mark.parametrize("lang", ["it", "en"])
+def test_georeferencing_on_a_local_chunk_says_why_and_what_to_do(lang, monkeypatch):
+    """A chunk in local coordinates has no system to place a grid in: the grid stays in its own metres ("LOCAL"
+    is also the mark of a grid not placed yet) and cannot be laid over the orthophoto or the DEM. The refusal is
+    on purpose; the message says why and what to do first, in the language of the interface."""
+    from types import SimpleNamespace
+
+    from pyarchinit_photogrammetry.gui import i18n
+
+    from ppg_geophysics import GeophysicsPlugin
+
+    plugin = GeophysicsPlugin()
+    plugin.context = SimpleNamespace(window=object())
+    said = []
+    monkeypatch.setattr(plugin, "_chunk", lambda: SimpleNamespace(crs="LOCAL"))
+    monkeypatch.setattr(plugin, "_message", lambda kind, text: said.append((kind, text)))
+    before = i18n.current()
+    try:
+        i18n.set_current(lang)
+        plugin.georef_dialog("g1")
+    finally:
+        i18n.set_current(before)
+    assert len(said) == 1 and said[0][0] == "warning"
+    text = said[0][1]
+    if lang == "en":
+        assert "local coordinates" in text and "Georeference the chunk first" in text and "Reference" in text
+    else:
+        assert "coordinate locali" in text and "Georeferenzia prima il chunk" in text and "Riferimenti" in text
