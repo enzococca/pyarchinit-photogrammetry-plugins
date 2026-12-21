@@ -9,8 +9,9 @@ all is not wall.
 
 **Openings** are those drawn on the face (kept with the wall, ``results[face]["openings"]``) and those the Architecture
 plugin measured, read from the project as data: that plugin need not be installed. Its opening is on a face when its
-outer or its inner outline is on the measured surface of the wall beside it (20 cm), along it (30 degrees); the nearer
-of the two is taken. One of another wall that the depth band also lets in is listed, not subtracted.
+outer or its inner outline is on the wall measured at its rim, along it (45 degrees); the nearer of the two is taken.
+One clearly of another wall that the depth band also lets in (over 50 cm away) is listed, not subtracted. An opening
+drawn on the face is of the face, whatever its depth.
 Every opening counts for its part inside the gross area only, and where two overlap the common part counts once: the
 net area is the gross one less the union of the openings.
 
@@ -28,7 +29,7 @@ from .stones import drawn_region
 from .texts import kind_title, metres, num, plural, t
 from .walls import NotReady
 
-ALONG = np.tan(np.radians(30.0))  # an opening turned more than this from the face is not in it
+ALONG = np.tan(np.radians(45.0))  # an opening turned more than this from the face is not in it
 BAND_MARGIN = 0.05  # metres: beyond the depth band of the face
 SHARED = 0.05  # square metres two faces must share to be said to overlap
 SMALL = 1e-6  # square metres
@@ -194,16 +195,23 @@ def add_opening(chunk, wid: str, eid: str, outline, name: str | None = None) -> 
     return rec
 
 
-def opening_now(chunk, entry: dict, rec: dict):
-    """``(outline, None)``: the opening ``rec`` on its place of the wall in the face as it is now; ``(outline as drawn,
-    why)`` when that place is not known any more."""
+def opening_now(chunk, entry: dict, rec: dict) -> tuple:
+    """``(outline, None, note)``: the opening ``rec`` on its place of the wall in the face as it is now, with what is to
+    be said of it ("" when nothing is); ``(outline as drawn, why, "")`` when that place is not known any more."""
     from shapely import wkt
 
     geom = wkt.loads(rec["wkt"])
+    if not rec.get("anchor"):
+        return geom, None, t("disegnata con una versione precedente: se da allora il chunk si è spostato, ridisegnala",
+                             "drawn with an earlier version: if the chunk moved since, draw it again")
     try:
-        return anchor.place(chunk, entry, geom, rec["anchor"]), None
+        now, off = anchor.place_at(chunk, entry, geom, rec["anchor"])
     except anchor.Lost as exc:
-        return geom, t(f"non sottratta: {exc}; ridisegnala", f"not subtracted: {exc}; draw it again")
+        return geom, t(f"non sottratta: {exc}; ridisegnala", f"not subtracted: {exc}; draw it again"), ""
+    if not off:
+        return now, None, ""
+    return now, None, t(f"il chunk si è spostato: è a {num(off, 1)} m dal piano della faccia, controllala",
+                        f"the chunk moved: it is {num(off, 1)} m from the plane of the face, check it")
 
 
 def remove_opening(chunk, wid: str, eid: str, key: str) -> bool:
@@ -278,7 +286,7 @@ def _void(void: dict) -> np.ndarray:
 
 def outline_on_face(chunk, entry: dict, e: dict, surface=None):
     """``(outline, off)``: the outline, in the face's ``(u, v)``, of an opening ``e`` of the Architecture plugin and how
-    far its plane is from the wall beside it (metres, positive towards the viewer; 0.0 without a ``surface``); None
+    far its plane is from the wall at its rim (metres, positive towards the viewer; 0.0 without a ``surface``); None
     when it is not within the depth band, or not along the face."""
     from shapely import affinity
     from shapely.geometry import Polygon
@@ -312,7 +320,7 @@ def outline_on_face(chunk, entry: dict, e: dict, surface=None):
         if surface is not None:  # at the height its plan was measured: the wall may lean
             z = float((e.get("source") or {}).get("cut_height") or o[2] + 0.5 * (low + high)) - o[2]
             c = on_face([[*a, z], [*b, z]])
-            off = float(c[:, 2].mean() - surface.beside(c[:, 0].min(), c[:, 0].max(), float(c[:, 1].mean())))
+            off = surface.off_rim(c[:, 0].min(), c[:, 0].max(), float(c[:, 1].mean()), float(c[:, 2].mean()))
         if best is None or abs(off) < abs(best[0]):
             best = (off, q)
     if best is None:
@@ -377,9 +385,9 @@ def _measure(chunk, wid: str, eid: str | None) -> tuple:
 
     for r in drawn_openings(chunk, w["id"], entry["id"]):
         rec = {"id": r["id"], "name": r["name"], "source": "drawn"}
-        shape, why = opening_now(chunk, entry, r)
+        shape, why, note = opening_now(chunk, entry, r)
         if why is None:
-            found.append({**rec, "shape": shape, "note": ""})
+            found.append({**rec, "shape": shape, "note": note})
         else:
             leave(rec, shape.area, why)
     placed, lost = architecture_openings(chunk)
@@ -393,7 +401,7 @@ def _measure(chunk, wid: str, eid: str | None) -> tuple:
         if shape is None or shape.intersection(face_box).area <= SMALL:  # of another stretch, beside it at most
             continue
         rec = {"id": e["id"], "name": e.get("name") or e["id"], "source": "architecture"}
-        if abs(off) > face_surface.OPENING_NEAR:
+        if abs(off) > face_surface.OTHER_WALL:
             far = num(abs(off), 1 if abs(off) >= 1 else 2)
             leave(rec, shape.area / (3 if frame.kind == "cylinder" else 1), t(
                 f"di un altro muro, {far} m {'dietro' if off < 0 else 'davanti a'} questa faccia: non sottratta",

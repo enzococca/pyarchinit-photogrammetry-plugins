@@ -9,7 +9,9 @@ import numpy as np
 SIDE = 1000  # cells at most on a side of the relief read
 NEAR = 0.30  # metres: farther than this from the surface of the face it is another thing
 SHARE = 0.2  # of the cells: what a surface needs to be the face
-OPENING_NEAR = 0.20  # metres between the plane of an opening and the wall beside it
+OPENING_NEAR = 0.20  # metres between the plane of an opening and the wall at its rim: it is in that wall
+OTHER_WALL = 0.50  # metres: an opening farther than this from all that is at its rim is of another wall
+RIM_SHARE = 0.1  # of the cells at the rim: what the wall of the opening needs (the rest: a pilaster, a step)
 
 
 class FaceSurface:
@@ -53,13 +55,20 @@ class FaceSurface:
         """The area of the cells farther than ``near`` from the surface of the face."""
         return float((np.abs(self.d - self.depth(self.u, self.v)) > self.near).sum() * self.cell)
 
-    def beside(self, u0: float, u1: float, v: float) -> float:
-        """The depth of the wall beside an opening from ``u0`` to ``u1``, about the height ``v``: of the cells of the
-        face within 40 cm of its sides; where there are none, the surface fitted."""
-        side = ((self.u > u0 - 0.4) & (self.u < u0 - 0.03)) | ((self.u > u1 + 0.03) & (self.u < u1 + 0.4))
-        fitted = self.depth(self.u, self.v)
-        near = side & (np.abs(self.v - v) <= 0.25) & (np.abs(self.d - fitted) <= self.near)
-        return float(np.median(self.d[near])) if near.sum() >= 5 else float(self.depth(0.5 * (u0 + u1), v))
+    def off_rim(self, u0: float, u1: float, v: float, d: float) -> float:
+        """How far an opening from ``u0`` to ``u1`` whose plane is at the depth ``d``, about the height ``v``, is from
+        the wall at its rim: of all the cells just beside its two sides, whatever their distance from the surface fitted
+        to the face (a wall has pilasters, steps, a bow). The wall of the opening may be only a part of them. Where the
+        face has nothing at the rim, from the surface fitted."""
+        side = np.maximum(u0 - self.u, self.u - u1)
+        level = np.abs(self.v - v) <= max(0.25, 2 * self.cell ** 0.5)
+        for reach in (max(0.15, 3 * self.cell ** 0.5), 0.4, 1.0):
+            rim = level & (side > 0.02) & (side <= reach)
+            if rim.sum() >= 5:
+                off = d - self.d[rim]
+                own = np.abs(off) <= OPENING_NEAR
+                return float(np.median(off[own] if own.mean() >= RIM_SHARE else off))
+        return float(d - self.depth(0.5 * (u0 + u1), v))
 
 
 def read(chunk, entry: dict, frame) -> FaceSurface | None:

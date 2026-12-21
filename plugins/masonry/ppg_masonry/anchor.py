@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .texts import t
+from .texts import num, t
 
 PHOTOS = 8  # how many the anchor remembers
 PHOTOS_MOVED = 0.05  # metres: photos farther than this from where the motion takes them: not that motion
@@ -77,37 +77,50 @@ def _motion(chunk, anchor: dict) -> np.ndarray:
 def place(chunk, entry: dict, geom, anchor: dict):
     """``geom``, drawn in the ``(u, v)`` of the face when ``anchor`` was made, in its ``(u, v)`` now. :class:`Lost`
     when the wall was not moved rigidly, or the drawing is not on the face any more."""
+    out, off = place_at(chunk, entry, geom, anchor)
+    if off:
+        raise Lost(t(f"il chunk si è spostato: è a {num(off, 1)} m dal prospetto",
+                     f"the chunk moved: it is {num(off, 1)} m from the elevation"))
+    return out
+
+
+def place_at(chunk, entry: dict, geom, anchor: dict) -> tuple:
+    """``(geom now, off)``: as :func:`place`, with how far the place is from the plane of the face when it is outside
+    the face's depth band (metres; 0.0 within it) instead of a refusal."""
     import shapely
 
     from pyarchinit_photogrammetry.engine.elevation import frame_from_dict
 
     m = _motion(chunk, anchor)
     if np.array_equal(m, np.eye(4)) and anchor["frame"] == entry["frame"]:
-        return geom
+        return geom, 0.0
     old, new = frame_from_dict(anchor["frame"]), frame_from_dict(entry["frame"])
     depths = []
     off_face = t("non è più sulla faccia: il chunk si è spostato rispetto al prospetto",
                  "it is not on the face any more: the chunk moved away from the elevation")
 
-    def moved(uv):
+    def moved(points):
+        # the same point always gives the same numbers (a product of matrices rounds by the place in the array): the
+        # last point of a ring stays exactly the first
+        uv, index = np.unique(points, axis=0, return_inverse=True)
         q = np.array(new.coords(_apply(m, old.point(uv[:, 0], uv[:, 1], np.zeros(len(uv))))), float)
         turn = period(new)
         if turn and np.isfinite(q[0, 0]):  # across the seam of a cylinder: in one piece, as it was drawn
             q[:, 0] += turn * np.round(((uv[:, 0] - uv[0, 0]) - (q[:, 0] - q[0, 0])) / turn)
         depths.append(q[:, 2])
-        return q[:, :2]
+        return q[index.ravel(), :2]
 
     if not (old.kind == new.kind == "plane"):  # its sides follow the curve
         geom = shapely.segmentize(geom, max(2.0 * float(entry.get("resolution") or 0.0), 0.02))
     out = shapely.transform(geom, moved)
     d = np.concatenate(depths)
     band = entry.get("depth") or (-np.inf, np.inf)
-    if not np.isfinite(shapely.get_coordinates(out)).all() or not np.isfinite(d).all() \
-            or d.min() < band[0] - DEPTH_MARGIN or d.max() > band[1] + DEPTH_MARGIN:
+    if not np.isfinite(shapely.get_coordinates(out)).all() or not np.isfinite(d).all():
         raise Lost(off_face)
     if abs(out.area - geom.area) > AREA_CHANGE * geom.area:
         raise Lost(off_face)
-    return out
+    outside = d.min() < band[0] - DEPTH_MARGIN or d.max() > band[1] + DEPTH_MARGIN
+    return out, float(np.abs(d).max()) if outside else 0.0
 
 
 def period(frame) -> float | None:

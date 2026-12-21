@@ -239,7 +239,7 @@ def test_drawings_follow_a_chunk_that_moved(tmp_path):
         areas.face_area(ch, wid, eid)
     rebuilt(ch, eid)
     entry = walls.elevation(ch, eid)
-    now, why = areas.opening_now(ch, entry, areas.drawn_openings(ch, wid, eid)[0])
+    now, why, _note = areas.opening_now(ch, entry, areas.drawn_openings(ch, wid, eid)[0])
     assert why is None and now.symmetric_difference(rect(1.5, 1.2, 2.5, 2.2)).area < 1e-6
     assert stones.drawn_region(ch, wid, eid).symmetric_difference(rect(1.0, 0.7, 4.5, 2.7)).area < 1e-6
     r = areas.face_area(ch, wid, eid)
@@ -269,7 +269,7 @@ def test_drawings_follow_an_orientation(tmp_path):
     m[:3, 3] = [10.0, -4.0, 1.7]
     orient.apply(ch, m)
     entry = walls.elevation(ch, eid)
-    now, why = areas.opening_now(ch, entry, areas.drawn_openings(ch, wid, eid)[0])
+    now, why, _note = areas.opening_now(ch, entry, areas.drawn_openings(ch, wid, eid)[0])
     world = np.array([[X0 + 1, Y0, Z0 + 1], [X0 + 2, Y0, Z0 + 2]]) @ m[:3, :3].T + m[:3, 3]
     from pyarchinit_photogrammetry.engine.elevation import frame_from_dict
 
@@ -278,12 +278,96 @@ def test_drawings_follow_an_orientation(tmp_path):
     assert areas.face_area(ch, wid, eid)["subtracted"] == pytest.approx(1.0, abs=1e-6)
 
 
+def test_drawings_follow_any_turn(tmp_path):
+    """Rings with many corners and a hole, at a hundred angles: closed exactly after the motion, the same area."""
+    from ppg_masonry import anchor
+
+    from pyarchinit_photogrammetry.engine import orient
+    from pyarchinit_photogrammetry.engine.elevation import frame_from_dict
+
+    _doc, ch, _wid, eid = scene(tmp_path)
+    entry = walls.elevation(ch, eid)
+    kept, made = np.array(ch.transform), anchor.make(ch, entry)
+    shapes = [rect(1, 1, 2, 2), rect(0.3, 0.2, 5, 2.7).difference(rect(1, 1, 2, 2)),
+              rect(3, 1, 3.4, 1.4).centroid.buffer(0.7)]
+    for angle in np.linspace(0.0, 360.0, 101):
+        turn = np.radians(angle)
+        m = np.eye(4)
+        m[:2, :2] = [[np.cos(turn), -np.sin(turn)], [np.sin(turn), np.cos(turn)]]
+        m[:3, 3] = S.WORLD - m[:3, :3] @ S.WORLD + [1.234, -0.567, 0.891]
+        frame, _c, _h = orient._moved_frame(frame_from_dict(entry["frame"]), m, 1.0, m[:3, :3], True)
+        ch.transform = m @ kept
+        now = {**entry, "frame": frame.to_dict()}
+        for g in shapes:
+            out = anchor.place(ch, now, g, made)
+            assert out.is_valid and out.area == pytest.approx(g.area, abs=1e-6), angle
+
+
+def test_openings_without_a_place_are_used_as_drawn(tmp_path):
+    """Those kept by the first version of the net area have no anchor: subtracted, and said."""
+    _doc, ch, wid, eid = scene(tmp_path)
+    areas.add_opening(ch, wid, eid, rect(1, 1, 2, 2), "Finestra")
+    areas.drawn_openings(ch, wid, eid)[0].pop("anchor")
+    r = areas.face_area(ch, wid, eid)
+    assert r["subtracted"] == pytest.approx(1.0) and "versione precedente" in r["openings"][0]["note"]
+
+
+def relief_wall(y_of_u):
+    """An upright wall whose surface is ``y_of_u(u)`` behind the plane of the tests."""
+    def f(s, q):
+        u = s * L
+        return S.WORLD + np.column_stack([u, y_of_u(u), q * H])
+
+    return S._grid(f, 1201, 31)
+
+
+def pilasters(u):
+    return np.where((u % 2.0 < 0.9), 0.0, 0.35)  # 90 cm wide every 2 m, 35 cm in front of the wall
+
+
+def step(u):
+    return np.where(u < 4.0, 0.0, 0.38)
+
+
+def bow(u):
+    return 0.9 * (2 * u / L - 1) ** 2  # sagitta 0.9 m: the ends far behind the middle
+
+
+@pytest.mark.parametrize("shape, windows", [(pilasters, (1.1, 3.2, 5.1)), (step, (1.0, 4.1, 5.0)),
+                                            (bow, (0.1, 0.9, 2.7, 4.4, 5.2))])
+def test_openings_of_an_uneven_wall_are_its_own(tmp_path, shape, windows):
+    """Windows between pilasters, beyond a step, at the ends of a bow: on the surface around them, far from the plane
+    fitted to the face; all subtracted, drawn or measured."""
+    _doc, ch = S.project(tmp_path, relief_wall(shape))
+    w = walls.new_wall(ch, "Muro nord")
+    e = faces.plane_face(ch, w["id"], (X0, Y0), (X0 + L, Y0), side=(X0 + 3, Y0 - 5), resolution=RES, back=1.5)
+    size = 0.6
+    architecture(ch, *((f"F{i}", u, 1.0, u + size, 2.0, {"y": float(shape(np.array([u + size / 2]))[0])})
+                       for i, u in enumerate(windows)))
+    r = areas.face_area(ch, w["id"], e["id"])
+    assert [o["subtracted"] for o in r["openings"]] == pytest.approx([size] * len(windows), abs=1e-3), r["openings"]
+    ch.meta.pop("architecture")
+    for u in windows:
+        areas.add_opening(ch, w["id"], e["id"], rect(u, 1.0, u + size, 2.0))
+    assert areas.face_area(ch, w["id"], e["id"])["subtracted"] == pytest.approx(size * len(windows), abs=1e-3)
+
+
+@pytest.mark.parametrize("far", [0.9, 1.0, 3.0])
+def test_a_door_of_a_wall_behind_is_left_out(tmp_path, far):
+    _doc, ch = S.project(tmp_path, joined(flat_wall(), behind(*flat_wall(), far)))
+    w = walls.new_wall(ch, "Muro nord")
+    e = faces.plane_face(ch, w["id"], (X0, Y0), (X0 + L, Y0), side=(X0 + 3, Y0 - 5), resolution=RES, back=4.0)
+    architecture(ch, ("Porta", 4.0, 0.0, 5.0, 2.0, {"y": far}))
+    r = areas.face_area(ch, w["id"], e["id"])
+    assert r["subtracted"] == 0 and "di un altro muro" in r["openings"][0]["note"]
+
+
 def test_drawings_that_cannot_be_placed_are_said(tmp_path):
-    """A chunk scaled, moved out of the face, or aligned again: nothing is subtracted from a wrong place in silence."""
+    """A chunk scaled or aligned again: nothing is subtracted from a wrong place in silence."""
     _doc, ch, wid, eid = scene(tmp_path, flat_wall(window_cut))
     areas.add_opening(ch, wid, eid, rect(1, 1, 2, 2), "Finestra")
     kept = np.array(ch.transform)
-    for change in ("scale", "away", "aligned again"):
+    for change in ("scale", "aligned again"):
         ch.transform = np.array(kept)
         ch.cameras[:] = []
         rec = areas.drawn_openings(ch, wid, eid)[0]
@@ -291,8 +375,6 @@ def test_drawings_that_cannot_be_placed_are_said(tmp_path):
             centre = np.eye(4)
             centre[:3, 3] = S.WORLD
             ch.transform = centre @ np.diag([1.02, 1.02, 1.02, 1]) @ np.linalg.inv(centre) @ kept
-        elif change == "away":
-            shifted(ch, [0.0, -5.0, 0.0])
         else:  # the photos have other places in the same internal frame: a new alignment
             rec["anchor"]["cameras"] = {"1": [0.0, 0.0, 0.0]}
             _camera(ch, "1", [3.0, 0.0, 0.0])
@@ -301,6 +383,14 @@ def test_drawings_that_cannot_be_placed_are_said(tmp_path):
         r = areas.face_area(ch, wid, eid)
         assert r["subtracted"] == 0 and r["openings"][0]["name"] == "Finestra", change
         assert "ridisegnala" in r["openings"][0]["note"], change
+    # moved away from the plane of the face: drawn on it, it stays its opening, with a note
+    ch.transform = np.array(kept)
+    ch.cameras[:] = []
+    areas.drawn_openings(ch, wid, eid)[0]["anchor"]["cameras"] = {}
+    shifted(ch, [0.0, -5.0, 0.0])
+    walls.elevation(ch, eid)["built_in"] = np.asarray(ch.transform).tolist()
+    r = areas.face_area(ch, wid, eid)
+    assert r["subtracted"] == pytest.approx(1.0) and "5,0 m" in r["openings"][0]["note"]
     # the wall's area drawn is what everything is measured on: refused until it is drawn again
     ch.transform = np.array(kept)
     ch.cameras[:] = []
