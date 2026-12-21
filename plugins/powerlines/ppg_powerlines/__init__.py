@@ -52,6 +52,20 @@ class PowerlinesPlugin(Plugin):
         context.add_exporter(t("Linee elettriche (GeoPackage)", "Powerlines (GeoPackage)"), ".gpkg", self.export)
         context.add_exporter(t("Linee elettriche (DXF)", "Powerlines (DXF)"), ".dxf", self.export)
         context.add_exporter(t("Linee elettriche (CSV)", "Powerlines (CSV)"), ".csv", self.export)
+        # the names of the classes 14 and 15 in the language of the interface, in a project made in the other one
+        if hasattr(context, "on_refresh"):
+            context.on_refresh(self._relabel)
+        self._relabel()
+
+    def _relabel(self) -> None:
+        from .detect import relabel
+
+        doc = getattr(getattr(self.context, "app", None), "document", None)
+        for chunk in getattr(doc, "chunks", None) or []:
+            try:
+                relabel(chunk)
+            except Exception:  # noqa: BLE001 - a name is never worth an error
+                pass
 
     # ------------------------------------------------------------------ exporters
     def export(self, chunk, path, progress):

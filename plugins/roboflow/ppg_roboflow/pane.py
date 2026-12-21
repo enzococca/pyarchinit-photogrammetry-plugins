@@ -212,7 +212,8 @@ class RoboflowPane(QWidget):
 
     def _mode_changed(self) -> None:
         workflow = self.mode() == "workflow"
-        self.e_target.setPlaceholderText("mio-workspace/cocci" if workflow else "cocci-scavo/3")
+        self.e_target.setPlaceholderText(t("mio-workspace/cocci", "my-workspace/sherds") if workflow
+                                         else t("cocci/3", "sherds/3"))
         self.e_image_input.setVisible(workflow)
         self.l_image_input.setVisible(workflow)
         self.settings_changed.emit()

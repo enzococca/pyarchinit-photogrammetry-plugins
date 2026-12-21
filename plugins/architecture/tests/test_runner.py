@@ -95,3 +95,30 @@ def test_the_check_of_a_python_without_cadquery():
         pytest.skip("CadQuery is installed in this Python")
     info = environment.probe(Path(sys.executable))
     assert not environment.usable(info) and "CadQuery non si importa" in environment.problem_text(info)
+
+
+def test_the_status_line_has_no_path_of_the_environment(tmp_path, monkeypatch):
+    env = tmp_path / "plugins" / "_data" / "architecture" / "env"
+    monkeypatch.setattr(environment, "unsupported", lambda *a: None)
+    monkeypatch.setattr(environment, "where", lambda: ("environment", "2.8.0"))
+    monkeypatch.setattr(environment, "env_dir", lambda: env)
+    monkeypatch.setattr(environment, "known_usable", lambda: True)
+    monkeypatch.setattr(environment, "_python", lambda: env / "bin" / "python")
+    text = environment.status_text()
+    assert "2.8.0" in text and str(env) not in text and "/" not in text
+    assert environment.location_text() == str(env)  # for the tooltip and the command line
+    monkeypatch.setattr(environment, "where", lambda: (None, ""))
+    assert environment.location_text() == ""
+
+
+def test_the_pane_puts_the_path_in_the_tooltip_only(tmp_path):
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+
+    from ppg_architecture.pane import ArchitecturePane
+
+    QApplication.instance() or QApplication([])
+    pane = ArchitecturePane()
+    env = str(tmp_path / "env")
+    pane.set_environment("CadQuery 2.8.0", False, True, tip=env)
+    assert pane.l_env.text() == "CadQuery 2.8.0" and env in pane.l_env.toolTip()

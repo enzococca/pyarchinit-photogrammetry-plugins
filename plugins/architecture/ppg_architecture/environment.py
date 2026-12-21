@@ -185,13 +185,23 @@ def status_text() -> str:
         return t("CadQuery {0} di questo Python, in un processo separato.",
                  "CadQuery {0} of this Python, in a process of its own.").format(version)
     if kind == "environment":
-        text = t("CadQuery {0} nell'ambiente del plugin ({1}).",
-                 "CadQuery {0} in the environment of the plugin ({1}).").format(version, env_dir())
+        text = t("CadQuery {0} nell'ambiente del plugin.",
+                 "CadQuery {0} in the environment of the plugin.").format(version)
         return text if known_usable() else text + " " + t(*FIRST_START)
     return t("CadQuery non è installato: Installa CadQuery lo scarica in un ambiente del plugin (circa 900 MB, alcuni "
              "minuti); la prima elaborazione dopo richiede circa un minuto.",
              "CadQuery is not installed: Install CadQuery downloads it into an environment of the plugin (about "
              "900 MB, a few minutes); the first run after it takes about a minute.")
+
+
+def location_text() -> str:
+    """The folder of the plugin's environment when CadQuery runs there, else ``""``: for a tooltip and the command
+    line, never in the pane's line (a long absolute path of the user's folders)."""
+    try:
+        kind, _version = where()
+        return str(env_dir()) if kind == "environment" else ""
+    except CadQueryMissing:
+        return ""
 
 
 def _python() -> Path:

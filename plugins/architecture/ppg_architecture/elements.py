@@ -34,6 +34,10 @@ from .texts import t
 KEY = "architecture"
 FOLDER = "architecture"
 TOLERANCE = 0.0005  # of the STL: half a millimetre
+# the faces of the region of a column measured at most: a denser region (a model of millions of faces) is thinned to
+# this by vertex clustering first, so the axis, the profile, the solid and the fit cost what a model of this size
+# does, not what the whole model would (a column on a 7 M face model ran for over 20 minutes; 14 s on 400 000 faces)
+REGION_FACES = 400_000
 COLOURS = ((0.85, 0.55, 0.25), (0.35, 0.6, 0.85), (0.55, 0.75, 0.35), (0.8, 0.4, 0.55), (0.6, 0.5, 0.8),
            (0.9, 0.75, 0.3))
 WORKER = None  # (python, script) of another worker for the tests; None: the environment's
@@ -348,9 +352,14 @@ def column(chunk, polygon=None, zmin=None, zmax=None, box=None, knots: int = 12,
     lo = None if zmin is None else zmin - o[2]
     hi = None if zmax is None else zmax - o[2]
     sv, sf = engine.select_faces(v, f, poly, lo, hi, lbox)
+    del v, f  # the whole model: only the region goes on
     if len(sf) < 50:
         raise NotReady(t("Nella zona scelta il modello ha troppo poche facce per una colonna.",
                          "The model has too few faces in the chosen region for a column."))
+    region_faces = len(sf)
+    if region_faces > REGION_FACES:
+        progress(0.06, t("Sfoltimento della zona", "Thinning the region"))
+        sv, sf = engine.thin_mesh(sv, sf, REGION_FACES)
     progress(0.1, t("Asse della colonna", "Axis of the column"))
     initial = None
     if same_axis:
@@ -369,7 +378,7 @@ def column(chunk, polygon=None, zmin=None, zmax=None, box=None, knots: int = 12,
     e = _base_entry(chunk, "column", name, notes, (_rebuild or {}).get("id"))
     e["source"] = {"chunk": chunk.label, "polygon": None if polygon is None else np.asarray(polygon)[:, :2].tolist(),
                    "zmin": zmin, "zmax": zmax, "box": None if box is None else list(map(float, box)),
-                   "same_axis": same_axis, "faces": int(len(sf))}
+                   "same_axis": same_axis, "faces": int(region_faces), "faces_used": int(len(sf))}
     e["profile"] = {"heights": meas.heights.tolist(), "radii": meas.radii.tolist(), "spread": meas.spread.tolist(),
                     "step": meas.step}
     e["axis"] = {"point": (meas.point).tolist(), "direction": meas.direction.tolist()}  # export frame, base point
@@ -497,8 +506,10 @@ def _column_points(chunk, e, v, f):
     poly = None if src.get("polygon") is None else np.asarray(src["polygon"], float) - o[:2]
     box = src.get("box")
     lbox = None if box is None else np.r_[np.asarray(box[:3]) - o, np.asarray(box[3:]) - o]
-    sv, _sf = engine.select_faces(v, f, poly, None if src.get("zmin") is None else src["zmin"] - o[2],
-                                  None if src.get("zmax") is None else src["zmax"] - o[2], lbox)
+    sv, sf = engine.select_faces(v, f, poly, None if src.get("zmin") is None else src["zmin"] - o[2],
+                                 None if src.get("zmax") is None else src["zmax"] - o[2], lbox)
+    if len(sf) > REGION_FACES:
+        sv, _sf = engine.thin_mesh(sv, sf, REGION_FACES)
     return sv
 
 

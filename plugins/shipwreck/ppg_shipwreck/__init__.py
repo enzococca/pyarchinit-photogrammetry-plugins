@@ -172,6 +172,10 @@ class ShipwreckPlugin(Plugin):
             from .site import contributions
 
             context.add_site_contributions(contributions)
+        if getattr(context, "ifc_hook", 0) >= 1:  # 2.2.0 and later: the timbers in the IFC of the project
+            from .models3d import contribute
+
+            context.add_ifc_contributions(contribute, stage="elements")
         if context.window is not None:
             from .pane import ShipwreckPane
 

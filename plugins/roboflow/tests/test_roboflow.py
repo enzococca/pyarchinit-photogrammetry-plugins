@@ -518,3 +518,23 @@ def test_the_command_line(tmp_path, server, capsys, monkeypatch):
     assert runs.records(ppg.Document.open(project).chunk) == []
     assert plugin.command("remove", project, "pietre") == 1
     plugin.deactivate()
+
+
+def test_the_placeholder_of_the_name_follows_the_language():
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+
+    from ppg_roboflow.pane import RoboflowPane
+    from pyarchinit_photogrammetry.gui import i18n
+
+    QApplication.instance() or QApplication([])
+    with i18n.speaking("en"):
+        pane = RoboflowPane()
+        assert pane.e_target.placeholderText() == "sherds/3"
+        pane.c_mode.setCurrentIndex(pane.c_mode.findData("workflow"))
+        assert pane.e_target.placeholderText() == "my-workspace/sherds"
+    with i18n.speaking("it"):
+        pane = RoboflowPane()
+        assert pane.e_target.placeholderText() == "cocci/3"
+        pane.c_mode.setCurrentIndex(pane.c_mode.findData("workflow"))
+        assert pane.e_target.placeholderText() == "mio-workspace/cocci"

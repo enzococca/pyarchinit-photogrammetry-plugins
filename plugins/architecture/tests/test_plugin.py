@@ -172,6 +172,59 @@ def test_elements_from_a_model_in_utm_with_a_rotated_scaled_transform(tmp_path, 
     assert not set(FORBIDDEN) & set(sys.modules)
 
 
+def test_a_column_works_on_its_region_only_and_thins_a_dense_one(tmp_path, fake, monkeypatch):
+    """A model far larger than the column (here a dense ground all around it): what is measured and fitted is the
+    region drawn, thinned to a budget of faces when it is denser than that, never the whole model."""
+    import trimesh
+
+    from pyarchinit_photogrammetry.core.geometry import compose_similarity
+    from pyarchinit_photogrammetry.io.mesh_ply import write_mesh_ply
+
+    col, _b, _d = column_mesh(segments=400, rings=150, tilt_deg=0.0, origin=COLUMN_AT)  # 120 000 faces
+    n = 400  # 318 402 faces of ground around it, beyond the region
+    xs = np.linspace(-15.0, 15.0, n)
+    gx, gy = np.meshgrid(xs, xs)
+    gv = np.column_stack([gx.ravel(), gy.ravel(), np.full(gx.size, -0.5)]) + COLUMN_AT
+    i, j = np.meshgrid(np.arange(n - 1), np.arange(n - 1))
+    a = (j * n + i).ravel()
+    gf = np.vstack([np.column_stack([a, a + 1, a + n + 1]), np.column_stack([a, a + n + 1, a + n])])
+    mesh = trimesh.util.concatenate([col, trimesh.Trimesh(gv, gf, process=False)])
+    doc = ppg.Document()
+    ch = doc.add_chunk("Grande")
+    doc.save(tmp_path / "grande.ppg")
+    ch.crs = CRS
+    ch.transform = compose_similarity(1.0, np.eye(3), WORLD)
+    path = write_mesh_ply(ch.data_dir / "model.ply", ch.to_internal(np.asarray(mesh.vertices, np.float64)),
+                          np.asarray(mesh.faces), double=True)
+    ch._set_product("model", path)
+    ch.meta["metric"] = True
+    doc.save()
+    seen = {}
+    profile, fit = engine.column_profile, elements.measure_fit
+
+    def spy_profile(v, f, *args, **kwargs):
+        seen["profile"] = (np.asarray(v).copy(), len(f))
+        return profile(v, f, *args, **kwargs)
+
+    def spy_fit(chunk, e, points):
+        seen["fit"] = np.asarray(points).copy()
+        return fit(chunk, e, points)
+
+    monkeypatch.setattr(engine, "column_profile", spy_profile)
+    monkeypatch.setattr(elements, "measure_fit", spy_fit)
+    monkeypatch.setattr(elements, "REGION_FACES", 30000)
+    poly = _square(COLUMN_AT, 0.6)
+    c = elements.column(ch, polygon=poly, zmin=COLUMN_AT[2] - 0.1, knots=12, name="Colonna")
+    o = elements.origin(ch)
+    v, faces = seen["profile"]
+    assert faces <= 30000  # thinned: the region had 120 000 faces
+    assert engine.points_in_polygon(v[:, :2] + o[:2], poly).all()  # nothing of the ground beyond it
+    assert len(seen["fit"]) and engine.points_in_polygon(seen["fit"][:, :2] + o[:2], poly).all()
+    assert c["source"]["faces"] == 120000 and c["source"]["faces_used"] == faces
+    assert abs(c["params"]["radius_base"] - column_radius(0.0)) < 0.003
+    assert abs(c["params"]["height"] - HEIGHT) < 0.005
+
+
 def test_ifc_round_trip_and_dxf(tmp_path, fake):
     pytest.importorskip("ifcopenshell")
     from ppg_architecture import drawings, ifc

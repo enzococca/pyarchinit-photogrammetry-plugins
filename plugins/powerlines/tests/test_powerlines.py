@@ -409,3 +409,31 @@ def test_table_in_good_italian(tmp_path):
     chunk.point_cloud = pc
     assert "; terreno dai punti di classe 2;" in export.table(detect.detect_chunk(chunk, classify=False))
     assert "togli le classi 14 e 15" in export.summary({**report, "classified": True})
+
+
+def test_the_class_names_follow_the_language_of_the_interface(tmp_path):
+    """The names of the classes 14 and 15 that the plugin gives are in the language of the interface, never both;
+    a project made in the other language (or with the old names in both) is named again, a name of the user's
+    stays."""
+    from pyarchinit_photogrammetry.gui import i18n
+
+    doc = _project(tmp_path)
+    chunk = doc.chunk
+    with i18n.speaking("en"):
+        assert detect.class_labels() == {14: "Wire conductor", 15: "Pole or tower"}
+        detect.detect_chunk(chunk)
+        assert chunk.meta["classes"]["14"] == "Wire conductor" and chunk.meta["classes"]["15"] == "Pole or tower"
+    with i18n.speaking("it"):
+        assert detect.relabel(chunk)
+        assert chunk.meta["classes"]["14"] == "Conduttore (linea elettrica)"
+        assert chunk.meta["classes"]["15"] == "Palo o traliccio"
+        assert not detect.relabel(chunk)  # nothing left to change
+    chunk.meta["classes"]["14"] = "Conduttore (linea elettrica) / Wire conductor"  # a project of an older plugin
+    chunk.meta["classes"]["15"] = "Il mio palo"  # the user's
+    with i18n.speaking("en"):
+        detect.relabel(chunk)
+        assert chunk.meta["classes"]["14"] == "Wire conductor" and chunk.meta["classes"]["15"] == "Il mio palo"
+        assert detect.clear_chunk(chunk)
+    assert "14" not in chunk.meta["classes"] and chunk.meta["classes"]["15"] == "Il mio palo"
+    for name in detect.class_labels().values():
+        assert " / " not in name

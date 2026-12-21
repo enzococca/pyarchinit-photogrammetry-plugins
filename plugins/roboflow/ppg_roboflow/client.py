@@ -48,8 +48,8 @@ def check_id(kind: str, value: str) -> str:
     ``ValueError`` in words when it is not one."""
     value = (value or "").strip().strip("/")
     if kind == "model" and not MODEL_ID.match(value):
-        raise ValueError(t("Il modello si indica come progetto/versione, per esempio cocci-scavo/3",
-                           "The model is given as project/version, for example pottery-sherds/3"))
+        raise ValueError(t("Il modello si indica come progetto/versione, per esempio cocci/3",
+                           "The model is given as project/version, for example sherds/3"))
     if kind in ("workflow", "project") and not WORKFLOW_ID.match(value):
         raise ValueError(t("Il Workflow e il progetto si indicano come workspace/nome, per esempio mio-workspace/cocci",
                            "The Workflow and the project are given as workspace/name, for example my-workspace/sherds"))

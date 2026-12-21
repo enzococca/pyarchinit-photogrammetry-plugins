@@ -89,8 +89,9 @@ class ArchitecturePane(QWidget):
         lay.addStretch(1)
         self._ids: list[str] = []
 
-    def set_environment(self, text: str, can_install: bool, can_make: bool) -> None:
+    def set_environment(self, text: str, can_install: bool, can_make: bool, tip: str = "") -> None:
         self.l_env.setText(text)
+        self.l_env.setToolTip(tip)
         self.b_install.setVisible(can_install)
         for name, *_rest in MAKE:
             self.buttons[name].setEnabled(can_make)
