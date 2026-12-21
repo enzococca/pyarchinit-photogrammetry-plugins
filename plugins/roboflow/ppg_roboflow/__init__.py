@@ -26,7 +26,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import number, plural, t
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 CONFIRM_TILES = 50  # more tiles than this sent to a remote server: the user says yes first (credits, data)
 
 

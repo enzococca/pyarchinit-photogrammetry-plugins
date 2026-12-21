@@ -27,7 +27,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 from . import installer, runner
 from .texts import num, t
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
 PRESET_LABELS = [("3dgs", "3dgs (" + "standard" + ")"), ("in-the-wild", "in-the-wild"), ("centered-object", "centered-object"),
                  ("360-camera", "360-camera"), ("hdr", "hdr"), ("synthetic", "synthetic"), ("meshing", "meshing")]

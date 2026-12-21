@@ -29,7 +29,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import NAME, arch_title, kind_title, metres, num, t
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 NEGATIVE_VALUES = ("--window", "--pick", "--out-side", "--points", "--radii", "--at")
 
 

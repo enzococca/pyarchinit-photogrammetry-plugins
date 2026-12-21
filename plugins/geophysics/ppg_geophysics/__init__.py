@@ -42,7 +42,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 from .ert_plugin import ErtMixin
 from .texts import t
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 
 class GeophysicsPlugin(ErtMixin, Plugin):

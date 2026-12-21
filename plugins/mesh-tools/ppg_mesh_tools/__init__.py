@@ -31,7 +31,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 from . import environment
 from .texts import number, plural, t, title
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 COMMAND_OPS = {"decimate": "decimate", "remesh": "remesh", "smooth": "smooth", "close-holes": "close_holes",
                "repair": "repair"}
 

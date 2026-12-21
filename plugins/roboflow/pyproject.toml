@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ppg-roboflow"
-version = "0.1.0"
+version = "0.1.1"
 description = "pyarchinit-photogrammetry plugin: the objects a Roboflow model or Workflow knows, found in the orthomosaic tile by tile (serverless, dedicated or local Inference server), as proposals to check, then stratigraphic units, classes of the dense cloud or a GeoPackage; the unsure tiles back to Roboflow to label"
 readme = "README.md"
 license = "GPL-2.0-or-later"
