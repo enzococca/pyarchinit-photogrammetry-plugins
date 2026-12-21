@@ -17,22 +17,29 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-from pyarchinit_photogrammetry.core.progress import Cancelled
+from pyarchinit_photogrammetry.core.progress import Cancelled, Progress
 
 from . import recon, recon_aspect, recon_picture, site_look
 from .inbox import holders, inbox, pending
 from .recon import ACCEPTED, DISCARDED, PROPOSED, Ledger, Proposal, live
 from .recon_ask import ask
 from .recon_back import database, deliver, epoch_name, form_there, to_pyarchinit
-from .recon_guard import Refused, even_button, follow_button, leaning_axis, regularity, standing_on, to_even, to_follow
+from .recon_guard import Refused, even_button, fields, follow_button, leaning_axis, regularity, said, standing_on, to_even, to_follow
 from .recon_link import READY, Link
 from .recon_originals import of_another, originals, unsure_text
-from .recon_tools import assistant_tools, retouched, retouched_text, shapes
+from .recon_tools import assistant_tools, plugin_tool, retouched, retouched_text, shapes
 from .scene import _UNSAFE, read_manifest
 from .texts import number, t
 
 log = logging.getLogger(__name__)
 
+ASPECT_SECONDS = 240.0  # for the assistant to change the look of the scene: longer, and it is given up
+_ASPECT = ("How Blender shows the reconstructions, for the whole scene: the switch 'Aspetto' of the pane of the plugin. on: realistic (Realistico) - each one wears the "
+           "masonry of the remains it completes, taken from the photographs of the survey, in daylight - or hypothesis (Ipotesi) - the plain colour of its epoch. Use it when "
+           "the user asks to make, see or show the reconstructions realistic, with their stones, masonry or texture, or to go back to the plain colours: not a material of "
+           "build, which is not the masonry of the photographs. Only when asked. It shows what is already proposed (recon_propose) or accepted, and changes no shape, volume or "
+           "unit. The first time it takes some ten seconds for each unit. The answer says what each reconstruction is made of and, in plain, why one is still shown as a "
+           "hypothesis: tell the user.")
 REQUEST = 2000  # characters of the request of the user that are recorded
 FORMS = "recon_forms_due"  # setting: the accepted proposals whose form in PyArchInit was asked for and not written
 LEFT = "recon_left"  # setting: the discarded proposals whose objects were not taken out of Blender
@@ -185,7 +192,50 @@ class Steps:
         session.request, session.provider, session.model = self._asked()
         session.propose = lambda given: self._record(session, given)
         session.dressed = self._proposed
-        return assistant_tools(session)
+        return [*assistant_tools(session), self._aspect_tool()]
+
+    def _aspect_tool(self):
+        """The switch *Ipotesi | Realistico* for the assistant."""
+        names = {recon_aspect.REALISTIC: t("Realistico", "Realistic"), recon_aspect.HYPOTHESIS: t("Ipotesi", "Hypothesis")}
+
+        def run(arguments: dict) -> dict:
+            try:
+                return self._aspect(arguments)
+            except Cancelled:
+                return {"error": t("L'aspetto Realistico non è pronto dopo {0:g} secondi: lasciato com'era. Di' all'utente di premere «Realistico» nel pannello del plugin",
+                                   "The Realistic look is not ready after {0:g} seconds: left as it was. Tell the user to press 'Realistic' in the pane of the plugin").format(ASPECT_SECONDS)}
+            except Refused as exc:
+                return {"error": str(exc)}
+
+        return plugin_tool("aspect", _ASPECT, {"type": "object", "properties": {"on": {"type": "string", "enum": [*names]}}, "required": ["on"], "additionalProperties": False}, run,
+                           lambda arguments, answer: None if answer.get("already") else t("aspetto «{0}» in Blender", "look '{0}' in Blender").format(names[answer["on"]]))
+
+    def _aspect(self, arguments: dict) -> dict:
+        """:meth:`set_aspect` as the assistant asks it, in its thread: what it answers."""
+        ways = (recon_aspect.REALISTIC, recon_aspect.HYPOTHESIS)
+        if "on" not in fields(arguments, {"on": said(lambda v: v in ways, " o ".join(ways), " or ".join(ways))}, "aspect"):
+            raise Refused(t("aspect: manca «on» ({0})", "aspect: 'on' is missing ({0})").format(", ".join(ways)))
+        now, on = self._now(), arguments["on"]
+        there = [p for p in Ledger(now.folders).all() if live(p) and self._here(p, now.matrix)]
+        if not there and not self.realistic:
+            raise Refused(t("Non c'è ancora una ricostruzione proposta: costruiscila e proponila (recon_propose), poi cambia l'aspetto",
+                            "No reconstruction is proposed yet: build it and propose it (recon_propose), then change the look"))
+        if (on == recon_aspect.REALISTIC) == self.realistic:
+            return {"on": on, "already": True}
+        progress = Progress()
+        late = threading.Timer(ASPECT_SECONDS, progress.cancel)
+        late.daemon = True
+        late.start()
+        try:
+            why = self.set_aspect(on == recon_aspect.REALISTIC, progress, now)
+        finally:
+            late.cancel()
+            self._proposed()  # the pane shows what is so now
+        rows, base = [], Path(now.folders.base)
+        for p in there if on == recon_aspect.REALISTIC else ():
+            look, plain = self._looks.get((base, p.id), ([], ""))[1], self._plain.get((base, p.id))
+            rows.append({"name": p.name, **({"made_of": recon_aspect.name_of(look, now.matrix)} if look else {}), **({"plain": plain} if plain else {})})
+        return {"on": on, **({"reconstructions": rows} if rows else {}), **({"warning": why} if why else {})}
 
     def _record(self, session, given: dict) -> dict:
         answer = session._record(given)
@@ -588,6 +638,9 @@ class Steps:
             ask(now.folders, {"what": "look"}, progress.check)
         except Refused as exc:
             return t("L'aspetto è scelto, ma Blender non lo mostra ancora. {0}", "The look is chosen, but Blender does not show it yet. {0}").format(exc)
+        except Cancelled:  # the choice is made and kept: what is said is what Blender shows
+            return t("L'aspetto è scelto, ma Blender non lo mostra ancora: non si è aspettato che lo facesse. Premi di nuovo il pulsante per mostrarlo",
+                     "The look is chosen, but Blender does not show it yet: it was not waited for. Press the button again to show it")
         return ""
 
     def set_aspect(self, realistic: bool, progress, now: Project | None = None) -> str:

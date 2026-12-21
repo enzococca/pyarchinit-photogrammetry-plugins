@@ -137,7 +137,7 @@ def test_tools_registered_only_with_the_hook(tmp_path, pane, monkeypatch):
 
     assert not pane.steps.tools(pane.w.doc)  # no Blender open: nothing to offer
     pane.opened()
-    assert [x.spec.name for x in pane.steps.tools(pane.w.doc)] == ["scene", "measure", "look", "build", "undo", "recon_propose"]
+    assert [x.spec.name for x in pane.steps.tools(pane.w.doc)] == ["scene", "measure", "look", "build", "undo", "recon_propose", "aspect"]
     assert ours()
     # an older program: the plugin works as before, and the section says which one is needed
     monkeypatch.delattr(Context, "add_assistant_tools")

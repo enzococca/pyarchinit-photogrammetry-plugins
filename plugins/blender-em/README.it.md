@@ -217,6 +217,11 @@ punti, fuori e dentro, e se il solido è entro 80 cm davanti a loro - e avverte 
 I resti più bassi di 30 cm non hanno facce da guardare: la risposta dice che non sono stati misurati. Una rampa o una scala contro
 un muro ne nasconde una parte: sta a te dire se è giusto.
 
+Se la proposta della parte mancante, fatta di un solo solido, ne nasconde più del 15 %, il plugin prova per conto suo, senza costruire niente, lo stesso solido da altre quote di partenza, sulla testa dei resti, e con la pianta ricalcata sul
+bordo conservato. Se uno di questi ne nasconde la metà o meno, la proposta è rifiutata una volta e l'assistente riceve quella costruzione già pronta, con le due percentuali. Lo stesso vale per un solido che
+non copre niente perché resta sospeso sopra i resti per più del 35 % della sua pianta. Un solido che parte più in alto può restare
+sopra il terreno dove i resti sono più bassi: la risposta dice per quanti metri. Se vuoi proprio che i resti siano coperti, dillo, e la proposta è presa com'è.
+
 **Piante regolari.** Il contorno che un rilievo dà di un muro è irregolare, e alzato com'è disegnerebbe scanalature per tutta l'altezza. I muri sono
 regolari: la pianta presa da un'unità diventa, contorno per contorno, lati dritti con spigoli vivi, un cerchio o un'ellisse, o una curva liscia se nessuno di
 questi va bene e il contorno non ha lati dritti, ogni vano con la sua forma; i lati quasi paralleli o quasi in squadra lo diventano. Senza che tu lo chieda si fa solo se nessun
@@ -283,6 +288,9 @@ plugin ricava un campione che si ripete senza giunture e lo mette sull'ipotesi i
 veri. La prima volta servono una decina di secondi per unità su un modello di un milione di facce; si può annullare. Cambia solo come Blender mostra le ricostruzioni: la matrice, i volumi, la scheda
 US, l'IFC e la vista 3D del programma restano quelli dell'ipotesi; il sito web mostra l'aspetto solo delle ipotesi
 il cui aspetto è stato preparato per lui ([Sul sito web](#gli-aspetti-delle-ipotesi)).
+
+Puoi anche chiederlo all'assistente: «mostra le ricostruzioni con un aspetto realistico», «torna ai colori semplici». Gira lo stesso interruttore, per ciò che è già
+proposto o accettato, e dice quali ricostruzioni non hanno fotografie buone e restano com'erano.
 
 * **Materiale**, sulla scheda, con *Realistico* acceso: *Come 1.USM2* per ogni unità completata o su cui poggia, poi intonaco, terra cruda, legno, foglie di
   palma, terreno, acqua. La muratura di un'unità su cui soltanto poggia - una scala o una rampa che non completa nulla - non si prende da sola:

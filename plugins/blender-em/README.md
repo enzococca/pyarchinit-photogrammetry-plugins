@@ -219,6 +219,11 @@ places, outside and inside, and whether the solid is within 80 cm before them - 
 do not count. Remains lower than 30 cm have no faces to look at: the answer says that they were not measured. A
 ramp or a stair against a wall does hide some, and it is for you to say whether that is right.
 
+When a proposal of the missing part, made of one solid, hides more than 15 % of them, the plugin works out, without building anything, the same solid from other starting heights, on the head of the remains, and with its plan traced on
+the preserved edge. If one of them hides half as much or less, the proposal is refused once and the assistant is given that build, ready, with the two percentages. The same is done for a solid that covers
+nothing because it hangs above the remains along more than 35 % of its plan. A solid that starts higher may stay
+above the ground where the remains are lower: the answer says for how many metres. When you do want the remains covered, say so, and the proposal is taken as it is.
+
 **Regular plans.** The outline a survey gives of a wall is uneven, and raised as it is it would draw flutes up the whole height. Walls are
 regular: the plan taken from a unit becomes, ring by ring, straight sides with sharp corners, a circle or an ellipse, or a smooth curve when none of
 them fits and the ring has no straight sides, each room with its own shape; sides nearly parallel or square are made so. This is done without asking only when no
@@ -286,6 +291,9 @@ plugin makes a sample that repeats without seams and lays it on the hypothesis a
 real ones. The first time it takes about ten seconds for each unit on a model of a million faces, and can be cancelled. Only how Blender shows the reconstructions changes: the matrix, the volumes, the US
 form, the IFC and the 3D view of the program stay those of the hypothesis; the web site shows the look only of the hypotheses
 whose look was prepared for it ([On the web site](#the-looks-of-the-hypotheses)).
+
+You can also ask the assistant: "show the reconstructions with a realistic look", "go back to the plain colours". It turns the same switch, for what is already
+proposed or accepted, and says which reconstructions have no good photographs and stay as they were.
 
 * **Material**, on the card, while *Realistic* is on: *As 1.USM2* for each unit it completes or rests on, then plaster, mud brick, wood, palm
   leaves, ground, water. The masonry of a unit it only rests on - a stair or a ramp that completes nothing - is never taken by itself: you

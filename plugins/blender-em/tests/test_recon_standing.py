@@ -230,3 +230,118 @@ def test_a_pier_has_no_thickness_to_say(session, blender):  # noqa: F811
     run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": [[0, 0], [1, 0], [1, 1], [0, 1]], "z": [-0.2, 4], "on": "US12", "faces": "trace"}, epoch="Fase II")
     mark = json.loads(blender.objects["Alzata"]["props"][STANDS])
     assert recon_guard.a_standing(mark) and "spessore" not in recon_guard.standing_on(mark)
+
+
+def call_in(error: str) -> dict:
+    """The call a refusal gives ready to be made."""
+    return json.loads(error[error.index("{"):error.rindex("}") + 1])
+
+
+def test_a_proposal_that_covers_much_is_refused_once_with_the_call_that_covers_less(session, blender):  # noqa: F811
+    """The proxy is 50 cm wider than the wall of the survey on each side: a solid on its plan goes down to the ground before the faces that are there."""
+    plan, wall = rectangle(0, 0, 8, 1.6), rectangle(0, 0.5, 8, 1.1)
+    put(blender, "US12", plan, 0, 2)
+    remains(blender, (wall, 2))
+    run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": "US12", "z": [0, 4], "on": "US12"}, epoch="Fase II")
+    made(blender, "Alzata")
+    sent = len(blender.sent)
+    asked = {"name": "Alzata", "completes": ["US12"], "epoch": "Fase II", "method": "prova"}
+    error = session.run("recon_propose", asked)["error"]
+    assert len(blender.sent) == sent  # only worked out, nothing was built
+    assert "facce conservate" in error and "US12" in error and "ripeti la proposta com'è" in error
+    call = call_in(error)
+    deleted, solid_ = call["arguments"]["steps"]
+    assert call["tool"] == "batch" and call["epoch"] == "Fase II" and deleted["args"] == {"action": "delete", "objects": ["Alzata"]}
+    assert solid_["args"]["on"] == "US12" and solid_["args"]["z"] == [2.0, 4] and solid_["args"]["name"] != "Alzata"
+    run(session, "build", **call)
+    name = solid_["args"]["name"]
+    made(blender, name)
+    told = run(session, "recon_propose", **{**asked, "name": name})
+    (found,) = told["hides"].values()
+    assert found["hidden"] < 0.05 and told["objects"] == [name]
+
+
+def test_the_same_proposal_again_is_taken(session, blender):  # noqa: F811
+    put(blender, "US12", rectangle(0, 0, 8, 1.6), 0, 2)
+    remains(blender, (rectangle(0, 0.5, 8, 1.1), 2))
+    run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": "US12", "z": [0, 4], "on": "US12"}, epoch="Fase II")
+    made(blender, "Alzata")
+    assert "facce conservate" in session.run("recon_propose", {"name": "Alzata", "completes": ["US12"], "epoch": "Fase II", "method": "prova"})["error"]
+    told = propose(session, "Alzata")
+    (found,) = told["hides"].values()
+    assert found["hidden"] > 0.4 and told["warnings"]
+
+
+def test_a_solid_without_the_field_on_is_given_it(session, blender):  # noqa: F811
+    surveyed(blender)
+    run(session, "build", tool="batch", arguments={"steps": [{"op": "solid", "args": {"name": "Tutto", "outline": "US12", "z": [0.0, 4]}}]}, epoch="Fase II")
+    made(blender, "Tutto")
+    error = session.run("recon_propose", {"name": "Tutto", "completes": ["US12"], "epoch": "Fase II", "method": "prova"})["error"]
+    given = call_in(error)["arguments"]["steps"][1]["args"]
+    assert given["on"] == "US12" and given["z"] == [0.0, 4]  # the breach is filled down to the ground, as it covers nothing
+
+
+def test_what_was_changed_after_it_was_made_has_no_call(session, blender):  # noqa: F811
+    surveyed(blender)
+    run(session, "build", tool="solid", arguments={"name": "Tutto", "outline": "US12", "z": [0.0, 4]}, epoch="Fase II")
+    made(blender, "Tutto")
+    run(session, "build", tool="object", arguments={"action": "transform", "objects": ["Tutto"], "relative": True, "location": [0.1, 0, 0]}, epoch="Fase II")
+    error = session.run("recon_propose", {"name": "Tutto", "completes": ["US12"], "epoch": "Fase II", "method": "prova", "objects": ["Tutto"]})["error"]
+    assert "{" not in error  # refused for its box, as before
+
+
+def test_a_solid_refused_for_another_doubt_and_made_again_is_looked_at_too(session, blender):  # noqa: F811
+    surveyed(blender)
+    ring = {"outline": [[-1, -1], [9, -1], [9, 2], [-1, 2]], "z": [0, 4], "top": {"over": ["US12"], "offset": 2}}
+    asked = {"name": "Alzata", "completes": ["US12"], "epoch": "Fase II", "method": "prova", "objects": ["Alzata"]}
+    for k, args in enumerate((ring, {"outline": "US12", "z": [0.0, 4]})):
+        run(session, "build", tool="solid", arguments={"name": "Alzata", **args}, epoch="Fase II")
+        made(blender, "Alzata")
+        error = session.run("recon_propose", asked)["error"]
+        assert ("{" in error) is bool(k), error  # the first, whose top is not level, has no better one to offer
+        if not k:
+            run(session, "build", tool="object", arguments={"action": "delete", "objects": ["Alzata"]}, epoch="Fase II")
+            blender.shapes.pop("Alzata", None)
+
+
+def test_a_solid_that_took_another_name_is_looked_at_too(session, blender):  # noqa: F811
+    surveyed(blender)
+    run(session, "build", tool="solid", arguments={"name": "Alzata v2", "outline": "US12", "z": [0.0, 4]}, epoch="Fase II")
+    made(blender, "Alzata v2")
+    run(session, "build", tool="object", arguments={"action": "rename", "objects": ["Alzata v2"], "name": "Alzata"}, epoch="Fase II")
+    blender.shapes["Alzata"] = blender.shapes.pop("Alzata v2")
+    error = session.run("recon_propose", {"name": "Alzata", "completes": ["US12"], "epoch": "Fase II", "method": "prova", "objects": ["Alzata"]}).get("error", "")
+    assert '"objects": ["Alzata"]' in error and '"name": "Alzata 2"' in error
+
+
+def test_a_solid_that_hangs_above_the_remains_is_refused_once_too(session, blender):  # noqa: F811
+    """It covers nothing, and stands on nothing: started from the highest of the remains, or above them."""
+    surveyed(blender)
+    run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": "US12", "z": [3.0, 4], "on": "US12"}, epoch="Fase II")
+    made(blender, "Alzata")
+    asked = {"name": "Alzata", "completes": ["US12"], "epoch": "Fase II", "method": "prova", "objects": ["Alzata"]}
+    error = session.run("recon_propose", asked)["error"]
+    given = call_in(error)["arguments"]["steps"][1]["args"]
+    assert "sospeso" in error and "copre" not in error.split("Provato")[0] and given["on"] == "US12" and given["z"][0] < 2 and given["z"][1] == 4
+    assert "error" not in session.run("recon_propose", asked)  # when it is wanted so
+
+
+def test_a_solid_that_hangs_over_a_breach_alone_is_taken(session, blender):  # noqa: F811
+    surveyed(blender)
+    run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": "US12", "z": [1.5, 4], "on": "US12"}, epoch="Fase II")
+    made(blender, "Alzata")
+    assert "error" not in session.run("recon_propose", {"name": "Alzata", "completes": ["US12"], "epoch": "Fase II", "method": "prova", "objects": ["Alzata"]})
+
+
+def test_a_plan_with_no_solid_in_it_leaves_the_proposal_alone(session, blender, monkeypatch):  # noqa: F811
+    """What :func:`.recon_guard.judge` gives back for a trial without the steps of a solid: nothing to offer, no refusal for it."""
+    put(blender, "US12", rectangle(0, 0, 8, 1.6), 0, 2)
+    remains(blender, (rectangle(0, 0.5, 8, 1.1), 2))
+    run(session, "build", tool="solid", arguments={"name": "Alzata", "outline": "US12", "z": [0, 4], "on": "US12"}, epoch="Fase II")
+    made(blender, "Alzata")
+    monkeypatch.setattr(recon_tools, "judge", lambda *a, **k: recon_guard.Plan(objects={}))
+    asked = {"name": "Alzata", "completes": ["US12"], "epoch": "Fase II", "method": "prova"}
+    error = session.run("recon_propose", asked).get("error", "")
+    assert "{" not in error and "imprevisto" not in error  # the doubts there were before, and no build offered
+    (found,) = propose(session, "Alzata")["hides"].values()
+    assert found["hidden"] > 0.4
