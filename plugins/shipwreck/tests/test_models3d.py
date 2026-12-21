@@ -367,3 +367,50 @@ def test_the_reconstruction_translucent_in_the_3d_files(rebuilt, tmp_path):
     assert sorted(e.GlobalId for e in other.by_type("IfcPlate") + other.by_type("IfcMember")) == sorted(
         e.GlobalId for e in elements)
     assert models3d.write_ifc(ch, tmp_path / "m.ifc", reconstruction=False)["elements"] == len(measured)
+
+
+def _project_ifc(ch, path):
+    """The program's IFC 4.3 of the project with the plugin's provider, as File > Export > Project IFC writes it."""
+    from types import SimpleNamespace
+
+    project = pytest.importorskip("pyarchinit_photogrammetry.bim.project")
+    plugin = SimpleNamespace(name="shipwreck", active=True, context=None)
+    contrib = [project.Contribution("shipwreck", "elements", models3d.contribute)]
+    return project.write_project_ifc(ch.document, path, chunks=[ch], contributors=contrib, plugins=[plugin],
+                                     options={"survey": False, "language": "en"})
+
+
+def test_the_timbers_in_the_project_ifc_and_silence_without_a_wreck(hull, tmp_path):
+    ifcopenshell = pytest.importorskip("ifcopenshell")
+    ch = hull
+    report = _project_ifc(ch, tmp_path / "progetto.ifc")
+    assert not [n for n in report.notes if "shipwreck" in n], report.notes
+    model = ifcopenshell.open(str(tmp_path / "progetto.ifc"))
+    elements = model.by_type("IfcPlate") + model.by_type("IfcMember")
+    own = ifcopenshell.open(str(models3d.write_ifc(ch, tmp_path / "legni.ifc")["path"]))
+    assert sorted(e.GlobalId for e in elements) == sorted(e.GlobalId for e in own.by_type("IfcPlate")
+                                                          + own.by_type("IfcMember"))
+    assert len(elements) == len(_built(ch)) + 1
+    # a project without a wreck: nothing written, nothing said
+    saved = ch.meta.pop(ship.KEY)
+    try:
+        report = _project_ifc(ch, tmp_path / "vuoto.ifc")
+    finally:
+        ch.meta[ship.KEY] = saved
+    assert not [n for n in report.notes if "shipwreck" in n], report.notes
+    empty = ifcopenshell.open(str(tmp_path / "vuoto.ifc"))
+    assert not empty.by_type("IfcPlate") and not empty.by_type("IfcMember")
+
+
+def test_the_provider_registered_with_a_program_that_has_the_hook():
+    from unittest.mock import MagicMock
+
+    from ppg_shipwreck import ShipwreckPlugin
+
+    ctx = MagicMock(window=None, ifc_hook=1, site_hook=2)
+    ShipwreckPlugin().activate(ctx)
+    ctx.add_ifc_contributions.assert_called_once()
+    assert ctx.add_ifc_contributions.call_args.kwargs.get("stage", "elements") == "elements"
+    old = MagicMock(window=None, ifc_hook=0, site_hook=2)
+    ShipwreckPlugin().activate(old)
+    old.add_ifc_contributions.assert_not_called()

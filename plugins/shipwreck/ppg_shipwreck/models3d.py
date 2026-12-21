@@ -611,3 +611,33 @@ def _write_ifc(chunk, path, system, project, site, reconstruction=False) -> dict
     tmp.replace(path)
     return {"path": path, "elements": len(entries), "map_conversion": mapped, "note": note,
             "not_built": _not_built(chunk), "system": system}
+
+
+def contribute(chunk, ifc) -> None:
+    """``provider(chunk, ifc)`` of the program's IFC 4.3 of the project (stage ``"elements"``, ``context.ifc_hook``
+    1): the timbers built in 3D (and the typed keel) as in :func:`write_ifc` - ``IfcPlate`` or ``IfcMember``, the
+    same GlobalIds and ``Pset_PyArchInit_Timber`` - in the site of the file. A chunk without a wreck (no ship frame,
+    no timber built) adds nothing and says nothing; a wreck whose solids cannot be read says why in the report."""
+    state = chunk.meta.get(ship.KEY) or {}
+    if not state.get("frame") or not (state.get("timbers") or (state.get("keel") or {}).get("solid")):
+        return
+    try:
+        entries = items(chunk, "world")
+    except NotReady as exc:
+        ifc.note(t(f"Relitto: legni del chunk «{chunk.label}» non scritti: {exc}",
+                   f"Shipwreck: timbers of the chunk «{chunk.label}» not written: {exc}"))
+        return
+    if not entries:
+        return
+    rows = {r["id"]: r for r in _rows(chunk, entries)}
+    for e in entries:
+        gid = stable_global_id(chunk.key, "shipwreck", e["id"])
+        if ifc.element(gid) is not None:  # one GlobalId, one element
+            continue
+        el = ifc.create("IfcPlate" if e["kind"] in PLATES else "IfcMember", gid, e["name"],
+                        predefined_type="USERDEFINED",
+                        object_type=(t("carenatura (ipotesi)", "fairing (hypothesis)") if e["kind"] == "hull" else
+                                     timbers.KIND_TITLES.get(e["kind"], (e["kind"], e["kind"]))[1]))
+        el.Description = timbers.status_title(e["status"])
+        ifc.add_mesh(el, e["vertices"], e["faces"], colour=_rgb(e["colour"]))
+        ifc.pset(el, PSET, _pset(chunk, e, rows.get(e["id"])))
