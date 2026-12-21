@@ -176,7 +176,7 @@ class ArchitecturePlugin(Plugin):
         problem = environment.unsupported()
         kind, _version = environment.where()
         self.pane.set_environment(environment.status_text(), problem is None and kind is None, problem is None and
-                                  kind is not None)
+                                  kind is not None, tip=environment.location_text())
         chunk = self._chunk()
         if chunk is not None:
             elements.prune_orphans(chunk)
@@ -810,6 +810,8 @@ class ArchitecturePlugin(Plugin):
         ns = parser.parse_args(joined_values([str(a) for a in args]))
         if ns.what == "status":
             print(environment.status_text())
+            if environment.location_text():
+                print(environment.location_text())
             if not ns.project:
                 return 0
         if ns.what == "install":
