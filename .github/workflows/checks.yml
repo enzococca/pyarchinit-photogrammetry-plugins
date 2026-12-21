@@ -32,6 +32,8 @@ env:
   PPG_APP_BLENDER_EM: "pyarchinit-photogrammetry[gui,postgis]>=2.4.0"
   # anomalies needs 2.2.0 (the register of the layers, context.supports("layer-register"))
   PPG_APP_ANOMALIES: "pyarchinit-photogrammetry[gui,postgis]>=2.2.0"
+  # corona needs 2.2.0 (the register of the layers); its tests replace ASP with a fake at the subprocess boundary
+  PPG_APP_CORONA: "pyarchinit-photogrammetry[gui,postgis]>=2.2.0"
   PPG_NO_UPDATE_CHECK: "1"
   QT_QPA_PLATFORM: offscreen
 
@@ -58,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        plugin: [plugins/anomalies, plugins/architecture, plugins/blender-em, plugins/conservation, plugins/flightplan, plugins/geoarchaeology, plugins/geophysics, plugins/gis-archive, plugins/masonry, plugins/mesh-tools, plugins/photocad,
+        plugin: [plugins/anomalies, plugins/architecture, plugins/blender-em, plugins/conservation, plugins/corona, plugins/flightplan, plugins/geoarchaeology, plugins/geophysics, plugins/gis-archive, plugins/masonry, plugins/mesh-tools, plugins/photocad,
                  plugins/powerlines, plugins/roboflow, plugins/samgeo, plugins/geoai, plugins/landscape, plugins/sentinel2, plugins/shipwreck, plugins/spirula,
                  plugins/terrain, plugins/terrio, plugins/underwater, template]
     services:
@@ -93,6 +95,7 @@ jobs:
           if [ "${{ matrix.plugin }}" = "plugins/flightplan" ]; then app="$PPG_APP_FLIGHTPLAN"; fi
           if [ "${{ matrix.plugin }}" = "plugins/blender-em" ]; then app="$PPG_APP_BLENDER_EM"; fi
           if [ "${{ matrix.plugin }}" = "plugins/anomalies" ]; then app="$PPG_APP_ANOMALIES"; fi
+          if [ "${{ matrix.plugin }}" = "plugins/corona" ]; then app="$PPG_APP_CORONA"; fi
           python -m pip install "$app" pytest -e "${{ matrix.plugin }}" $extra
       - name: MeshLab for the tests of mesh-tools (its other tests run without it)
         if: matrix.plugin == 'plugins/mesh-tools'
