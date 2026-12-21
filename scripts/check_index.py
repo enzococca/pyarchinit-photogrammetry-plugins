@@ -5,6 +5,7 @@
   ``__version__`` the version of its pyproject.toml (the program shows the version a plugin
   reports beside the one of the index: a plugin that reports another one looks out of date
   forever);
+* always: the texts of each ``plugins/<name>/entry.json`` fit the lengths of the format;
 * ``--download``: each wheel is downloaded and checked - its SHA-256, a pure-Python wheel of the
   version given, declaring the plugin by its name in the entry point group, nothing outside its
   folder;
@@ -50,6 +51,23 @@ def _schema_problems(index: dict) -> list[str]:
     validator = jsonschema.Draft202012Validator(schema)
     return [f"{'/'.join(str(p) for p in e.absolute_path) or '(index)'}: {e.message}"
             for e in sorted(validator.iter_errors(index), key=lambda e: list(e.absolute_path))]
+
+
+def entry_text_problems(root: Path = ROOT) -> list[str]:
+    """The texts of ``plugins/*/entry.json`` the index would refuse for their length. They reach index.json only when
+    the plugin is released: found there, the release is already public and the program does not list it."""
+    plugin = json.loads((root / "schema" / "index.schema.json").read_text(encoding="utf-8"))["$defs"]["plugin"]
+    limits = {k: plugin["properties"][k]["maxLength"] for k in ("title", "description")}
+    problems = []
+    for path in sorted((root / "plugins").glob("*/entry.json")):
+        entry = json.loads(path.read_text(encoding="utf-8"))
+        for where, texts in [("", entry)] + [(f"i18n/{k}/", v) for k, v in (entry.get("i18n") or {}).items()]:
+            for key, limit in limits.items():
+                n = len(texts.get(key) or "")
+                if n > limit:
+                    problems.append(f"{path.relative_to(root).as_posix()}: {where}{key} has {n} characters, "
+                                    f"{limit} at most")
+    return problems
 
 
 def _toml(path: Path) -> dict:
@@ -197,6 +215,7 @@ def main(argv=None) -> int:
     if names != sorted(names):
         problems.append("the plugins are not in the order of their names")
     problems += version_problems()
+    problems += entry_text_problems()
     if not problems and (a.download or a.load):
         with tempfile.TemporaryDirectory(prefix="ppg-index-") as tmp:
             for entry in entries:
