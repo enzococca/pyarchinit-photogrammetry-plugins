@@ -46,7 +46,33 @@ from .texts import t
 
 WIRE, TOWER = 14, 15  # ASPRS classes: wire - conductor, transmission tower
 GROUND = 2
-CLASS_LABELS = {WIRE: "Conduttore (linea elettrica) / Wire conductor", TOWER: "Palo o traliccio / Pole or tower"}
+# the names of the classes the plugin gives, (Italian, English): chunk.meta["classes"] holds the one of the language
+# of the interface (the program's class legend shows that name as it is)
+CLASS_LABELS = {WIRE: ("Conduttore (linea elettrica)", "Wire conductor"), TOWER: ("Palo o traliccio", "Pole or tower")}
+
+
+def class_labels() -> dict[int, str]:
+    """Code -> name of the plugin's classes in the language of the interface."""
+    return {code: t(it, en) for code, (it, en) in CLASS_LABELS.items()}
+
+
+def _ours(code: int) -> set[str]:
+    """Every name the plugin has given to ``code``: Italian, English and the old "Italiano / English"."""
+    it, en = CLASS_LABELS[code]
+    return {it, en, f"{it} / {en}"}
+
+
+def relabel(chunk) -> bool:
+    """The names the plugin gave to its classes in ``chunk`` in the language of the interface (a name the user gave
+    stays). Returns whether one changed."""
+    labels = chunk.meta.get("classes") or {}
+    changed = False
+    for code, name in class_labels().items():
+        old = labels.get(str(code))
+        if old is not None and old != name and old in _ours(code):
+            labels[str(code)] = name
+            changed = True
+    return changed
 
 DEFAULTS = {
     "min_height": 4.0,   # m above the ground: lower points are not looked at
@@ -714,8 +740,9 @@ def detect_chunk(chunk, classify: bool = True, progress=None, **params) -> dict:
         pc.classification = codes
         chunk.point_cloud = pc
         labels = chunk.meta.setdefault("classes", {})
-        for code, name in CLASS_LABELS.items():
+        for code, name in class_labels().items():
             labels.setdefault(str(code), name)
+        relabel(chunk)
         result["classified"] = True
     else:
         result["classified"] = False
@@ -739,8 +766,8 @@ def clear_chunk(chunk, report: dict | None = None) -> bool:
         chunk.point_cloud = pc
     index_path(chunk).unlink(missing_ok=True)
     labels = chunk.meta.get("classes") or {}
-    for code, name in CLASS_LABELS.items():
-        if labels.get(str(code)) == name:
+    for code in CLASS_LABELS:
+        if labels.get(str(code)) in _ours(code):
             labels.pop(str(code))
     if report is not None:
         report.update(previous_classes=previous, restored_points=restored)
