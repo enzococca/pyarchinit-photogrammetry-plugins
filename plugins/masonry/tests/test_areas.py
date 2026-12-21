@@ -129,7 +129,7 @@ def test_a_breach_and_an_area_with_a_hole(tmp_path):
 
 def test_openings_of_the_architecture_plugin(tmp_path):
     """Read from the project without that plugin: on their wall only, with the width at the face, the arch above."""
-    _doc, ch, wid, eid = scene(tmp_path)
+    _doc, ch, wid, eid = scene(tmp_path, joined(flat_wall(), behind(*flat_wall(), 0.5)))  # both faces of it
     o = np.floor(S.WORLD)
     # a round arch of radius 0.5 m on a door 1 m wide: its void in its own frame (x along the wall, y up)
     placement = np.eye(4)
@@ -204,6 +204,203 @@ def test_no_scale_and_an_old_elevation_are_refused(tmp_path):
     assert areas.face_area(ch, wid, eid)["gross"] == pytest.approx(18.0, abs=0.02)
 
 
+def rebuilt(ch, eid):
+    """The elevation built again where it is, as the program's *Ricostruisci* does: same id, frame and part."""
+    from pyarchinit_photogrammetry.engine import elevation as E
+
+    items = ch.meta["elevations"]
+    i = next(i for i, e in enumerate(items) if e["id"] == eid)
+    old = items[i]
+    new = E.build_elevation(ch, E.frame_from_dict(old["frame"]), old["resolution"], old["name"], tuple(old["depth"]),
+                            bounds=tuple(old["bounds"]))
+    items.remove(new)
+    new["id"] = eid
+    items[i] = new
+
+
+def shifted(ch, by):
+    m = np.eye(4)
+    m[:3, 3] = by
+    ch.transform = m @ np.asarray(ch.transform)
+
+
+def window_cut(u, h):
+    return (u > 1) & (u < 2) & (h > 1) & (h < 2)
+
+
+def test_drawings_follow_a_chunk_that_moved(tmp_path):
+    """A window drawn, then the chunk moved half a metre along the wall and 20 cm up and the elevation built again on
+    the same frame with the same id: the window is subtracted where the void is now, the area drawn moves with it."""
+    _doc, ch, wid, eid = scene(tmp_path, flat_wall(window_cut))
+    areas.add_opening(ch, wid, eid, rect(1, 1, 2, 2), "Finestra")
+    stones.set_region(ch, wid, eid, rect(0.5, 0.5, 4, 2.5))
+    shifted(ch, [0.5, 0.0, 0.2])
+    with pytest.raises(walls.NotReady, match="ricostruisci"):
+        areas.face_area(ch, wid, eid)
+    rebuilt(ch, eid)
+    entry = walls.elevation(ch, eid)
+    now, why = areas.opening_now(ch, entry, areas.drawn_openings(ch, wid, eid)[0])
+    assert why is None and now.symmetric_difference(rect(1.5, 1.2, 2.5, 2.2)).area < 1e-6
+    assert stones.drawn_region(ch, wid, eid).symmetric_difference(rect(1.0, 0.7, 4.5, 2.7)).area < 1e-6
+    r = areas.face_area(ch, wid, eid)
+    assert r["subtracted"] == pytest.approx(1.0, abs=1e-6) and r["gross"] == pytest.approx(7.0, abs=1e-6)
+    # the optimisation that moves the internal frame and leaves the world where it is tells it to every stamp
+    from pyarchinit_photogrammetry.core import stamps
+
+    old = np.array(ch.transform)
+    ch.transform = old @ np.diag([2.0, 2.0, 2.0, 1.0])
+    stamps.rebase(ch, old, ch.transform)
+    areas.add_opening(ch, wid, eid, rect(3, 1, 3.5, 1.5), "Nuova")
+    assert areas.opening_now(ch, entry, areas.drawn_openings(ch, wid, eid)[1])[0].equals(rect(3, 1, 3.5, 1.5))
+
+
+def test_drawings_follow_an_orientation(tmp_path):
+    """``orient.apply`` moves the elevation with the chunk and stamps it again: the same place of the wall."""
+    from pyarchinit_photogrammetry.engine import orient
+
+    _doc, ch, wid, eid = scene(tmp_path, flat_wall(window_cut))
+    ch.crs = "LOCAL"
+    for e in ch.meta["elevations"]:
+        e["crs"] = "LOCAL"
+    areas.add_opening(ch, wid, eid, rect(1, 1, 2, 2), "Finestra")
+    turn = np.radians(25.0)
+    m = np.eye(4)
+    m[:2, :2] = [[np.cos(turn), -np.sin(turn)], [np.sin(turn), np.cos(turn)]]
+    m[:3, 3] = [10.0, -4.0, 1.7]
+    orient.apply(ch, m)
+    entry = walls.elevation(ch, eid)
+    now, why = areas.opening_now(ch, entry, areas.drawn_openings(ch, wid, eid)[0])
+    world = np.array([[X0 + 1, Y0, Z0 + 1], [X0 + 2, Y0, Z0 + 2]]) @ m[:3, :3].T + m[:3, 3]
+    from pyarchinit_photogrammetry.engine.elevation import frame_from_dict
+
+    a, b = frame_from_dict(entry["frame"]).coords(world)[:, :2]
+    assert why is None and now.symmetric_difference(box(*a, *b)).area < 1e-6
+    assert areas.face_area(ch, wid, eid)["subtracted"] == pytest.approx(1.0, abs=1e-6)
+
+
+def test_drawings_that_cannot_be_placed_are_said(tmp_path):
+    """A chunk scaled, moved out of the face, or aligned again: nothing is subtracted from a wrong place in silence."""
+    _doc, ch, wid, eid = scene(tmp_path, flat_wall(window_cut))
+    areas.add_opening(ch, wid, eid, rect(1, 1, 2, 2), "Finestra")
+    kept = np.array(ch.transform)
+    for change in ("scale", "away", "aligned again"):
+        ch.transform = np.array(kept)
+        ch.cameras[:] = []
+        rec = areas.drawn_openings(ch, wid, eid)[0]
+        if change == "scale":
+            centre = np.eye(4)
+            centre[:3, 3] = S.WORLD
+            ch.transform = centre @ np.diag([1.02, 1.02, 1.02, 1]) @ np.linalg.inv(centre) @ kept
+        elif change == "away":
+            shifted(ch, [0.0, -5.0, 0.0])
+        else:  # the photos have other places in the same internal frame: a new alignment
+            rec["anchor"]["cameras"] = {"1": [0.0, 0.0, 0.0]}
+            _camera(ch, "1", [3.0, 0.0, 0.0])
+        for e in ch.meta["elevations"]:
+            e["built_in"] = np.asarray(ch.transform).tolist()
+        r = areas.face_area(ch, wid, eid)
+        assert r["subtracted"] == 0 and r["openings"][0]["name"] == "Finestra", change
+        assert "ridisegnala" in r["openings"][0]["note"], change
+    # the wall's area drawn is what everything is measured on: refused until it is drawn again
+    ch.transform = np.array(kept)
+    ch.cameras[:] = []
+    stones.set_region(ch, wid, eid, rect(0, 0, 3, 3))
+    shifted(ch, [0.0, -5.0, 0.0])
+    walls.elevation(ch, eid)["built_in"] = np.asarray(ch.transform).tolist()
+    with pytest.raises(walls.NotReady, match="Area del muro"):
+        areas.face_area(ch, wid, eid)
+    stones.set_region(ch, wid, eid, rect(0, 0, 3, 3))
+    assert areas.face_area(ch, wid, eid)["gross"] == pytest.approx(9.0)
+
+
+def _camera(ch, label, centre):
+    """An aligned photo of ``ch`` with its centre there (internal coordinates), as far as the anchor reads it."""
+    from types import SimpleNamespace
+
+    pose = np.eye(4)
+    pose[:3, 3] = centre
+    ch.cameras.append(SimpleNamespace(key=label, label=label, enabled=True, aligned=True, transform=pose))
+
+
+def test_an_area_drawn_before_the_place_was_kept_is_said(tmp_path):
+    """The areas drawn with the plugin up to 0.3.1 have no place of their own: used, and said."""
+    _doc, ch, wid, eid = scene(tmp_path)
+    stones.set_region(ch, wid, eid, rect(0, 0, 3, 3))
+    assert not areas.face_area(ch, wid, eid)["warnings"]
+    ch.meta["masonry"]["walls"][0]["results"][eid]["stones"].pop("region_anchor")
+    r = areas.face_area(ch, wid, eid)
+    assert r["gross"] == pytest.approx(9.0) and "versione precedente" in r["warnings"][0]
+
+
+def behind(v, f, metres, dz=0.0):
+    return v + [0.0, metres, dz], f
+
+
+def joined(*meshes):
+    verts, tris, n = [], [], 0
+    for v, f in meshes:
+        verts.append(v)
+        tris.append(f + n)
+        n += len(v)
+    return np.vstack(verts), np.vstack(tris)
+
+
+@pytest.mark.parametrize("lean", [False, True])
+def test_an_opening_of_another_wall_is_not_subtracted(tmp_path, lean):
+    """A deep band (4 m) sees a parallel wall 3 m behind: its door is not of this face, and that is said; the window
+    of this face is, also on a wall that leans 2 degrees."""
+    front = S.wall(lean=lean, bulge=lean)
+    _doc, ch = S.project(tmp_path, joined(front, behind(*flat_wall(), 3.0)))
+    w = walls.new_wall(ch, "Muro nord")
+    e = faces.plane_face(ch, w["id"], (X0, Y0), (X0 + L, Y0), side=(X0 + 3, Y0 - 5), resolution=RES, back=4.0)
+    y = -2.0 * np.tan(np.radians(S.LEAN_DEG)) if lean else 0.0
+    architecture(ch, ("Finestra", 0.5, 1.0, 1.5, 2.0, {"y": y}), ("Porta", 4.0, 0.0, 5.0, 2.0, {"y": 3.0}))
+    r = areas.face_area(ch, w["id"], e["id"])
+    window, door = r["openings"]
+    assert window["subtracted"] == pytest.approx(1.0, abs=0.01)
+    assert door["name"] == "Porta" and door["subtracted"] == 0 and door["area"] == pytest.approx(2.0, abs=0.01)
+    assert "3,0" in door["note"] and "dietro" in door["note"] and "non sottratta" in door["note"]
+
+
+def test_the_ground_and_the_wall_behind_are_said(tmp_path):
+    """The front wall ruined at 2 m, a wall behind it 3 m high seen above: with no area drawn 6 m2 of the 18 are not
+    of this wall, and the row of the face says so in the table and in the CSV; an area drawn needs no such note."""
+    low = flat_wall(lambda u, h: h > 2.0)
+    _doc, ch = S.project(tmp_path, joined(low, behind(*flat_wall(), 1.5)))
+    w = walls.new_wall(ch, "Muro nord")
+    e = faces.plane_face(ch, w["id"], (X0, Y0), (X0 + L, Y0), side=(X0 + 3, Y0 - 5), resolution=RES, back=2.0)
+    result = areas.wall_area(ch, w["id"])
+    assert result["gross"] == pytest.approx(18.0, abs=0.05)
+    note = areas.table_rows(result)[0]["note"]
+    assert "terreno" in note and "Area del muro" in note and "6,0 m²" in note
+    out = areas.write_csv(tmp_path / "a.csv", result)
+    assert next(csv.DictReader(out.open(encoding="utf-8")))["nota"] == note
+    stones.set_region(ch, w["id"], e["id"], rect(0, 0, 6, 2))
+    result = areas.wall_area(ch, w["id"])
+    assert result["gross"] == pytest.approx(12.0) and "terreno" not in areas.table_rows(result)[0]["note"]
+
+
+def test_faces_that_overlap_are_said(tmp_path):
+    """The same side built twice, the second half a metre further along: the sum is not changed, the faces are named
+    with how much they share; the two sides of a wall and two stretches end to end share nothing."""
+    _doc, ch, wid, eid = scene(tmp_path, joined(flat_wall(), behind(*flat_wall(), 0.4)))
+
+    def face(name, u0, u1, y=0.0, side=-5.0):
+        return faces.plane_face(ch, wid, (X0 + u0, Y0 + y), (X0 + u1, Y0 + y), side=(X0 + 3, Y0 + side),
+                                resolution=RES, name=name, front=0.1, back=0.1)
+
+    face("Retro", 0.0, L, y=0.4, side=5.0)
+    assert not areas.wall_area(ch, wid)["warnings"]
+    face("Doppia", 4.0, L)
+    r = areas.wall_area(ch, wid)
+    assert r["gross"] == pytest.approx(18 + 18 + 6, abs=0.1)
+    assert len(r["warnings"]) == 1 and all(x in r["warnings"][0] for x in ("Faccia sud", "Doppia", "6,0 m²"))
+    assert r["warnings"][0] in areas.table_rows(r)[-1]["note"] and r["warnings"][0] in areas.area_text(r)
+    walls.remove_face(ch, wid, eid)
+    face("Accanto", 0.0, 4.0)
+    assert not areas.wall_area(ch, wid)["warnings"]
+
+
 def test_the_table_and_the_command_line(tmp_path, monkeypatch):
     from test_plugin import _plugin_folder
     from typer.testing import CliRunner
@@ -262,6 +459,8 @@ def test_the_pane(tmp_path, monkeypatch):
     try:
         plugin.activate(Context("masonry", tmp_path / "plugin", window=w))
         said, shown = [], []
+        errors = []  # a failed task is said here, never in a modal box
+        monkeypatch.setattr(w, "_error", lambda summary, details="", logged=True: errors.append(summary + details))
         monkeypatch.setattr(plugin, "_message", lambda kind, text: said.append(text))
         monkeypatch.setattr(plugin.context, "request_polygon",
                             lambda done, hint="": done(np.asarray(rect(1, 1, 2, 2).exterior.coords)[:-1]))
@@ -287,6 +486,7 @@ def test_the_pane(tmp_path, monkeypatch):
         plugin._requested("net_area")
         w.runner.wait()
         app.processEvents()
+        assert not errors, errors[0]
         rows, after = shown
         assert [r[1] for r in rows] == ["Superficie lorda", "Porta", "Superficie netta"] and after == 2
         assert rows[1][3] == "-1,000" and target.exists() and str(target) in said[-1]

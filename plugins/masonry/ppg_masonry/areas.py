@@ -9,7 +9,8 @@ all is not wall.
 
 **Openings** are those drawn on the face (kept with the wall, ``results[face]["openings"]``) and those the Architecture
 plugin measured, read from the project as data: that plugin need not be installed. Its opening is on a face when its
-outer or its inner outline lies within the face's depth band, along it (30 degrees); the nearer of the two is taken.
+outer or its inner outline is on the measured surface of the wall beside it (20 cm), along it (30 degrees); the nearer
+of the two is taken. One of another wall that the depth band also lets in is listed, not subtracted.
 Every opening counts for its part inside the gross area only, and where two overlap the common part counts once: the
 net area is the gross one less the union of the openings.
 
@@ -22,13 +23,14 @@ from pathlib import Path
 
 import numpy as np
 
-from . import walls
+from . import anchor, face_surface, walls
 from .stones import drawn_region
 from .texts import kind_title, metres, num, plural, t
 from .walls import NotReady
 
 ALONG = np.tan(np.radians(30.0))  # an opening turned more than this from the face is not in it
 BAND_MARGIN = 0.05  # metres: beyond the depth band of the face
+SHARED = 0.05  # square metres two faces must share to be said to overlap
 SMALL = 1e-6  # square metres
 SOURCES = {"drawn": ("disegnata", "drawn"), "architecture": ("Elementi architettonici", "Architectural elements"),
            "hole": ("buco dell'area disegnata", "hole of the area drawn")}
@@ -187,9 +189,21 @@ def add_opening(chunk, wid: str, eid: str, outline, name: str | None = None) -> 
         while f"{base} {i}" in {o["name"] for o in kept}:
             i += 1
         name = f"{base} {i}"
-    rec = {"id": uuid.uuid4().hex[:8], "name": name, "wkt": geom.wkt}
+    rec = {"id": uuid.uuid4().hex[:8], "name": name, "wkt": geom.wkt, "anchor": anchor.make(chunk, entry)}
     walls.set_result(chunk, w["id"], entry["id"], "openings", [*kept, rec])
     return rec
+
+
+def opening_now(chunk, entry: dict, rec: dict):
+    """``(outline, None)``: the opening ``rec`` on its place of the wall in the face as it is now; ``(outline as drawn,
+    why)`` when that place is not known any more."""
+    from shapely import wkt
+
+    geom = wkt.loads(rec["wkt"])
+    try:
+        return anchor.place(chunk, entry, geom, rec["anchor"]), None
+    except anchor.Lost as exc:
+        return geom, t(f"non sottratta: {exc}; ridisegnala", f"not subtracted: {exc}; draw it again")
 
 
 def remove_opening(chunk, wid: str, eid: str, key: str) -> bool:
@@ -262,17 +276,10 @@ def _void(void: dict) -> np.ndarray:
     return (local @ np.asarray(void["placement"], float).T)[:, :3]
 
 
-def _period(frame) -> float | None:
-    """The length of ``u`` after which a cylinder closes on itself."""
-    if frame.kind != "cylinder":
-        return None
-    u_map = getattr(frame, "u_map", None)
-    return 2 * np.pi * frame.radius if u_map is None else float(u_map[-1, 1] - u_map[0, 1])
-
-
-def outline_on_face(chunk, entry: dict, e: dict):
-    """The outline, in the face's ``(u, v)``, of an opening ``e`` of the Architecture plugin; None when it is not an
-    opening of this face."""
+def outline_on_face(chunk, entry: dict, e: dict, surface=None):
+    """``(outline, off)``: the outline, in the face's ``(u, v)``, of an opening ``e`` of the Architecture plugin and how
+    far its plane is from the wall beside it (metres, positive towards the viewer; 0.0 without a ``surface``); None
+    when it is not within the depth band, or not along the face."""
     from shapely import affinity
     from shapely.geometry import Polygon
     from shapely.ops import unary_union
@@ -284,7 +291,7 @@ def outline_on_face(chunk, entry: dict, e: dict):
     g = e["geometry"]
     low, high = float(g["bottom"]), float(g["top"])
     depth = entry.get("depth") or (-np.inf, np.inf)
-    period = _period(frame)
+    period = anchor.period(frame)
 
     def on_face(points):
         q = np.array(frame.coords(np.asarray(points, float) + o), float)
@@ -301,8 +308,13 @@ def outline_on_face(chunk, entry: dict, e: dict):
             continue
         if abs(q[1, 2] - q[0, 2]) > ALONG * abs(q[1, 0] - q[0, 0]):
             continue
-        if best is None or abs(d) < abs(best[0]):
-            best = (d, q)
+        off = d
+        if surface is not None:  # at the height its plan was measured: the wall may lean
+            z = float((e.get("source") or {}).get("cut_height") or o[2] + 0.5 * (low + high)) - o[2]
+            c = on_face([[*a, z], [*b, z]])
+            off = float(c[:, 2].mean() - surface.beside(c[:, 0].min(), c[:, 0].max(), float(c[:, 1].mean())))
+        if best is None or abs(off) < abs(best[0]):
+            best = (off, q)
     if best is None:
         return None
     parts = [Polygon(best[1][:, :2])]
@@ -314,27 +326,62 @@ def outline_on_face(chunk, entry: dict, e: dict):
     shape = unary_union([_polygons(p) for p in parts])
     if period:  # across the seam of the development: its two pieces are at the two ends of the face
         shape = unary_union([affinity.translate(shape, k * period) for k in (-1, 0, 1)])
-    return shape
+    return shape, (0.0 if surface is None else best[0])
 
 
 # ---------------------------------------------------------------------- the areas
+def _gross_note(kind: str, surface, gross: float) -> str:
+    """What the gross area of a face is, for its row of the table; from the model, what else may be in it."""
+    note = t(*GROSS_KINDS[kind])
+    if kind != "model":
+        return note
+    note += t("; può comprendere terreno e muri dietro o davanti", "; it may hold ground and walls behind or in front")
+    other = surface.other_area() if surface is not None else 0.0
+    if other > max(0.05, 0.005 * gross):
+        cm = num(100 * surface.near, 0)
+        note += t(f": {num(other, 1)} m² stanno a più di {cm} cm dalla superficie della faccia",
+                  f": {num(other, 1)} m² are more than {cm} cm from the surface of the face")
+    return note + t(". Per il solo muro: Area del muro...", ". For the wall alone: Wall area...")
+
+
 def face_area(chunk, wid: str, eid: str | None = None) -> dict:
     """The areas of a face (square metres): ``gross``, ``openings`` - each with its ``area``, the part ``inside`` the
     gross area, what it ``subtracted`` and a ``note`` -, ``subtracted`` (their union), ``net``; ``gross_kind`` ("drawn",
-    "model" or "bounds") and ``warnings``."""
+    "model" or "bounds"), ``gross_note`` and ``warnings``."""
+    return _measure(chunk, wid, eid)[0]
+
+
+def _measure(chunk, wid: str, eid: str | None) -> tuple:
+    """``(face_area, gross polygon, frame, surface)`` of a face."""
     from shapely.geometry import Polygon, box
+
+    from pyarchinit_photogrammetry.engine.elevation import frame_from_dict
 
     w, entry = walls.need_face(chunk, wid, eid)
     check_metric(chunk)
     check_current(chunk, entry)
     g = _gross(chunk, w["id"], entry)
+    frame = frame_from_dict(entry["frame"])
+    surface = face_surface.read(chunk, entry, frame)
     warnings = list(g["warnings"])
+    if g["kind"] == "drawn" and not walls.results(chunk, w["id"], entry["id"])["stones"].get("region_anchor"):
+        warnings.append(t("l'area del muro è stata disegnata con una versione precedente del plugin: se da allora il "
+                          "chunk si è spostato, ridisegnala", "the wall's area was drawn with an earlier version of "
+                          "the plugin: if the chunk moved since, draw it again"))
     found = [{"id": f"hole{i}", "name": t(f"Buco {i}", f"Hole {i}"), "source": "hole", "shape": h, "note": ""}
              for i, h in enumerate(g["holes"], 1)]
-    from shapely import wkt
+    left_out = []  # listed with the reason, not subtracted
 
-    found += [{"id": r["id"], "name": r["name"], "source": "drawn", "shape": wkt.loads(r["wkt"]), "note": ""}
-              for r in drawn_openings(chunk, w["id"], entry["id"])]
+    def leave(rec, area, note):
+        left_out.append({**rec, "area": float(area), "inside": 0.0, "subtracted": 0.0, "note": note})
+
+    for r in drawn_openings(chunk, w["id"], entry["id"]):
+        rec = {"id": r["id"], "name": r["name"], "source": "drawn"}
+        shape, why = opening_now(chunk, entry, r)
+        if why is None:
+            found.append({**rec, "shape": shape, "note": ""})
+        else:
+            leave(rec, shape.area, why)
     placed, lost = architecture_openings(chunk)
     if lost:
         warnings.append(t(f"non sottratte, fatte prima che cambiasse la georeferenziazione: {', '.join(lost)}. "
@@ -342,12 +389,18 @@ def face_area(chunk, wid: str, eid: str | None = None) -> dict:
                           f"georeference changed: {', '.join(lost)}. Rebuild them in Architectural elements"))
     face_box = box(*entry["bounds"])
     for e in placed:
-        shape = outline_on_face(chunk, entry, e)
+        shape, off = outline_on_face(chunk, entry, e, surface) or (None, 0.0)
         if shape is None or shape.intersection(face_box).area <= SMALL:  # of another stretch, beside it at most
             continue
+        rec = {"id": e["id"], "name": e.get("name") or e["id"], "source": "architecture"}
+        if abs(off) > face_surface.OPENING_NEAR:
+            far = num(abs(off), 1 if abs(off) >= 1 else 2)
+            leave(rec, shape.area / (3 if frame.kind == "cylinder" else 1), t(
+                f"di un altro muro, {far} m {'dietro' if off < 0 else 'davanti a'} questa faccia: non sottratta",
+                f"of another wall, {far} m {'behind' if off < 0 else 'in front of'} this face: not subtracted"))
+            continue
         note = t("da ricostruire: il suo arco è cambiato", "to be rebuilt: its arch changed") if e.get("stale") else ""
-        found.append({"id": e["id"], "name": e.get("name") or e["id"], "source": "architecture", "shape": shape,
-                      "note": note})
+        found.append({**rec, "shape": shape, "note": note})
 
     gross, counted, rows = g["area"], Polygon(), []
     if g["under"] is not None:  # a door down to the ground, a void with no model below: part of the wall's outline
@@ -359,7 +412,7 @@ def face_area(chunk, wid: str, eid: str | None = None) -> dict:
         new = inside.difference(counted)
         counted = counted.union(inside)
         # an opening of a cylinder is repeated a turn away: its area is that of one
-        whole = shape.area / (3 if r["source"] == "architecture" and entry["frame"].get("kind") == "cylinder" else 1)
+        whole = shape.area / (3 if r["source"] == "architecture" and frame.kind == "cylinder" else 1)
         notes = [r["note"]] if r["note"] else []
         if inside.area <= SMALL:
             notes.append(t("fuori dal muro: non sottratta", "outside the wall: not subtracted"))
@@ -369,21 +422,59 @@ def face_area(chunk, wid: str, eid: str | None = None) -> dict:
             notes.append(t("in parte già contata in un'altra", "partly counted in another one already"))
         rows.append({**r, "area": float(whole), "inside": float(inside.area), "subtracted": float(new.area),
                      "note": "; ".join(notes)})
-    return {"id": entry["id"], "name": entry.get("name") or entry["id"], "gross_kind": g["kind"],
-            "gross": float(gross.area), "openings": rows, "subtracted": float(counted.area),
-            "net": float(gross.area - counted.area), "warnings": warnings}
+    result = {"id": entry["id"], "name": entry.get("name") or entry["id"], "gross_kind": g["kind"],
+              "gross_note": _gross_note(g["kind"], surface, gross.area),
+              "gross": float(gross.area), "openings": rows + left_out, "subtracted": float(counted.area),
+              "net": float(gross.area - counted.area), "warnings": warnings}
+    return result, gross, frame, surface
+
+
+def shared_area(a, b) -> float:
+    """The area of the face ``b`` that is also in the face ``a`` (:func:`_measure`): the points of the surface of ``b``
+    that are on the surface of ``a`` too, inside its gross area, seen from the same side."""
+    import shapely
+
+    (_ra, gross_a, frame_a, surface_a), (_rb, gross_b, frame_b, surface_b) = a, b
+    if gross_a.is_empty or gross_b.is_empty:
+        return 0.0
+    u0, v0, u1, v1 = gross_b.bounds
+    step = max(np.sqrt((u1 - u0) * (v1 - v0) / 10000.0), 0.01)
+    u, v = (x.ravel() for x in np.meshgrid(np.arange(u0 + step / 2, u1, step), np.arange(v0 + step / 2, v1, step)))
+    keep = shapely.contains_xy(gross_b, u, v)
+    u, v = u[keep], v[keep]
+    if not len(u):
+        return 0.0
+    d = np.zeros(len(u)) if surface_b is None else surface_b.depth(u, v)
+    q = np.asarray(frame_a.coords(frame_b.point(u, v, d)), float)
+    ok = np.isfinite(q).all(axis=1)
+    q, look = q[ok], np.asarray(frame_b.view(u, v))[ok]
+    deep = np.zeros(len(q)) if surface_a is None else surface_a.depth(q[:, 0], q[:, 1])
+    both = shapely.contains_xy(gross_a, q[:, 0], q[:, 1]) & (np.abs(q[:, 2] - deep) <= face_surface.OPENING_NEAR) \
+        & ((np.asarray(frame_a.view(q[:, 0], q[:, 1])) * look).sum(axis=1) > 0.7)
+    return float(gross_b.area * both.sum() / len(u))
 
 
 def wall_area(chunk, wid: str, eid: str | None = None) -> dict:
-    """:func:`face_area` of every face of the wall (or of the face ``eid``) and their sums."""
+    """:func:`face_area` of every face of the wall (or of the face ``eid``) and their sums;
+    ``warnings`` names the faces that overlap: what they share is in the sums twice."""
     w = walls.need(chunk, wid)
     keys = [walls.need_face(chunk, w["id"], eid)[1]["id"]] if eid else \
         [f for f in w["faces"] if walls.elevation(chunk, f) is not None]
     if not keys:
         raise NotReady(t(f"Il muro «{w['name']}» non ha facce: fai prima una faccia.",
                          f"The wall «{w['name']}» has no faces: make a face first."))
-    faces = [face_area(chunk, w["id"], k) for k in keys]
-    return {"id": w["id"], "name": w["name"], "kind": w["kind"], "faces": faces,
+    measured = [_measure(chunk, w["id"], k) for k in keys]
+    faces = [m[0] for m in measured]
+    warnings = []
+    for i, a in enumerate(measured):
+        for b in measured[i + 1:]:
+            shared = shared_area(a, b)
+            if shared > max(SHARED, 0.01 * min(a[0]["gross"], b[0]["gross"])):
+                warnings.append(t(f"le facce «{a[0]['name']}» e «{b[0]['name']}» si sovrappongono per circa "
+                                  f"{num(shared, 1)} m², contati due volte nei totali",
+                                  f"the faces «{a[0]['name']}» and «{b[0]['name']}» overlap by about {num(shared, 1)} "
+                                  "m², counted twice in the totals"))
+    return {"id": w["id"], "name": w["name"], "kind": w["kind"], "faces": faces, "warnings": warnings,
             **{k: sum(f[k] for f in faces) for k in ("gross", "subtracted", "net")}}
 
 
@@ -400,7 +491,7 @@ def table_rows(result: dict) -> list[dict]:
         rows.append({"wall": result["name"], "face": face, "row": kind, "label": label, "area": area, **more})
 
     for f in result["faces"]:
-        add(f["name"], "gross", t("Superficie lorda", "Gross area"), f["gross"], note=t(*GROSS_KINDS[f["gross_kind"]]))
+        add(f["name"], "gross", t("Superficie lorda", "Gross area"), f["gross"], note=f["gross_note"])
         for o in f["openings"]:
             add(f["name"], "opening", o["name"], 0.0 - o["subtracted"], source=source_title(o["source"]),
                 whole=o["area"], note=o["note"], opening=o["id"] if o["source"] == "drawn" else None, face_id=f["id"])
@@ -409,7 +500,8 @@ def table_rows(result: dict) -> list[dict]:
         for key, it, en in (("gross", "Totale lordo", "Gross total"), ("subtracted", "Totale aperture",
                                                                        "Openings total"), ("net", "Totale netto",
                                                                                            "Net total")):
-            add("", "total_" + key, t(it, en), 0.0 - result[key] if key == "subtracted" else result[key])
+            add("", "total_" + key, t(it, en), 0.0 - result[key] if key == "subtracted" else result[key],
+                note="" if key == "subtracted" else "; ".join(result["warnings"]))
     return rows
 
 
@@ -418,9 +510,9 @@ def area_text(result: dict) -> str:
     lines = [f"{result['name']} ({kind_title(result['kind']).lower()})"]
     for f in result["faces"]:
         n = plural(len(f["openings"]), ("apertura", "aperture"), ("opening", "openings"))
-        lines.append(t(f"{f['name']} ({f['id']}): lorda {num(f['gross'], 3)} m² ({t(*GROSS_KINDS[f['gross_kind']])}), "
+        lines.append(t(f"{f['name']} ({f['id']}): lorda {num(f['gross'], 3)} m² ({f['gross_note']}), "
                        f"{n} {num(f['subtracted'], 3)} m², netta {num(f['net'], 3)} m²",
-                       f"{f['name']} ({f['id']}): gross {num(f['gross'], 3)} m² ({t(*GROSS_KINDS[f['gross_kind']])}), "
+                       f"{f['name']} ({f['id']}): gross {num(f['gross'], 3)} m² ({f['gross_note']}), "
                        f"{n} {num(f['subtracted'], 3)} m², net {num(f['net'], 3)} m²"))
         for o in f["openings"]:
             note = f" ({o['note']})" if o["note"] else ""
@@ -432,6 +524,7 @@ def area_text(result: dict) -> str:
                        f"{num(result['subtracted'], 3)} m², netta {num(result['net'], 3)} m²",
                        f"Total of the faces: gross {num(result['gross'], 3)} m², openings "
                        f"{num(result['subtracted'], 3)} m², net {num(result['net'], 3)} m²"))
+        lines += [f"  ! {x}" for x in result["warnings"]]
     return "\n".join(lines)
 
 

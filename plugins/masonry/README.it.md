@@ -48,7 +48,9 @@ muri, edifici e torri in pietra rilevati per facce.
 * **Superficie netta**: per faccia la superficie lorda - sul piano della faccia o sul suo sviluppo, non sulle pietre
   scabre; l'area disegnata, o ciò che il modello copre, seguendo una cima in rovina -, meno ogni apertura (disegnata
   sulla faccia, o misurata dal plugin Elementi architettonici e letta dal progetto), solo dentro il muro e una volta
-  sola dove due si sovrappongono; tabella e CSV. Rifiutata senza una scala metrica.
+  sola dove due si sovrappongono; tabella e CSV. Rifiutata senza una scala metrica. I disegni seguono il
+  muro quando il chunk si sposta, o si dice di ridisegnarli; le aperture di un muro dietro sono elencate, non sottratte;
+  le facce che si sovrappongono sono nominate.
 * **Tipo suggerito**, mai un verdetto: *a filari* se almeno il 70 % delle pietre sta in filari di 3 o più pietre
   inclinati meno di 2°; *regolare* se lo spessore dei filari varia poco (deviazione mediana assoluta / mediana < 20 %);
   *a conci squadrati* se la rettangolarità mediana è sopra 0,8, *allungati* se l'allungamento mediano è 2 o più.

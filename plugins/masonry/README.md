@@ -47,7 +47,8 @@ walls, buildings and stone towers recorded by their faces.
 * **Net area**: per face the gross area - on the plane of the face or on its development, not on the rough stones; the
   area drawn, or what the model covers, so a ruined top is followed -, each opening subtracted (drawn on the face, or
   measured by the Architecture plugin and read from the project), only inside the wall and once where two overlap;
-  table and CSV. Refused without a metric scale.
+  table and CSV. Refused without a metric scale. The drawings follow the wall when the chunk moves, or are said to be
+  drawn again; openings of a wall behind are listed, not subtracted; faces that overlap are named.
 * **Type suggested**, never a verdict: *coursed* when at least 70 % of the stones sit in courses of 3 or more stones
   sloping less than 2°; *regular* when the courses' thickness varies little (median absolute deviation / median < 20 %);
   *squared* when the stones' median rectangularity is over 0.8, *elongated* when their median elongation is 2 or more.
