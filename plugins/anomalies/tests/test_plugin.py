@@ -146,6 +146,11 @@ def test_the_pane(project, qtbot=None):  # noqa: F811
     pane.set_runs(runs.runs(ch))
     pane.show_run(rec)
     assert pane.current_run() == rec["id"] and pane.table.rowCount() == 2
+    names = {g["key"]: g["name"] for g in rec["groups"]}
+    for i, p in enumerate(rec["polygons"]):  # the sources by their names, not the ids of the register
+        shown = pane.table.item(i, 4).text()
+        assert shown == ", ".join(names[k] for k in p["sources"])
+        assert not any(k in shown for k in p["sources"] if names[k] != k)
     assert "VP 2" in pane.summary.text() and pane.export_button.isEnabled()
     assert pane.boreholes.rowCount() == 5
     s1 = next(i for i in range(5) if pane.boreholes.item(i, 0).text() == "S1")

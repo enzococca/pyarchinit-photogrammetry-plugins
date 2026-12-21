@@ -329,10 +329,12 @@ class AnomaliesPane(QWidget):
             self._update_buttons()
             return
         polys = run.get("polygons") or []
+        # the sources by the names of their layers: the polygons keep the ids of the register
+        names = {g.get("key"): g.get("name") or g.get("key") for g in run.get("groups") or []}
         self.table.setRowCount(len(polys))
         for i, p in enumerate(polys):
             values = (p.get("id"), target_name(p.get("target", "")), f"{p.get('area_m2', 0):.1f}",
-                      f"{p.get('c_max', 0):.2f}", ", ".join(p.get("sources") or []),
+                      f"{p.get('c_max', 0):.2f}", ", ".join(str(names.get(k) or k) for k in p.get("sources") or []),
                       ", ".join(p.get("boreholes") or []), check_name(p.get("check", "")))
             for j, v in enumerate(values):
                 self.table.setItem(i, j, QTableWidgetItem(str(v)))
