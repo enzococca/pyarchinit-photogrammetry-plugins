@@ -21,7 +21,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import t
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 
 class PowerlinesPlugin(Plugin):
