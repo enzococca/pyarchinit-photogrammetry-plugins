@@ -78,8 +78,8 @@ class MasonryPlugin(Plugin):
         context.add_action(t("Murature...", "Masonry..."), self.show_pane,
                            tip=t("Il pannello delle murature", "The masonry pane"))
         context.add_command("masonry", self.command,
-                            help="walls by their faces: face, shape, stones, classified, usm, plate, export, ifc, "
-                                 "list, remove")
+                            help="walls by their faces: face, shape, stones, classified, area, usm, plate, export, "
+                                 "ifc, list, remove")
         context.add_exporter(t("Muro (IFC)", "Wall (IFC)"), ".ifc", self._export_ifc)
         context.add_exporter(t("Tavola della faccia (PDF)", "Plate of the face (PDF)"), ".pdf", self._export_plate)
         if getattr(context, "ifc_hook", 0) >= 1:  # 2.2.0 and later: the walls in the IFC of the project
@@ -236,6 +236,9 @@ class MasonryPlugin(Plugin):
             path = walls.face_folder(chunk, wid, eid) / "pietre.json"
             if res.get("stones", {}).get("typology") and path.exists():
                 rows = json.loads(path.read_text())["stones"]
+            if res.get("openings"):
+                names = ", ".join(o["name"] for o in res["openings"])
+                parts.append(t(f"Aperture disegnate: {names}.", f"Openings drawn: {names}."))
             accepted = (res.get("usm") or {}).get("accepted_full") or []
             if accepted:
                 parts.append(t("Rapporti accettati:", "Relationships accepted:") + "\n" + "\n".join(
@@ -792,6 +795,61 @@ class MasonryPlugin(Plugin):
                                             "clic o Invio per finire", "Draw on the face the wall's area (for the "
                                             "mortar share); double click or Enter ends"))
 
+    # ------------------------------------------------------------------ the areas
+    def _do_draw_opening(self) -> None:
+        from pyarchinit_photogrammetry.gui.dialogs import Field
+
+        from . import areas
+
+        chunk = self._need_chunk()
+        rec, entry = self._face()
+        self._show_if_hidden(entry)
+
+        def drawn(uv):
+            v = self._ask(t("Apertura sulla faccia", "Opening on the face"), [
+                Field("name", t("Nome (vuoto: Apertura 1, 2...)", "Name (empty: Opening 1, 2...)"), "", kind="text")])
+            if not v:
+                return
+            areas.add_opening(chunk, rec["id"], entry["id"], uv, str(v.get("name") or "").strip() or None)
+            self._changed(rec["id"], entry["id"])
+
+        self.context.request_polygon(lambda uv: self._guarded(drawn, uv),
+                                     hint=t("Disegna sulla faccia il contorno dell'apertura; doppio clic o Invio per "
+                                            "finire", "Draw on the face the outline of the opening; double click or "
+                                            "Enter ends"))
+
+    def _do_net_area(self) -> None:
+        from . import areas
+
+        chunk = self._need_chunk()
+        rec = self._wall()
+        areas.check_metric(chunk)
+        self._run(t("Superficie netta", "Net area"), lambda _p: areas.wall_area(chunk, rec["id"]),
+                  lambda result: self._show_areas(chunk, result), save=False)
+
+    def _show_areas(self, chunk, result: dict) -> None:
+        from . import areas
+        from .pane import AreasDialog
+
+        def write(shown):
+            from PySide6.QtWidgets import QFileDialog
+
+            path, _f = QFileDialog.getSaveFileName(dialog, t("Superfici del muro", "Areas of the wall"),
+                                                   t(f"{shown['name']} - superfici.csv", f"{shown['name']} - "
+                                                     "areas.csv"), "CSV (*.csv)")
+            if path:
+                out = areas.write_csv(path, shown)
+                self._message("information", t(f"Superfici salvate in {out}", f"Areas saved in {out}"))
+
+        def remove(eid, key):
+            if not areas.remove_opening(chunk, result["id"], eid, key):
+                return None
+            self._changed(result["id"], eid)
+            return areas.wall_area(chunk, result["id"])
+
+        dialog = AreasDialog(result, lambda shown: self._guarded(write, shown), remove, self.context.window)
+        dialog.exec()
+
     def _results(self, wid: str, eid: str) -> dict:
         from . import walls
 
@@ -1255,18 +1313,50 @@ class MasonryPlugin(Plugin):
         print(classified.accepted_text(added, len(prop["already"])))
         return classified.stored(chunk, e["id"]) != before
 
+    @staticmethod
+    def _area_command(chunk, ns) -> bool:
+        """``ppg plugin masonry area``: the net area of the wall's faces, or of the one named, printed and written as a
+        CSV with ``--out``; an opening kept or taken away first. Returns whether the project changed."""
+        from shapely import wkt
+
+        from . import areas, walls
+
+        rec = walls.need(chunk, ns.wall or "")
+        areas.check_metric(chunk)
+        changed = False
+        if ns.opening or ns.remove_opening:
+            _w, e = walls.need_face(chunk, rec["id"], ns.face)
+            if ns.remove_opening:
+                if not areas.remove_opening(chunk, rec["id"], e["id"], ns.remove_opening):
+                    raise walls.NotReady(t(f"Nessuna apertura «{ns.remove_opening}» disegnata sulla faccia.",
+                                           f"No opening «{ns.remove_opening}» drawn on the face."))
+            if ns.opening:
+                try:
+                    outline = wkt.loads(ns.opening)
+                except Exception as exc:  # noqa: BLE001 - shapely's own errors
+                    raise walls.NotReady(f"--opening: {exc}") from None
+                areas.add_opening(chunk, rec["id"], e["id"], outline, ns.name)
+            changed = True
+        result = areas.wall_area(chunk, rec["id"], ns.face)
+        print(json.dumps(result, indent=1, ensure_ascii=False) if ns.json else areas.area_text(result))
+        if ns.out:
+            path = areas.write_csv(ns.out, result)
+            if not ns.json:
+                print(f"CSV: {path}")
+        return changed
+
     def command(self, *args) -> int:
         from . import faces, shape, walls
 
         parser = argparse.ArgumentParser(prog="ppg plugin masonry", description="walls by their faces")
-        parser.add_argument("what", choices=["face", "shape", "stones", "classified", "usm", "plate", "export", "ifc",
-                                             "list", "remove"])
+        parser.add_argument("what", choices=["face", "shape", "stones", "classified", "area", "usm", "plate", "export",
+                                             "ifc", "list", "remove"])
         parser.add_argument("project", help="the .ppg file")
         parser.add_argument("wall", nargs="?", help="the id or the name of a wall (face: made when missing)")
         parser.add_argument("face", nargs="?", help="shape, remove: the id or the name of a face (elevation)")
         parser.add_argument("--chunk", help="the label of the chunk (default: the active one)")
         parser.add_argument("--kind", default="wall", choices=list(walls.KINDS), help="face: the kind of a new wall")
-        parser.add_argument("--name", help="face: the name of the face (elevation)")
+        parser.add_argument("--name", help="face: the name of the face (elevation); area: of the --opening")
         parser.add_argument("--line", help="face on a plane: x1,y1,x2,y2 world, the trace of the face")
         parser.add_argument("--side", help="face on a plane: x,y world, a point on the viewer's side; --trace: also "
                                            "left or right of the trace")
@@ -1299,6 +1389,9 @@ class MasonryPlugin(Plugin):
         parser.add_argument("--compare", help="shape: the label of another chunk (survey) to compare with")
         parser.add_argument("--elevations", action="store_true", help="remove: the program's elevations too")
         parser.add_argument("--region", help="stones: the wall's area on the face, WKT POLYGON in (u v)")
+        parser.add_argument("--opening", help="area: an opening kept on the face, WKT POLYGON in (u v)")
+        parser.add_argument("--remove-opening", metavar="NAME", help="area: an opening drawn taken away, by its name or "
+                                                                     "id")
         parser.add_argument("--export", help="stones: a folder for the face's drawings, measures and tables")
         parser.add_argument("--accept", nargs="?", const=BARE_ACCEPT,
                             help="usm: the proposals to accept, 'all' or their numbers (1,3), a value is required; "
@@ -1325,11 +1418,11 @@ class MasonryPlugin(Plugin):
         parser.add_argument("--media-root", help="usm --write: where media and previews go")
         parser.add_argument("--sito", help="usm --write: the site (default: the units' own, else the project's)")
         parser.add_argument("--area", help="usm --write: the area of units without one (default 1)")
-        parser.add_argument("--out", help="plate, export: a folder; ifc: the .ifc file")
+        parser.add_argument("--out", help="plate, export: a folder; ifc: the .ifc file; area: the .csv file")
         parser.add_argument("--scale", type=int, help="plate, export: 1:SCALE (default the largest that fits A3)")
         parser.add_argument("--no-contours", action="store_true", help="plate: without the bulge's contours")
         parser.add_argument("--thickness", type=float, help="ifc: the wall's thickness when one face is surveyed")
-        parser.add_argument("--json", action="store_true", help="list: as JSON")
+        parser.add_argument("--json", action="store_true", help="list, area: as JSON")
         ns = parser.parse_args(joined_values([str(a) for a in args]))
         if ns.what == "usm" and ns.accept == BARE_ACCEPT:  # as before 0.1.3: never every proposal by a bare flag
             parser.error("usm --accept: give 'all' or the numbers of the proposals to accept (1,3)")
@@ -1450,6 +1543,8 @@ class MasonryPlugin(Plugin):
                     for key, path in stones.export_face(chunk, rec["id"], e["id"], ns.export).items():
                         print(f"{key}: {path}")
                 changed = True
+            elif ns.what == "area":
+                changed = self._area_command(chunk, ns)
             elif ns.what == "classified":
                 changed = self._classified_command(chunk, ns)
             elif ns.what == "usm":

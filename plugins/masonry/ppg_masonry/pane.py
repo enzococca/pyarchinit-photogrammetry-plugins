@@ -61,6 +61,14 @@ STONE_ACTIONS = (
     ("export_face", ("Esporta faccia...", "Export face..."),
      "DXF, SVG, GeoPackage dei disegni con le misure delle pietre, tabelle CSV ed Excel",
      "DXF, SVG, GeoPackage of the drawings with the stones' measures, CSV and Excel tables"))
+AREA_ACTIONS = (
+    ("draw_opening", ("Disegna apertura...", "Draw opening..."),
+     "Il contorno di una porta, di una finestra o di un vano sulla faccia; quelle di Elementi architettonici si "
+     "trovano da sole", "The outline of a door, a window or a gap on the face; those of Architectural elements are "
+     "found by themselves"),
+    ("net_area", ("Superficie netta...", "Net area..."),
+     "Superficie lorda di ogni faccia del muro sul suo piano, meno le aperture: tabella e CSV",
+     "Gross area of each face of the wall on its plane, less the openings: table and CSV"))
 USM_ACTIONS = (
     ("propose", ("Proponi rapporti...", "Propose relationships..."),
      "Rapporti fra le USM disegnate sulla faccia, proposti dalla geometria: li scegli tu",
@@ -143,6 +151,8 @@ class MasonryPane(QWidget):
         self.stones_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.stones_table.setMaximumHeight(160)
         lay.addWidget(self.stones_table)
+        lay.addWidget(QLabel(f"<b>{t('Superfici', 'Areas')}</b>"))
+        lay.addWidget(self._flow(AREA_ACTIONS))
         lay.addWidget(QLabel(f"<b>{t('USM', 'USM')}</b>"))
         lay.addWidget(self._flow(USM_ACTIONS))
         lay.addWidget(QLabel(f"<b>{t('Tavole ed esportazioni', 'Plates and exports')}</b>"))
@@ -215,7 +225,7 @@ class MasonryPane(QWidget):
         elif rows:
             self.table.selectRow(0)
         self.table.blockSignals(False)
-        for name in [a[0] for a in FACE_ACTIONS + STONE_ACTIONS + USM_ACTIONS + EXPORT_ACTIONS]:
+        for name in [a[0] for a in FACE_ACTIONS + STONE_ACTIONS + AREA_ACTIONS + USM_ACTIONS + EXPORT_ACTIONS]:
             self.buttons[name].setEnabled(bool(rows))
 
     def face_id(self) -> str | None:
@@ -279,3 +289,79 @@ class RelationsDialog(QDialog):
     def chosen(self) -> list[dict]:
         return [p for i, p in enumerate(self.proposals)
                 if self.list.item(i).checkState() == Qt.CheckState.Checked]
+
+
+class AreasDialog(QDialog):
+    """The net area of a wall: per face the gross area, its openings, what is left. ``result``: ``areas.wall_area``;
+    ``export()`` writes the table, ``remove(face id, opening id)`` takes a drawn opening away and returns the new
+    result (None: nothing changed)."""
+
+    COLUMNS = (("Faccia", "Face"), ("Voce", "Item"), ("Origine", "Source"), ("m²", "m²"), ("Note", "Notes"))
+
+    def __init__(self, result: dict, export, remove, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(t(f"Superficie netta - {result['name']}", f"Net area - {result['name']}"))
+        self._remove = remove
+        lay = QVBoxLayout(self)
+        intro = QLabel(t("La superficie lorda è misurata sul piano della faccia (sullo sviluppo, per un cilindro o un "
+                         "muro tracciato), non sulla superficie scabra delle pietre. Senza un'area disegnata segue il "
+                         "modello, colonna per colonna: dove la cima manca, manca anche qui. Le parti di apertura "
+                         "fuori dal muro non si sottraggono, quelle sovrapposte si sottraggono una volta sola.",
+                         "The gross area is measured on the plane of the face (on the development, for a cylinder or a "
+                         "traced wall), not on the rough surface of the stones. With no area drawn it follows the "
+                         "model, column by column: where the top is missing, it is missing here too. The parts of an "
+                         "opening outside the wall are not subtracted, those that overlap are subtracted once."))
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        self.table = QTableWidget(0, len(self.COLUMNS))
+        self.table.setHorizontalHeaderLabels([t(*c) for c in self.COLUMNS])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.itemSelectionChanged.connect(lambda: self.b_remove.setEnabled(self._opening() is not None))
+        lay.addWidget(self.table)
+        buttons = QDialogButtonBox()
+        self.b_remove = buttons.addButton(t("Togli l'apertura disegnata", "Remove the opening drawn"),
+                                          QDialogButtonBox.ButtonRole.ActionRole)
+        self.b_csv = buttons.addButton(t("Esporta CSV...", "Export CSV..."), QDialogButtonBox.ButtonRole.ActionRole)
+        close = buttons.addButton(t("Chiudi", "Close"), QDialogButtonBox.ButtonRole.RejectRole)
+        self.b_remove.clicked.connect(lambda _=False: self._take_away())
+        self.b_csv.clicked.connect(lambda _=False: export(self.result_shown))
+        close.clicked.connect(self.reject)
+        lay.addWidget(buttons)
+        self.set_result(result)
+        self.resize(760, 420)
+
+    def set_result(self, result: dict) -> None:
+        from .areas import table_rows
+
+        self.result_shown = result
+        self.rows = table_rows(result)
+        self.table.clearSelection()
+        self.table.setRowCount(len(self.rows))
+        for i, r in enumerate(self.rows):
+            cells = (r["face"], r["label"], r.get("source", ""), num(r["area"], 3), r.get("note", ""))
+            for j, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                if j == 3:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                if r["row"] != "opening":
+                    font = item.font()
+                    font.setBold(True)
+                    item.setFont(font)
+                self.table.setItem(i, j, item)
+        self.b_remove.setEnabled(False)
+
+    def _opening(self) -> dict | None:
+        """The row chosen, when it is an opening drawn on the face."""
+        chosen = sorted({i.row() for i in self.table.selectedItems()})
+        row = self.rows[chosen[0]] if chosen else None
+        return row if row and row.get("opening") else None
+
+    def _take_away(self) -> None:
+        row = self._opening()
+        if row is not None:
+            result = self._remove(row["face_id"], row["opening"])
+            if result is not None:
+                self.set_result(result)

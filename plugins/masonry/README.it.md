@@ -45,6 +45,10 @@ muri, edifici e torri in pietra rilevati per facce.
   aggiungono a quelle della faccia (o le sostituiscono), saltando quelle che si sovrappongono per più di metà a una
   pietra già presente - ripetere lo stesso disegno non aggiunge nulla. Un passo di *Annulla*. I contorni delle USM
   della faccia restano fuori, salvo richiesta.
+* **Superficie netta**: per faccia la superficie lorda - sul piano della faccia o sul suo sviluppo, non sulle pietre
+  scabre; l'area disegnata, o ciò che il modello copre, seguendo una cima in rovina -, meno ogni apertura (disegnata
+  sulla faccia, o misurata dal plugin Elementi architettonici e letta dal progetto), solo dentro il muro e una volta
+  sola dove due si sovrappongono; tabella e CSV. Rifiutata senza una scala metrica.
 * **Tipo suggerito**, mai un verdetto: *a filari* se almeno il 70 % delle pietre sta in filari di 3 o più pietre
   inclinati meno di 2°; *regolare* se lo spessore dei filari varia poco (deviazione mediana assoluta / mediana < 20 %);
   *a conci squadrati* se la rettangolarità mediana è sopra 0,8, *allungati* se l'allungamento mediano è 2 o più.
@@ -84,6 +88,6 @@ Rimuovendo un muro o una faccia si possono rimuovere anche i prospetti delle fac
 tenuti con quei prospetti (le pietre della faccia, le sue US, quote e punti) vanno via con loro, e la domanda dice prima
 quanti sono (`remove --elevations` lo dice dopo).
 
-Riga di comando: `ppg plugin masonry face|shape|stones|classified|usm|plate|export|ifc|list|remove`.
+Riga di comando: `ppg plugin masonry face|shape|stones|classified|area|usm|plate|export|ifc|list|remove`.
 
 Licenza: GPL-2.0-or-later.
