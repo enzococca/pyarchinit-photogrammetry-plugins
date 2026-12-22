@@ -44,6 +44,11 @@ walls, buildings and stone towers recorded by their faces.
   A check plate shows the courses and the stones proposed; only then are the stones added to those of the face (or put
   in their place), skipping those that overlap a stone already there by more than half - taking the same drawing
   again adds nothing. One step of *Annulla*. The outlines of the face's USM are left out unless asked.
+* **Net area**: per face the gross area - on the plane of the face or on its development, not on the rough stones; the
+  area drawn, or what the model covers, so a ruined top is followed -, each opening subtracted (drawn on the face, or
+  measured by the Architecture plugin and read from the project), only inside the wall and once where two overlap;
+  table and CSV. Refused without a metric scale. The drawings follow the wall when the chunk moves, or are said to be
+  drawn again; openings of a wall behind are listed, not subtracted; faces that overlap are named.
 * **Type suggested**, never a verdict: *coursed* when at least 70 % of the stones sit in courses of 3 or more stones
   sloping less than 2°; *regular* when the courses' thickness varies little (median absolute deviation / median < 20 %);
   *squared* when the stones' median rectangularity is over 0.8, *elongated* when their median elongation is 2 or more.
@@ -84,6 +89,6 @@ Removing a wall or a face can remove the elevations of its faces too: with progr
 elevations (the stones of the face, its units, spot heights and points) go with them, and the question says how many
 beforehand (`remove --elevations` says it after).
 
-Command line: `ppg plugin masonry face|shape|stones|classified|usm|plate|export|ifc|list|remove`.
+Command line: `ppg plugin masonry face|shape|stones|classified|area|usm|plate|export|ifc|list|remove`.
 
 License: GPL-2.0-or-later.

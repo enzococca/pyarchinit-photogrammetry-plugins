@@ -26,7 +26,7 @@ import time
 
 import numpy as np
 
-from . import walls
+from . import anchor, walls
 from .texts import metres, num, t
 from .walls import NotReady
 
@@ -345,7 +345,6 @@ def measure_face(chunk, wid: str, eid: str | None = None, region=None, progress=
     The stones' area is their union within the wall's area: a stone drawn twice counts once (:func:`stone_items`).
     Stones smaller than four pixels of the elevation on their smaller side are left out of the measures and named; the
     face is refused only when most of its stones are."""
-    from shapely import wkt as swkt
     from shapely.ops import unary_union
 
     from pyarchinit_photogrammetry.core.progress import as_progress
@@ -379,7 +378,7 @@ def measure_face(chunk, wid: str, eid: str | None = None, region=None, progress=
     if region is not None:
         area_poly, region_kind = region_of(entry, region), "drawn"
     elif previous.get("region_kind") == "drawn" and previous.get("region"):
-        area_poly, region_kind = swkt.loads(previous["region"]), "drawn"
+        area_poly, region_kind = drawn_region(chunk, w["id"], entry["id"]), "drawn"
     else:
         area_poly, region_kind = region_of(entry, None), "bounds"
     progress(0.3, t("Filari", "Courses"))
@@ -429,6 +428,8 @@ def measure_face(chunk, wid: str, eid: str | None = None, region=None, progress=
                "typology": typ, "made": time.strftime("%Y-%m-%d %H:%M:%S")}
     if region_kind == "drawn":
         summary["region"] = area_poly.wkt
+        if region is not None or previous.get("region_anchor"):  # one drawn before the anchors stays without
+            summary["region_anchor"] = anchor.make(chunk, entry)
     write_xlsx(folder / "pietre.xlsx", rows, courses, summary, entry)
     write_gpkg(folder / "pietre_misure.gpkg", stones, rows)
     write_world_gpkg(chunk, entry, folder / "pietre_misure_mondo.gpkg", stones, rows)
@@ -444,11 +445,23 @@ def measure_face(chunk, wid: str, eid: str | None = None, region=None, progress=
 
 
 def drawn_region(chunk, wid: str, eid: str):
-    """The wall's area drawn on the face (shapely, ``(u, v)``), None when none was drawn."""
+    """The wall's area drawn on the face (shapely, ``(u, v)``), None when none was drawn: on its place of the wall also
+    after the chunk moved (:mod:`.anchor`); refused when that place is not known."""
     from shapely import wkt
 
     st = walls.results(chunk, wid, eid).get("stones") or {}
-    return wkt.loads(st["region"]) if st.get("region_kind") == "drawn" and st.get("region") else None
+    if st.get("region_kind") != "drawn" or not st.get("region"):
+        return None
+    geom, entry = wkt.loads(st["region"]), walls.elevation(chunk, eid)
+    if not st.get("region_anchor") or entry is None:
+        return geom
+    try:
+        return anchor.place(chunk, entry, geom, st["region_anchor"])
+    except anchor.Lost as exc:
+        name = entry.get("name", eid)
+        raise NotReady(t(f"L'area del muro disegnata sulla faccia «{name}» non vale più ({exc}): ridisegnala con Area "
+                         "del muro...", f"The wall's area drawn on the face «{name}» does not hold any more ({exc}): "
+                         "draw it again with Wall area...")) from exc
 
 
 def set_region(chunk, wid: str, eid: str, region) -> None:
@@ -457,6 +470,7 @@ def set_region(chunk, wid: str, eid: str, region) -> None:
     stones = dict(walls.results(chunk, w["id"], entry["id"]).get("stones") or {})
     stones["region"] = region_of(entry, region).wkt
     stones["region_kind"] = "drawn"
+    stones["region_anchor"] = anchor.make(chunk, entry)
     walls.set_result(chunk, w["id"], entry["id"], "stones", stones)
 
 
