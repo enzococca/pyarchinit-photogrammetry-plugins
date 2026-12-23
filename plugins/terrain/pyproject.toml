@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ppg-terrain"
-version = "0.3.0"
-description = "pyarchinit-photogrammetry plugin: terrain analysis of the DEM with WhiteboxTools - hydrology (streams and basins), geomorphometry (TPI, geomorphons, curvature, ruggedness, daylight), nested depressions and mounds, viewshed - and micro-relief maps (local dominance, local relief of Hesse, difference of the opennesses, red relief) with the modules of MorphoDEM"
+version = "0.4.0"
+description = "pyarchinit-photogrammetry plugin: terrain analysis of the DEM with WhiteboxTools - hydrology (streams and basins), geomorphometry (TPI, geomorphons, curvature, ruggedness, daylight), nested depressions and mounds, viewshed - and micro-relief maps (local dominance, local relief of Hesse, difference of the opennesses, red relief) with the modules of MorphoDEM; rain and flooding with lidar-rs"
 readme = "README.md"
 # ppg_terrain/morphodem is MorphoDEM and relief_filters.py an adaptation of it, GPL-3.0-or-later (NOTICE.md): so is the plugin as
 # distributed (LICENSE); its other files may also be used under GPL-2.0-or-later
@@ -13,7 +13,7 @@ license = "GPL-3.0-or-later"
 license-files = ["LICENSE", "ppg_terrain/morphodem/LICENSE", "ppg_terrain/morphodem/NOTICE.md"]
 authors = [{ name = "Enzo Cocca", email = "enzo.ccc@gmail.com" }]
 requires-python = ">=3.10"
-# WhiteboxTools is a program (MIT), downloaded once into the plugin's folder: no Python dependency
+# WhiteboxTools (a program, MIT) and lidar-rs (a wheel, GPL-3.0) are downloaded once into the plugin's folder: no Python dependency
 dependencies = []
 
 [project.urls]

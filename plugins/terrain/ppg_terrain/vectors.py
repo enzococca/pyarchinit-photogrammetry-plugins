@@ -140,6 +140,27 @@ def write_depressions(path: Path, table: str, nodes: list[dict], crs, identifier
     return path
 
 
+def write_flood(path: Path, basins: list[dict], spills: list[dict], crs) -> Path:
+    """The basins of a flooding (``conche_allagate``) and the paths of the water between them (``sfiori``)."""
+    from pyarchinit_photogrammetry.io import gpkg
+    from shapely.geometry import LineString
+
+    crs_text = crs.to_string() if crs is not None else None
+    path = Path(path)
+    if path.exists():
+        path.unlink()
+    columns = {"id": "INTEGER", "parent": "INTEGER", "level": "INTEGER", "area_m2": "REAL", "depth_max": "REAL", "bottom": "REAL",
+               "spill_level": "REAL", "capacity_m3": "REAL", "fill_h": "REAL", "merge_h": "REAL", "water_m3": "REAL",
+               "filled_pct": "REAL", "spilled_m3": "REAL"}
+    gpkg.write_table(path, "conche_allagate", "MULTIPOLYGON", columns,
+                     [(_multi(b["geometry"]), {k: b[k] for k in columns}) for b in basins], crs_text, identifier="Conche allagate")
+    columns = {"from_id": "INTEGER", "to_id": "INTEGER", "spill_h": "REAL", "spill_level": "REAL", "length_m": "REAL"}
+    gpkg.write_table(path, "sfiori", "LINESTRING", columns,
+                     [(LineString(s["points"]), {k: s[k] for k in columns}) for s in spills], crs_text,
+                     identifier="Percorsi di sfioro")
+    return path
+
+
 # ------------------------------------------------------------------ a point Shapefile
 def write_point_shapefile(path: Path, points: list[tuple[float, float]], crs=None) -> Path:
     """``.shp``, ``.shx``, ``.dbf`` (a field ``id``) and ``.prj`` of ``points``: what a tool of

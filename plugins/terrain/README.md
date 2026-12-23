@@ -34,6 +34,8 @@ folder at the first analysis, about 40 MB; `PPG_WBT` names a binary of your own.
 * **Micro-relief** (*Microrilievo*, *Micro-relief*): eight maps that bring out low walls, banks, ditches and
   mounds, with the numerical modules of [MorphoDEM](https://github.com/jordan-zav/MorphoDEM) by Jordan Zavaleta; they
   need neither WhiteboxTools nor the internet. See [below](#micro-relief).
+* **Rain and flooding**: where the water of a rain stands, after how many hours, where it spills and how much is
+  left; [below](#rain-and-flooding).
 * The products in the *Terreno* (*Terrain*) pane (with the program 1.3.4 a pane of its own beside the workspace, from *Vista > Pannelli*; before, a tab of the project dock), named in the language of the
   interface, overlaid on the orthomosaic or DEM with palette and opacity (greys, diverging around
   zero, earth, heat, water, a colour per class), the vectors as layers of the view, exports as
@@ -45,7 +47,7 @@ folder at the first analysis, about 40 MB; `PPG_WBT` names a binary of your own.
   the ten landforms of the geomorphons, the viewshed): the web site of the survey (*Pubblica sul
   web*, `ppg web build --raster terrain_<id>`) offers it as a layer of the plan with its legend.
   With an older program nothing changes.
-* `ppg plugin terrain hydrology|geomorph|depressions|viewshed|relief|list|export|remove|install ...`.
+* `ppg plugin terrain hydrology|geomorph|depressions|viewshed|relief|flood|list|export|remove|install ...`.
 
 ```bash
 pip install "ppg-terrain @ git+https://github.com/enzococca/pyarchinit-photogrammetry-plugins#subdirectory=plugins/terrain"
@@ -57,6 +59,7 @@ ppg plugin terrain viewshed scavo.ppg 500120.5 4500812.0 --height 1.7
 ppg plugin terrain relief scavo.ppg walls
 ppg plugin terrain relief scavo.ppg rrim --size 15 --cell 0.5
 ppg plugin terrain relief maps
+ppg plugin terrain flood scavo.ppg --rain 50 --hours 2 --infiltration 5 --gif
 ppg plugin terrain export scavo.ppg terreno.gpkg
 ```
 
@@ -111,9 +114,35 @@ five times the size drops in a step as well: give the size of the mound.
 * What differs from MorphoDEM, and why, is in [NOTICE.md](ppg_terrain/morphodem/NOTICE.md): the sign of the local
   dominance, windows that do not lose the ground around a hole.
 
+## Rain and flooding
+
+A rain (millimetres and hours, even in time) runs down the DEM and fills the basins; a full basin spills into the next. The
+computation is the fill-spill-merge simulation of [lidar-rs](https://github.com/opengeos/lidar-rs) (Qiusheng Wu), downloaded
+the first time from PyPI (about 20 MB, its SHA-256 checked; it needs Python 3.11, which the application has).
+
+| Product | What it holds |
+|---|---|
+| Hours to flooding | raster: hours from the beginning of the rain until the water reaches the cell; empty where it does not |
+| `terrain/allagamento.gpkg`, `conche_allagate` | per basin: area, depth, level of the bottom and of the spill, capacity (`capacity_m3`), water at the end of the rain (`water_m3`, `filled_pct`), hour it is full (`fill_h`), water spilled (`spilled_m3`) |
+| `terrain/allagamento.gpkg`, `sfiori` | the path of the water from a full basin (`from_id`) to the one that takes it (`to_id`; 0: out of the DEM) |
+| `terrain/allagamento_curve.csv` | per basin: at every level the area flooded and the cubic metres, for example to size a pump |
+| `terrain/allagamento.gif` | on request, the water rising |
+
+*Export...* puts the CSV and the GIF beside the GeoTIFF. A new simulation replaces the one before.
+
+* Nested basins: when two basins (`level` 1) join, at the hour `merge_h`, the water passes to the one that holds them
+  (`parent`). Their `water_m3` stays that of the joining: for the total do not add it to that of the basin that holds them.
+* The infiltration is taken from the rain over the whole DEM. 0 is ground that is impervious or already soaked, the worst case.
+* **It is a scenario, not a forecast.** A photogrammetric DEM includes vegetation, tarpaulins, spoil heaps and tools: they can
+  act as dams or make basins that are not there; a DEM of the bare ground is better. The water coming from outside the survey
+  is not counted, and what reaches the edge or a hole of the DEM leaves it. Nothing is computed after the end of the rain.
+* Beyond 16 million cells the computation takes a larger cell, and says so; `--cell` chooses it. The DEM must be in a projected
+  or local system; the levels stay in the unit of the DEM, the rest is in metres.
+
 The products live in `<chunk data>/terrain/` on the grid and in the frame of the DEM (a local
 project stays local: the tools read a copy with a stand-in CRS) and in `chunk.meta["terrain"]`.
 
 Licence: from this version the plugin as distributed is under **GPL-3.0-or-later**, because it carries modules of
 MorphoDEM (Jordan Zavaleta, GPL-3.0-or-later, `ppg_terrain/morphodem/` with its licence and notice) and `relief_filters.py`, adapted from it; the plugin's other
-files may also be used under GPL-2.0-or-later. WhiteboxTools is MIT-licensed and downloaded from whiteboxgeo.com.
+files may also be used under GPL-2.0-or-later. WhiteboxTools is MIT-licensed and downloaded from whiteboxgeo.com; lidar-rs
+is MIT, its wheels GPL-3.0 because they hold richdem.

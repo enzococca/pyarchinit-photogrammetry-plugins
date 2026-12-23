@@ -1,10 +1,10 @@
 {
   "title": "Terrain",
-  "description": "Terrain analysis of the DEM with WhiteboxTools (downloaded once): streams and basins, topographic position, geomorphons, curvatures, daylight, nested depressions and mounds, viewshed; micro-relief maps for low walls, mounds and ditches (modules of MorphoDEM); overlays, GeoTIFF, GeoPackage, QGIS, web site. Distributed under GPL-3.0-or-later",
+  "description": "Terrain analysis of the DEM with WhiteboxTools (downloaded once): streams and basins, topographic position, geomorphons, curvatures, daylight, nested depressions and mounds, viewshed; micro-relief maps for low walls, mounds and ditches (MorphoDEM); rain and flooding (lidar-rs, downloaded once); overlays, GeoTIFF, GeoPackage, QGIS, web site. Under GPL-3.0-or-later",
   "i18n": {
     "it": {
       "title": "Terreno",
-      "description": "Analisi del terreno sul DEM con WhiteboxTools (scaricato una volta): reticolo e bacini, posizione topografica, geomorphons, curvature, ore di luce, depressioni e rilievi annidati, visibilità; mappe di microrilievo per muri bassi, dossi e fossi (moduli di MorphoDEM); sovrapposizioni, GeoTIFF, GeoPackage, QGIS, sito web. Distribuito sotto GPL-3.0-or-later"
+      "description": "Analisi del terreno sul DEM con WhiteboxTools (scaricato una volta): reticolo e bacini, posizione topografica, geomorphons, curvature, ore di luce, depressioni e rilievi annidati, visibilità; microrilievo per muri bassi, dossi e fossi (MorphoDEM); pioggia e allagamento (lidar-rs, scaricato una volta); sovrapposizioni, GeoTIFF, GeoPackage, QGIS, sito web. Sotto GPL-3.0-or-later"
     }
   },
   "min_app": "1.3.4",

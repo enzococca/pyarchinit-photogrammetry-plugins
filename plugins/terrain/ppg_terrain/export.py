@@ -9,14 +9,17 @@ from pathlib import Path
 from . import overlay, terrain
 from .texts import t, table_title
 
-RAMPS = {"diverging": "diverging", "grey": "grey", "log": "grey", "binary": "grey", "classes": "grey", "forms": "grey"}
+RAMPS = {"diverging": "diverging", "grey": "grey", "log": "grey", "hours": "grey", "binary": "grey", "classes": "grey", "forms": "grey"}
 VECTOR_TABLES = {"hydrology.gpkg": [("reticolo", "LINESTRING", "#1f78ff", "Reticolo idrografico"),
                                     ("bacini", "MULTIPOLYGON", "#b15928", "Bacini")],
                  "depressioni.gpkg": [("depressioni", "MULTIPOLYGON", "#e31a1c", "Depressioni")],
-                 "rilievi.gpkg": [("rilievi", "MULTIPOLYGON", "#33a02c", "Rilievi")]}
+                 "rilievi.gpkg": [("rilievi", "MULTIPOLYGON", "#33a02c", "Rilievi")],
+                 "allagamento.gpkg": [("conche_allagate", "MULTIPOLYGON", "#2b6cb0", "Conche allagate"),
+                                      ("sfiori", "LINESTRING", "#00a0d0", "Percorsi di sfioro")]}
 
 
 def export_raster(chunk, pid: str, path: str | Path) -> Path:
+    """The GeoTIFF of a product in ``path``, its other files (the curves and the animation of a flooding) beside it."""
     e = terrain.entry(chunk, pid)
     if e is None:
         raise KeyError(pid)
@@ -24,6 +27,10 @@ def export_raster(chunk, pid: str, path: str | Path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(src, path)
+    for rel in e.get("files", ()):
+        extra = Path(chunk.data_dir) / rel
+        if extra.exists():
+            shutil.copy(extra, path.with_suffix(extra.suffix))
     return path
 
 
@@ -61,7 +68,7 @@ def export_gpkg(chunk, path: str | Path, window=None, progress=None) -> Path:
         if progress:
             progress(0.5, f"{table}: {len(rows)} features")
     if n == 0:
-        raise RuntimeError("no vector of the terrain analyses to export: run the hydrology or the depressions first")
+        raise RuntimeError("no vector of the terrain analyses to export: run the hydrology, the depressions or the flooding first")
     if progress:
         progress(1.0, f"{n} features in {path.name}")
     return path
