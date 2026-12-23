@@ -239,7 +239,7 @@ def _spills(r: dict, transform, unit: float, cell: float, hours: float) -> list[
         if s["spill_time_h"] > hours or len(s["cells"]) < 2:
             continue
         a = transform
-        points = [(a.c + a.a * (c + 0.5) + a.b * (row + 0.5), a.f + a.d * (c + 0.5) + a.e * (row + 0.5)) for row, c in s["cells"]]
+        points = [(a.c + a.a * (c + 0.5) + a.b * (row + 0.5), a.f + a.d * (c + 0.5) + a.e * (row + 0.5)) for c, row in s["cells"]]  # (column, row)
         length = sum(math.dist(a, b) for a, b in zip(points, points[1:])) * unit
         out.append({"points": points, "from_id": s["from_dep_id"], "to_id": s["to_dep_id"], "spill_h": float(s["spill_time_h"]),
                     "spill_level": s["spill_elev"] / unit, "length_m": length})

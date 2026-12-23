@@ -68,6 +68,17 @@ def test_the_water_adds_up_and_stops_with_the_rain(tmp_path):
         assert abs(geom.centroid.x - 500050.0) < 1.0
 
 
+def test_the_spill_paths_lie_where_the_water_runs(tmp_path):
+    """The cones away from the diagonal of the DEM: columns taken for rows would put the paths elsewhere."""
+    _doc, ch = _dem(tmp_path, pits=((20.0, 30.0, 6.0, 1.5), (20.0, 60.0, 6.0, 1.0)))
+    assert flood.simulate(ch, rain_mm=1000, hours=2)["spills"] == 2
+    basins = {a["id"]: g for g, a in _table(ch, "conche_allagate")}
+    for line, a in _table(ch, "sfiori"):
+        assert basins[a["from_id"]].distance(line) < 2 * CELL
+        assert a["to_id"] == 0 or basins[a["to_id"]].distance(line) < 2 * CELL
+        assert all(500010 < x < 500030 and 4499900 <= y <= 4500000 for x, y in line.coords)
+
+
 def test_a_full_basin_spills_into_the_one_below(tmp_path):
     _doc, ch = _dem(tmp_path)
     r = flood.simulate(ch, rain_mm=1000, hours=2)
