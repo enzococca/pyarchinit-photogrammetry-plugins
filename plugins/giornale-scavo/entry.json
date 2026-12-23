@@ -1,10 +1,10 @@
 {
   "title": "Giornale di Scavo",
-  "description": "The RTK points of the app Giornale di Scavo (iPhone, Android) from the ZIP of the site: targets on their markers as control or check points, heights and finds as 3D points, unit outlines as stratigraphic units; brought from the antenna to the ground and to the system of the chunk",
+  "description": "The RTK points of the app Giornale di Scavo (iPhone, Android) from the ZIP of the site: targets on their markers as control or check points, heights and finds as 3D points, unit outlines as stratigraphic units; from the antenna to the ground, in the system of the chunk; the unit forms with their relationships into PyArchInit",
   "i18n": {
     "it": {
       "title": "Giornale di Scavo",
-      "description": "I punti RTK dell'app Giornale di Scavo (iPhone, Android) dallo ZIP del sito: target sui loro marker come punti di controllo o di verifica, quote e reperti come punti 3D, limiti come unità stratigrafiche; dall'antenna al terreno e nel sistema del chunk"
+      "description": "I punti RTK dell'app Giornale di Scavo (iPhone, Android) dallo ZIP del sito: target sui loro marker come punti di controllo o di verifica, quote e reperti come punti 3D, limiti come unità stratigrafiche; dall'antenna al terreno, nel sistema del chunk; le schede US con i rapporti in PyArchInit"
     }
   },
   "min_app": "2.5.5",

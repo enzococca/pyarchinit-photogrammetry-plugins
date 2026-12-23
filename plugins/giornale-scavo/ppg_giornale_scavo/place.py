@@ -11,6 +11,7 @@ from datetime import timezone
 
 import numpy as np
 
+from .forms import CUT
 from .site import FIND, HEIGHT, LIMIT, OTHER, TARGET, Row, Site, SiteError
 from .texts import t
 
@@ -319,6 +320,7 @@ def put_units(chunk, site: Site, rows: list[Row], xyz: np.ndarray) -> dict:
     crossed, flat = [], []
     drawings = chunk.meta.get("drawings") or {}
     stored = list(drawings.get("units") or [])
+    forms = {f.number: f for f in site.forms}
     for (us, part), vertices in outlines(rows).items():
         pts = np.array([where[id(r)] for r in vertices])
         name = f"US {us}" + (f" ({part})" if part > 1 else "")
@@ -327,7 +329,14 @@ def put_units(chunk, site: Site, rows: list[Row], xyz: np.ndarray) -> dict:
         ident = f"{site.key}|{us}|{part}"
         extra = {UNIT_ID: ident, "quota_min_rilievo": round(float(pts[:, 2].min()), 3),
                  "quota_max_rilievo": round(float(pts[:, 2].max()), 3)}
-        made = units_from_polygons([pts[:, :2]], "US", {"us": str(us), **extra}, sito=project_site)
+        form = forms.get(us)
+        if form is not None:  # what the unit is, from its form
+            extra.update({"definizione": form.definition or form.kind, "tipo_us_giornale": form.kind})
+            if form.kind == CUT:
+                extra["stratigraph_index_us"] = 2  # a negative unit, as the program marks its cuts
+        kind = form.unit_type if form is not None else "US"
+        area = form.area if form is not None else ""
+        made = units_from_polygons([pts[:, :2]], kind, {"us": str(us), "area": area, **extra}, sito=project_site)
         if not made:
             flat.append(name)
             continue
@@ -337,7 +346,7 @@ def put_units(chunk, site: Site, rows: list[Row], xyz: np.ndarray) -> dict:
             stored.append({**new, "layer": None})
             added += 1
         else:
-            stored[i] = {**stored[i], "wkt": new["wkt"],
+            stored[i] = {**stored[i], "wkt": new["wkt"], "area": stored[i].get("area") or new["area"],
                          "attributes": {**(stored[i].get("attributes") or {}), **new["attributes"]}}
             updated += 1
     if added or updated:
@@ -387,7 +396,8 @@ class Import:
         for name, kinds in (("targets", (TARGET,)), ("points", (HEIGHT, FIND, OTHER)), ("units", (LIMIT,))):
             index = [i for i, r in enumerate(used) if r.kind in kinds]
             self._parts[name] = ([used[i] for i in index], xyz[index])
-        self.report: dict = {"crs": self.crs, "excluded": len(rows) - len(used), "skipped": list(site.skipped)}
+        self.report: dict = {"forms": len(site.forms), "crs": self.crs,
+                             "excluded": len(rows) - len(used), "skipped": list(site.skipped)}
         self.fit = False
 
     def targets(self) -> None:
@@ -437,6 +447,10 @@ def describe(report: dict) -> str:
     if report["skipped"]:
         lines.append(t("Punti illeggibili nel file: {0}", "Points of the file that cannot be read: {0}")
                      .format(", ".join(report["skipped"])))
+    if report.get("forms"):
+        lines.append(t("Il sito ha {0} schede US: per scriverle in PyArchInit usa «Schede US in PyArchInit...».",
+                       "The site has {0} unit forms: to write them into PyArchInit use “Unit forms into PyArchInit...”.")
+                     .format(report["forms"]))
     if report.get("fit_error"):
         lines.append(t("Georeferenziazione non riuscita: {0}", "The georeference failed: {0}").format(report["fit_error"]))
     return "\n".join(lines)

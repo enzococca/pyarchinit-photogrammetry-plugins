@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .forms import Form, read_forms
 from .texts import t
 
 FORMAT = 1
@@ -75,6 +76,8 @@ class Site:
     key: str  # the same for every export of the site
     points: list[Point] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)  # points that could not be read, with the reason
+    forms: list[Form] = field(default_factory=list)  # of the stratigraphic units
+    forms_skipped: list[str] = field(default_factory=list)
 
 
 def _number(d: dict, key: str, default=None):
@@ -143,6 +146,7 @@ def read_site(path: str | Path) -> Site:
                           "{0}: format {1}, the plugin reads format {2}: update the plugin").format(name, version, FORMAT))
     out = Site(_text(site, "nome"), _text(site, "codice"),
                "|".join(_text(site, k) for k in ("codice", "nome", "dataCreazione")))
+    out.forms, out.forms_skipped = read_forms(site.get("unitaStratigrafiche"))
     seen: dict[str, int] = {}
     for i, d in enumerate(site["punti"], 1):
         label = (_text(d, "nome") if isinstance(d, dict) else "") or f"#{i}"
