@@ -18,7 +18,7 @@ COLS = ("Nome", "Tipo", "Celle", "Min", "Max", "Fatto")
 COLS_EN = {"Nome": "Name", "Tipo": "Kind", "Celle": "Cells", "Min": "Min", "Max": "Max", "Fatto": "Made"}
 KINDS = {"log": ("accumulo", "accumulation"), "classes": ("classi / id", "classes / ids"), "diverging": ("± 0", "± 0"),
          "grey": ("valori", "values"), "binary": ("sì / no", "yes / no"), "forms": ("forme", "landforms"),
-         "rgb": ("colori", "colours")}
+         "rgb": ("colori", "colours"), "hours": ("ore", "hours")}
 
 
 class TerrainPane(QWidget):
@@ -27,6 +27,7 @@ class TerrainPane(QWidget):
     depressions_requested = Signal()
     viewshed_requested = Signal()
     relief_requested = Signal()
+    flood_requested = Signal()
     overlay_requested = Signal(str, str, float)  # product id, palette ("" = the kind's own), opacity
     opacity_changed = Signal(float)
     hide_requested = Signal()
@@ -41,11 +42,11 @@ class TerrainPane(QWidget):
         lay.setContentsMargins(4, 4, 4, 4)
         intro = QLabel(t("Analisi del terreno sul DEM con WhiteboxTools: reticolo e bacini, posizione topografica e "
                          "forme, depressioni e rilievi annidati, visibilità; mappe di microrilievo per muri bassi, "
-                         "dossi e fossi (altre in Strumenti > DEM e terreno > Visualizzazioni del rilievo). I risultati si "
+                         "dossi e fossi (altre in Strumenti > DEM e terreno > Visualizzazioni del rilievo); pioggia e allagamento. I risultati si "
                          "sovrappongono alla vista, vanno nei layer e in QGIS.",
                          "Terrain analysis of the DEM with WhiteboxTools: streams and basins, topographic position and "
                          "landforms, nested depressions and mounds, viewshed; micro-relief maps for low walls, "
-                         "mounds and ditches (others in Tools > DEM and terrain > Relief visualisations). The results overlay "
+                         "mounds and ditches (others in Tools > DEM and terrain > Relief visualisations); rain and flooding. The results overlay "
                          "the view, go into the layers and into QGIS."))
         intro.setWordWrap(True)
         lay.addWidget(intro)
@@ -68,7 +69,12 @@ class TerrainPane(QWidget):
                                    "Hesse, mappa rossa... Senza WhiteboxTools.",
                                    "Maps that bring out low walls, banks, ditches and mounds: local dominance, Hesse's "
                                    "relief, red relief... Without WhiteboxTools.") + "\n" + elsewhere())
-        for b in (self.b_hydro, self.b_geomorph, self.b_depr, self.b_view, self.b_relief):
+        self.b_flood = QPushButton(t("Pioggia e allagamento...", "Rain and flooding..."))
+        self.b_flood.setToolTip(t("Dove ristagna l'acqua di una pioggia, dopo quante ore, dove tracima e quanta ne resta. Senza "
+                                  "WhiteboxTools: usa lidar-rs, scaricato la prima volta (circa 20 MB).",
+                                  "Where the water of a rain stands, after how many hours, where it spills and how much is left. "
+                                  "Without WhiteboxTools: it uses lidar-rs, downloaded the first time (about 20 MB)."))
+        for b in (self.b_hydro, self.b_geomorph, self.b_depr, self.b_view, self.b_relief, self.b_flood):
             bar.addWidget(b)
         lay.addWidget(holder)
         self.table = QTableWidget(0, len(COLS))
@@ -106,8 +112,8 @@ class TerrainPane(QWidget):
         self.b_overlay = QPushButton(t("Sovrapponi alla vista", "Overlay on the view"))
         self.b_hide = QPushButton(t("Nascondi", "Hide"))
         self.b_layer = QPushButton(t("Vettori nei layer", "Vectors into the layers"))
-        self.b_layer.setToolTip(t("Le linee del reticolo, i poligoni dei bacini o delle depressioni nella vista",
-                                  "The stream lines, the polygons of the basins or of the depressions in the view"))
+        self.b_layer.setToolTip(t("Le linee del reticolo e degli sfiori, i poligoni dei bacini, delle depressioni o delle conche nella vista",
+                                  "The lines of the streams and of the spills, the polygons of the basins or of the depressions in the view"))
         self.b_export = QPushButton(t("Esporta...", "Export..."))
         self.b_qgis = QPushButton(t("QGIS", "QGIS"))
         self.b_remove = QPushButton(t("Rimuovi", "Remove"))
@@ -121,6 +127,7 @@ class TerrainPane(QWidget):
         self.b_depr.clicked.connect(self.depressions_requested)
         self.b_view.clicked.connect(self.viewshed_requested)
         self.b_relief.clicked.connect(self.relief_requested)
+        self.b_flood.clicked.connect(self.flood_requested)
         self.b_overlay.clicked.connect(self._overlay)
         self.b_hide.clicked.connect(self.hide_requested)
         self.b_layer.clicked.connect(lambda: self._emit(self.layer_requested))

@@ -32,6 +32,7 @@ PRODUCTS = {
     "depression_levels": ("Livelli delle depressioni", "Levels of the depressions"),
     "mound_height": ("Altezza dei rilievi", "Height of the mounds"),
     "mound_levels": ("Livelli dei rilievi", "Levels of the mounds"),
+    "flood_hours": ("Ore di allagamento", "Hours to flooding"),
 }
 # table of a GeoPackage: (Italian title, the identifier written in the file; English)
 TABLES = {
@@ -39,6 +40,8 @@ TABLES = {
     "bacini": ("Bacini", "Basins"),
     "depressioni": ("Depressioni", "Depressions"),
     "rilievi": ("Rilievi", "Mounds"),
+    "conche_allagate": ("Conche allagate", "Flooded basins"),
+    "sfiori": ("Percorsi di sfioro", "Spill paths"),
 }
 # the layers of the raster view of the program (shown in its Layers pane, never saved)
 LAYERS = {
@@ -46,6 +49,8 @@ LAYERS = {
     "bacini": ("Terreno: bacini", "Terrain: basins"),
     "depressioni": ("Terreno: depressioni", "Terrain: depressions"),
     "rilievi": ("Terreno: rilievi", "Terrain: mounds"),
+    "conche_allagate": ("Terreno: conche allagate", "Terrain: flooded basins"),
+    "sfiori": ("Terreno: sfiori", "Terrain: spills"),
 }
 
 

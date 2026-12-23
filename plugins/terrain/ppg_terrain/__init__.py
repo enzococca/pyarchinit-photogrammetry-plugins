@@ -32,12 +32,12 @@ from pathlib import Path
 
 from pyarchinit_photogrammetry.plugins import Plugin
 
-from . import wbt
+from . import lidar, wbt
 from .texts import layer_name, t
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 VECTOR_LAYERS = {"hydrology.gpkg": ("reticolo", "bacini"), "depressioni.gpkg": ("depressioni",),
-                 "rilievi.gpkg": ("rilievi",)}  # the layers of the view drawn from each GeoPackage
+                 "rilievi.gpkg": ("rilievi",), "allagamento.gpkg": ("conche_allagate", "sfiori")}  # the layers of the view drawn from each GeoPackage
 
 
 def _finite(text: str) -> float:
@@ -67,9 +67,9 @@ class TerrainPlugin(Plugin):
     def __init__(self):
         self.title = t("Terreno", "Terrain")
         self.description = t("Analisi del terreno sul DEM con WhiteboxTools: idrologia, geomorfometria, depressioni e "
-                             "rilievi, visibilità; mappe di microrilievo",
+                             "rilievi, visibilità; mappe di microrilievo; pioggia e allagamento",
                              "Terrain analysis of the DEM with WhiteboxTools: hydrology, geomorphometry, depressions "
-                             "and mounds, viewshed; micro-relief maps")
+                             "and mounds, viewshed; micro-relief maps; rain and flooding")
         self.context = None
         self.pane = None
         self.overlay = None
@@ -78,6 +78,7 @@ class TerrainPlugin(Plugin):
     def activate(self, context) -> None:
         self.context = context
         wbt.configure(context)
+        lidar.configure(context)
         context.add_action(t("Idrologia: reticolo e bacini...", "Hydrology: streams and basins..."), self.hydrology_dialog,
                            processing=True)
         context.add_action(t("Geomorfometria...", "Geomorphometry..."), self.geomorph_dialog, processing=True)
@@ -85,11 +86,12 @@ class TerrainPlugin(Plugin):
         context.add_action(t("Visibilità da un punto...", "Viewshed from a point..."), self.viewshed_dialog, processing=True)
         context.add_action(t("Microrilievo: muri bassi, dossi e fossi...", "Micro-relief: low walls, mounds and ditches..."),
                            self.relief_dialog, processing=True)
+        context.add_action(t("Pioggia e allagamento...", "Rain and flooding..."), self.flood_dialog, processing=True)
         context.add_action(t("Analisi del terreno...", "Terrain analysis..."), self.show_pane,
                            tip=t("Il pannello Terreno del dock del progetto", "The Terrain pane of the project dock"))
         context.add_action(t("Nascondi la sovrapposizione", "Hide the overlay"), self.hide_overlay)
         context.add_command("terrain", self.command,
-                            help="terrain analyses of the DEM: hydrology, geomorph, depressions, viewshed, relief, list, export, remove")
+                            help="terrain analyses of the DEM: hydrology, geomorph, depressions, viewshed, relief, flood, list, export, remove")
         context.add_exporter(t("Analisi del terreno (GeoPackage)", "Terrain analyses (GeoPackage)"), ".gpkg", self._export_gpkg)
         window = context.window
         if window is not None:
@@ -138,6 +140,7 @@ class TerrainPlugin(Plugin):
         self.pane.depressions_requested.connect(self.depressions_dialog)
         self.pane.viewshed_requested.connect(self.viewshed_dialog)
         self.pane.relief_requested.connect(self.relief_dialog)
+        self.pane.flood_requested.connect(self.flood_dialog)
         self.pane.overlay_requested.connect(self.show_overlay)
         self.pane.opacity_changed.connect(lambda v: self.overlay.set_opacity(v) if self.overlay else None)
         self.pane.hide_requested.connect(self.hide_overlay)
@@ -434,6 +437,55 @@ class TerrainPlugin(Plugin):
                          lambda p: relief.make(chunk, v["what"], v["size"], v["cell"], v["smooth"], v["azimuth"], progress=p),
                          done)
 
+    def flood_dialog(self) -> None:
+        from . import flood
+
+        chunk = self._need_dem()
+        if chunk is None:
+            return
+        v = {"rain": 50.0, "hours": 2.0, "infiltration": 0.0, "min_area": 1.0, "min_depth": 0.05, "cell": 0.0, "gif": False}
+        window = self.context.window
+        if window is not None:
+            from pyarchinit_photogrammetry.gui.dialogs import Field, ParamDialog
+
+            v = ParamDialog.ask(window, t("Pioggia e allagamento", "Rain and flooding"), [
+                Field("rain", t("Pioggia totale (mm)", "Total rain (mm)"), 50.0, minimum=0.1, maximum=10000.0, decimals=1),
+                Field("hours", t("Durata (ore)", "Duration (hours)"), 2.0, minimum=0.05, maximum=1000.0, decimals=2),
+                Field("infiltration", t("Infiltrazione nel terreno (mm/h)", "Infiltration into the ground (mm/h)"), 0.0,
+                      minimum=0.0, maximum=10000.0, decimals=1,
+                      tip=t("Tolta dalla pioggia su tutto il DEM. 0: terreno impermeabile o già saturo.",
+                            "Taken from the rain over the whole DEM. 0: ground that is impervious or already soaked.")),
+                Field("min_area", t("Conca minima (m²)", "Least basin (m²)"), 1.0, minimum=0.001, maximum=1e9, decimals=3),
+                Field("min_depth", t("Profondità minima (m)", "Least depth (m)"), 0.05, minimum=0.001, maximum=1000.0, decimals=3),
+                Field("cell", t("Cella di calcolo (m, 0 = quella del DEM)", "Cell of the computation (m, 0 = the DEM's)"), 0.0,
+                      minimum=0.0, maximum=100.0, decimals=3),
+                Field("gif", t("Crea l'animazione (GIF)", "Make the animation (GIF)"), False)],
+                intro=t("La pioggia, uniforme nel tempo, scende lungo il DEM e riempie le conche; quelle piene si versano nelle "
+                        "successive. È uno scenario, non una previsione: la vegetazione e i bordi del DEM possono creare conche "
+                        "false, e l'acqua che arriva da fuori del rilievo non è contata. La prima volta scarica lidar-rs (circa 20 MB).",
+                        "The rain, even in time, runs down the DEM and fills the basins; the full ones spill into the next. It is "
+                        "a scenario, not a forecast: vegetation and the edges of the DEM can make basins that are not there, and "
+                        "the water coming from outside the survey is not counted. The first time it downloads lidar-rs (about 20 MB)."))
+            if not v:
+                return
+
+        def done(r: dict) -> None:
+            text = (r["note"] + ". " if r["note"] else "") + t(
+                "{0} conche, {1} sfiori: a fine pioggia {2:.1f} m³ fermi nelle conche su {3:.1f} m³ caduti",
+                "{0} basins, {1} spills: at the end of the rain {2:.1f} m³ standing in the basins of {3:.1f} m³ fallen").format(
+                r["basins"], r["spills"], r["water"]["ponded_m3"], r["water"]["rain_m3"])
+            if r["gif"]:
+                text += f" - {r['gif']}"
+            self._done(text, flood.PID, "conche_allagate")
+            if window is not None:
+                self._add_layer("sfiori")
+            if self.pane is not None:
+                self.pane.select(flood.PID)
+
+        self.context.run(t("Pioggia e allagamento", "Rain and flooding"),
+                         lambda p: flood.simulate(chunk, v["rain"], v["hours"], v["infiltration"], v["min_area"], v["min_depth"],
+                                                  v["cell"], bool(v["gif"]), progress=p), done)
+
     # ------------------------------------------------------------------ overlay, layers, exports
     def show_overlay(self, pid: str, palette: str = "", opacity: float = 0.7) -> None:
         from . import terrain
@@ -502,20 +554,20 @@ class TerrainPlugin(Plugin):
         view = getattr(window, "ortho_view", None)
         if view is None:
             return
-        path = terrain.folder(chunk) / ("hydrology.gpkg" if table in ("reticolo", "bacini") else f"{table}.gpkg")
+        path = terrain.folder(chunk) / next(name for name, tables in VECTOR_LAYERS.items() if table in tables)
         if not path.exists():
             return
         rows = gpkg.read_table(path, table)
         layer = layer_name(table)
         if layer in getattr(view, "layers", {}):
             view.remove_layer(layer)
-        if table == "reticolo":
+        if table in ("reticolo", "sfiori"):
             if layer in getattr(window, "line_layers", {}):
                 window.line_layers.pop(layer, None)
             for geom, attrs in rows:
-                window._add_line_feature(layer, list(geom.coords), "#1f78ff", "", attrs, width=1.5)
+                window._add_line_feature(layer, list(geom.coords), "#1f78ff" if table == "reticolo" else "#00a0d0", "", attrs, width=1.5)
             return
-        colour = {"bacini": "#b15928", "depressioni": "#e31a1c", "rilievi": "#33a02c"}[table]
+        colour = {"bacini": "#b15928", "depressioni": "#e31a1c", "rilievi": "#33a02c", "conche_allagate": "#2b6cb0"}[table]
         with view.batch():
             for geom, attrs in rows[:5000]:
                 polys = list(geom.geoms) if geom.geom_type == "MultiPolygon" else [geom]
@@ -635,7 +687,7 @@ class TerrainPlugin(Plugin):
             return 1
 
     def _command(self, *args) -> int:
-        from . import depressions, relief, terrain
+        from . import depressions, flood, relief, terrain
         from .export import export_gpkg, export_raster
 
         parser = argparse.ArgumentParser(prog="ppg plugin terrain", description="terrain analyses of the DEM")
@@ -668,6 +720,14 @@ class TerrainPlugin(Plugin):
         p.add_argument("--smooth", type=_zero_or_more, default=None,
                        help="deviation of the smoothing before the map (m); a sixth of the size by default, 0 for none")
         p.add_argument("--azimuth", type=_finite, default=315.0, help="svf_anisotropic: the axis (degrees from north)")
+        p = sub.add_parser("flood", help="a rain on the DEM: where the water stands, after how many hours, where it spills")
+        p.add_argument("--rain", type=_positive, default=50.0, help="total rain (mm)")
+        p.add_argument("--hours", type=_positive, default=2.0, help="how long it rains")
+        p.add_argument("--infiltration", type=_zero_or_more, default=0.0, help="what the ground takes (mm/h)")
+        p.add_argument("--min-area", type=_positive, default=1.0, help="least area of a basin (m2)")
+        p.add_argument("--min-depth", type=_positive, default=0.05, help="least depth of a basin (m)")
+        p.add_argument("--cell", type=_zero_or_more, default=0.0, help="compute on the DEM averaged to this cell (m); 0 = the DEM's")
+        p.add_argument("--gif", action="store_true", help="also the animation, terrain/allagamento.gif")
         sub.add_parser("list", help="the products of the chunk")
         p = sub.add_parser("export", help="a product as GeoTIFF, or every vector table as GeoPackage (PATH ending in .gpkg)")
         p.add_argument("id", nargs="?")
@@ -706,6 +766,10 @@ class TerrainPlugin(Plugin):
         elif ns.what == "relief":
             made = self.context.run("Micro-relief", lambda p: relief.make(chunk, ns.map, ns.size, ns.cell, ns.smooth, ns.azimuth, p))
             print(json.dumps(made, indent=1))
+        elif ns.what == "flood":
+            r = self.context.run("Rain and flooding", lambda p: flood.simulate(chunk, ns.rain, ns.hours, ns.infiltration, ns.min_area,
+                                                                               ns.min_depth, ns.cell, ns.gif, progress=p))
+            print(json.dumps(r, indent=1))
         elif ns.what == "list":
             print(terrain.summary(chunk))
             return 0

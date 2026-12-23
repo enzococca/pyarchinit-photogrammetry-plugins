@@ -96,6 +96,8 @@ jobs:
           if [ "${{ matrix.plugin }}" = "plugins/blender-em" ]; then app="$PPG_APP_BLENDER_EM"; fi
           if [ "${{ matrix.plugin }}" = "plugins/anomalies" ]; then app="$PPG_APP_ANOMALIES"; fi
           if [ "${{ matrix.plugin }}" = "plugins/corona" ]; then app="$PPG_APP_CORONA"; fi
+          # terrain: lidar-rs, which the plugin downloads for the user, for the tests of the flooding
+          if [ "${{ matrix.plugin }}" = "plugins/terrain" ]; then extra="lidar-rs==0.8.0"; fi
           python -m pip install "$app" pytest -e "${{ matrix.plugin }}" $extra
       - name: MeshLab for the tests of mesh-tools (its other tests run without it)
         if: matrix.plugin == 'plugins/mesh-tools'

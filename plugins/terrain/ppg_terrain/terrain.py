@@ -270,7 +270,7 @@ def sharing(chunk, pid: str) -> list[dict]:
 
 def remove(chunk, pid: str) -> list[str]:
     """The product out of the chunk: its raster deleted, and the GeoPackage of its lines and
-    polygons too when no other product still uses it. Returns the files deleted (relative to the
+    polygons too when no other product still uses it, and the other files that are only its own (``files``). Returns the files deleted (relative to the
     chunk's folder)."""
     e = entry(chunk, pid)
     if e is None:
@@ -283,8 +283,7 @@ def remove(chunk, pid: str) -> list[str]:
     register.withdraw(chunk, pid)
     used = {x.get(k) for x in rest for k in ("file", "vector") if x.get(k)}
     gone = []
-    for key in ("file", "vector"):
-        rel = e.get(key)
+    for rel in (e.get("file"), e.get("vector"), *e.get("files", ())):
         if not rel or rel in used:
             continue
         p = Path(chunk.data_dir) / rel

@@ -16,6 +16,8 @@ Un plugin di [pyarchinit-photogrammetry](https://github.com/enzococca/pyarchinit
 * **Visibilità** da un punto.
 * **Microrilievo**: otto mappe che fanno emergere muri bassi, terrapieni, fossi e dossi; non servono né
   WhiteboxTools né internet.
+* **Pioggia e allagamento**: dove ristagna l'acqua di una pioggia, dopo quante ore, dove tracima e quanta ne resta;
+  [sotto](#pioggia-e-allagamento).
 * I prodotti nel pannello *Terreno*, sovrapposti a ortofoto o DEM con palette e opacità, nel registro dei layer (sito web
   del rilievo, calcolatore raster), nel progetto QGIS, esportati in GeoTIFF e GeoPackage.
 
@@ -26,6 +28,7 @@ ppg plugin terrain geomorph scavo.ppg tpi --size 15
 ppg plugin terrain relief scavo.ppg walls
 ppg plugin terrain relief scavo.ppg rrim --size 15 --cell 0.5
 ppg plugin terrain relief maps
+ppg plugin terrain flood scavo.ppg --rain 50 --hours 2 --infiltration 5 --gif
 ```
 
 ## Microrilievo
@@ -78,6 +81,31 @@ largo di cinque volte la dimensione si abbassa di colpo: indica la dimensione de
 * Le mappe a colori sono GeoTIFF di tre bande di byte (0: nessun dato): pannello, QGIS e sito web ne mostrano i colori.
 * Che cosa cambia rispetto a MorphoDEM, e perché, è in [NOTICE.md](ppg_terrain/morphodem/NOTICE.md).
 
+## Pioggia e allagamento
+
+Una pioggia (millimetri e ore, uniforme nel tempo) scende lungo il DEM e riempie le conche; una conca piena si versa nella
+successiva. Il calcolo è la simulazione *fill-spill-merge* di [lidar-rs](https://github.com/opengeos/lidar-rs) (Qiusheng Wu),
+scaricato la prima volta da PyPI (circa 20 MB, SHA-256 controllata; serve Python 3.11, l'applicazione lo ha).
+
+| Prodotto | Contenuto |
+|---|---|
+| Ore di allagamento | raster: ore dall'inizio della pioggia a quando l'acqua arriva sulla cella; vuoto dove non arriva |
+| `terrain/allagamento.gpkg`, `conche_allagate` | per conca: area, profondità, quota del fondo e di sfioro, capienza (`capacity_m3`), acqua a fine pioggia (`water_m3`, `filled_pct`), ora in cui è piena (`fill_h`), acqua versata (`spilled_m3`) |
+| `terrain/allagamento.gpkg`, `sfiori` | il percorso dell'acqua da una conca piena (`from_id`) a quella che la riceve (`to_id`; 0: fuori dal DEM) |
+| `terrain/allagamento_curve.csv` | per conca: a ogni quota l'area allagata e i metri cubi, per esempio per dimensionare una pompa |
+| `terrain/allagamento.gif` | a richiesta, l'acqua che sale |
+
+*Esporta...* mette il CSV e la GIF accanto al GeoTIFF. Una nuova simulazione sostituisce la precedente.
+
+* Conche annidate: quando due conche (`level` 1) si uniscono, all'ora `merge_h`, l'acqua passa a quella che le contiene
+  (`parent`). La loro `water_m3` resta quella dell'unione: per il totale non sommarla a quella della conca che le contiene.
+* L'infiltrazione è tolta dalla pioggia su tutto il DEM. 0 è un terreno impermeabile o già saturo, il caso peggiore.
+* **È uno scenario, non una previsione.** Il DEM fotogrammetrico comprende vegetazione, teli, cumuli e attrezzi: possono
+  fare da diga o creare conche false; meglio un DEM del solo terreno. L'acqua che arriva da fuori del rilievo non è contata, e
+  quella che raggiunge il bordo o un vuoto del DEM esce. Dopo la fine della pioggia non si calcola altro.
+* Oltre 16 milioni di celle il calcolo passa a una cella più grande, e lo dice; `--cell` la sceglie. Il DEM deve essere in un
+  sistema proiettato o locale; le quote restano nell'unità del DEM, il resto è in metri.
+
 Licenza: da questa versione il plugin come distribuito è sotto **GPL-3.0-or-later**, perché contiene moduli di MorphoDEM
 (Jordan Zavaleta, GPL-3.0-or-later, `ppg_terrain/morphodem/` con licenza e avviso) e `relief_filters.py`, che ne è un adattamento; gli altri file del
-plugin si possono usare anche sotto GPL-2.0-or-later. WhiteboxTools è sotto licenza MIT e si scarica da whiteboxgeo.com.
+plugin si possono usare anche sotto GPL-2.0-or-later. WhiteboxTools è sotto licenza MIT e si scarica da whiteboxgeo.com; lidar-rs è MIT, le sue wheel GPL-3.0 perché contengono richdem.
