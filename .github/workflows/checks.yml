@@ -34,6 +34,8 @@ env:
   PPG_APP_ANOMALIES: "pyarchinit-photogrammetry[gui,postgis]>=2.2.0"
   # corona needs 2.2.0 (the register of the layers); its tests replace ASP with a fake at the subprocess boundary
   PPG_APP_CORONA: "pyarchinit-photogrammetry[gui,postgis]>=2.2.0"
+  # giornale-scavo needs 2.5.5 (the free drawings, the frames of the GNSS positions)
+  PPG_APP_GIORNALE: "pyarchinit-photogrammetry[gui,postgis]>=2.5.5"
   PPG_NO_UPDATE_CHECK: "1"
   QT_QPA_PLATFORM: offscreen
 
@@ -60,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        plugin: [plugins/anomalies, plugins/architecture, plugins/blender-em, plugins/conservation, plugins/corona, plugins/flightplan, plugins/geoarchaeology, plugins/geophysics, plugins/gis-archive, plugins/masonry, plugins/mesh-tools, plugins/photocad,
+        plugin: [plugins/anomalies, plugins/architecture, plugins/blender-em, plugins/conservation, plugins/corona, plugins/flightplan, plugins/geoarchaeology, plugins/geophysics, plugins/giornale-scavo, plugins/gis-archive, plugins/masonry, plugins/mesh-tools, plugins/photocad,
                  plugins/powerlines, plugins/roboflow, plugins/samgeo, plugins/geoai, plugins/landscape, plugins/sentinel2, plugins/shipwreck, plugins/spirula,
                  plugins/terrain, plugins/terrio, plugins/underwater, template]
     services:
@@ -96,6 +98,7 @@ jobs:
           if [ "${{ matrix.plugin }}" = "plugins/blender-em" ]; then app="$PPG_APP_BLENDER_EM"; fi
           if [ "${{ matrix.plugin }}" = "plugins/anomalies" ]; then app="$PPG_APP_ANOMALIES"; fi
           if [ "${{ matrix.plugin }}" = "plugins/corona" ]; then app="$PPG_APP_CORONA"; fi
+          if [ "${{ matrix.plugin }}" = "plugins/giornale-scavo" ]; then app="$PPG_APP_GIORNALE"; fi
           # terrain: lidar-rs, which the plugin downloads for the user, for the tests of the flooding
           if [ "${{ matrix.plugin }}" = "plugins/terrain" ]; then extra="lidar-rs==0.8.0"; fi
           python -m pip install "$app" pytest -e "${{ matrix.plugin }}" $extra

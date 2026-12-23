@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ppg-giornale-scavo"
+version = "0.1.0"
+description = "pyarchinit-photogrammetry plugin: the RTK points of the app Giornale di Scavo (iPhone, Android) - targets as control and check points, spot heights and finds as 3D points, outlines of stratigraphic units - brought to the ground and to the system of the project"
+readme = "README.md"
+license = "GPL-2.0-or-later"
+authors = [{ name = "Enzo Cocca", email = "enzo.ccc@gmail.com" }]
+requires-python = ">=3.10"
+# nothing the program does not already carry: the packaged application has no pip
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/tree/main/plugins/giornale-scavo"
+
+[project.entry-points."pyarchinit_photogrammetry.plugins"]
+giornale-scavo = "ppg_giornale_scavo:GiornaleScavoPlugin"
+
+[tool.setuptools]
+packages = ["ppg_giornale_scavo"]
