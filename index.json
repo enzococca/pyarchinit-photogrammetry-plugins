@@ -183,6 +183,26 @@
       "sha256": "c12514d4a6a6b6a0dc4e70bd242f32b59164dc23d221f162533839a0d2806d8b"
     },
     {
+      "name": "giornale-scavo",
+      "version": "0.1.0",
+      "title": "Giornale di Scavo",
+      "description": "The RTK points of the app Giornale di Scavo (iPhone, Android) from the ZIP of the site: targets on their markers as control or check points, heights and finds as 3D points, unit outlines as stratigraphic units; brought from the antenna to the ground and to the system of the chunk",
+      "i18n": {
+        "it": {
+          "title": "Giornale di Scavo",
+          "description": "I punti RTK dell'app Giornale di Scavo (iPhone, Android) dallo ZIP del sito: target sui loro marker come punti di controllo o di verifica, quote e reperti come punti 3D, limiti come unità stratigrafiche; dall'antenna al terreno e nel sistema del chunk"
+        }
+      },
+      "author": "Enzo Cocca",
+      "homepage": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/tree/main/plugins/giornale-scavo",
+      "license": "GPL-2.0-or-later",
+      "api": 1,
+      "min_app": "2.5.5",
+      "requires": [],
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/giornale-scavo-v0.1.0/ppg_giornale_scavo-0.1.0-py3-none-any.whl",
+      "sha256": "214c77ab701ffc2e22dc6dbfaaab683fb741d36516d976d3e19a505d2941e42e"
+    },
+    {
       "name": "gis-archive",
       "version": "0.1.4",
       "title": "GIS archive",
