@@ -12,7 +12,11 @@ mostra ogni punto, che cos'è e dove va; correggila, poi *Importa*.
 |---|---|
 | Target | il marker con l'ID stampato (altrimenti con lo stesso nome), di controllo o di verifica |
 | Quota, reperto, altro | un punto 3D in un layer del suo tipo, con US, nota, fix e precisione |
-| Limite di US | un'unità stratigrafica, con i vertici nell'ordine del rilievo |
+| Limite di US | un'unità stratigrafica, con i vertici nell'ordine del rilievo; tipo, area e definizione dalla sua scheda |
+
+*Plugin > Giornale di Scavo > Schede US in PyArchInit...* scrive le schede US dello ZIP, con i loro rapporti, nel database
+PyArchInit a cui il programma è collegato. Una tabella dice quali schede sono nuove. Quello che è già scritto in PyArchInit
+non viene mai cambiato: a richiesta si completano solo i campi vuoti. I rapporti vanno in tutte e due le schede.
 
 - **Tipo.** Quello scelto nell'app. Per un sito esportato prima che l'app avesse i tipi è proposto dal nome (`T1`, `Q1`, `R1`,
   `US12_1`) o dalla nota: controllalo.
@@ -26,8 +30,9 @@ mostra ogni punto, che cos'è e dove va; correggila, poi *Importa*.
   l'importazione, importa ancora: le coordinate passano ai marker trovati.
 - **Più contorni della stessa US** nello ZIP non si distinguono: numerali nella colonna *Contorno*.
 
-Foto, schede US, diario, capisaldi e punti di livellazione non sono importati.
+Foto, diario, capisaldi e punti di livellazione non sono importati.
 
 Riga di comando: `ppg plugin giornale-scavo PROGETTO.ppg SITO.zip [--dry-run] [--crs EPSG:6706] [--all] [--sea-level]`
+e `ppg plugin giornale-scavo-us SITO.zip --database DATABASE [--sito SITO] [--area 1] [--fill] [--dry-run]`
 
 Richiede pyarchinit-photogrammetry 2.5.5. Licenza: GPL-2.0-or-later. Autore: Enzo Cocca.

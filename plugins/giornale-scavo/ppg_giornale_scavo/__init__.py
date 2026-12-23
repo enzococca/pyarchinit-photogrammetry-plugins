@@ -3,7 +3,10 @@
 
 * *Plugin > Giornale di Scavo > Importa un sito...*: the ZIP the app exports, its points in a table to be checked, then
   targets on their markers, spot heights and finds as 3D points, outlines as stratigraphic units;
-* ``ppg plugin giornale-scavo PROJECT SITE.zip``: the same from the command line.
+* *Plugin > Giornale di Scavo > Schede US in PyArchInit...*: the unit forms of the ZIP, with their relationships, into the
+  PyArchInit database the program is connected to;
+* ``ppg plugin giornale-scavo PROJECT SITE.zip`` and ``ppg plugin giornale-scavo-us SITE.zip``: the same from the command
+  line.
 """
 from __future__ import annotations
 
@@ -11,7 +14,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import t
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 
 class GiornaleScavoPlugin(Plugin):
@@ -28,7 +31,13 @@ class GiornaleScavoPlugin(Plugin):
         context.add_action(t("Importa un sito...", "Import a site..."), self.open_site, processing=True,
                            tip=t("I punti RTK dello ZIP esportato dall'app: target, quote, reperti e limiti di US",
                                  "The RTK points of the ZIP exported by the app: targets, heights, finds and unit outlines"))
+        context.add_action(t("Schede US in PyArchInit...", "Unit forms into PyArchInit..."), self.open_forms,
+                           tip=t("Le schede US dello ZIP, con i loro rapporti, nel database PyArchInit collegato",
+                                 "The unit forms of the ZIP, with their relationships, into the connected PyArchInit "
+                                 "database"))
         context.add_command("giornale-scavo", self.command, help="import the RTK points of a site of Giornale di Scavo")
+        context.add_command("giornale-scavo-us", self.forms_command,
+                            help="write the unit forms of a site of Giornale di Scavo into PyArchInit")
         context.on_refresh(self._settle)
 
     def _settle(self) -> None:
@@ -46,7 +55,6 @@ class GiornaleScavoPlugin(Plugin):
     # ------------------------------------------------------------------ window
     def open_site(self) -> None:
         from pyarchinit_photogrammetry.gui.dialogs import message
-        from PySide6.QtWidgets import QFileDialog
 
         window, doc = self.context.window, self.context.app.document
         if window is None:
@@ -54,28 +62,90 @@ class GiornaleScavoPlugin(Plugin):
         if doc is None or doc.chunk is None:
             message(window, "warning", self.title, t("Apri prima un progetto.", "Open a project first."))
             return
-        settings = self.context.settings
-        path, _filter = QFileDialog.getOpenFileName(window, t("Sito del Giornale di Scavo", "Site of Giornale di Scavo"),
-                                                    settings.get("folder", ""), "ZIP (*.zip)")
+        path = self._ask_file()
         if path:
             self.import_file(path)
 
-    def import_file(self, path) -> None:
+    def _ask_file(self) -> str:
+        from PySide6.QtWidgets import QFileDialog
+
+        return QFileDialog.getOpenFileName(self.context.window,
+                                           t("Sito del Giornale di Scavo", "Site of Giornale di Scavo"),
+                                           self.context.settings.get("folder", ""), "ZIP (*.zip)")[0]
+
+    def _read(self, path):
+        """The site of the file, its folder remembered; None, said to the user, when it cannot be read."""
         from pathlib import Path
 
         from pyarchinit_photogrammetry.gui.dialogs import message
 
-        from .dialog import SiteDialog
-        from .site import SiteError, propose, read_site
+        from .site import SiteError, read_site
 
-        window, chunk = self.context.window, self.context.app.document.chunk
         try:
             site = read_site(path)
         except (SiteError, OSError) as exc:
-            message(window, "warning", self.title, str(exc))
-            return
+            message(self.context.window, "warning", self.title, str(exc))
+            return None
         self.context.settings["folder"] = str(Path(path).parent)
         self.context.save_settings()
+        return site
+
+    def open_forms(self) -> None:
+        from pyarchinit_photogrammetry.gui.dialogs import message
+
+        window = self.context.window
+        if window is None:
+            return
+        if getattr(window, "pa", None) is None:
+            message(window, "warning", self.title, t("Collegati prima a PyArchInit (pannello PyArchInit).",
+                                                     "Connect to PyArchInit first (PyArchInit pane)."))
+            return
+        path = self._ask_file()
+        if path:
+            self.write_forms(path)
+
+    def write_forms(self, path) -> None:
+        from pyarchinit_photogrammetry.gui.dialogs import message
+
+        from . import forms, forms_dialog
+
+        window = self.context.window
+        site = self._read(path)
+        if site is None:
+            return
+        if not site.forms:
+            message(window, "info", self.title, t("Il sito non ha schede US.", "The site has no unit forms."))
+            return
+        doc = self.context.app.document
+        sito = str((getattr(doc, "meta", None) or {}).get("sito") or "") or site.name
+        try:
+            dialog = forms_dialog.FormsDialog(window, window.pa, site, sito)
+        except Exception as exc:  # noqa: BLE001 - the database does not answer: its own words
+            message(window, "warning", self.title, str(exc))
+            return
+        if dialog.exec() != dialog.DialogCode.Accepted:
+            return
+        pa, plans, sito, fill = window.pa, dialog.plans, dialog.site_name(), dialog.fill.isChecked()
+
+        def done(report) -> None:
+            pane = getattr(window, "pa_pane", None)
+            if pane is not None:
+                pane.refresh()
+            message(window, "info", self.title, forms.describe(report))
+
+        self.context.run(t("Schede US in PyArchInit", "Unit forms into PyArchInit"),
+                         lambda _progress: forms.save(pa, plans, sito, fill), done)
+
+    def import_file(self, path) -> None:
+        from pyarchinit_photogrammetry.gui.dialogs import message
+
+        from .dialog import SiteDialog
+        from .site import propose
+
+        window, chunk = self.context.window, self.context.app.document.chunk
+        site = self._read(path)
+        if site is None:
+            return
         if not site.points:
             message(window, "info", self.title, t("Il sito non ha punti con coordinate.",
                                                   "The site has no points with coordinates."))
@@ -172,3 +242,40 @@ class GiornaleScavoPlugin(Plugin):
         print(place.describe(job.drawings()))
         doc.save()
         return 1 if job.report.get("fit_error") else 0
+
+    def forms_command(self, *args) -> int:
+        import argparse
+
+        from pyarchinit_photogrammetry.pyarchinit.bridge import PyArchInit
+
+        from . import forms
+        from .site import read_site
+
+        parser = argparse.ArgumentParser(prog="ppg plugin giornale-scavo-us", description="Write the unit forms of a site "
+                                         "of Giornale di Scavo, with their relationships, into PyArchInit.")
+        parser.add_argument("site", help="the ZIP exported by the app")
+        where = parser.add_mutually_exclusive_group(required=True)
+        where.add_argument("--database", help="the PyArchInit database: a SQLite file or an SQLAlchemy address")
+        where.add_argument("--config", help="the config.cfg of PyArchInit")
+        parser.add_argument("--sito", help="the site of PyArchInit (by default the name of the site in the app)")
+        parser.add_argument("--area", default="1", help="area of the forms that do not say it (1 by default)")
+        parser.add_argument("--fill", action="store_true", help="complete the empty fields of the forms already there")
+        parser.add_argument("--dry-run", action="store_true", help="list the forms and whether they are new; write nothing")
+        a = parser.parse_args(list(args))
+        try:
+            site = read_site(a.site)
+            pa = PyArchInit.connect(a.database, a.config)
+            sito = a.sito or site.name
+            plans = forms.plan(pa, site.forms, sito, a.area)
+            if a.dry_run:
+                for p in plans:
+                    relations = ", ".join(f"{w.lower()} {n}" for w, n in p.form.relations)
+                    state = t("nuova", "new") if p.record is None else t("già presente", "already there")
+                    print("\t".join([p.name, f"area {p.area}", p.form.kind or "-", p.form.definition or "-",
+                                     relations or "-", state]))
+                return 0
+            print(forms.describe(forms.save(pa, plans, sito, a.fill)))
+        except (ValueError, OSError, RuntimeError) as exc:
+            print(exc)
+            return 2
+        return 0
