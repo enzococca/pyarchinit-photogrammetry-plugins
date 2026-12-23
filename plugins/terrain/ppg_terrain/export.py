@@ -105,7 +105,8 @@ def qgis_entries(chunk) -> tuple[list[dict], list[dict]]:
                         "limits": [float(lims[0]), float(lims[1])], "band": 1, "opacity": 0.8, "hidden": True})
     for src, table, geometry, colour, _title in vector_files(chunk):
         vectors.append({"name": f"{t('Terreno', 'Terrain')}: {table_title(table)}", "path": str(src), "table": table,
-                        "geometry": geometry, "color": colour})
+                        "geometry": geometry.removeprefix("MULTI"),  # up to 2.5.5 the program styles the single types only
+                        "color": colour})
     return rasters, vectors
 
 
