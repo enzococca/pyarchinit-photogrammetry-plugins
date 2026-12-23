@@ -239,7 +239,7 @@ def test_the_animation_and_the_files_of_the_product(tmp_path):
     assert len(gpkg.read_table(out, "conche_allagate")) == 2 and len(gpkg.read_table(out, "sfiori")) == 2
     rasters, vectors = export.qgis_entries(ch)
     assert "Terreno: Ore di allagamento" in {r["name"] for r in rasters}
-    assert {v["table"] for v in vectors} == {"conche_allagate", "sfiori"}
+    assert {v["table"]: v["geometry"] for v in vectors} == {"conche_allagate": "POLYGON", "sfiori": "LINESTRING"}
     terrain.remove(ch, "flood_hours")
     assert terrain.entries(ch) == [] and not [p for p in terrain.folder(ch).iterdir() if p.is_file()]
 

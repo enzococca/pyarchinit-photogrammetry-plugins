@@ -35,7 +35,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 from . import lidar, wbt
 from .texts import layer_name, t
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 VECTOR_LAYERS = {"hydrology.gpkg": ("reticolo", "bacini"), "depressioni.gpkg": ("depressioni",),
                  "rilievi.gpkg": ("rilievi",), "allagamento.gpkg": ("conche_allagate", "sfiori")}  # the layers of the view drawn from each GeoPackage
 
