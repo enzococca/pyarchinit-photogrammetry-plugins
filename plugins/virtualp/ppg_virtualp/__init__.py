@@ -4,6 +4,7 @@ from the data of the project.
 * *Plugin > VirtualP > Presenta in VirtualP*: the units of the active chunk (their proxies) become a presentation,
   opened in the browser;
 * *Plugin > VirtualP > Apri l'esempio*: an invented tower;
+* *Plugin > VirtualP > Scarica la voce*: the speech model of the voice commands;
 * ``ppg plugin virtualp PROJECT``: the same from the command line.
 """
 from __future__ import annotations
@@ -45,6 +46,9 @@ class VirtualPPlugin(Plugin):
                                  "The reconstructions of the active chunk, to take apart with your hands"))
         context.add_action(t("Apri l'esempio", "Open the example"), self.open_example,
                            tip=t("Una torre inventata, per provare i gesti", "An invented tower, to try the gestures"))
+        context.add_action(t("Scarica la voce (47 MB)", "Download the voice (47 MB)"), self.download_voice,
+                           tip=t("Il modello italiano dei comandi a voce (Vosk, Apache 2.0)",
+                                 "The Italian model of the voice commands (Vosk, Apache 2.0)"))
         context.add_command("virtualp", self.command, help="prepare the presentation of a project for VirtualP")
 
     def deactivate(self) -> None:
@@ -110,6 +114,40 @@ class VirtualPPlugin(Plugin):
             (folder / "presentazione.json").write_text(
                 json.dumps({"titolo": title, "scene": [scene]}, indent=1, ensure_ascii=False), encoding="utf-8")
         self._open(root, "esempio")
+
+    def download_voice(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        from pyarchinit_photogrammetry.gui.dialogs import message
+
+        from .voice import install_voice, voice_path
+
+        if self.context.window is None:
+            return
+        if voice_path(self.context.data_dir).is_file():
+            self._say(t("La voce è già installata.", "The voice is already installed."), "info")
+            return
+        yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        question = t("Scaricare da GitHub il modello italiano per i comandi a voce (47 MB)?",
+                     "Download the Italian model of the voice commands from GitHub (47 MB)?")
+        if message(self.context.window, "question", self.title, question, buttons=yes | no, default=no) != yes:
+            return
+
+        def work(progress):
+            try:
+                install_voice(self.context.data_dir, progress=progress)
+            except (OSError, ValueError) as exc:
+                return str(exc)
+            return None
+
+        def done(error) -> None:
+            if error:
+                self._say(t("Il download non è riuscito: ", "The download failed: ") + error)
+            else:
+                self._say(t("Voce installata: ricarica la pagina di VirtualP.",
+                            "Voice installed: reload the VirtualP page."), "info")
+
+        self.context.run(t("Scarico la voce", "Downloading the voice"), work, done)
 
     # ------------------------------------------------------------------ command line
     def command(self, *args) -> int:

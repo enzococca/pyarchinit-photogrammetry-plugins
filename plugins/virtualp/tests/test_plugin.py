@@ -44,7 +44,7 @@ def get(url):
 
 
 def test_actions_are_there(world):
-    assert [a.title for a in world.context.contributions.actions] == ["Presenta in VirtualP", "Apri l'esempio"]
+    assert [a.title for a in world.context.contributions.actions] == ["Presenta in VirtualP", "Apri l'esempio", "Scarica la voce (47 MB)"]
     assert "virtualp" in world.context.contributions.commands
 
 
