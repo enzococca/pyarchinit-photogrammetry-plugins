@@ -1,0 +1,159 @@
+:root {
+  --notte: #0b1418; --vetro: rgb(11 20 24 / .74); --calce: #f3ede1; --ocra: #f0b35e; --ipotesi: #7cc4e8;
+  --spento: rgb(243 237 225 / .72); --filo: rgb(240 179 94 / .55);
+  font-family: "Avenir Next", "Segoe UI", system-ui, sans-serif; color: var(--calce); background: var(--notte);
+}
+* { box-sizing: border-box; margin: 0 }
+body { height: 100vh; overflow: hidden; user-select: none; -webkit-user-select: none }
+#video, #sfondo, #persona, #mani, #velo, #tela, #schermate, #filo, #cursori { position: fixed; inset: 0; width: 100%; height: 100% }
+#video { object-fit: cover; transform: scaleX(-1) }
+#mani, #persona, #sfondo { pointer-events: none }
+body.senza-video #video { display: none }
+[data-sfondo=webcam] #sfondo, [data-sfondo=sfocato] #sfondo { display: none }
+body.ritaglia:not([data-sfondo=webcam], [data-sfondo=sfocato]) #video { visibility: hidden }
+[data-sfondo=sfocato] #video { filter: blur(22px) brightness(.8); transform: scaleX(-1.08) scaleY(1.08) }
+body.senza-video { background: radial-gradient(ellipse at 50% 40%, #29434b, var(--notte) 72%) }
+#velo { background: linear-gradient(to top, rgb(11 20 24 / .6), transparent 30%), linear-gradient(to right, rgb(11 20 24 / .38), transparent 35% 65%, rgb(11 20 24 / .38)) }
+#schermate, #filo, #cursori { pointer-events: none }
+button { font: inherit; color: inherit; cursor: pointer }
+:focus-visible { outline: 2px solid var(--calce); outline-offset: 3px }
+
+#titolo { position: fixed; left: 3vw; top: 3vh; font-size: clamp(16px, 1.5vw, 26px); font-weight: 600; text-shadow: 0 1px 12px var(--notte); pointer-events: none }
+
+/* schermate: un segnale che si apre quando lo si indica */
+.schermata { --u: 1vw; position: absolute; width: calc(var(--larghezza) * var(--u)); pointer-events: auto; transform: translate(-50%, -50%) perspective(1100px) rotateY(var(--giro, 0deg)); transition: opacity .3s, left .5s, top .5s, width .5s, transform .5s; transition-timing-function: cubic-bezier(.2, .8, .2, 1); padding: 0; border: 0; background: none; text-align: left }
+.schermata .quadro { position: relative; display: block; overflow: hidden; border: 1px solid var(--filo); border-radius: 6px; background: var(--vetro); box-shadow: 0 18px 50px rgb(0 0 0 / .45); clip-path: inset(0 0 0 0 round 6px); transition: clip-path .5s cubic-bezier(.2, .8, .2, 1), opacity .3s }
+.schermata img { display: block; width: 100%; pointer-events: none }
+.schermata .testo { display: flex; align-items: center; gap: .7em; margin-top: .6em; font-size: clamp(13px, 1.05vw, 18px); text-shadow: 0 1px 8px var(--notte), 0 0 2px var(--notte); transition: transform .5s cubic-bezier(.2, .8, .2, 1) }
+.schermata .testo b { display: block; font-weight: 600 }
+.schermata .testo small { display: block; font-size: .85em; color: var(--calce); opacity: .85 }
+.schermata .segnale { flex: none; width: 1.5em; height: 1.5em; border-radius: 50%; border: 2px solid var(--ocra); background: radial-gradient(circle, var(--ocra) 32%, rgb(11 20 24 / .6) 36%) }
+.schermata.chiusa { width: calc(15 * var(--u)) }
+.schermata .solo-segnale { width: max-content }
+.schermata.slide { width: min(calc(var(--larghezza) * var(--u)), 138vh) }
+#schermate:has(.grande) .schermata:not(.grande) { opacity: .12 }
+.schermata.chiusa .quadro { clip-path: inset(50% 50% 50% 50%); opacity: 0; height: 0; border-width: 0 }
+.schermata.chiusa .testo { padding: .55em .8em; margin: 0; background: var(--vetro); border-radius: 99px }
+.schermata.chiusa small { display: none }
+.schermata.grande { left: 50% !important; top: 46% !important; width: min(68vw, 132vh) !important; z-index: 5; --giro: 0deg !important }
+.schermata.indicata .quadro { border-color: var(--calce) }
+.punto { position: absolute; width: 30px; height: 30px; margin: -15px; border-radius: 50%; border: 2px solid #b4530a; background: rgb(240 179 94 / .4); display: none; pointer-events: auto }
+.grande .punto, .slide .punto { display: block }
+.punto span { position: absolute; left: 50%; top: 38px; transform: translateX(-50%); width: max-content; max-width: 19em; padding: .6em .85em; border-radius: 6px; background: rgb(11 20 24 / .93); color: var(--calce); font-size: clamp(14px, 1.15vw, 19px); opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 2 }
+.punto span b, .punto span small { display: block } .punto span small { font-size: .88em; color: var(--spento) }
+.punto:is(.indicata, .detta) { background: var(--ocra); z-index: 3 } .punto:is(.indicata, .detta) span { opacity: 1 }
+
+/* scheda dell'unità indicata */
+#scheda { position: fixed; right: 3vw; top: 50%; width: min(25vw, 400px); min-width: 270px; transform: translate(20px, -50%); opacity: 0; padding: 1.3em 1.4em 1.4em; background: var(--vetro); backdrop-filter: blur(14px); border-radius: 8px; border-top: 3px solid var(--colore, var(--ocra)); font-size: clamp(14px, 1.1vw, 19px); line-height: 1.45; transition: opacity .25s, transform .35s cubic-bezier(.2, .8, .2, 1); pointer-events: none }
+#scheda.aperta { opacity: 1; transform: translate(0, -50%) }
+#scheda.a-sinistra { right: auto; left: 3vw }
+#scheda h2 { font-size: 1.9em; line-height: 1.1; font-weight: 600 }
+#scheda h3 { font-size: 1.08em; font-weight: 600; margin: .15em 0 .6em }
+#scheda dl { display: grid; grid-template-columns: auto 1fr; gap: .25em 1em; margin-top: .9em; font-size: .92em; font-variant-numeric: tabular-nums }
+#scheda dt { color: var(--spento) } #scheda dd { margin: 0 }
+#scheda .ipotesi { margin-top: .8em; color: var(--ipotesi) }
+#filo path { fill: none; stroke: var(--calce); stroke-width: 1.5; opacity: .8 } #filo circle { fill: var(--calce) }
+#filo { opacity: 0; transition: opacity .2s } #filo.aperto { opacity: 1 }
+
+/* comandi */
+#comandi { position: fixed; left: 50%; bottom: 2.6vh; transform: translateX(-50%); display: flex; gap: 10px; transition: opacity .25s, transform .25s }
+#comandi.nascosti { opacity: 0; transform: translate(-50%, 30px); pointer-events: none }
+#comandi button { position: relative; min-height: 48px; padding: 0 1.3em; border: 1px solid rgb(243 237 225 / .28); border-radius: 99px; background: var(--vetro); font-weight: 600; font-size: clamp(14px, 1.05vw, 18px) }
+#comandi button { background-image: linear-gradient(var(--filo), var(--filo)); background-size: calc(var(--attesa, 0) * 100%) 100%; background-repeat: no-repeat }
+#comandi button:hover, #comandi .indicata { border-color: var(--ocra) }
+
+.cursore { position: absolute; width: 34px; height: 34px; margin: -17px; border-radius: 50%; border: 2.5px solid var(--calce); box-shadow: 0 0 0 1.5px rgb(11 20 24 / .6), inset 0 0 0 1.5px rgb(11 20 24 / .6) }
+.cursore::after { content: ""; position: absolute; inset: 11px; border-radius: 50%; background: var(--ocra) }
+.cursore { transition: width .12s, height .12s, margin .12s }
+.cursore.pizzico { width: 22px; height: 22px; margin: -11px; border-color: var(--ocra) } .cursore.pizzico::after { inset: 4px }
+
+#gesto { position: fixed; transform: translate(-50%, -50%); padding: .5em 1em; border-radius: 99px; background: rgb(11 20 24 / .85); font-weight: 600; font-size: clamp(15px, 1.3vw, 22px); font-variant-numeric: tabular-nums; pointer-events: none } #gesto:empty { display: none }
+
+#avviso { position: fixed; left: 50%; top: 3vh; transform: translateX(-50%); max-width: 46em; padding: .7em 1.2em; border-radius: 8px; background: rgb(11 20 24 / .92); z-index: 20 } #avviso:empty { display: none }
+#avvio { position: fixed; inset: 0; overflow: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 1.3em; padding: 8vh 8vw; background: var(--notte); z-index: 10 }
+#avvio h1 { font-size: clamp(44px, 6vw, 88px); line-height: 1; font-weight: 600; letter-spacing: -.03em } #avvio p { max-width: 34em; font-size: 1.1rem; line-height: 1.5 }
+#avvio button, #avvio a { display: inline-flex; align-items: center; text-decoration: none; min-height: 44px; font-size: 1rem; background: var(--ocra); color: var(--notte); border: 1px solid transparent; border-radius: 99px; padding: 0 1.2em; font-weight: 600 }
+#avvio .secondario { background: none; color: var(--calce); border-color: rgb(243 237 225 / .35) } #avvio .secondario:hover { border-color: var(--calce) }
+#elenco { list-style: none; padding: 0; width: 100%; max-width: 1100px } #elenco li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 18px 0; border-top: 1px solid rgb(243 237 225 / .16) }
+#elenco li div { flex: 1 1 260px } #elenco strong { display: block; font-size: 1.25rem; font-weight: 600 } #elenco small { color: var(--spento); font-size: .95rem }
+#avvio .nota { font-size: .95rem; color: var(--spento) }
+body.anteprima #avvio { display: none }
+@media (prefers-reduced-motion: reduce) { .schermata, .schermata *, #scheda, #comandi { transition-duration: .01s !important } }
+
+/* --- sfondi chiari: testo scuro, niente velo */
+.chiaro #velo { background: none }
+.chiaro #titolo, .chiaro .schermata:not(.chiusa) .testo, .chiaro .schermata:not(.chiusa) .testo small { color: #1c2a2f; text-shadow: none }
+.chiaro #filo path { stroke: #1c2a2f } .chiaro #filo circle { fill: #1c2a2f }
+.chiaro { --vetro: rgb(11 20 24 / .9) }
+
+/* --- stili futuristici: cambiano luce, angoli e modo di comparire; i testi restano leggibili */
+[data-stile=ologramma] { --ocra: #7fe6ff; --ipotesi: #ffd08a; --filo: rgb(127 230 255 / .6); --vetro: rgb(3 24 38 / .8); --calce: #e3f8ff; --spento: rgb(200 238 250 / .78); --luce: 127 230 255 }
+[data-stile=codice] { --ocra: #46ff8c; --ipotesi: #d9ffb0; --filo: rgb(70 255 140 / .55); --vetro: rgb(1 16 8 / .86); --calce: #dcffe8; --spento: rgb(176 240 200 / .8); --luce: 70 255 140; font-family: Menlo, "SF Mono", Consolas, monospace }
+[data-stile=spazio] { --ocra: #ffce8a; --ipotesi: #b9a8ff; --filo: rgb(185 198 255 / .5); --vetro: rgb(9 12 34 / .8); --calce: #eef0ff; --spento: rgb(208 214 250 / .78); --luce: 150 165 255 }
+:is([data-stile=ologramma], [data-stile=codice], [data-stile=spazio]) :is(.schermata .quadro, #scheda) { border-color: rgb(var(--luce) / .7); box-shadow: 0 0 0 1px rgb(var(--luce) / .25), 0 0 34px rgb(var(--luce) / .28), inset 0 0 40px rgb(var(--luce) / .1) }
+:is([data-stile=ologramma], [data-stile=codice]) #scheda { border-radius: 0; clip-path: polygon(0 0, calc(100% - 26px) 0, 100% 26px, 100% 100%, 26px 100%, 0 calc(100% - 26px)); background: repeating-linear-gradient(to bottom, rgb(var(--luce) / .07) 0 1px, transparent 1px 4px), var(--vetro) }
+:is([data-stile=ologramma], [data-stile=codice]) #scheda.aperta { animation: accende .45s steps(9) }
+@keyframes accende { 0% { opacity: 0 } 20% { opacity: .8 } 30% { opacity: .15 } 55% { opacity: 1 } 65% { opacity: .5 } 100% { opacity: 1 } }
+[data-stile=codice] #scheda { font-size: clamp(13px, 1vw, 17px) } [data-stile=spazio] #scheda { border-radius: 18px; border: 1px solid rgb(var(--luce) / .5) }
+:is([data-stile=ologramma], [data-stile=codice], [data-stile=spazio]) .schermata .quadro::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(to bottom, rgb(var(--luce) / .1) 0 1px, transparent 1px 4px), linear-gradient(to bottom, transparent 45%, rgb(var(--luce) / .22) 50%, transparent 55%) 0 0 / 100% 300%; animation: scorre 7s linear infinite }
+[data-stile=spazio] .schermata .quadro::after { background: linear-gradient(120deg, rgb(var(--luce) / .16), transparent 30%) }
+@keyframes scorre { from { background-position: 0 0, 0 100% } to { background-position: 0 0, 0 0 } }
+:is([data-stile=ologramma], [data-stile=codice]) .schermata .quadro { border-radius: 0; clip-path: inset(0) } /* si apre da una riga di luce */
+:is([data-stile=ologramma], [data-stile=codice]) .schermata.chiusa .quadro { clip-path: inset(50% 0 50% 0) }
+:is([data-stile=ologramma], [data-stile=codice]) :is(#comandi button, .schermata.chiusa .testo) { border-radius: 0 } :is([data-stile=ologramma], [data-stile=codice], [data-stile=spazio]) #comandi button { border-color: rgb(var(--luce) / .5) }
+:is([data-stile=ologramma], [data-stile=codice], [data-stile=spazio]) #filo :is(path, circle) { filter: drop-shadow(0 0 5px rgb(var(--luce))) }
+:is([data-stile=ologramma], [data-stile=codice], [data-stile=spazio]) .cursore { border-color: rgb(var(--luce) / .5) }
+[data-stile] .punto { border-color: var(--ocra); background: rgb(11 20 24 / .35) } [data-stile=classico] .punto { border-color: #b4530a; background: rgb(240 179 94 / .4) }
+[data-stile] .punto:is(.indicata, .detta) { background: var(--ocra) }
+@media (prefers-reduced-motion: reduce) { #scheda.aperta, .schermata .quadro::after { animation: none !important } }
+
+#voce { position: fixed; left: 3vw; bottom: 2.6vh; min-height: 48px; display: flex; align-items: center; gap: .7em; font-weight: 600; font-size: clamp(14px, 1.15vw, 20px); border-radius: 99px; padding: 0 1.1em; transition: background .2s; pointer-events: none } #voce[hidden] { display: none }
+#voce::before { content: ""; width: 11px; height: 11px; border-radius: 50%; background: var(--ocra); box-shadow: 0 0 0 4px rgb(11 20 24 / .5) } #voce.parla { background: var(--vetro) } #voce.muta::before { background: none; border: 2px solid var(--spento) }
+#comandi.nascosti ~ #voce { opacity: 0 }
+#gesto { background: linear-gradient(90deg, rgb(180 83 10 / .95) calc(var(--attesa, 0) * 100%), rgb(11 20 24 / .85) 0); white-space: nowrap }
+.cursore.info { border-radius: 9px } .cursore.info::after { border-radius: 2px }
+
+/* --- dentro il modello: la figura in scala sostituisce il video a tutto schermo */
+#video { transition: opacity .7s } .dentro #video { opacity: 0 }
+.dentro #persona { visibility: hidden }
+body.dentro:is([data-sfondo=webcam], [data-sfondo=sfocato]) { background: radial-gradient(ellipse at 50% 40%, #29434b, var(--notte) 72%) }
+
+/* --- fasi della pianta */
+#fasi { position: fixed; left: 3vw; bottom: 14vh; display: flex; flex-direction: column; gap: 8px; max-width: 22vw } #fasi[hidden] { display: none } #fasi.a-destra { left: auto; right: 3vw }
+#fasi button { --riempi: calc(var(--attesa, 0) * 100%); min-height: 42px; padding: .3em 1em; text-align: left; border: 1px solid rgb(243 237 225 / .28); border-left: 6px solid var(--colore, var(--calce)); border-radius: 4px; background: linear-gradient(90deg, var(--filo) var(--riempi), transparent 0), var(--vetro); font-weight: 600; font-size: clamp(13px, 1vw, 17px) }
+#fasi button:is(:hover, .indicata, [aria-pressed=true]) { border-color: var(--colore, var(--ocra)) } #fasi:has([aria-pressed=true]) button[aria-pressed=false]:not(.indicata) { opacity: .7 }
+
+/* --- foto e video delle unità */
+.miniature { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: .9em }
+.miniature button { position: relative; aspect-ratio: 1; padding: 0; overflow: hidden; border: 2px solid var(--filo); border-radius: 4px; background: var(--notte); pointer-events: auto }
+.miniature :is(img, video) { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none } .miniature button:is(.indicata, :hover) { border-color: var(--ocra) }
+.miniature button::after { content: ""; position: absolute; left: 0; bottom: 0; height: 5px; width: calc(var(--attesa, 0) * 100%); background: var(--ocra) }
+.miniature .video::before { content: ""; position: absolute; left: 50%; top: 50%; translate: -35% -50%; border: solid transparent; border-width: 9px 0 9px 15px; border-left-color: #fff; filter: drop-shadow(0 0 3px #000); z-index: 1 }
+.miniature span { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(11 20 24 / .7); font-weight: 600 }
+#media { position: fixed; display: none; flex-direction: column; background: var(--vetro); backdrop-filter: blur(14px); border: 1px solid var(--filo); border-radius: 8px; overflow: hidden; z-index: 6; box-shadow: 0 18px 50px rgb(0 0 0 / .45); cursor: grab; touch-action: none; transition: left .3s, top .3s, width .3s } #media.aperto { display: flex } #media.preso { transition: none; border-color: var(--ocra); cursor: grabbing }
+#media.grande { box-shadow: 0 0 0 100vmax rgb(5 9 12 / .55), 0 18px 50px rgb(0 0 0 / .45) }
+#media header { display: flex; gap: .8em; align-items: baseline; padding: .55em .9em; font-size: clamp(13px, 1vw, 18px) } #media header b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis } #media small { margin-left: auto; flex: none; color: var(--spento); font-variant-numeric: tabular-nums }
+#media .corpo { position: relative; overflow: hidden; background: rgb(5 9 12 / .6); transition: height .3s } #media .corpo > :is(img, video) { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none } .attesa { padding: 1.5em }
+.barra-tempo { position: relative; height: 16px; background: rgb(243 237 225 / .16); cursor: pointer } .barra-tempo[hidden] { display: none } .barra-tempo i { display: block; height: 100%; width: 0; background: var(--ocra) }
+#media :is(.tasti, .segnalibri) { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px } #media .segnalibri { padding-bottom: 0 } .segnalibri:empty { display: none !important }
+#media button { min-height: 36px; padding: 0 .7em; border: 1px solid rgb(243 237 225 / .28); border-radius: 99px; font-weight: 600; font-size: clamp(12px, .88vw, 16px); background: linear-gradient(90deg, var(--filo) calc(var(--attesa, 0) * 100%), transparent 0) } #media button[hidden] { display: none } #media button:is(.indicata, :hover) { border-color: var(--ocra) } #media .segnalibri button { border-radius: 4px; border-left: 4px solid var(--ocra) }
+#media.grande button { min-height: 48px; padding: 0 1.3em; font-size: clamp(14px, 1.05vw, 18px) } #media.grande .tasti { justify-content: center }
+.con-riquadro #scheda { top: var(--sotto-riquadro); max-height: calc(97vh - var(--sotto-riquadro)); overflow: hidden; transform: translate(20px, 0) } .con-riquadro #scheda.aperta { transform: none }
+.miniature .pdf { display: grid; place-items: center; background: #f6f1e6; color: #8f2f16 }
+
+/* una pagina di PDF con i suoi capoversi */
+.foglio-pdf { position: absolute; left: 0; top: 0; transform-origin: 0 0; transition: transform .45s cubic-bezier(.2, .8, .2, 1), width .45s cubic-bezier(.2, .8, .2, 1), height .45s cubic-bezier(.2, .8, .2, 1); background: #fff } #media.preso .foglio-pdf { transition: none }
+.foglio-pdf canvas { display: block; width: 100%; height: 100% }
+.capoverso { position: absolute; border-radius: 4px; transition: box-shadow .25s, background .25s } .capoverso i { position: absolute; right: 100%; top: 0; margin-right: 4px; min-width: 1.6em; padding: 0 .3em; border-radius: 99px; background: #8f2f16; color: #fff; font: 600 clamp(9px, .75vw, 14px)/1.6 system-ui; text-align: center; opacity: .55 }
+.capoverso:is(.indicata, :hover) { box-shadow: 0 0 0 2px #b4530a } .capoverso:is(.indicata, :hover, .scelto) i { opacity: 1 }
+.foglio-pdf.scelta { overflow: hidden } .capoverso.scelto { background: rgb(255 200 60 / .22); box-shadow: 0 0 0 2px #b4530a, 0 0 0 4000px rgb(20 20 20 / .38) }
+@media (prefers-reduced-motion: reduce) { #media, #media .corpo, .foglio-pdf { transition: none } }
+#mani, #cursori, #gesto { z-index: 7 }
+
+/* --- cosa dire: l'elenco delle frasi valide adesso */
+#cosa-dire { position: fixed; left: 3vw; bottom: calc(2.6vh + 56px); min-height: 42px; padding: 0 1.1em; border: 1px solid rgb(243 237 225 / .28); border-radius: 99px; background: linear-gradient(90deg, var(--filo) calc(var(--attesa, 0) * 100%), transparent 0), var(--vetro); font-weight: 600; font-size: clamp(13px, 1vw, 17px); z-index: 5 } #cosa-dire[hidden], #frasi[hidden] { display: none } #cosa-dire:is(:hover, .indicata) { border-color: var(--ocra) }
+#frasi { position: fixed; left: 3vw; bottom: calc(2.6vh + 108px); width: min(31vw, 480px); min-width: 300px; max-height: calc(97.4vh - 170px); overflow: auto; padding: 14px 16px 16px; border: 1px solid var(--filo); border-radius: 8px; background: rgb(from var(--vetro) r g b / .94); backdrop-filter: blur(14px); z-index: 5; font-size: clamp(12px, .92vw, 16px) }
+#frasi p { color: var(--spento) } #frasi h2 { margin: 11px 0 5px; font-size: 1em; font-weight: 600; color: var(--ocra) } #frasi section div { display: flex; flex-wrap: wrap; gap: 5px }
+#frasi button { min-height: 32px; padding: .2em .7em; border: 1px solid rgb(243 237 225 / .25); border-radius: 4px; background: linear-gradient(90deg, var(--filo) calc(var(--attesa, 0) * 100%), transparent 0); text-align: left } #frasi button:is(:hover, .indicata) { border-color: var(--ocra) }
+#comandi.nascosti ~ :is(#cosa-dire, #frasi) { display: none }
+#fasi { bottom: 20vh }

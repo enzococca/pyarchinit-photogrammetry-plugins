@@ -1,0 +1,12 @@
+{
+  "title": "VirtualP",
+  "description": "Live presentations of an excavation in the browser: the reconstruction you take apart and rebuild with your hands or your voice, over the webcam; prepared from the units of the project",
+  "i18n": {
+    "it": {
+      "title": "VirtualP",
+      "description": "Presentazioni dal vivo di uno scavo nel browser: la ricostruzione che si smonta e rimonta con le mani o con la voce, sopra la webcam; preparate dalle unità del progetto"
+    }
+  },
+  "min_app": "2.5.7",
+  "requires": []
+}

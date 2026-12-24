@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VirtualP</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/src/stile.css">
+</head>
+<body>
+  <video id="video" playsinline muted></video>
+  <canvas id="sfondo"></canvas>
+  <canvas id="persona"></canvas>
+  <div id="velo"></div>
+  <canvas id="tela"></canvas>
+  <div id="schermate"></div>
+  <svg id="filo"><path></path><circle r="4"></circle></svg>
+  <article id="scheda" aria-live="polite"></article>
+  <header id="titolo"></header>
+  <nav id="fasi" aria-label="Fasi" hidden></nav>
+  <div id="media"></div>
+  <nav id="comandi" aria-label="Comandi della presentazione"></nav>
+  <canvas id="mani" aria-hidden="true"></canvas>
+  <div id="cursori" aria-hidden="true"></div>
+  <div id="gesto" aria-hidden="true"></div>
+  <div id="frasi" aria-label="Cosa puoi dire" hidden></div>
+  <button id="cosa-dire" aria-expanded="false" aria-controls="frasi" hidden>Cosa dire</button>
+  <p id="voce" role="status" hidden></p>
+  <p id="avviso" role="status"></p>
+  <section id="avvio">
+    <h1>VirtualP</h1>
+    <p>Presenta con le mani: indica per vedere le informazioni, unisci pollice e indice per afferrare.</p>
+    <button id="nuova">Nuova presentazione</button>
+    <ul id="elenco"></ul>
+    <p class="nota">Il video della webcam resta su questo computer.</p>
+  </section>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

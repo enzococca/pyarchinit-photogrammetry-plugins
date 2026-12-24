@@ -1,0 +1,110 @@
+{
+ "titolo": "Torre di esempio (inventata)",
+ "scene": [
+  {
+   "tipo": "modello",
+   "titolo": "La torre, livello per livello",
+   "progetto": "modelli/torre-esempio",
+   "posto": "sinistra",
+   "parti": [
+    "1.US10",
+    "1.US11",
+    "1.US4",
+    "1.US6",
+    "1.US8",
+    "1.US9",
+    "1.USM1",
+    "1.USM2",
+    "1.USM3",
+    "1.USM5",
+    "1.USM7",
+    "1.USVs101",
+    "1.USVs102"
+   ],
+   "media": {
+    "1.USM7": [
+     {
+      "file": "immagini/esempio-vista-elevato.jpg",
+      "titolo": "Le murature in elevato"
+     },
+     {
+      "file": "immagini/esempio-torre.mp4",
+      "titolo": "La torre si smonta"
+     },
+     {
+      "file": "immagini/esempio-relazione.pdf",
+      "titolo": "Relazione di scavo (esempio)",
+      "segnalibri": [
+       {
+        "titolo": "la muratura in mattoni",
+        "pagina": 2,
+        "capoverso": 3
+       },
+       {
+        "titolo": "il crollo",
+        "pagina": 3,
+        "capoverso": 2
+       }
+      ]
+     }
+    ],
+    "1.USM2": [
+     {
+      "file": "immagini/esempio-vista-basamento.jpg",
+      "titolo": "Il basamento e il crollo"
+     },
+     {
+      "file": "immagini/esempio-torre.mp4",
+      "titolo": "La torre si smonta"
+     },
+     {
+      "file": "immagini/esempio-relazione.pdf",
+      "titolo": "Relazione di scavo (esempio)",
+      "segnalibri": [
+       {
+        "titolo": "la porta",
+        "pagina": 1,
+        "capoverso": 5
+       }
+      ]
+     }
+    ],
+    "1.US9": [
+     {
+      "file": "immagini/esempio-vista-basamento.jpg",
+      "titolo": "Il basamento e il crollo"
+     }
+    ]
+   }
+  },
+  {
+   "tipo": "pianta",
+   "titolo": "Pianta per fasi (esempio)",
+   "progetto": "modelli/pianta-esempio",
+   "posto": "sinistra",
+   "media": {
+    "1.30": [
+     {
+      "file": "immagini/esempio-vista-basamento.jpg",
+      "titolo": "Il basamento e il crollo"
+     }
+    ],
+    "1.31": [
+     {
+      "file": "immagini/esempio-vista-elevato.jpg",
+      "titolo": "Le murature in elevato"
+     },
+     {
+      "file": "immagini/esempio-relazione.pdf",
+      "titolo": "Relazione di scavo (esempio)"
+     }
+    ]
+   }
+  }
+ ],
+ "stile": "ologramma",
+ "sfondo": "sala",
+ "persona": "naturale",
+ "testa": "no",
+ "voce": "diretto"
+}

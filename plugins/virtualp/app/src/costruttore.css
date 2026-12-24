@@ -1,0 +1,57 @@
+/* Il banco di lavoro è chiaro; il palco resta scuro, com'è in scena. */
+.costruttore { --carta: #f6f3ec; --foglio: #fffdf8; --inchiostro: #1c2a2f; --grigio: #5a676b; --riga: #d9d3c5; --mattone: #a8481c;
+  display: grid; grid-template: 60px 1fr / 230px 1fr 320px; background: var(--carta); color: var(--inchiostro); font-size: 15px; user-select: auto; -webkit-user-select: auto }
+.costruttore :focus-visible { outline-color: var(--mattone) }
+.barra { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--riga); background: var(--foglio) }
+.barra a { color: var(--mattone); font-weight: 600; text-decoration: none } .barra a:hover { text-decoration: underline }
+#nome { flex: 1; min-width: 0; font-size: 18px; font-weight: 600; font-family: inherit; padding: 9px 10px; border: 1px solid transparent; border-radius: 6px; background: none; color: inherit } #nome:hover { border-color: var(--riga) } #nome:focus { background: #fff; border-color: var(--mattone); outline: none }
+#stato { color: var(--grigio); white-space: nowrap } #stato.male { color: #b3261e; font-weight: 600 }
+.costruttore button { min-height: 38px; padding: 0 14px; border: 1px solid var(--riga); border-radius: 8px; background: #fff; font-weight: 600 } .costruttore button:hover:not(:disabled) { border-color: var(--mattone) } .costruttore button:disabled { opacity: .45; cursor: default }
+.costruttore button.forte { background: var(--mattone); border-color: var(--mattone); color: #fff }
+.costruttore button.piatto { border-color: transparent; background: none; color: var(--mattone); padding: 0 8px }
+
+.scene { overflow: auto; border-right: 1px solid var(--riga); padding: 14px 12px }
+#scene { list-style: none; padding: 0; counter-reset: s }
+#scene li { counter-increment: s; position: relative; display: grid; grid-template-columns: 20px 1fr; gap: 2px 6px; padding: 8px 6px; border-radius: 8px; cursor: pointer; border-top: 2px solid transparent }
+#scene li::before { content: counter(s); color: var(--grigio); font-variant-numeric: tabular-nums; padding-top: 2px }
+#scene li.scelta { background: #ece5d5 } #scene li.sopra { border-top-color: var(--mattone) }
+.mini { position: relative; aspect-ratio: 16/9; border-radius: 5px; overflow: hidden; background: radial-gradient(ellipse at 50% 40%, #29434b, #0b1418 75%); color: #f3ede1; font-size: 12px; display: grid; place-items: center }
+.mini img { position: absolute; transform: translate(-50%, -50%); border-radius: 2px }
+#scene span { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 14px }
+#scene .sposta { grid-column: 2; display: none; gap: 4px } #scene li.scelta .sposta { display: flex } .sposta button { min-height: 30px !important; padding: 0 8px !important; font-size: 13px }
+#aggiungi { display: grid; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--riga) } #aggiungi p { font-weight: 600 } #aggiungi button { text-align: left }
+
+.costruttore main { min-width: 0; min-height: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; container-type: size }
+#palco { position: relative; width: min(100%, calc((100cqh - 60px) * 16 / 9)); aspect-ratio: 16/9; container-type: inline-size; overflow: hidden; border-radius: 10px; color: #f3ede1; background: radial-gradient(ellipse at 50% 40%, #35525b, #0b1418 78%) }
+#palco.trascina { outline: 3px dashed var(--mattone); outline-offset: 4px }
+#palco iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0 }
+#fondo, #strato { position: absolute; inset: 0; width: 100%; height: 100% }
+#strato > .sagoma { position: absolute; left: 50%; bottom: 0; height: 74%; transform: translateX(-50%); fill: rgb(243 237 225 / .13); pointer-events: none; transition: left .3s }
+#palco .schermata { --u: 1cqw; transition: none; cursor: grab; touch-action: none; font-size: 1.05cqw } #palco .schermata.slide { cursor: default; width: min(calc(var(--larghezza) * var(--u)), 77.6cqw) }
+#palco .schermata .testo { font-size: 1.05cqw; margin-top: .6em } #palco .scelta .quadro { border-color: #fff; box-shadow: 0 0 0 2px var(--mattone) }
+.maniglia { position: absolute; right: -9px; bottom: -9px; width: 20px; height: 20px; border-radius: 50%; background: var(--mattone); border: 2px solid #fff; cursor: nwse-resize; z-index: 2 }
+#palco .punto { display: block; width: 24px; height: 24px; margin: -12px; cursor: grab; touch-action: none } #palco .punto.scelta { background: #f0b35e; box-shadow: 0 0 0 3px #fff }
+#palco .punto span { font-size: 13px; top: 30px } #palco .punto.scelta span { opacity: 1; z-index: 3 }
+.foglio { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); cursor: crosshair } .foglio img { display: block; max-width: 96cqw; max-height: 53cqw; border-radius: 5px }
+.vuoto { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; padding: 6cqw; font-size: 17px; line-height: 1.45; z-index: 2 } .vuoto button { color: var(--inchiostro) }
+#aiuto { color: var(--grigio); min-height: 1.4em; text-align: center }
+
+#pannello { overflow: auto; border-left: 1px solid var(--riga); background: var(--foglio); padding: 18px 16px; display: flex; flex-direction: column; gap: 14px }
+#pannello h2 { font-size: 17px; font-weight: 600 } #pannello p { color: var(--grigio); line-height: 1.45 }
+#pannello label { display: grid; gap: 5px; font-weight: 600 } #pannello :is(input:not([type=range]), textarea) { width: 100%; font-family: inherit; font-size: 15px; font-weight: 400; line-height: 1.4; padding: 9px 10px; border: 1px solid var(--riga); border-radius: 7px; background: #fff; color: inherit; resize: vertical }
+#pannello input[type=range] { accent-color: var(--mattone); width: 100% }
+#pannello .riga { display: flex; flex-wrap: wrap; gap: 8px } #pannello > * { flex-shrink: 0 }
+#pannello fieldset { border: 0; border-top: 1px solid var(--riga); padding: 12px 0 0; min-width: 0 } #pannello legend { font-weight: 600; float: left; width: 100%; margin-bottom: 6px }
+#pannello .voce { clear: both; display: grid; grid-template-columns: 20px 1fr; align-items: start; gap: 8px; padding: 6px; border-radius: 7px; cursor: pointer; font-weight: 400 } #pannello .voce:hover, #pannello .voce:has(:checked) { background: #ece5d5 } #pannello .voce input { width: 17px; height: 17px; margin: 1px 0 0; padding: 0; accent-color: var(--mattone) } #pannello .voce b { font-weight: 600; display: block } #pannello .voce small { color: var(--grigio); font-size: 13.5px }
+#aspetto[aria-pressed=true] { background: var(--inchiostro); color: #fff }
+#palco.chiaro .sagoma { fill: rgb(28 42 47 / .16) } #palco.chiaro .vuoto { color: var(--inchiostro) }
+#pannello .scelte { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--riga); border-radius: 8px; overflow: hidden } #pannello .scelte button { border: 0; border-radius: 0; padding: 0 4px; font-size: 14px } #pannello .scelte button[aria-pressed=true] { background: var(--inchiostro); color: #fff }
+#pannello details { border-top: 1px solid var(--riga); padding: 10px 0 } #pannello summary { cursor: pointer; font-weight: 600 } #pannello details[open] { display: grid; gap: 10px } #pannello hr { border: 0; border-top: 1px solid var(--riga); width: 100% }
+.costruttore #avviso { color: #f3ede1; top: 72px; line-height: 1.4 }
+@media (max-width: 1050px) { .costruttore { grid-template-columns: 170px 1fr 270px } }
+.allegato { display: grid; grid-template-columns: 64px 1fr auto; gap: 8px; align-items: end; margin: 8px 0 } .allegato :is(img, video) { width: 64px; height: 64px; object-fit: cover; border-radius: 4px }
+.allegato > b { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 4px; background: #f6f1e6; color: #8f2f16 } .allegato .largo { grid-column: 1 / -1 }
+.sfoglia { width: min(1180px, 94vw); height: 92vh; margin: auto; padding: 0; border: 0; border-radius: 8px; color: inherit } .sfoglia[open] { display: grid; grid-template-columns: 1fr 340px } .sfoglia::backdrop { background: rgb(11 20 24 / .6) }
+.pagina-pdf { overflow: auto; background: #ddd6c8; padding: 20px 20px 20px 48px } .pagina-pdf .foglio-pdf { position: relative; overflow: visible } .pagina-pdf .foglio-pdf.scelta { overflow: hidden } .pagina-pdf canvas { height: auto } .pagina-pdf .capoverso { cursor: pointer }
+.sfoglia .lato { display: flex; flex-direction: column; gap: 12px; padding: 20px; overflow: auto } .segno { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: end; margin-bottom: 8px } .pagine { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .9rem }
+.sfoglia label { display: grid; gap: 4px; font-size: .9rem } .sfoglia input { width: 100%; min-height: 40px; padding: 0 10px; font: inherit; color: inherit; background: #fff; border: 1px solid #cfc6b4; border-radius: 6px } .pagine button { white-space: nowrap }
