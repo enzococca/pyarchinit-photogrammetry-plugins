@@ -47,6 +47,9 @@ then play and pause the video, turn the pages of the PDF, pick a paragraph.
 **Read aloud**: «Leggi», `L` or «computer leggi» reads the chosen paragraph, or the page, with an Italian voice installed
 on the computer (the text goes nowhere); «Basta leggere» or «smetti di leggere» stops it.
 
+The textured survey model needs Open3D: the packaged application has it; with `pip`, install
+`pyarchinit-photogrammetry[mesh]`.
+
 «Cosa dire» (key `D`, or «cosa posso dire») lists the phrases that work at that moment.
 
 Mouse: hover points, click pinches, wheel zooms. Keys: `S` take apart, `C` rebuild, `R` reset, `H` hide the

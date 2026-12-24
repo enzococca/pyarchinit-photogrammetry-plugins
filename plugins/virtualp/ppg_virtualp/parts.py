@@ -15,6 +15,7 @@ from pyarchinit_photogrammetry.io import site_reconstructions, site_volumes
 
 from .server import RESERVED
 from .survey import survey_glb
+from .texts import t
 
 SURVEY = "rilievo"  # the part that is the model of the chunk itself
 FEW_PARTS = 20  # over this many, the textures of the looks are halved: all of them are in the browser at once
@@ -98,6 +99,11 @@ def write_parts(chunk, folder: Path, notes: list[str], progress=None, cache: Pat
         survey = survey_glb(chunk, low, high, origin, SURVEY, progress.sub(0.35, 0.5), cache)
     except Cancelled:
         raise
+    except ImportError:  # the program installed without its mesh extra: the packaged application carries Open3D
+        notes.append(f"{chunk.label}: {SURVEY} - " + t("per il modello fotogrammetrico serve Open3D: ",
+                                                       "the photogrammetric model needs Open3D: ")
+                     + 'pip install "pyarchinit-photogrammetry[mesh]"')
+        survey = None
     except Exception as exc:  # noqa: BLE001 - the units go without it
         notes.append(f"{chunk.label}: {SURVEY} ({exc.__class__.__name__}: {exc})")
         survey = None

@@ -36,6 +36,8 @@ env:
   PPG_APP_CORONA: "pyarchinit-photogrammetry[gui,postgis]>=2.2.0"
   # giornale-scavo needs 2.5.5 (the free drawings, the frames of the GNSS positions)
   PPG_APP_GIORNALE: "pyarchinit-photogrammetry[gui,postgis]>=2.5.5"
+  # virtualp needs 2.5.7, with mesh: the textured model under the units is baked with Open3D
+  PPG_APP_VIRTUALP: "pyarchinit-photogrammetry[gui,postgis,mesh]>=2.5.7"
   PPG_NO_UPDATE_CHECK: "1"
   QT_QPA_PLATFORM: offscreen
 
@@ -112,6 +114,7 @@ jobs:
           if [ "${{ matrix.plugin }}" = "plugins/anomalies" ]; then app="$PPG_APP_ANOMALIES"; fi
           if [ "${{ matrix.plugin }}" = "plugins/corona" ]; then app="$PPG_APP_CORONA"; fi
           if [ "${{ matrix.plugin }}" = "plugins/giornale-scavo" ]; then app="$PPG_APP_GIORNALE"; fi
+          if [ "${{ matrix.plugin }}" = "plugins/virtualp" ]; then app="$PPG_APP_VIRTUALP"; fi
           # terrain: lidar-rs, which the plugin downloads for the user, for the tests of the flooding
           if [ "${{ matrix.plugin }}" = "plugins/terrain" ]; then extra="lidar-rs==0.8.0"; fi
           python -m pip install "$app" pytest -e "${{ matrix.plugin }}" $extra

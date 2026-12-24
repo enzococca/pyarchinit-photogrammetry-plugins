@@ -55,3 +55,13 @@ def test_the_model_alone_is_not_a_presentation(tmp_path):
 
     with pytest.raises(NothingToShow):
         generate(with_model(chunk_with(tmp_path), tmp_path), tmp_path / "virtualp", "x")
+
+
+def test_without_open3d_the_units_go_and_the_note_says_what_to_install(tmp_path, monkeypatch):
+    import sys
+
+    chunk = with_model(chunk_with(tmp_path, ("1.US1", "1", "US")), tmp_path)
+    monkeypatch.setitem(sys.modules, "open3d", None)  # not installed
+    notes = []
+    assert [p["stem"] for p in write_parts(chunk, tmp_path / "out", notes)] == ["1.US1"]
+    assert len(notes) == 1 and "pyarchinit-photogrammetry[mesh]" in notes[0]
