@@ -1,0 +1,75 @@
+"""One GLB per proxy of the chunk, in the frame VirtualP draws: metres, Y up, one common origin (the centre of the
+parts, the lowest point at 0). The textured look when the unit has one, else the volume of its PLY."""
+from __future__ import annotations
+
+import re
+import unicodedata
+from pathlib import Path
+
+import numpy as np
+import trimesh
+
+from pyarchinit_photogrammetry.io import site_reconstructions, site_volumes
+
+FEW_PARTS = 20  # over this many, the textures of the looks are halved: all of them are in the browser at once
+
+
+def _stem(name: str, used: set[str]) -> str:
+    plain = unicodedata.normalize("NFD", name).encode("ascii", "ignore").decode()
+    base = re.sub(r"[^A-Za-z0-9._-]+", "_", plain).strip("._-") or "unita"
+    stem, n = base, 2
+    while stem.lower() in used:  # also on a disk that does not tell capitals apart
+        stem, n = f"{base}-{n}", n + 1
+    used.add(stem.lower())
+    return stem
+
+
+def _read(chunk, entry: dict):
+    """``(look, bounds)``: the valid look of the unit or None, and its mesh or the bounds of the look in the world."""
+    look = site_reconstructions.look_of(chunk, entry)
+    if look is not None:
+        data = look["model"].read_bytes()
+        mesh, _ = site_reconstructions._look_mesh(data, look["origin"])
+        return (data, look["origin"]), mesh
+    mesh = trimesh.load(str(site_volumes.path(chunk, entry)), force="mesh", process=True)
+    if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) == 0:
+        raise ValueError("no faces")
+    return None, mesh
+
+
+def _up(vertices: np.ndarray) -> np.ndarray:
+    """Z up to glTF's Y up."""
+    return np.column_stack([vertices[:, 0], vertices[:, 2], -vertices[:, 1]])
+
+
+def write_parts(chunk, folder: Path, notes: list[str]) -> list[dict]:
+    """``folder/EM/proxies/<stem>.glb`` for every unit of the chunk that can be read; ``{"stem", "entry"}`` of each."""
+    out = Path(folder) / "EM" / "proxies"
+    read, used = [], set()
+    for entry in site_volumes.entries(chunk):
+        name = str(entry.get("name") or Path(entry["file"]).stem)
+        try:
+            look, mesh = _read(chunk, entry)
+        except Exception as exc:  # noqa: BLE001 - a missing or broken file leaves the unit out, never the rest
+            notes.append(f"{chunk.label}: {name} ({exc.__class__.__name__}: {exc})")
+            continue
+        read.append((_stem(name, used), entry, look, mesh))
+    if not read:
+        return []
+    low = np.min([m.bounds[0] for *_, m in read], axis=0)
+    high = np.max([m.bounds[1] for *_, m in read], axis=0)
+    origin = np.array([(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2]])
+    out.mkdir(parents=True, exist_ok=True)
+    side = 2048 if len(read) <= FEW_PARTS else 1024
+    parts = []
+    for stem, entry, look, mesh in read:
+        if look is not None:
+            data, at = look
+            shift = _up((np.asarray(at, float) - origin)[None])[0]
+            glb = site_reconstructions.repack_glb(data, shift.tolist(), stem, side)
+        else:  # a new mesh: no colours of its own, VirtualP gives it that of its phase
+            plain = trimesh.Trimesh(_up(mesh.vertices - origin), mesh.faces, process=False)
+            glb = plain.export(file_type="glb")
+        (out / f"{stem}.glb").write_bytes(glb)
+        parts.append({"stem": stem, "entry": entry})
+    return parts
