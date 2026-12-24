@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { leggiEm, ordineCostruzione, smonta, unitaDellaScena } from '../src/modello-dati.js'
+import { leggiEm, ordineCostruzione, smonta, smontaPerPeriodo, unitaDellaScena } from '../src/modello-dati.js'
 
 const dir = new URL('../../ppg_virtualp/example/', import.meta.url)
 const em = leggiEm(JSON.parse(readFileSync(new URL('em.json', dir))))
@@ -34,4 +34,23 @@ test('scena: solo le parti presenti, coi testi riscritti; i proxy senza em.json 
   const u = unitaDellaScena(doc, { parti: ['1.USM2', 'colonna'], schede: { '1.USM2': { definizione: 'Mia', descrizione: '' } } }).unita
   assert.deepEqual(u.map(x => [x.sigla, x.definizione]), [['USM 2', 'Mia'], ['colonna', '']]); assert.match(u[0].descrizione, /scarpa/)
   assert.equal(unitaDellaScena(null, { parti: ['tetto'] }).unita[0].nome, 'tetto')
+})
+test('si smonta per periodo: ogni periodo si muove intero, il più antico in basso', () => {
+  const p = (id, periodo, y) => ({ id, centro: [0, y, 0], unita: { fase: periodo && { periodo, inizio: +periodo } } })
+  const s = smontaPerPeriodo([p('a', '1', 0), p('b', '1', 5), p('c', '2', 1), p('x', null, 0)])
+  assert.deepEqual(s.get('a'), s.get('b'))
+  assert.ok(s.get('a')[1] < s.get('c')[1] && s.get('c')[1] < s.get('x')[1])
+  assert.equal(s.get('c')[0], 0)
+})
+test('con un solo periodo si smonta pezzo per pezzo, come prima', () => {
+  const parti = [0, 1, 2].map(y => ({ id: y, centro: [0, y, 0], unita: { fase: { periodo: '1', inizio: 1 } } }))
+  assert.deepEqual(smontaPerPeriodo(parti), smonta(parti))
+})
+test('fasi senza date: vale l’ordine in cui sono scritte', () => {
+  const fase = (id, start_time) => ({ id, node_type: 'EpochNode', name: id, data: { periodo: id, start_time } })
+  const nodes = [fase('I', null), fase('II', -200), { id: 'u', node_type: 'US', name: 'u' }, { id: 'v', node_type: 'US', name: 'v' }]
+  const edges = [{ edge_type: 'has_first_epoch', source: 'u', target: 'I' }, { edge_type: 'has_first_epoch', source: 'v', target: 'II' }]
+  const [u, v] = leggiEm({ graph: { nodes, edges } }).unita
+  assert.equal(u.fase.periodo, 'I')
+  assert.ok(u.fase.inizio < v.fase.inizio)
 })

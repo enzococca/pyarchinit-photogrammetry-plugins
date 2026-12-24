@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { coloreLinee, comuni, LINEE, materiali, pedana } from './ologramma.js'
 import { decifra } from './mani-luce.js'
 import { SEGNI } from './sfondi.js'
-import { unitaDellaScena, ordineCostruzione, smonta } from './modello-dati.js'
+import { unitaDellaScena, ordineCostruzione, smontaPerPeriodo } from './modello-dati.js'
 
 const SCHERMO = { sinistra: 0.3, centro: 0.5, destra: 0.7 }
 const FOV = 30, DIST = 10, ALTO = 2 * DIST * Math.tan((FOV * Math.PI) / 360)
@@ -48,7 +48,7 @@ export class ScenaModello {
       for (const p of this.parti) for (const l of p.luminosi) { l.uBase.value = p.scatola.min.y - this.mezzo.y; l.uAlto.value = Math.max(1e-6, p.scatola.max.y - p.scatola.min.y) }
       this.pedana = pedana(this.stile, this.luce, Math.max(this.misura.x, this.misura.z) * 0.68); this.perno.add(this.pedana)
     }
-    const passi = smonta(this.parti)
+    const passi = smontaPerPeriodo(this.parti)
     for (const p of this.parti) p.passo = v3().fromArray(passi.get(p.id))
     this.salto = Math.max(...this.parti.map(p => p.passo.y))
   }

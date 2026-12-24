@@ -14,7 +14,7 @@ export function leggiEm(doc) {
   if (!g?.nodes) throw new Error('em.json senza grafo')
   const fasi = new Map(), unita = new Map()
   for (const n of g.nodes) {
-    if (n.node_type === 'EpochNode') fasi.set(n.id, { id: n.id, nome: testo(n.name), inizio: +n.data?.start_time, fine: +n.data?.end_time, colore: n.data?.color ?? n.data?.fill_color })
+    if (n.node_type === 'EpochNode') fasi.set(n.id, { id: n.id, nome: testo(n.name), periodo: testo(n.data?.periodo) || n.id, inizio: n.data?.start_time == null ? NaN : +n.data.start_time, fine: +n.data?.end_time, colore: n.data?.color ?? n.data?.fill_color })
   }
   const tipi = /^(US|USVs|USVn|SF|VSF|RSF|serSU|serUSD|serUSVn|serUSVs|serVSF|USD|TSU|UL|USN|USNt)$/
   for (const n of g.nodes) {
@@ -24,6 +24,8 @@ export function leggiEm(doc) {
       definizione: d.definizione || d.d_stratigrafica || '', descrizione: testo(n.description), volume: d.volume ?? null,
       ipotesi: [tipo, n.node_type].some(t => IPOTESI.has(String(t).toUpperCase())) || d.virtual === true, fase: null, rapporti: {} })
   }
+  // una fase senza data: allora conta per tutte l'ordine in cui sono scritte
+  if ([...fasi.values()].some(f => !Number.isFinite(f.inizio))) [...fasi.values()].forEach((f, i) => { f.inizio = i })
   for (const e of g.edges ?? []) {
     const a = unita.get(e.source)
     if (a && e.edge_type === 'has_first_epoch') { a.fase ??= fasi.get(e.target) ?? null; continue }
@@ -59,6 +61,20 @@ export function smonta(parti) {
     const dx = p.centro[0] - cx, dz = p.centro[2] - cz, fuori = Math.hypot(dx, dz) > altezza * 0.15 ? 0.6 : 0
     return [p.id, [dx * fuori, (altezza * 1.0 * i) / Math.max(1, parti.length - 1), dz * fuori]]
   }))
+}
+
+// Con più periodi si separano i periodi, non i pezzi: il più antico resta in basso, i senza data in cima.
+// Un'unità che dura più periodi va con il primo.
+export function smontaPerPeriodo(parti) {
+  const periodi = new Map()
+  for (const p of parti) {
+    const f = p.unita.fase
+    if (f) periodi.set(f.periodo, Math.min(f.inizio, periodi.get(f.periodo) ?? Infinity))
+  }
+  if (periodi.size < 2) return smonta(parti)
+  const ordine = [...periodi.keys()].sort((a, b) => periodi.get(a) - periodi.get(b))
+  const y = parti.map(p => p.centro[1]), passo = (Math.max(...y) - Math.min(...y) || 1) * 0.6
+  return new Map(parti.map(p => [p.id, [0, passo * (p.unita.fase ? ordine.indexOf(p.unita.fase.periodo) : ordine.length), 0]]))
 }
 
 // Ordine di costruzione: per fase, poi dal basso; le ipotesi chiudono la loro fase
