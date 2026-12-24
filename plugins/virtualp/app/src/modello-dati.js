@@ -22,7 +22,7 @@ export function leggiEm(doc) {
     const d = n.data ?? {}, tipo = d.unita_tipo || n.node_type
     unita.set(n.id, { id: n.id, nome: testo(n.name) || n.id, sigla: d.us ? `${tipo} ${d.us}` : testo(n.name), tipo,
       definizione: d.definizione || d.d_stratigrafica || '', descrizione: testo(n.description), volume: d.volume ?? null,
-      ipotesi: [tipo, n.node_type].some(t => IPOTESI.has(String(t).toUpperCase())) || d.virtual === true, fase: null, rapporti: {} })
+      ipotesi: [tipo, n.node_type].some(t => IPOTESI.has(String(t).toUpperCase())) || d.virtual === true, fisso: d.stato_di_fatto === true, velo: d.velo === true, fase: null, rapporti: {} })
   }
   // una fase senza data: allora conta per tutte l'ordine in cui sono scritte
   if ([...fasi.values()].some(f => !Number.isFinite(f.inizio))) [...fasi.values()].forEach((f, i) => { f.inizio = i })
@@ -51,7 +51,15 @@ export function unitaDellaScena(doc, scena) {
 
 // Spostamento di ogni parte nella vista smontata: in alto secondo la quota,
 // e in fuori se la parte è lontana dall'asse del monumento.
-export function smonta(parti) {
+// Lo stato di fatto non si muove: sono le unità a staccarsi da lui
+const soloMobili = (parti, passi) => {
+  const fermi = parti.filter(p => p.unita?.fisso), mobili = parti.filter(p => !p.unita?.fisso)
+  return new Map([...(mobili.length ? passi(mobili) : []), ...fermi.map(p => [p.id, [0, 0, 0]])])
+}
+export const smonta = parti => soloMobili(parti, pezzoPerPezzo)
+export const smontaPerPeriodo = parti => soloMobili(parti, perPeriodo)
+
+function pezzoPerPezzo(parti) {
   const min = Math.min(...parti.map(p => p.centro[1])), max = Math.max(...parti.map(p => p.centro[1]))
   const altezza = max - min || 1
   const cx = parti.reduce((s, p) => s + p.centro[0], 0) / parti.length
@@ -65,13 +73,13 @@ export function smonta(parti) {
 
 // Con più periodi si separano i periodi, non i pezzi: il più antico resta in basso, i senza data in cima.
 // Un'unità che dura più periodi va con il primo.
-export function smontaPerPeriodo(parti) {
+function perPeriodo(parti) {
   const periodi = new Map()
   for (const p of parti) {
     const f = p.unita.fase
     if (f) periodi.set(f.periodo, Math.min(f.inizio, periodi.get(f.periodo) ?? Infinity))
   }
-  if (periodi.size < 2) return smonta(parti)
+  if (periodi.size < 2) return pezzoPerPezzo(parti)
   const ordine = [...periodi.keys()].sort((a, b) => periodi.get(a) - periodi.get(b))
   const y = parti.map(p => p.centro[1]), passo = (Math.max(...y) - Math.min(...y) || 1) * 0.6
   return new Map(parti.map(p => [p.id, [0, passo * (p.unita.fase ? ordine.indexOf(p.unita.fase.periodo) : ordine.length), 0]]))
@@ -79,6 +87,13 @@ export function smontaPerPeriodo(parti) {
 
 // Ordine di costruzione: per fase, poi dal basso; le ipotesi chiudono la loro fase
 export function ordineCostruzione(parti) {
-  const k = p => [p.unita.fase?.inizio ?? Infinity, p.unita.ipotesi ? 1 : 0, p.base]
+  const k = p => [p.unita.fisso ? -Infinity : p.unita.fase?.inizio ?? Infinity, p.unita.ipotesi ? 1 : 0, p.base]
   return [...parti].sort((a, b) => { const x = k(a), y = k(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] })
+}
+
+// Quanto può essere grande un modello e dove sta perché non esca dai lati. `larghezza` è quella del modello,
+// `schermo` quella visibile, nelle stesse unità; `base` il posto chiesto (0 sinistra, 1 destra).
+export function inquadra(scala, larghezza, base, schermo) {
+  const s = Math.min(scala, (0.9 * schermo) / larghezza), mezzo = (s * larghezza) / schermo / 2
+  return { scala: s, base: Math.min(Math.max(base, mezzo), 1 - mezzo) }
 }

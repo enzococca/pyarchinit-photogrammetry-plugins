@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { coloreLinee, comuni, LINEE, materiali, pedana } from './ologramma.js'
 import { decifra } from './mani-luce.js'
 import { SEGNI } from './sfondi.js'
-import { unitaDellaScena, ordineCostruzione, smontaPerPeriodo } from './modello-dati.js'
+import { unitaDellaScena, ordineCostruzione, smontaPerPeriodo, inquadra } from './modello-dati.js'
 
 const SCHERMO = { sinistra: 0.3, centro: 0.5, destra: 0.7 }
 const FOV = 30, DIST = 10, ALTO = 2 * DIST * Math.tan((FOV * Math.PI) / 360)
@@ -51,6 +51,7 @@ export class ScenaModello {
     const passi = smontaPerPeriodo(this.parti)
     for (const p of this.parti) p.passo = v3().fromArray(passi.get(p.id))
     this.salto = Math.max(...this.parti.map(p => p.passo.y))
+    this.sporge = Math.max(...this.parti.map(p => Math.max(Math.abs(p.passo.x), Math.abs(p.passo.z))))
   }
 
   #parte(unita, oggetto) {
@@ -71,6 +72,7 @@ export class ScenaModello {
       // senza colori né texture il proxy prende il colore della sua fase
       if (!o.geometry.attributes.color && !o.material.map && unita.fase?.colore) o.material.color.set(unita.fase.colore)
       if (unita.ipotesi) Object.assign(o.material, { transparent: true, opacity: 0.5, depthWrite: false })
+      else if (unita.velo) Object.assign(o.material, { transparent: true, opacity: 0.1, depthWrite: false })
       mat.push(o.material)
       this.#linee(o, bordi, unita.ipotesi ? 0x7cc4e8 : 0xffd9a0)
     }
@@ -231,9 +233,12 @@ export class ScenaModello {
     this.entrata = verso(this.entrata, 1, 4); this.aperto = verso(this.aperto, this.apertoA, this.guidata ? 14 : 5)
     this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix()
     const alto = this.misura.y + this.salto * this.aperto
-    const scala = (ALTO * (0.64 + 0.14 * this.aperto)) / alto * this.zoom * (0.7 + 0.3 * this.entrata)
+    const inAltezza = (ALTO * (0.64 + 0.14 * this.aperto)) / alto
+    const largo = Math.max(this.misura.x, this.misura.z) + 2 * this.sporge * this.aperto
+    const dentro = inquadra(inAltezza, largo, SCHERMO[this.dati.posto] ?? 0.5, ALTO * this.camera.aspect)
+    const scala = dentro.scala * this.zoom * (0.7 + 0.3 * this.entrata)
     this.postoX = verso(this.postoX ?? 0, this.posto.x, 16); this.postoY = verso(this.postoY ?? 0, this.posto.y, 16)
-    this.perno.position.set(((SCHERMO[this.dati.posto] ?? 0.5) - 0.5 + this.postoX) * ALTO * this.camera.aspect, (0.02 - this.postoY) * ALTO, 0)
+    this.perno.position.set((dentro.base - 0.5 + this.postoX) * ALTO * this.camera.aspect, (0.02 - this.postoY) * ALTO, 0)
     this.scalaV = this.scalaV ? verso(this.scalaV, scala, 14) : scala
     if (this.rotazione && !this.presa) this.giro += this.rotazione * dt * 0.6
     const passo = ora < (this.dolce ?? 0) ? 3.5 : 16
@@ -258,7 +263,7 @@ export class ScenaModello {
       p.luce = verso(p.luce, this.attiva === p ? 1 : 0, 10)
       for (const m of p.materiali) {
         m.emissive?.set(p.unita.ipotesi ? 0x2f88b5 : 0xb9671c); m.emissiveIntensity = p.luce * 0.42
-        const o = p.unita.ipotesi ? 0.5 + 0.2 * p.luce : 1, t = p.presenza * o
+        const o = p.unita.ipotesi ? 0.5 + 0.2 * p.luce : p.unita.velo ? 0.1 + 0.45 * p.luce : 1, t = p.presenza * o
         const trasparente = t < 0.99
         if (m.transparent !== trasparente) { m.transparent = trasparente; m.needsUpdate = true }
         m.opacity = t

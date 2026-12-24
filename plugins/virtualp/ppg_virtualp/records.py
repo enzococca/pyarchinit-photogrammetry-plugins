@@ -54,6 +54,12 @@ def em_document(name: str, parts: list[dict], pa=None, sito: str | None = None) 
     nodes, epochs, found = [], {}, []
     for part in parts:
         entry = part["entry"]
+        if entry is None:  # the model of the chunk itself
+            nodes.append({"id": f"u-{part['stem']}", "node_type": "US", "name": part["stem"],
+                          "description": "Il modello fotogrammetrico: quello che c'è oggi.",
+                          "data": {"unita_tipo": "Stato di fatto", "definizione": "Rilievo fotogrammetrico",
+                                   "stato_di_fatto": True}})
+            continue
         tipo = _text(entry.get("tipo")) or "US"
         site = sito or _text(entry.get("sito"))
         form = _form(rows_of(site), entry) if pa is not None and site and _text(entry.get("us")) else None
@@ -62,6 +68,8 @@ def em_document(name: str, parts: list[dict], pa=None, sito: str | None = None) 
                 "description": _text(form.get("descrizione")) or _text(form.get("d_interpretativa")),
                 "data": {"us": _text(entry.get("us")), "area": _text(entry.get("area")), "unita_tipo": tipo,
                          "definizione": _text(form.get("d_stratigrafica")), "volume": entry.get("volume_m3")}}
+        if part.get("veil"):
+            node["data"]["velo"] = True
         nodes.append(node)
         period, phase = _text(form.get("periodo_iniziale")), _text(form.get("fase_iniziale"))
         if not period:  # a hypothesis has no form: the epoch of its look, if it says one

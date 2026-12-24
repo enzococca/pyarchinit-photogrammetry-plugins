@@ -11,6 +11,9 @@ import trimesh
 
 from pyarchinit_photogrammetry.io import site_reconstructions, site_volumes
 
+from .survey import survey_glb
+
+SURVEY = "rilievo"  # the part that is the model of the chunk itself
 FEW_PARTS = 20  # over this many, the textures of the looks are halved: all of them are in the browser at once
 
 
@@ -45,7 +48,7 @@ def _up(vertices: np.ndarray) -> np.ndarray:
 def write_parts(chunk, folder: Path, notes: list[str]) -> list[dict]:
     """``folder/EM/proxies/<stem>.glb`` for every unit of the chunk that can be read; ``{"stem", "entry"}`` of each."""
     out = Path(folder) / "EM" / "proxies"
-    read, used = [], set()
+    read, used = [], {SURVEY}
     for entry in site_volumes.entries(chunk):
         name = str(entry.get("name") or Path(entry["file"]).stem)
         try:
@@ -71,5 +74,15 @@ def write_parts(chunk, folder: Path, notes: list[str]) -> list[dict]:
             plain = trimesh.Trimesh(_up(mesh.vertices - origin), mesh.faces, process=False)
             glb = plain.export(file_type="glb")
         (out / f"{stem}.glb").write_bytes(glb)
-        parts.append({"stem": stem, "entry": entry})
+        parts.append({"stem": stem, "entry": entry, "look": look is not None})
+    try:
+        survey = survey_glb(chunk, low, high, origin, SURVEY)
+    except Exception as exc:  # noqa: BLE001 - the units go without it
+        notes.append(f"{chunk.label}: {SURVEY} ({exc.__class__.__name__}: {exc})")
+        survey = None
+    if survey is not None:
+        (out / f"{SURVEY}.glb").write_bytes(survey)
+        for part in parts:  # a plain volume of a real unit would hide the model: it becomes a veil
+            part["veil"] = not part["look"] and not part["entry"].get("tipo", "US").startswith("USV")
+        parts.append({"stem": SURVEY, "entry": None})
     return parts

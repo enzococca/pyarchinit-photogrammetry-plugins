@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { leggiEm, ordineCostruzione, smonta, smontaPerPeriodo, unitaDellaScena } from '../src/modello-dati.js'
+import { inquadra, leggiEm, ordineCostruzione, smonta, smontaPerPeriodo, unitaDellaScena } from '../src/modello-dati.js'
 
 const dir = new URL('../../ppg_virtualp/example/', import.meta.url)
 const em = leggiEm(JSON.parse(readFileSync(new URL('em.json', dir))))
@@ -53,4 +53,26 @@ test('fasi senza date: vale l’ordine in cui sono scritte', () => {
   const [u, v] = leggiEm({ graph: { nodes, edges } }).unita
   assert.equal(u.fase.periodo, 'I')
   assert.ok(u.fase.inizio < v.fase.inizio)
+})
+test('un modello largo sta tutto nello schermo, uno stretto resta com’è', () => {
+  assert.deepEqual(inquadra(1, 2, 0.3, 10), { scala: 1, base: 0.3 }) // largo 2 su 10: ci sta a sinistra
+  const medio = inquadra(1, 8, 0.3, 10) // ci sta per intero, ma non a sinistra: si sposta verso il centro
+  assert.equal(medio.scala, 1)
+  assert.equal(medio.base, 0.4)
+  const largo = inquadra(1, 30, 0.7, 10) // non ci sta: si rimpicciolisce al 90% dello schermo, al centro
+  assert.ok(Math.abs(largo.scala - 0.3) < 1e-9 && Math.abs(largo.base - 0.55) < 1e-9)
+})
+test('lo stato di fatto resta fermo quando si smonta, e viene per primo', () => {
+  const p = (id, y, fisso) => ({ id, centro: [y, y, 0], base: y, unita: { fisso, ipotesi: false, fase: fisso ? null : { periodo: '1', inizio: 1 } } })
+  const parti = [p('a', 1), p('b', 5), p('r', 0, true)]
+  for (const passi of [smonta(parti), smontaPerPeriodo(parti)]) {
+    assert.deepEqual(passi.get('r'), [0, 0, 0])
+    assert.ok(passi.get('b')[1] > 0)
+  }
+  assert.equal(ordineCostruzione(parti)[0].id, 'r')
+})
+test('lo stato di fatto e il velo si leggono dall’em.json', () => {
+  const nodes = [{ id: 'a', node_type: 'US', name: 'a', data: { stato_di_fatto: true } }, { id: 'b', node_type: 'US', name: 'b', data: { velo: true } }]
+  const [a, b] = leggiEm({ graph: { nodes, edges: [] } }).unita
+  assert.ok(a.fisso && !a.velo && b.velo && !b.fisso)
 })
