@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { api, crea, indirizzo } from './archivio.js'
 import { aspetto } from './aspetto.js'
-import { frasario } from './comandi-voce.js'
+import { frasario, pulita, suggerimenti } from './comandi-voce.js'
 import { DueMani, UnaMano } from './gesti.js'
 import { disegnaMani } from './mani-luce.js'
 import { Puntatori } from './puntatori.js'
@@ -72,14 +72,27 @@ function accendiPersona() { // il ritaglio serve per gli sfondi e per entrare ne
 }
 
 // --- voce: le frasi possibili seguono la scena aperta
-function insegna() { if (scena) voce?.impara(frasario(deck.scene.map(s => s.titolo), { tipo: deck.scene[indice].tipo, nomi: scena.nomi })) }
+let frasi = new Map()
+function insegna() {
+  if (!scena) return
+  const titoli = deck.scene.map(s => s.titolo), s = { tipo: deck.scene[indice].tipo, nomi: scena.nomi }
+  frasi = frasario(titoli, s); voce?.impara(frasi)
+  // l'elenco segue la scena: ogni frase si può anche premere
+  $('frasi').replaceChildren(crea('p', { textContent: look.voce === 'parola' ? 'Di\' prima "computer", poi:' : 'Dille da sole, con una pausa prima e dopo:' }), ...suggerimenti(titoli, s, indice).map(([t, voci]) => crea('section', {}, crea('h2', { textContent: t }), crea('div', {}, ...voci.map(f => {
+    const b = crea('button', { textContent: f, onclick: () => { b.blur(); const t = esegui(frasi.get(pulita(f))); if (t) avviso(t, 3000) } }); b.dataset.hit = 'comando'; return b
+  })))))
+}
+function mostraFrasi(si) { $('frasi').hidden = !si; $('cosa-dire').setAttribute('aria-expanded', String(si)); $('cosa-dire').textContent = si ? 'Nascondi frasi' : 'Cosa dire' }
+$('cosa-dire').dataset.hit = 'comando'; $('frasi').dataset.hit = 'pannello'
+$('cosa-dire').addEventListener('click', () => { mostraFrasi($('frasi').hidden); $('cosa-dire').blur() })
 function dillo(testo, ms) { $('voce').textContent = testo; $('voce').classList.add('parla'); clearTimeout(dillo.t); dillo.t = setTimeout(() => { $('voce').textContent = ''; $('voce').classList.remove('parla') }, ms) }
 function esegui([nome, v]) { // restituisce un testo solo se c'è qualcosa da spiegare
   if (nome === 'scena') {
     const n = v === '+1' ? indice + 1 : v === '-1' ? indice - 1 : v === -1 ? deck.scene.length - 1 : v
     if (n < 0 || n >= deck.scene.length) return v === '-1' ? 'Sei alla prima scena' : 'Sei all\'ultima scena'
     vai(n)
-  } else if (nome === 'pulsanti') comandi.classList.toggle('nascosti', !v)
+  } else if (nome === 'frasi') mostraFrasi(v)
+  else if (nome === 'pulsanti') comandi.classList.toggle('nascosti', !v)
   else { const t = scena?.voce(nome, v); if (t?.then) t.then(t => t && dillo(t, 3000)); else return t }
 }
 
@@ -106,7 +119,7 @@ function bersaglio(p) {
     if (el.dataset.hit === 'capoverso') { const c = el.closest('.corpo').getBoundingClientRect(); if (p.x < c.left || p.x > c.right || p.y < c.top || p.y > c.bottom) continue }
     let d = Math.hypot(Math.max(r.left - p.x, 0, p.x - r.right), Math.max(r.top - p.y, 0, p.y - r.bottom))
     if (d < 30 && el.dataset.hit === 'punto') d -= 1 // un punto vince sulla schermata che lo contiene
-    if (d < 1 && el.dataset.hit === 'riquadro') d += 0.4; else if (d < 1 && el.dataset.hit === 'capoverso') d += 0.2 // il riquadro cede a ciò che contiene
+    if (d < 1 && (el.dataset.hit === 'riquadro' || el.dataset.hit === 'pannello')) d += 0.4; else if (d < 1 && el.dataset.hit === 'capoverso') d += 0.2 // il riquadro cede a ciò che contiene
     if (d < min) { min = d; meglio = el }
   }
   return meglio
@@ -145,6 +158,7 @@ function interazione(ora) {
     const el = bersaglio(p)
     if (scena?.visore?.tieni(p, premuto, el)) { s.el = null; continue }
     if (el !== s.el) { s.el = el; s.da = ora; s.fatto = false }
+    if (el?.dataset.hit === 'pannello') continue
     if (!el) { if (premuto) s.libero = true; if (premuto || !p.pizzico) liberi.push(p); continue }
     el.classList.add('indicata')
     const ms = ora - s.da
@@ -198,6 +212,8 @@ addEventListener('keydown', e => {
   if (!deck || e.metaKey || e.ctrlKey || e.altKey) return
   if (e.target.closest?.('button') && (e.key === ' ' || e.key === 'Enter')) return
   const k = e.key.toLowerCase()
+  if (k === 'escape' && !$('frasi').hidden) return mostraFrasi(false)
+  if ((k === '?' || k === 'd') && !$('cosa-dire').hidden) return mostraFrasi($('frasi').hidden)
   if (k === 'escape' && scena?.visore?.aperto) return scena.visore.chiudi()
   if (scena?.immersa) { // dentro il modello le frecce sono passi; Pag su e Pag giù cambiano ancora scena
     const passo = { arrowup: [0, 1], arrowdown: [0, -1], arrowleft: [-1, 0], arrowright: [1, 0] }[k]
@@ -246,9 +262,9 @@ async function avvia(quale, webcam, prima = 0) {
   vai(Math.min(prima, deck.scene.length - 1))
   if (acceso && look.ritaglia) accendiPersona()
   if (look.voce !== 'no' && !anteprima) {
-    $('voce').hidden = false; dillo('Preparo la voce…', 60000)
+    $('voce').hidden = $('cosa-dire').hidden = false; dillo('Preparo la voce…', 60000)
     import('./voce.js').then(m => m.ascolta({ modo: look.voce, esegui, dillo, leggendo: () => !!scena?.visore?.lettore.attivo })).then(v => { voce = v; insegna(); dillo(look.voce === 'parola' ? 'Di\' "computer" e un comando' : 'Ascolto i comandi', 3500) })
-      .catch(e => { console.error(e); $('voce').hidden = true; avviso('I comandi vocali non sono partiti: controlla il permesso del microfono nel browser. Mani e tasti funzionano.', 10000) })
+      .catch(e => { console.error(e); $('voce').hidden = $('cosa-dire').hidden = true; mostraFrasi(false); avviso('I comandi vocali non sono partiti: controlla il permesso del microfono nel browser. Mani e tasti funzionano.', 10000) })
   }
   if (acceso && look.testa !== 'no') import('./testa.js').then(m => m.seguiTesta(video, puntatori, look.testa)).then(t => { testa = t }).catch(e => { console.error(e); avviso('Il riconoscimento della testa non è partito. Mani e mouse funzionano.', 10000) })
   if (acceso) puntatori.mani(video).catch(e => { console.error(e); avviso('Il riconoscimento delle mani non è partito. Mouse e tastiera funzionano.', 10000) })

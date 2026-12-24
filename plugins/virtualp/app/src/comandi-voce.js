@@ -18,6 +18,7 @@ const OVUNQUE = [
   [['torna all inizio', 'ricomincia'], ['scena', 0]], [['ultima slide', 'ultima scena'], ['scena', -1]],
   [['nascondi i pulsanti', 'nascondi pulsanti'], ['pulsanti', false]], [['mostra i pulsanti', 'mostra pulsanti'], ['pulsanti', true]],
   [['ingrandisci', 'più grande', 'ingrandisci questo', 'ingrandisci questa'], ['grandezza', 1]], [['più piccolo', 'più piccola', 'riduci'], ['grandezza', -1]],
+  [['cosa posso dire', 'mostra le frasi', 'aiuto'], ['frasi', true]], [['nascondi le frasi', 'chiudi le frasi'], ['frasi', false]],
   [['azzera', 'resetta', 'ripristina', 'rimetti a posto'], ['azzera']],
 ]
 const MODELLO = [
@@ -97,6 +98,29 @@ export function frasario(titoli, scena) {
     else if (!n) metti([`mostra ${u.sigla}`], ['scheda', i])
   })
   return f
+}
+
+// Le frasi da mostrare a chi presenta: poche, solo quelle che valgono adesso. [[gruppo, [frasi]]]
+export function suggerimenti(titoli, scena, indice = 0) {
+  const n = scena?.nomi ?? {}, q = n.visore, pezzi = scena?.tipo === 'modello' || scena?.tipo === 'pianta', g = []
+  if (q?.tipo === 'video') g.push(['Video aperto', ['pausa', 'riparti', 'da capo', 'ingrandisci', 'riduci', 'chiudi']])
+  if (q?.tipo === 'pdf') g.push(['Documento aperto', ['leggi', 'smetti di leggere', 'prossima pagina', 'pagina uno', 'capoverso due', 'prossimo capoverso', 'tutta la pagina', 'ingrandisci', 'riduci', 'chiudi']])
+  if (q?.tipo === 'foto') g.push(['Foto aperta', ['prossima foto', 'ingrandisci', 'riduci', 'chiudi']])
+  if (n.dentro) g.push(['Dentro il modello', ['avanti', 'indietro', 'a destra', 'a sinistra', 'guarda a destra', 'girati', ...(n.piani?.length > 1 ? ['sali', 'scendi', 'primo piano'] : []), 'esci']])
+  if (pezzi) {
+    g.push([scena.tipo === 'pianta' ? 'Pianta' : 'Modello', ['smonta', 'rimonta', ...(n.dentro ? [] : [...(n.entra ? ['entra'] : []), 'ricostruisci', 'gira', ...(q?.tipo === 'video' ? [] : ['ferma']), 'vista dall\'alto', 'vista frontale']), 'azzera']])
+    g.push(['Mentre indichi un pezzo', ['cos\'è questo', 'isola questo', 'togli questo', 'mostra tutto', ...(n.media ? ['mostra le foto', 'avvia il video', 'apri il documento'] : [])]])
+    if (n.segnalibri?.length) g.push(['Segnalibri', n.segnalibri.slice(0, 5).map(s => `mostra ${s.titolo}`)])
+    if (n.fasi?.length > 1) g.push(['Fasi', [...n.fasi.slice(0, 5).map((_, i) => `fase ${inLettere(i + 1)}`), 'tutte le fasi']])
+    const u = n.unita?.find(u => /\d/.test(u.sigla)); if (u) g.push(['Per nome', [`unità ${inLettere(+u.sigla.match(/\d+/)[0])}`, ...(u.definizione ? [`mostra ${u.definizione}`] : [])]])
+  } else {
+    g.push(['Immagini', ['mostra tutte', 'chiudi tutte', ...(n.immagini?.filter(Boolean).slice(0, 3).map(t => `apri ${t}`) ?? []), 'ingrandisci', 'chiudi']])
+    if (n.punti?.length) g.push(['Note', ['prossimo punto', 'punto uno', ...n.punti.filter(p => p.titolo).slice(0, 2).map(p => `mostra ${p.titolo}`)]])
+  }
+  if (titoli.length > 1) g.push(['Cambiare scena', [...(indice < titoli.length - 1 ? ['prossima slide'] : []), ...(indice > 0 ? ['slide precedente'] : []), `vai alla slide ${inLettere(indice ? 1 : 2)}`]])
+  // si mostra solo ciò che verrebbe capito davvero
+  const vere = frasario(titoli, scena), viste = new Set()
+  return g.map(([t, f]) => [t, f.filter(x => vere.has(pulita(x)) && !viste.has(pulita(x)) && viste.add(pulita(x)))]).filter(x => x[1].length)
 }
 
 // Frase sentita -> {azione, frase} | {chiamato: true} (parola chiave senza comando chiaro) | null

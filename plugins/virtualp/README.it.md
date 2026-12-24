@@ -44,6 +44,8 @@ i volumi delle unità reali ci stanno sopra come un velo. La scheda di un'unità
 **Lettura ad alta voce**: «Leggi», `L` o «computer leggi» legge il capoverso scelto, o la pagina, con una voce italiana
 installata sul computer (il testo non esce da lì); «Basta leggere» o «smetti di leggere» la ferma.
 
+Il pulsante «Cosa dire» (tasto `D`, o «cosa posso dire») mostra le frasi che valgono in quel momento.
+
 Voce (da «Aspetto»): «smonta», «rimonta», «ricostruisci», «gira», «ferma», «ingrandisci», «riduci», «vista dall'alto»,
 «unità sette», «isola questo», «togli questo», «azzera». Mouse: passaggio = indicare, clic = pizzico, rotella =
 zoom. Tasti: `S` smonta, `C` ricostruisce, `R` azzera, `H` nasconde i pulsanti, `F` schermo intero, `G` gira,

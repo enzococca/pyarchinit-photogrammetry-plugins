@@ -149,3 +149,11 @@ body.dentro:is([data-sfondo=webcam], [data-sfondo=sfocato]) { background: radial
 .foglio-pdf.scelta { overflow: hidden } .capoverso.scelto { background: rgb(255 200 60 / .22); box-shadow: 0 0 0 2px #b4530a, 0 0 0 4000px rgb(20 20 20 / .38) }
 @media (prefers-reduced-motion: reduce) { #media, #media .corpo, .foglio-pdf { transition: none } }
 #mani, #cursori, #gesto { z-index: 7 }
+
+/* --- cosa dire: l'elenco delle frasi valide adesso */
+#cosa-dire { position: fixed; left: 3vw; bottom: calc(2.6vh + 56px); min-height: 42px; padding: 0 1.1em; border: 1px solid rgb(243 237 225 / .28); border-radius: 99px; background: linear-gradient(90deg, var(--filo) calc(var(--attesa, 0) * 100%), transparent 0), var(--vetro); font-weight: 600; font-size: clamp(13px, 1vw, 17px); z-index: 5 } #cosa-dire[hidden], #frasi[hidden] { display: none } #cosa-dire:is(:hover, .indicata) { border-color: var(--ocra) }
+#frasi { position: fixed; left: 3vw; bottom: calc(2.6vh + 108px); width: min(31vw, 480px); min-width: 300px; max-height: calc(97.4vh - 170px); overflow: auto; padding: 14px 16px 16px; border: 1px solid var(--filo); border-radius: 8px; background: rgb(from var(--vetro) r g b / .94); backdrop-filter: blur(14px); z-index: 5; font-size: clamp(12px, .92vw, 16px) }
+#frasi p { color: var(--spento) } #frasi h2 { margin: 11px 0 5px; font-size: 1em; font-weight: 600; color: var(--ocra) } #frasi section div { display: flex; flex-wrap: wrap; gap: 5px }
+#frasi button { min-height: 32px; padding: .2em .7em; border: 1px solid rgb(243 237 225 / .25); border-radius: 4px; background: linear-gradient(90deg, var(--filo) calc(var(--attesa, 0) * 100%), transparent 0); text-align: left } #frasi button:is(:hover, .indicata) { border-color: var(--ocra) }
+#comandi.nascosti ~ :is(#cosa-dire, #frasi) { display: none }
+#fasi { bottom: 20vh }

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Lettore, frasi, fermaLettura, leggiPagina } from '../src/lettura.js'
-import { frasario } from '../src/comandi-voce.js'
+import { frasario, suggerimenti } from '../src/comandi-voce.js'
 
 class Frase { constructor(text) { this.text = text } }
 function finto(voci = [{ lang: 'it-IT', localService: true, name: 'Alice' }]) {
@@ -43,4 +43,8 @@ test('le frasi della lettura ci sono solo con un PDF aperto', () => {
 test('fra le voci italiane si preferisce quella normale alle scherzose', () => {
   const s = finto(['Eddy (italiano (Italia))', 'Grandma (italiano (Italia))', 'Alice'].map(name => ({ lang: 'it-IT', localService: true, name })))
   const dette = []; s.speak = f => dette.push(f.voice.name); leggiPagina(new Lettore(s, Frase), documento(1)); assert.deepEqual(dette, ['Alice'])
+})
+test('«Cosa dire» con un documento aperto propone anche di leggerlo', () => {
+  const s = { tipo: 'modello', nomi: { unita: [], visore: { tipo: 'pdf', pagine: 1 } } }
+  assert.ok(suggerimenti(['x'], s).flatMap(g => g[1]).includes('leggi'))
 })

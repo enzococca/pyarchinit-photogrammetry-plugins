@@ -18,6 +18,8 @@ permissions:
 
 jobs:
   wheel:
+    # a release of files a plugin downloads (virtualp-voice) is not a release of a plugin
+    if: ${{ !endsWith(github.event.release.tag_name || inputs.tag, '-voice') }}
     runs-on: ubuntu-24.04
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
