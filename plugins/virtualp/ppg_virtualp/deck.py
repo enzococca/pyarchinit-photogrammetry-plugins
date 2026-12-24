@@ -11,10 +11,35 @@ from .records import em_document
 from .server import id_from_title
 
 MODEL = "modelli/progetto"
+PHOTO_SIDE = 1200
 
 
 class NothingToShow(ValueError):
     """The chunk has no volume of a unit to show."""
+
+
+def _bring_media(document: dict, folder: Path, notes: list[str]) -> None:
+    """The photographs of the units as small JPEGs in ``folder/media``; what is not an image stays out."""
+    from PIL import Image, ImageOps
+
+    n = 0
+    for node in document["graphs"][document["active_graph_id"]]["nodes"]:
+        kept = []
+        for media in node["data"].get("media", []):
+            try:
+                with Image.open(media["file"]) as source:
+                    image = ImageOps.exif_transpose(source).convert("RGB")
+                image.thumbnail((PHOTO_SIDE, PHOTO_SIDE))
+                n += 1
+                (folder / "media").mkdir(exist_ok=True)
+                image.save(folder / "media" / f"{n}.jpg", quality=85)  # a new file: no metadata of the camera
+                kept.append({**media, "file": f"media/{n}.jpg"})
+            except (OSError, ValueError) as exc:
+                notes.append(f"{node['name']}: {Path(media['file']).name} ({exc.__class__.__name__})")
+        if kept:
+            node["data"]["media"] = kept
+        else:
+            node["data"].pop("media", None)
 
 
 def generate(chunk, root: Path, title: str, pa=None, sito: str | None = None) -> tuple[str, list[str]]:
@@ -32,6 +57,7 @@ def generate(chunk, root: Path, title: str, pa=None, sito: str | None = None) ->
     except Exception as exc:  # noqa: BLE001 - the database does not answer: the model goes without its forms
         notes.append(f"PyArchInit: {exc}")
         document = em_document(title, parts)
+    _bring_media(document, build, notes)
     (build / "em.json").write_text(json.dumps(document, indent=1, ensure_ascii=False), encoding="utf-8")
     model = folder / MODEL
     shutil.rmtree(model, ignore_errors=True)

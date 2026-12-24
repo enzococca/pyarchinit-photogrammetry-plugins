@@ -76,3 +76,8 @@ test('lo stato di fatto e il velo si leggono dall’em.json', () => {
   const [a, b] = leggiEm({ graph: { nodes, edges: [] } }).unita
   assert.ok(a.fisso && !a.velo && b.velo && !b.fisso)
 })
+test('le foto di un’unità si leggono dall’em.json, e nell’esempio ci sono i file', () => {
+  assert.equal(us('USM 2').media.length, 2)
+  for (const u of em.unita) for (const m of u.media) assert.ok(existsSync(new URL(m.file, dir)), m.file)
+  assert.deepEqual(us('USM 1').media, [])
+})

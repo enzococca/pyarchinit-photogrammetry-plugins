@@ -13,6 +13,10 @@ ricostruisci per fasi.
    rapporti stratigrafici.
 3. Nella pagina del browser, **Presenta** e consenti la webcam. **Prova con il mouse** funziona senza.
 
+Se il chunk ha un modello, ne arriva anche la parte intorno alle unità, texturizzata e ferma: è lo stato di fatto, e
+i volumi delle unità reali ci stanno sopra come un velo. La scheda di un'unità mostra le foto allegate in PyArchInit
+(le prime quattro).
+
 **Apri l'esempio** apre una torre inventata, per provare i gesti. Da riga di comando:
 `ppg plugin virtualp PROGETTO.ppg [--chunk NOME] [--no-open]`.
 

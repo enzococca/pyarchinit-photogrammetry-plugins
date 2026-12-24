@@ -22,7 +22,7 @@ export function leggiEm(doc) {
     const d = n.data ?? {}, tipo = d.unita_tipo || n.node_type
     unita.set(n.id, { id: n.id, nome: testo(n.name) || n.id, sigla: d.us ? `${tipo} ${d.us}` : testo(n.name), tipo,
       definizione: d.definizione || d.d_stratigrafica || '', descrizione: testo(n.description), volume: d.volume ?? null,
-      ipotesi: [tipo, n.node_type].some(t => IPOTESI.has(String(t).toUpperCase())) || d.virtual === true, fisso: d.stato_di_fatto === true, velo: d.velo === true, fase: null, rapporti: {} })
+      ipotesi: [tipo, n.node_type].some(t => IPOTESI.has(String(t).toUpperCase())) || d.virtual === true, fisso: d.stato_di_fatto === true, velo: d.velo === true, media: d.media ?? [], fase: null, rapporti: {} })
   }
   // una fase senza data: allora conta per tutte l'ordine in cui sono scritte
   if ([...fasi.values()].some(f => !Number.isFinite(f.inizio))) [...fasi.values()].forEach((f, i) => { f.inizio = i })
@@ -43,7 +43,7 @@ export function unitaDellaScena(doc, scena) {
   const em = doc ? leggiEm(doc) : { nome: '', unita: [] }
   if (scena.parti) {
     const note = new Map(em.unita.map(u => [u.nome, u]))
-    em.unita = scena.parti.map(nome => note.get(nome) ?? { id: nome, nome, sigla: nome, tipo: '', definizione: '', descrizione: '', volume: null, ipotesi: false, fase: null, rapporti: {} })
+    em.unita = scena.parti.map(nome => note.get(nome) ?? { id: nome, nome, sigla: nome, tipo: '', definizione: '', descrizione: '', volume: null, ipotesi: false, media: [], fase: null, rapporti: {} })
   }
   em.unita = em.unita.map(u => ({ ...u, ...Object.fromEntries(Object.entries(scena.schede?.[u.nome] ?? {}).filter(([, v]) => v)) }))
   return em

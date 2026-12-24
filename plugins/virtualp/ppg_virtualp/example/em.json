@@ -83,7 +83,17 @@
       "area": "1",
       "unita_tipo": "USM",
       "definizione": "Zoccolo a scarpa",
-      "volume": 97.7
+      "volume": 97.7,
+      "media": [
+       {
+        "file": "media/usm2-prospetto.jpg",
+        "titolo": "Prospetto dello zoccolo (immagine inventata)"
+       },
+       {
+        "file": "media/usm2-dettaglio.jpg",
+        "titolo": "Dettaglio della muratura (immagine inventata)"
+       }
+      ]
      }
     },
     {
@@ -148,7 +158,13 @@
       "area": "1",
       "unita_tipo": "USM",
       "definizione": "Sopraelevazione in laterizio",
-      "volume": 49.9
+      "volume": 49.9,
+      "media": [
+       {
+        "file": "media/usm7-laterizi.jpg",
+        "titolo": "Cortina in laterizio (immagine inventata)"
+       }
+      ]
      }
     },
     {

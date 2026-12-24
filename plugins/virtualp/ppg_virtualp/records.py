@@ -69,6 +69,14 @@ def em_document(name: str, parts: list[dict], pa=None, sito: str | None = None) 
                 "description": _text(form.get("descrizione")) or _text(form.get("d_interpretativa")),
                 "data": {"us": _text(entry.get("us")), "area": _text(entry.get("area")), "unita_tipo": tipo,
                          "definizione": _text(form.get("d_stratigrafica")), "volume": entry.get("volume_m3")}}
+        if form.get("id_us") is not None:
+            photos = []
+            for row in pa.media_rows([form["id_us"]]).get(int(form["id_us"]), []):
+                file = row.get("resize") or row.get("original") or row.get("thumb")
+                if file is not None:  # where it is now: the deck copies it beside the model
+                    photos.append({"file": str(file), "titolo": _text(row.get("descrizione"))})
+            if photos:
+                node["data"]["media"] = photos
         if part.get("veil"):
             node["data"]["velo"] = True
         nodes.append(node)

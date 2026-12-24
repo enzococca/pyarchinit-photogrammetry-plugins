@@ -14,6 +14,10 @@ apart by period and rebuild it phase by phase.
    stratigraphic relations go along.
 3. In the browser page, **Presenta** and allow the camera. **Prova con il mouse** works without it.
 
+When the chunk has a model, its part around the units goes too, textured and fixed: it is what is there today, and
+the volumes of the real units are a veil over it. The card of a unit shows the photographs attached to it in
+PyArchInit (the first four).
+
 **Apri l'esempio** opens an invented tower, to try the gestures. From the command line:
 `ppg plugin virtualp PROJECT.ppg [--chunk LABEL] [--no-open]`.
 

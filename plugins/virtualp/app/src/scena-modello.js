@@ -35,6 +35,7 @@ export class ScenaModello {
     const base = this.dati.progetto
     if (!base) throw new Error('Questa scena non ha ancora un modello: aggiungilo dal costruttore.')
     const r = await fetch(this.url(`${base}/em.json`))
+    this.base = base
     const em = unitaDellaScena(r.ok ? await r.json() : null, this.dati), loader = new GLTFLoader()
     const caricati = await Promise.allSettled(em.unita.map(u => loader.loadAsync(this.url(`${base}/EM/proxies/${u.nome}.glb`))))
     this.mancanti = em.unita.filter((_, i) => caricati[i].status === 'rejected').map(u => u.nome)
@@ -302,6 +303,12 @@ export class ScenaModello {
     this.scheda.style.setProperty('--colore', u.ipotesi ? 'var(--ipotesi)' : u.fase?.colore ?? 'var(--ocra)')
     this.scheda.replaceChildren(crea('h2', u.sigla), ...(u.definizione ? [crea('h3', u.definizione)] : []), crea('p', u.descrizione),
       ...(u.ipotesi ? [crea('p', 'Parte ricostruita, non conservata', 'ipotesi')] : []), dl)
+    const foto = (u.media ?? []).slice(0, 4).map(m => {
+      const f = document.createElement('figure'), img = document.createElement('img')
+      img.src = this.url(`${this.base}/${m.file}`); img.alt = m.titolo ?? ''
+      f.append(img, crea('figcaption', m.titolo ?? '')); return f
+    })
+    if (foto.length) { const g = crea('div', '', foto.length > 1 ? 'media coppia' : 'media'); g.append(...foto); this.scheda.append(g) }
     if (this.luce) this.scheda.querySelectorAll('h2, h3, dd').forEach(e => decifra(e, SEGNI))
   }
 
