@@ -3,16 +3,16 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { inquadra, leggiEm, ordineCostruzione, smonta, smontaPerPeriodo, unitaDellaScena } from '../src/modello-dati.js'
 
-const dir = new URL('../../ppg_virtualp/example/', import.meta.url)
+const dir = new URL('../../ppg_virtualp/example/modelli/torre-esempio/', import.meta.url)
 const em = leggiEm(JSON.parse(readFileSync(new URL('em.json', dir))))
 const us = s => em.unita.find(u => u.sigla === s)
 
-test('la torre: 12 unità, ognuna con fase e proxy', () => {
-  assert.equal(em.unita.length, 12)
+test('la torre: 13 unità, ognuna con fase e proxy', () => {
+  assert.equal(em.unita.length, 13)
   for (const u of em.unita) { assert.ok(u.fase, u.nome); assert.ok(existsSync(new URL(`EM/proxies/${u.nome}.glb`, dir)), u.nome) }
 })
 test('i rapporti si leggono dai due lati', () => {
-  assert.deepEqual(us('USM 1').rapporti, { Copre: ['US 10'], 'Coperto da': ['USM 2'] })
+  assert.deepEqual(us('USM 1').rapporti, { Copre: ['US 10'], 'Coperto da': ['USM 2'], 'Gli si appoggia': ['US 11'] })
   assert.deepEqual(us('US 9').rapporti['Si appoggia a'], ['USM 2'])
 })
 test('solo le USVs sono ipotesi', () => assert.deepEqual(em.unita.filter(u => u.ipotesi).map(u => u.sigla), ['USVs 101', 'USVs 102']))
@@ -75,9 +75,4 @@ test('lo stato di fatto e il velo si leggono dall’em.json', () => {
   const nodes = [{ id: 'a', node_type: 'US', name: 'a', data: { stato_di_fatto: true } }, { id: 'b', node_type: 'US', name: 'b', data: { velo: true } }]
   const [a, b] = leggiEm({ graph: { nodes, edges: [] } }).unita
   assert.ok(a.fisso && !a.velo && b.velo && !b.fisso)
-})
-test('le foto di un’unità si leggono dall’em.json, e nell’esempio ci sono i file', () => {
-  assert.equal(us('USM 2').media.length, 2)
-  for (const u of em.unita) for (const m of u.media) assert.ok(existsSync(new URL(m.file, dir)), m.file)
-  assert.deepEqual(us('USM 1').media, [])
 })

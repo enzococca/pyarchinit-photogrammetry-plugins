@@ -28,6 +28,33 @@ const MODELLO = [
   [['isola', 'isola questo', 'isola questa', 'solo questo', 'solo questa'], ['isola']], [['togli', 'togli questo', 'togli questa', 'nascondi questo', 'nascondi questa'], ['togli']],
   [['mostra tutto', 'fai vedere tutto'], ['mostra']], [['chiudi', 'chiudi la scheda'], ['scheda', null]],
 ]
+const ENTRA = [[['entra', 'entra dentro', 'entra nel modello', 'portami dentro'], ['entra', true]]]
+// dentro il modello "avanti" e "indietro" sono passi; per le slide resta "prossima slide"
+const DENTRO = [
+  [['esci', 'esci fuori', 'esci dal modello', 'torna fuori'], ['entra', false]],
+  [['avanti', 'vai avanti', 'cammina', 'cammina avanti'], ['cammina', [0, 1]]], [['indietro', 'torna indietro', 'vai indietro'], ['cammina', [0, -1]]],
+  [['a destra', 'vai a destra', 'destra'], ['cammina', [1, 0]]], [['a sinistra', 'vai a sinistra', 'sinistra'], ['cammina', [-1, 0]]],
+  [['sali', 'vai su', 'piano di sopra', 'sali al piano di sopra'], ['sali', 1]], [['scendi', 'vai giù', 'piano di sotto', 'scendi al piano di sotto'], ['sali', -1]],
+  [['girati', 'voltati'], ['volta', Math.PI]], [['guarda a destra', 'gira a destra'], ['volta', Math.PI / 4]], [['guarda a sinistra', 'gira a sinistra'], ['volta', -Math.PI / 4]],
+]
+const CHIEDI = [[['cos è questo', 'cos è questa', 'che cos è', 'che cosa è', 'cosa è questo', 'cosa è questa', 'mostra la scheda'], ['chiedi']]]
+const MEDIA = [
+  [['mostra le foto', 'mostra la foto', 'mostra foto', 'apri le foto', 'apri la foto', 'mostra gli allegati', 'apri gli allegati'], ['media', 0]],
+  [['mostra il video', 'apri il video', 'avvia il video', 'fai partire il video'], ['video', 'avvia']], [['mostra il documento', 'apri il documento'], ['media', 'pdf']],
+  [['prossima foto', 'foto successiva', 'altra foto'], ['media', '+1']], [['foto precedente'], ['media', '-1']],
+  [['chiudi la foto', 'chiudi le foto', 'chiudi foto', 'chiudi il video'], ['media', null]],
+]
+// con un allegato aperto; vengono prima delle altre: "ingrandisci" e "ferma" valgono per lui
+const RIQUADRO = [
+  [['ingrandisci', 'più grande', 'a tutto schermo'], ['riquadro', true]], [['riduci', 'più piccolo', 'in piccolo', 'mettilo in piccolo'], ['riquadro', false]],
+  [['chiudi', 'chiudi il documento', 'chiudi l allegato'], ['media', null]], [['altro allegato', 'prossimo allegato'], ['media', '+1']],
+]
+const FILMATO = [[['pausa', 'ferma', 'ferma il video', 'metti in pausa', 'stop'], ['video', 'pausa']], [['riparti', 'riprendi', 'continua il video', 'fai ripartire il video'], ['video', 'avvia']], [['da capo', 'ricomincia il video', 'riavvia il video'], ['video', 'capo']]]
+const CARTE = [
+  [['prossima pagina', 'pagina successiva', 'pagina dopo', 'volta pagina'], ['pagina', '+1']], [['pagina precedente', 'pagina prima'], ['pagina', '-1']],
+  [['prossimo capoverso', 'capoverso successivo', 'prossimo paragrafo', 'paragrafo successivo'], ['capoverso', '+1']], [['capoverso precedente', 'paragrafo precedente'], ['capoverso', '-1']],
+  [['tutta la pagina', 'pagina intera'], ['capoverso', null]],
+]
 const IMMAGINI = [
   [['mostra tutte', 'apri tutte', 'mostra tutto', 'apri tutto'], ['tutte', true]], [['chiudi tutte', 'chiudi tutto'], ['tutte', false]],
   [['apri', 'apri questa', 'apri questo'], ['apri', null]], [['chiudi', 'chiudi questa'], ['chiudi']],
@@ -39,7 +66,17 @@ const IMMAGINI = [
 // scena: {tipo, nomi: {immagini: [], punti: [{titolo, dove: [immagine, punto]}], unita: [{sigla, definizione}]}}
 export function frasario(titoli, scena) {
   const f = new Map(), metti = (frasi, azione) => { for (const x of [frasi].flat()) { const p = pulita(x); if (p && !f.has(p)) f.set(p, azione) } }
-  for (const [frasi, azione] of [...OVUNQUE, ...(scena?.tipo === 'modello' ? MODELLO : IMMAGINI)]) metti(frasi, azione)
+  const nomi = scena?.nomi, pezzi = scena?.tipo === 'modello' || scena?.tipo === 'pianta'
+  const q = nomi?.visore
+  if (q?.tipo === 'pdf') for (let i = 1; i <= Math.max(q.pagine, 25); i++) {
+    if (i <= Math.min(q.pagine, 200)) metti([`pagina ${inLettere(i)}`, `vai a pagina ${inLettere(i)}`, `vai alla pagina ${inLettere(i)}`], ['pagina', i])
+    if (i <= 25) metti([`capoverso ${inLettere(i)}`, `paragrafo ${inLettere(i)}`, `vai al capoverso ${inLettere(i)}`], ['capoverso', i])
+  }
+  nomi?.segnalibri?.forEach(s => metti([`mostra ${s.titolo}`, `vai a ${s.titolo}`, `apri ${s.titolo}`], ['segnalibro', s.dove]))
+  for (const [frasi, azione] of [...(q ? RIQUADRO : []), ...(q?.tipo === 'video' ? FILMATO : []), ...(q?.tipo === 'pdf' ? CARTE : []), ...(nomi?.dentro ? DENTRO : []), ...OVUNQUE, ...(pezzi ? [...MODELLO, ...CHIEDI, ...(nomi?.media ? MEDIA : []), ...(nomi?.entra && !nomi.dentro ? ENTRA : [])] : IMMAGINI)]) metti(frasi, azione)
+  nomi?.piani?.forEach((t, i) => metti([t, `vai al ${t}`, `sali al ${t}`, `scendi al ${t}`], ['piano', i]))
+  nomi?.fasi?.forEach((t, i) => metti([`mostra ${t}`, t, `fase ${inLettere(i + 1)}`, `mostra fase ${inLettere(i + 1)}`, `mostra la fase ${inLettere(i + 1)}`], ['fase', i]))
+  if (nomi?.fasi?.length) metti(['tutte le fasi', 'mostra tutte le fasi'], ['fase', null])
   titoli.forEach((t, i) => {
     const n = inLettere(i + 1)
     metti([`slide ${n}`, `scena ${n}`, `vai alla slide ${n}`, `torna alla slide ${n}`, `vai alla scena ${n}`, `torna alla scena ${n}`], ['scena', i])

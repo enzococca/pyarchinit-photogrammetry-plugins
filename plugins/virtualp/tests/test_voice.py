@@ -40,3 +40,15 @@ def test_served_under_models(tmp_path, source):
         assert ask(server, "GET", "/models/voce-it.tar.gz")[:2] == (200, source.read_bytes())
     finally:
         server.close()
+
+
+def test_the_certificates_of_the_program_are_used(tmp_path, source, monkeypatch):
+    import urllib.request
+
+    from pyarchinit_photogrammetry import updates
+
+    seen, real = [], urllib.request.urlopen
+    monkeypatch.setattr(updates, "_ssl_context", lambda: "the program's")
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout, context=None: seen.append(context) or real(url))
+    install_voice(tmp_path / "dati", url=source.as_uri(), sha256=hashlib.sha256(source.read_bytes()).hexdigest())
+    assert seen == ["the program's"]

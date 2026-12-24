@@ -17,6 +17,10 @@ export const COSA_FANNO = [
   ['Pugno tenuto chiuso', 'ricostruisce'], ['Pugno che si apre', 'smonta tutto'],
   ['Due indici', 'allontanali per smontare, avvicinali per rimontare'], ['Due pizzichi', 'ingrandiscono e rimpiccioliscono'],
 ]
+export const DENTRO_FANNO = [
+  ['Palmo verso la webcam', 'cammini; in alto vai avanti'], ['Quattro dita di lato, pollice chiuso', 'ti guardi intorno'], ['Mano piatta, pollice aperto', 'sali di un piano'],
+  ['Dorso verso la webcam', 'scendi di un piano'], ['Pugno che si apre', 'smonta il modello intorno a te'], ['Pugno tenuto chiuso', 'esci'], ['Indice, indice e medio', 'come da fuori: evidenzia, mostra la scheda'],
+]
 export const VOCE = { no: ['Spenta'], parola: ['Dopo "computer"', 'Es. "Computer, smonta". Consigliata: mentre parli non parte nulla per sbaglio'], diretto: ['Comandi diretti', 'Basta "smonta", detto da solo fra due pause'] }
 export const GESTI = { tutti: ['Tutti i gesti'], indice: ['Solo indicare', 'Il dito indica, il resto lo fai a voce o con i tasti'] }
 export const aspetto = d => {

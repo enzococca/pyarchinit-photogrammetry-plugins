@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import trimesh
 
+from pyarchinit_photogrammetry.core.progress import Cancelled, as_progress
 from pyarchinit_photogrammetry.io import site_reconstructions, site_volumes
 
 from .survey import survey_glb
@@ -45,11 +46,14 @@ def _up(vertices: np.ndarray) -> np.ndarray:
     return np.column_stack([vertices[:, 0], vertices[:, 2], -vertices[:, 1]])
 
 
-def write_parts(chunk, folder: Path, notes: list[str]) -> list[dict]:
+def write_parts(chunk, folder: Path, notes: list[str], progress=None, cache: Path | None = None) -> list[dict]:
     """``folder/EM/proxies/<stem>.glb`` for every unit of the chunk that can be read; ``{"stem", "entry"}`` of each."""
     out = Path(folder) / "EM" / "proxies"
     read, used = [], {SURVEY}
-    for entry in site_volumes.entries(chunk):
+    progress = as_progress(progress)
+    entries = site_volumes.entries(chunk)
+    for n, entry in enumerate(entries):
+        progress(0.3 * n / len(entries), "VirtualP")
         name = str(entry.get("name") or Path(entry["file"]).stem)
         try:
             look, mesh = _read(chunk, entry)
@@ -76,13 +80,15 @@ def write_parts(chunk, folder: Path, notes: list[str]) -> list[dict]:
         (out / f"{stem}.glb").write_bytes(glb)
         parts.append({"stem": stem, "entry": entry, "look": look is not None})
     try:
-        survey = survey_glb(chunk, low, high, origin, SURVEY)
+        survey = survey_glb(chunk, low, high, origin, SURVEY, progress.sub(0.35, 0.5), cache)
+    except Cancelled:
+        raise
     except Exception as exc:  # noqa: BLE001 - the units go without it
         notes.append(f"{chunk.label}: {SURVEY} ({exc.__class__.__name__}: {exc})")
         survey = None
     if survey is not None:
         (out / f"{SURVEY}.glb").write_bytes(survey)
         for part in parts:  # a plain volume of a real unit would hide the model: it becomes a veil
-            part["veil"] = not part["look"] and not part["entry"].get("tipo", "US").startswith("USV")
+            part["veil"] = not part["look"] and not str(part["entry"].get("tipo") or "US").upper().startswith("USV")
         parts.append({"stem": SURVEY, "entry": None})
     return parts

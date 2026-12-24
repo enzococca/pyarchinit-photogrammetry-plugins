@@ -100,3 +100,9 @@ def test_every_unit_is_a_node_virtualp_reads(tmp_path):
     nodes = graph(em_document("x", parts))[0]
     assert [(n["node_type"], n["data"]["unita_tipo"]) for n in nodes.values()] == [
         ("US", "USM"), ("US", "WSU"), ("USVn", "USVn")]
+
+
+def test_every_kind_of_hypothesis_is_one_virtualp_reads(tmp_path):
+    parts = write_parts(chunk_with(tmp_path, ("USVc1", "1", "USVc"), ("USVB2", "2", "USVB")), tmp_path / "out", [])
+    nodes = graph(em_document("x", parts))[0]
+    assert [(n["node_type"], n["data"]["unita_tipo"]) for n in nodes.values()] == [("USVs", "USVc"), ("USVs", "USVB")]

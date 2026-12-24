@@ -86,8 +86,11 @@ def test_other_project_closes_the_old_server(world):
 def test_the_example(world):
     world.plugin.open_example()
     base = world.opened[0].split("/costruttore")[0]
-    scene, = json.loads(get(f"{base}/api/presentazioni/esempio"))["scene"]
-    assert scene["tipo"] == "modello" and get(f"{base}/presentazioni/esempio/{scene['progetto']}/em.json")
+    scenes = json.loads(get(f"{base}/api/presentazioni/esempio"))["scene"]
+    assert [s["tipo"] for s in scenes] == ["modello", "pianta"]
+    assert get(f"{base}/presentazioni/esempio/{scenes[0]['progetto']}/em.json")
+    files = {m["file"] for s in scenes for found in s["media"].values() for m in found}
+    assert {f.rsplit(".", 1)[1] for f in files} == {"jpg", "mp4", "pdf"} and all(get(f"{base}/presentazioni/esempio/{f}") for f in files)
 
 
 def test_command_line(world, capsys):

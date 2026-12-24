@@ -37,6 +37,11 @@ i volumi delle unità reali ci stanno sopra come un velo. La scheda di un'unità
 | Due pizzichi che si allontanano / avvicinano | ingrandisce / rimpicciolisce |
 | Dito fermo su un pulsante | lo preme |
 
+**Dentro il modello** («Entra», o `E`): si cammina fra le stanze con il palmo, si cambia piano con la mano piatta.
+**Piante per fasi**: nel costruttore si aggiungono i poligoni GeoJSON delle US, o un'immagine per fase.
+**Foto, video, PDF**: si allegano a un'unità nel costruttore; dalla scheda si aprono tenendo il dito sulla miniatura
+(o `M`), poi si ferma e riavvia il video, si va a una pagina del PDF, si sceglie un capoverso.
+
 Voce (da «Aspetto»): «smonta», «rimonta», «ricostruisci», «gira», «ferma», «ingrandisci», «riduci», «vista dall'alto»,
 «unità sette», «isola questo», «togli questo», «azzera». Mouse: passaggio = indicare, clic = pizzico, rotella =
 zoom. Tasti: `S` smonta, `C` ricostruisce, `R` azzera, `H` nasconde i pulsanti, `F` schermo intero, `G` gira,

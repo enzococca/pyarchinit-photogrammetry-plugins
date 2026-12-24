@@ -1,5 +1,6 @@
 // Ritaglia chi parla dal video e lo disegna sopra lo sfondo scelto, tutto su questo computer.
 import { FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision'
+import { misuraSagoma, quantaPersona } from './sagoma.js'
 
 const VERT = `#version 300 es
 in vec2 p; out vec2 uv; uniform vec2 k; void main(){ uv = vec2(-p.x, -p.y) * k * .5 + .5; gl_Position = vec4(p, 0., 1.); }`
@@ -35,8 +36,10 @@ export async function ritaglia(video, tela, { ologramma, tinta }) {
   const [tv, tm] = [0, 1].map(i => { const x = g.createTexture(); g.activeTexture(g.TEXTURE0 + i); g.bindTexture(g.TEXTURE_2D, x); for (const [a, b] of [[g.TEXTURE_MIN_FILTER, g.LINEAR], [g.TEXTURE_MAG_FILTER, g.LINEAR], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_2D, a, b); return x })
   g.uniform1i(u('video'), 0); g.uniform1i(u('maschera'), 1); g.uniform1f(u('olo'), ologramma ? 1 : 0); g.uniform3fv(u('tinta'), tinta)
   g.pixelStorei(g.UNPACK_ALIGNMENT, 1)
-  let ultimo = -1, media = null, byte
-  return ora => {
+  let ultimo = -1, media = null, byte, volta = 0
+  // tela, nuova e misure servono a chi porta la figura dentro il modello; piccola: basta una definizione minore
+  const fonte = { tela, nuova: false, misure: null, piccola: false }
+  const disegna = ora => {
     if (video.readyState < 2 || video.currentTime === ultimo) return
     ultimo = video.currentTime
     const esito = rete.segmentForVideo(video, ora), m = esito.confidenceMasks[0], v = m.getAsFloat32Array()
@@ -45,10 +48,18 @@ export async function ritaglia(video, tela, { ologramma, tinta }) {
     g.activeTexture(g.TEXTURE1); g.bindTexture(g.TEXTURE_2D, tm); g.texImage2D(g.TEXTURE_2D, 0, g.R8, m.width, m.height, 0, g.RED, g.UNSIGNED_BYTE, byte)
     esito.close()
     g.activeTexture(g.TEXTURE0); g.bindTexture(g.TEXTURE_2D, tv); g.texImage2D(g.TEXTURE_2D, 0, g.RGB, g.RGB, g.UNSIGNED_BYTE, video)
-    const w = innerWidth, h = innerHeight, d = Math.min(devicePixelRatio, 2)
+    const w = innerWidth, h = innerHeight, d = fonte.piccola ? Math.min(1, 1280 / w) : Math.min(devicePixelRatio, 2)
     if (tela.width !== Math.round(w * d) || tela.height !== Math.round(h * d)) { tela.width = Math.round(w * d); tela.height = Math.round(h * d) }
     const s = Math.max(w / video.videoWidth, h / video.videoHeight) // come object-fit: cover, a specchio
     g.uniform2f(u('k'), w / (video.videoWidth * s), h / (video.videoHeight * s)); g.uniform1f(u('t'), (ora / 1000) % 1000); g.uniform1f(u('righe'), 2.1 / d)
-    g.viewport(0, 0, tela.width, tela.height); g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT); g.drawArrays(g.TRIANGLES, 0, 3)
+    g.viewport(0, 0, tela.width, tela.height); g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT); g.drawArrays(g.TRIANGLES, 0, 3); fonte.nuova = true
+    if (fonte.piccola && volta++ % 4 === 0) {
+      const q = misuraSagoma(media, m.width, m.height)
+      if (q) { // dal video allo schermo: a specchio e ritagliato come object-fit: cover
+        const fx = (video.videoWidth * s) / w, fy = (video.videoHeight * s) / h, su = y => Math.min(1, Math.max(0, 0.5 + (y - 0.5) * fy)), alto = su(q.alto), basso = su(q.basso)
+        if (basso - alto > 0.08) fonte.misure = { x: 0.5 + (0.5 - q.x) * fx, alto, basso, parte: quantaPersona((basso - alto) * h, q.larga * fx * w, basso > 0.97) }
+      }
+    }
   }
+  return Object.assign(disegna, { fonte })
 }

@@ -1,5 +1,8 @@
 // File scelti dalla persona -> file della presentazione
 import { api } from './archivio.js'
+import { abbina, leggiPiante } from './pianta.js'
+import { PDF, VIDEO } from './media.js'
+import { RISORSE_PDF, pdfjs as caricaPdf } from './documento.js'
 
 const pulito = nome => nome.normalize('NFC').replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N} _-]+/gu, '-').trim().slice(0, 60) || 'immagine'
 const unico = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
@@ -27,9 +30,8 @@ export async function slide(id, file, avanza) {
   if (!/\.(pptx?|odp|pdf)$/.test(nome)) throw new Error('Scegli un file PowerPoint (.pptx) o PDF.')
   avanza(nome.endsWith('.pdf') ? 'Apro il PDF…' : 'Converto le slide con LibreOffice…')
   const dati = nome.endsWith('.pdf') ? await file.arrayBuffer() : await api('POST', 'pdf', file)
-  const pdfjs = await import('pdfjs-dist')
-  pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default
-  const compito = pdfjs.getDocument({ data: dati }), pdf = await compito.promise.catch(() => { throw new Error('Questo PDF non si apre: forse è protetto o rovinato.') })
+  const pdfjs = await caricaPdf()
+  const compito = pdfjs.getDocument({ data: dati, ...RISORSE_PDF }), pdf = await compito.promise.catch(() => { throw new Error('Questo PDF non si apre: forse è protetto o rovinato.') })
   const scene = [], serie = unico()
   try {
     for (let n = 1; n <= pdf.numPages; n++) {
@@ -64,5 +66,43 @@ export async function modello(id, files, avanza) {
   const cartella = voci[0].p.includes('/') ? voci[0].p.split('/')[0] : 'modello', progetto = `modelli/${pulito(cartella)}-${unico()}`
   if (em) await carica(id, `${progetto}/em.json`, em.f)
   for (const [i, v] of glb.entries()) { avanza(`Copio la parte ${i + 1} di ${glb.length}…`); await carica(id, `${progetto}/EM/proxies/${nomi[i]}.glb`, v.f) }
-  return { progetto, parti: nomi, titolo: cartella.replace(/[-_]+/g, ' '), conSchede: !!em }
+  const foto = voci.filter(v => v.f.type.startsWith('image/') && !/textures?\//i.test(v.p) || VIDEO.test(v.f.name) || PDF.test(v.f.name)).map(v => v.f)
+  return { progetto, parti: nomi, titolo: cartella.replace(/[-_]+/g, ' '), conSchede: !!em, foto }
+}
+
+// Piante per fase: uno o più GeoJSON con i poligoni delle US, oppure un'immagine per ogni fase
+export async function piante(id, files, avanza) {
+  const vettori = files.filter(f => /\.(geo)?json$/i.test(f.name)), foto = files.filter(f => f.type.startsWith('image/'))
+  if (!vettori.length && !foto.length) throw new Error('Scegli dei file GeoJSON (da QGIS: Esporta, Salva elementi come, GeoJSON) o un\'immagine per ogni fase.')
+  if (vettori.length && foto.length) throw new Error('Scegli solo GeoJSON o solo immagini: insieme non si sovrappongono.')
+  let dati
+  if (vettori.length) {
+    avanza('Leggo i poligoni…')
+    dati = leggiPiante(await Promise.all(vettori.map(async f => ({ nome: pulito(f.name).replace(/_+/g, ' '), dati: await f.text().then(JSON.parse).catch(() => null) }))))
+  } else {
+    dati = { unita: [], fasi: [] }
+    for (const [i, f] of foto.sort((a, b) => a.name.localeCompare(b.name, 'it', { numeric: true })).entries()) {
+      avanza(`Copio la pianta ${i + 1} di ${foto.length}…`)
+      const m = await immagine(id, f), fase = `fase-${i + 1}`
+      dati.fasi.push({ id: fase, nome: m.titolo || `Fase ${i + 1}`, colore: '#d9a35f' }); dati.unita.push({ nome: fase, sigla: m.titolo || `Fase ${i + 1}`, tipo: '', definizione: '', descrizione: '', fase, rapporti: [], immagine: m.file })
+    }
+  }
+  const progetto = `modelli/pianta-${unico()}`
+  await carica(id, `${progetto}/pianta.json`, new Blob([JSON.stringify(dati)]))
+  return { progetto, titolo: 'Pianta per fasi', unita: dati.unita.length, fasi: dati.fasi.length }
+}
+
+// Foto e video da allegare. unita: per riconoscere da soli a chi appartengono; a: l'unità già scelta. -> {media: {nome: [...]}, senza: [nomi dei file]}
+export async function allegati(id, files, unita, a, avanza) {
+  const media = {}, senza = [], buoni = files.filter(f => f.type.startsWith('image/') || VIDEO.test(f.name) || PDF.test(f.name))
+  const altri = files.filter(f => f.type.startsWith('video/') && !VIDEO.test(f.name)); if (altri.length && !buoni.length) throw new Error('Questo formato video non si vede nel browser: esportalo in MP4 (H.264).')
+  for (const [i, f] of buoni.entries()) {
+    const chi = a ?? abbina(f.webkitRelativePath || f.name, unita); if (!chi) { senza.push(f.name); continue }
+    avanza(`Copio l'allegato ${i + 1} di ${buoni.length}…`)
+    let m
+    if (VIDEO.test(f.name) || PDF.test(f.name)) { const est = f.name.split('.').pop().toLowerCase(), file = `immagini/${pulito(f.name)}-${unico()}.${est}`; await carica(id, file, f); m = { file, titolo: pulito(f.name).replace(/[-_]+/g, ' ') } }
+    else { const q = await immagine(id, f); m = { file: q.file, titolo: q.titolo } }
+    ;(media[chi] ??= []).push(m)
+  }
+  return { media, senza }
 }

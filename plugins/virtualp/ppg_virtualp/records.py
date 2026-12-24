@@ -8,6 +8,7 @@ EDGES = {"copre": ("overlies", False), "coperto da": ("overlies", True), "taglia
          "tagliato da": ("cuts", True), "riempie": ("fills", False), "riempito da": ("fills", True),
          "si appoggia a": ("abuts", False), "gli si appoggia": ("abuts", True), "si lega a": ("is_bonded_to", False),
          "uguale a": ("equals", False)}
+PHOTOS = 4  # as many as a card shows
 COLOURS = ["#d9a35f", "#cf6f4c", "#8f9b6a", "#6f8fae", "#a7779b", "#c9b458", "#7aa59a", "#b5654a"]
 
 
@@ -64,7 +65,8 @@ def em_document(name: str, parts: list[dict], pa=None, sito: str | None = None) 
         site = sito or _text(entry.get("sito"))
         form = _form(rows_of(site), entry) if pa is not None and site and _text(entry.get("us")) else None
         form = form or {}
-        kind = tipo if tipo.startswith("USV") else "US"  # VirtualP skips the types it does not know
+        # VirtualP skips the types it does not know: every hypothesis is one of its two, the rest a unit
+        kind = "USVn" if tipo == "USVn" else "USVs" if tipo.upper().startswith("USV") else "US"
         node = {"id": f"u-{part['stem']}", "node_type": kind, "name": part["stem"],
                 "description": _text(form.get("descrizione")) or _text(form.get("d_interpretativa")),
                 "data": {"us": _text(entry.get("us")), "area": _text(entry.get("area")), "unita_tipo": tipo,
@@ -76,7 +78,7 @@ def em_document(name: str, parts: list[dict], pa=None, sito: str | None = None) 
                 if file is not None:  # where it is now: the deck copies it beside the model
                     photos.append({"file": str(file), "titolo": _text(row.get("descrizione"))})
             if photos:
-                node["data"]["media"] = photos
+                node["data"]["media"] = photos[:PHOTOS]
         if part.get("veil"):
             node["data"]["velo"] = True
         nodes.append(node)

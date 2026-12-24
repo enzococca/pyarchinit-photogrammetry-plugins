@@ -18,7 +18,8 @@ from urllib.parse import unquote, urlsplit
 
 WEB = Path(__file__).parent / "web"
 TYPES = {".json": "application/json", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
-         ".webp": "image/webp", ".gif": "image/gif", ".glb": "model/gltf-binary"}  # what a presentation may hold
+         ".webp": "image/webp", ".gif": "image/gif", ".glb": "model/gltf-binary",
+         ".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".pdf": "application/pdf"}  # what a presentation may hold
 PAGE_TYPES = {**TYPES, ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript",
               ".css": "text/css", ".wasm": "application/wasm", ".svg": "image/svg+xml",
               ".task": "application/octet-stream", ".tflite": "application/octet-stream", ".gz": "application/gzip"}
@@ -163,15 +164,32 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(status, json.dumps(value, ensure_ascii=False).encode(), "application/json")
 
     def _file(self, path: Path) -> None:
-        self.send_response(200)
+        """The file, or the piece of it asked with ``Range`` (videos are read in pieces)."""
+        size = path.stat().st_size
+        start, end, status = 0, size - 1, 200
+        wanted = re.match(r"^bytes=(\d*)-(\d*)$", self.headers.get("Range") or "")
+        if wanted and (wanted[1] or wanted[2]):
+            if wanted[1]:
+                start, end = int(wanted[1]), min(end, int(wanted[2])) if wanted[2] else end
+            else:
+                start = max(0, size - int(wanted[2]))
+            status = 206 if start <= end else 416
+        length = max(0, end - start + 1) if status != 416 else 0
+        self.send_response(status)
+        if status != 200:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}" if status == 206 else f"bytes */{size}")
         self.send_header("Content-Type", PAGE_TYPES.get(path.suffix.lower(), "application/octet-stream"))
-        self.send_header("Content-Length", str(path.stat().st_size))
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         if self.command != "HEAD":
             with path.open("rb") as f:
-                shutil.copyfileobj(f, self.wfile)
+                f.seek(start)
+                while length and (block := f.read(min(length, 1 << 20))):
+                    self.wfile.write(block)
+                    length -= len(block)
 
     def _length(self, most: int) -> int:
         try:

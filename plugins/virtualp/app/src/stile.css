@@ -51,9 +51,6 @@ button { font: inherit; color: inherit; cursor: pointer }
 #scheda h3 { font-size: 1.08em; font-weight: 600; margin: .15em 0 .6em }
 #scheda dl { display: grid; grid-template-columns: auto 1fr; gap: .25em 1em; margin-top: .9em; font-size: .92em; font-variant-numeric: tabular-nums }
 #scheda dt { color: var(--spento) } #scheda dd { margin: 0 }
-#scheda .media { display: grid; gap: .5em; margin-top: .9em } #scheda .media.coppia { grid-template-columns: 1fr 1fr }
-#scheda figure { margin: 0 } #scheda img { width: 100%; max-height: 26vh; object-fit: cover; border-radius: 4px; display: block }
-#scheda figcaption { font-size: .72em; color: var(--spento); margin-top: .25em; line-height: 1.3 }
 #scheda .ipotesi { margin-top: .8em; color: var(--ipotesi) }
 #filo path { fill: none; stroke: var(--calce); stroke-width: 1.5; opacity: .8 } #filo circle { fill: var(--calce) }
 #filo { opacity: 0; transition: opacity .2s } #filo.aperto { opacity: 1 }
@@ -115,3 +112,40 @@ body.anteprima #avvio { display: none }
 #comandi.nascosti ~ #voce { opacity: 0 }
 #gesto { background: linear-gradient(90deg, rgb(180 83 10 / .95) calc(var(--attesa, 0) * 100%), rgb(11 20 24 / .85) 0); white-space: nowrap }
 .cursore.info { border-radius: 9px } .cursore.info::after { border-radius: 2px }
+
+/* --- dentro il modello: la figura in scala sostituisce il video a tutto schermo */
+#video { transition: opacity .7s } .dentro #video { opacity: 0 }
+.dentro #persona { visibility: hidden }
+body.dentro:is([data-sfondo=webcam], [data-sfondo=sfocato]) { background: radial-gradient(ellipse at 50% 40%, #29434b, var(--notte) 72%) }
+
+/* --- fasi della pianta */
+#fasi { position: fixed; left: 3vw; bottom: 14vh; display: flex; flex-direction: column; gap: 8px; max-width: 22vw } #fasi[hidden] { display: none } #fasi.a-destra { left: auto; right: 3vw }
+#fasi button { --riempi: calc(var(--attesa, 0) * 100%); min-height: 42px; padding: .3em 1em; text-align: left; border: 1px solid rgb(243 237 225 / .28); border-left: 6px solid var(--colore, var(--calce)); border-radius: 4px; background: linear-gradient(90deg, var(--filo) var(--riempi), transparent 0), var(--vetro); font-weight: 600; font-size: clamp(13px, 1vw, 17px) }
+#fasi button:is(:hover, .indicata, [aria-pressed=true]) { border-color: var(--colore, var(--ocra)) } #fasi:has([aria-pressed=true]) button[aria-pressed=false]:not(.indicata) { opacity: .7 }
+
+/* --- foto e video delle unità */
+.miniature { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: .9em }
+.miniature button { position: relative; aspect-ratio: 1; padding: 0; overflow: hidden; border: 2px solid var(--filo); border-radius: 4px; background: var(--notte); pointer-events: auto }
+.miniature :is(img, video) { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none } .miniature button:is(.indicata, :hover) { border-color: var(--ocra) }
+.miniature button::after { content: ""; position: absolute; left: 0; bottom: 0; height: 5px; width: calc(var(--attesa, 0) * 100%); background: var(--ocra) }
+.miniature .video::before { content: ""; position: absolute; left: 50%; top: 50%; translate: -35% -50%; border: solid transparent; border-width: 9px 0 9px 15px; border-left-color: #fff; filter: drop-shadow(0 0 3px #000); z-index: 1 }
+.miniature span { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(11 20 24 / .7); font-weight: 600 }
+#media { position: fixed; display: none; flex-direction: column; background: var(--vetro); backdrop-filter: blur(14px); border: 1px solid var(--filo); border-radius: 8px; overflow: hidden; z-index: 6; box-shadow: 0 18px 50px rgb(0 0 0 / .45); cursor: grab; touch-action: none; transition: left .3s, top .3s, width .3s } #media.aperto { display: flex } #media.preso { transition: none; border-color: var(--ocra); cursor: grabbing }
+#media.grande { box-shadow: 0 0 0 100vmax rgb(5 9 12 / .55), 0 18px 50px rgb(0 0 0 / .45) }
+#media header { display: flex; gap: .8em; align-items: baseline; padding: .55em .9em; font-size: clamp(13px, 1vw, 18px) } #media header b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis } #media small { margin-left: auto; flex: none; color: var(--spento); font-variant-numeric: tabular-nums }
+#media .corpo { position: relative; overflow: hidden; background: rgb(5 9 12 / .6); transition: height .3s } #media .corpo > :is(img, video) { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none } .attesa { padding: 1.5em }
+.barra-tempo { position: relative; height: 16px; background: rgb(243 237 225 / .16); cursor: pointer } .barra-tempo[hidden] { display: none } .barra-tempo i { display: block; height: 100%; width: 0; background: var(--ocra) }
+#media :is(.tasti, .segnalibri) { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px } #media .segnalibri { padding-bottom: 0 } .segnalibri:empty { display: none !important }
+#media button { min-height: 36px; padding: 0 .7em; border: 1px solid rgb(243 237 225 / .28); border-radius: 99px; font-weight: 600; font-size: clamp(12px, .88vw, 16px); background: linear-gradient(90deg, var(--filo) calc(var(--attesa, 0) * 100%), transparent 0) } #media button[hidden] { display: none } #media button:is(.indicata, :hover) { border-color: var(--ocra) } #media .segnalibri button { border-radius: 4px; border-left: 4px solid var(--ocra) }
+#media.grande button { min-height: 48px; padding: 0 1.3em; font-size: clamp(14px, 1.05vw, 18px) } #media.grande .tasti { justify-content: center }
+.con-riquadro #scheda { top: var(--sotto-riquadro); max-height: calc(97vh - var(--sotto-riquadro)); overflow: hidden; transform: translate(20px, 0) } .con-riquadro #scheda.aperta { transform: none }
+.miniature .pdf { display: grid; place-items: center; background: #f6f1e6; color: #8f2f16 }
+
+/* una pagina di PDF con i suoi capoversi */
+.foglio-pdf { position: absolute; left: 0; top: 0; transform-origin: 0 0; transition: transform .45s cubic-bezier(.2, .8, .2, 1), width .45s cubic-bezier(.2, .8, .2, 1), height .45s cubic-bezier(.2, .8, .2, 1); background: #fff } #media.preso .foglio-pdf { transition: none }
+.foglio-pdf canvas { display: block; width: 100%; height: 100% }
+.capoverso { position: absolute; border-radius: 4px; transition: box-shadow .25s, background .25s } .capoverso i { position: absolute; right: 100%; top: 0; margin-right: 4px; min-width: 1.6em; padding: 0 .3em; border-radius: 99px; background: #8f2f16; color: #fff; font: 600 clamp(9px, .75vw, 14px)/1.6 system-ui; text-align: center; opacity: .55 }
+.capoverso:is(.indicata, :hover) { box-shadow: 0 0 0 2px #b4530a } .capoverso:is(.indicata, :hover, .scelto) i { opacity: 1 }
+.foglio-pdf.scelta { overflow: hidden } .capoverso.scelto { background: rgb(255 200 60 / .22); box-shadow: 0 0 0 2px #b4530a, 0 0 0 4000px rgb(20 20 20 / .38) }
+@media (prefers-reduced-motion: reduce) { #media, #media .corpo, .foglio-pdf { transition: none } }
+#mani, #cursori, #gesto { z-index: 7 }

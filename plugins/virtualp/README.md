@@ -40,6 +40,11 @@ The application's own interface and voice commands are in Italian.
 | Two pinches moving apart / together | enlarge / shrink |
 | Finger held on a button | presses it |
 
+**Inside the model** («Entra», or `E`): walk through the rooms with your palm, change floor with the flat hand.
+**Plans by phase**: add GeoJSON polygons of the units, or an image per phase, in the builder.
+**Photos, videos, PDF**: attach them to a unit in the builder; on the card, hold a finger on the thumbnail (or `M`),
+then play and pause the video, turn the pages of the PDF, pick a paragraph.
+
 Mouse: hover points, click pinches, wheel zooms. Keys: `S` take apart, `C` rebuild, `R` reset, `H` hide the
 buttons, `F` full screen, `G` spin, `Esc` back.
 

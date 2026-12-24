@@ -23,7 +23,10 @@ def install_voice(data_dir: Path, url: str = VOICE_URL, progress=None, sha256: s
     partial = target.with_name(target.name + ".parziale")
     digest, done = hashlib.sha256(), 0
     try:
-        with urllib.request.urlopen(url, timeout=60) as response, partial.open("wb") as out:
+        from pyarchinit_photogrammetry.updates import _ssl_context
+
+        # a packaged program may not find the certificates of the Python it was built with
+        with urllib.request.urlopen(url, timeout=60, context=_ssl_context()) as response, partial.open("wb") as out:
             total = int(response.headers.get("Content-Length") or SIZE)
             while block := response.read(1 << 18):
                 out.write(block)

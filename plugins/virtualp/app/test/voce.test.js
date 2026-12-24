@@ -18,3 +18,8 @@ test('una parola persa si perdona, una frase qualunque no', () => {
   assert.deepEqual(dopo('computer torna alla slide due per favore'), ['scena', 1]); assert.deepEqual(capisci('computer [unk]', torre, 'parola'), { chiamato: true }); assert.deepEqual(capisci('computer mostra', torre, 'parola'), { chiamato: true })
 })
 test('i comandi dipendono dalla scena', () => { assert.deepEqual(dopo('computer punto uno', slide), ['punto', 0]); assert.deepEqual(dopo('computer mostra numero di us', slide), ['punto', [0, 0]]); assert.equal(slide.has('smonta'), false) })
+test('dentro il modello "avanti" cammina, fuori cambia scena', () => {
+  const nomi = { unita: [], fasi: ['Periodo 1, fase 2'], entra: true, media: true, piani: [] }, fuori = frasario(['a'], { tipo: 'modello', nomi }), dentro = frasario(['a'], { tipo: 'modello', nomi: { ...nomi, dentro: true, piani: ['Piano terra', 'Primo piano'] } })
+  assert.deepEqual(dopo('avanti', fuori, 'diretto'), ['scena', '+1']); assert.deepEqual(dopo('entra', fuori, 'diretto'), ['entra', true]); assert.deepEqual(dopo('avanti', dentro, 'diretto'), ['cammina', [0, 1]]); assert.deepEqual(dopo('prossima slide', dentro, 'diretto'), ['scena', '+1'])
+  assert.deepEqual(dopo('primo piano', dentro, 'diretto'), ['piano', 1]); assert.deepEqual(dopo("cos'è questo", dentro, 'diretto'), ['chiedi']); assert.deepEqual(dopo('periodo uno fase due', fuori, 'diretto'), ['fase', 0]); assert.deepEqual(dopo('mostra le foto', fuori, 'diretto'), ['media', 0])
+})

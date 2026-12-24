@@ -78,3 +78,19 @@ def test_voice_model_from_the_extra_folder(tmp_path):
         assert ask(s, "GET", "/models/voce-it.tar.gz")[:2] == (200, b"vosk")
     finally:
         s.close()
+
+
+def test_videos_are_served_in_pieces(server):
+    ask(server, "POST", "/api/presentazioni", {"titolo": "p"})
+    for name in ("v.mp4", "d.pdf"):
+        assert ask(server, "PUT", f"/api/presentazioni/p/immagini/{name}", b"0123456789")[0] == 201
+    assert ask(server, "GET", "/presentazioni/p/immagini/d.pdf")[2] == "application/pdf"
+    port = int(server.url.rsplit(":", 1)[1])
+    for wanted, status, body, span in (("bytes=2-4", 206, b"234", "bytes 2-4/10"), ("bytes=-3", 206, b"789", "bytes 7-9/10"),
+                                       ("bytes=8-", 206, b"89", "bytes 8-9/10"), ("bytes=20-", 416, b"", "bytes */10")):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("GET", "/presentazioni/p/immagini/v.mp4", headers={"Range": wanted})
+        r = c.getresponse()
+        assert (r.status, r.read(), r.getheader("Content-Range"), r.getheader("Content-Type")) == (
+            status, body, span, "video/mp4"), wanted
+        c.close()

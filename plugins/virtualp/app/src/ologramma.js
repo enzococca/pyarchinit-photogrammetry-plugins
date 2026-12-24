@@ -1,6 +1,7 @@
 // I materiali luminosi del modello per gli stili ologramma (1), codice (2) e spazio (3).
 import * as THREE from 'three'
 import { SEGNI } from './sfondi.js'
+import { TAGLIO_GLSL } from './figura.js'
 
 export const NUMERO = { ologramma: 1, codice: 2, spazio: 3 }
 export const LINEE = { ologramma: [0x9fefff, 0.2], codice: [0x3dff8a, 0.2], spazio: [0xc9dcff, 0.42] }
@@ -17,9 +18,9 @@ export const comuni = chiaro => ({ uT: { value: 0 }, uGlitch: { value: 0 }, uSeg
 
 const CASO = 'float caso(float n){ return fract(sin(n * 127.1) * 43758.5453); } float caso2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }'
 const VERT = `
-uniform float uT, uGlitch; uniform mat4 uLocale; uniform vec3 uMezzo; varying vec3 vN, vV, vL, vC, vNl; varying vec2 vUvM; ${CASO}
+uniform float uT, uGlitch; uniform mat4 uLocale; uniform vec3 uMezzo; varying vec3 vN, vV, vL, vC, vNl, vMondo; varying vec2 vUvM; ${CASO}
 void main(){
-  vec4 w = modelMatrix * vec4(position, 1.); vec4 mv = viewMatrix * w;
+  vec4 w = modelMatrix * vec4(position, 1.); vMondo = w.xyz; vec4 mv = viewMatrix * w;
   mv.x += uGlitch * (caso(floor(w.y * 11.) + floor(uT * 24.)) - .5) * .55;
   vN = normalize(normalMatrix * normal); vNl = normalize(mat3(uLocale) * normal); vV = normalize(-mv.xyz);
   vL = (uLocale * vec4(position, 1.)).xyz - uMezzo; vC = vec3(.62); vUvM = vec2(0.);
@@ -33,10 +34,15 @@ void main(){
 }`
 const FRAG = `
 uniform float uT, uLuce, uP, uBase, uAlto, uIpotesi, uMisura, uChiaro, uPx; uniform sampler2D uSegni; varying vec3 vN, vV, vL, vC, vNl; varying vec2 vUvM; ${CASO}
+${TAGLIO_GLSL}
 #ifdef CON_MAPPA
 uniform sampler2D uMappa;
 #endif
+#ifdef CON_COLORE
+uniform vec3 uColore;
+#endif
 void main(){
+  if (viaDalTaglio()) discard;
   float alt = (vL.y - uBase) / uAlto, fronte = mix(-.06, 1.12, uP) + (caso2(floor(vL.xz * 26. / uMisura) + floor(vL.y * 26. / uMisura)) - .5) * .1 * step(uP, .995);
   if (alt > fronte) discard; // il pezzo si materializza dal basso
   vec3 c = vC;
@@ -65,18 +71,21 @@ void main(){
     vec3 cielo = mix(vec3(.03, .05, .16), vec3(.24, .36, .78), lum * luce);
     col = mix(cielo, vec3(.62, .34, .12) * (.4 + lum * luce), uLuce) + mix(vec3(.5, .66, 1.), vec3(1., .8, .45), uLuce) * (quota * .42 + banda * .55) + vec3(.58, .36, 1.) * orlo * .7; a = .78;
   #endif
-  col += nasce * vec3(.8, 1., 1.);
+  #ifdef CON_COLORE
+    col = mix(mix(col, uColore * (dot(col, vec3(.4)) + .16) * 1.4, .85), col, uLuce); a = .86;
+  #endif
+  col += (nasce + orloTaglio() * .3) * vec3(.8, 1., 1.);
   if (uIpotesi > .5) { float tr = smoothstep(.35, .5, abs(fract((vL.x + vL.y + vL.z) * 9. / uMisura) - .5) * 1.4); float f = .3 + .35 * tr + .25 * uLuce; col *= f; a *= f * .8; } // le ipotesi restano un tratteggio
   if (uChiaro > .5) { a = uIpotesi > .5 ? .45 : .93; col = (col * .8 + .02) * a; } // su sfondo chiaro la luce non si somma: serve corpo
   gl_FragColor = vec4(col, a);
 }`
 
-export function materiali(o, { stile, uniformi, unita, locale }) {
+export function materiali(o, { stile, uniformi, unita, locale, colore }) {
   const g = o.geometry, mappa = o.material.map, colori = !!g.attributes.color
   if (!g.attributes.normal) g.computeVertexNormals()
-  const parte = { uLuce: { value: 0 }, uP: { value: 1 }, uBase: { value: 0 }, uAlto: { value: 1 }, uIpotesi: { value: unita.ipotesi ? 1 : 0 }, uLocale: { value: locale }, ...(mappa && { uMappa: { value: mappa } }) }
+  const parte = { uLuce: { value: 0 }, uP: { value: 1 }, uBase: { value: 0 }, uAlto: { value: 1 }, uIpotesi: { value: unita.ipotesi ? 1 : 0 }, uLocale: { value: locale }, ...(mappa && { uMappa: { value: mappa } }), ...(colore && { uColore: { value: new THREE.Color().setStyle(colore, THREE.LinearSRGBColorSpace) } }) }
   const m = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms: { ...uniformi, ...parte }, vertexColors: colori, side: THREE.DoubleSide,
-    defines: { STILE: NUMERO[stile], ...(mappa && { CON_MAPPA: '' }) }, transparent: true, depthWrite: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+    defines: { STILE: NUMERO[stile], ...(mappa && { CON_MAPPA: '' }), ...(colore && { CON_COLORE: '' }) }, transparent: true, depthWrite: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
     blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor })
   // prima solo la profondità: si vede la superficie davanti, non un groviglio di facce sovrapposte
   const fondo = m.clone(); fondo.uniforms = m.uniforms; fondo.colorWrite = false; fondo.blending = THREE.NoBlending; fondo.transparent = true

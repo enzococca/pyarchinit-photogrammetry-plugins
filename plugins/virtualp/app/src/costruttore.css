@@ -49,3 +49,9 @@
 #pannello details { border-top: 1px solid var(--riga); padding: 10px 0 } #pannello summary { cursor: pointer; font-weight: 600 } #pannello details[open] { display: grid; gap: 10px } #pannello hr { border: 0; border-top: 1px solid var(--riga); width: 100% }
 .costruttore #avviso { color: #f3ede1; top: 72px; line-height: 1.4 }
 @media (max-width: 1050px) { .costruttore { grid-template-columns: 170px 1fr 270px } }
+.allegato { display: grid; grid-template-columns: 64px 1fr auto; gap: 8px; align-items: end; margin: 8px 0 } .allegato :is(img, video) { width: 64px; height: 64px; object-fit: cover; border-radius: 4px }
+.allegato > b { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 4px; background: #f6f1e6; color: #8f2f16 } .allegato .largo { grid-column: 1 / -1 }
+.sfoglia { width: min(1180px, 94vw); height: 92vh; margin: auto; padding: 0; border: 0; border-radius: 8px; color: inherit } .sfoglia[open] { display: grid; grid-template-columns: 1fr 340px } .sfoglia::backdrop { background: rgb(11 20 24 / .6) }
+.pagina-pdf { overflow: auto; background: #ddd6c8; padding: 20px 20px 20px 48px } .pagina-pdf .foglio-pdf { position: relative; overflow: visible } .pagina-pdf .foglio-pdf.scelta { overflow: hidden } .pagina-pdf canvas { height: auto } .pagina-pdf .capoverso { cursor: pointer }
+.sfoglia .lato { display: flex; flex-direction: column; gap: 12px; padding: 20px; overflow: auto } .segno { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: end; margin-bottom: 8px } .pagine { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .9rem }
+.sfoglia label { display: grid; gap: 4px; font-size: .9rem } .sfoglia input { width: 100%; min-height: 40px; padding: 0 10px; font: inherit; color: inherit; background: #fff; border: 1px solid #cfc6b4; border-radius: 6px } .pagine button { white-space: nowrap }

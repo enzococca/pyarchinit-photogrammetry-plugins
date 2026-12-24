@@ -9,7 +9,6 @@ from the data of the project.
 """
 from __future__ import annotations
 
-import json
 import shutil
 import webbrowser
 from pathlib import Path
@@ -20,8 +19,7 @@ from .texts import t
 
 __version__ = "0.1.0"
 WEB = Path(__file__).parent / "web"  # the application built from app/ (app/build.sh)
-EXAMPLE = Path(__file__).parent / "example"  # an invented tower: model and em.json
-EXAMPLE_MODEL = "modelli/torre-esempio"
+EXAMPLE = Path(__file__).parent / "example"  # an invented tower: a presentation with model, plan and attachments
 
 
 def no_units() -> str:
@@ -87,9 +85,9 @@ class VirtualPPlugin(Plugin):
         pa, sito = getattr(window, "pa", None), str((getattr(doc, "meta", None) or {}).get("sito") or "") or None
 
         def work(progress):
-            progress(0.1, t("preparo la presentazione", "preparing the presentation"))
+            progress(0.0, t("preparo la presentazione", "preparing the presentation"))
             try:
-                return generate(chunk, root, title, pa, sito)
+                return generate(chunk, root, title, pa, sito, progress)
             except NothingToShow:
                 return None
 
@@ -106,13 +104,8 @@ class VirtualPPlugin(Plugin):
 
     def open_example(self) -> None:
         root = self.context.data_dir / "esempio"
-        folder = root / "esempio"
-        if not (folder / "presentazione.json").is_file():  # kept as it is, with what was done on it
-            shutil.copytree(EXAMPLE, folder / EXAMPLE_MODEL, dirs_exist_ok=True)
-            title = t("Torre di esempio (inventata)", "Example tower (invented)")
-            scene = {"tipo": "modello", "titolo": title, "progetto": EXAMPLE_MODEL, "posto": "sinistra", "schede": {}}
-            (folder / "presentazione.json").write_text(
-                json.dumps({"titolo": title, "scene": [scene]}, indent=1, ensure_ascii=False), encoding="utf-8")
+        if not (root / "esempio" / "presentazione.json").is_file():  # kept as it is, with what was done on it
+            shutil.copytree(EXAMPLE, root / "esempio", dirs_exist_ok=True)
         self._open(root, "esempio")
 
     def download_voice(self) -> None:

@@ -83,17 +83,7 @@
       "area": "1",
       "unita_tipo": "USM",
       "definizione": "Zoccolo a scarpa",
-      "volume": 97.7,
-      "media": [
-       {
-        "file": "media/usm2-prospetto.jpg",
-        "titolo": "Prospetto dello zoccolo (immagine inventata)"
-       },
-       {
-        "file": "media/usm2-dettaglio.jpg",
-        "titolo": "Dettaglio della muratura (immagine inventata)"
-       }
-      ]
+      "volume": 97.7
      }
     },
     {
@@ -158,13 +148,7 @@
       "area": "1",
       "unita_tipo": "USM",
       "definizione": "Sopraelevazione in laterizio",
-      "volume": 49.9,
-      "media": [
-       {
-        "file": "media/usm7-laterizi.jpg",
-        "titolo": "Cortina in laterizio (immagine inventata)"
-       }
-      ]
+      "volume": 49.9
      }
     },
     {
@@ -217,6 +201,19 @@
       "unita_tipo": "US",
       "definizione": "Strato di crollo",
       "volume": null
+     }
+    },
+    {
+     "id": "us-11",
+     "node_type": "US",
+     "name": "1.US11",
+     "description": "Battuto di calce e scaglie di laterizio su riporto di terra: il piano di calpestio del piano terra.",
+     "data": {
+      "us": "11",
+      "area": "1",
+      "unita_tipo": "US",
+      "definizione": "Pavimento in battuto",
+      "volume": 21.3
      }
     }
    ],
@@ -294,6 +291,12 @@
      "target": "epoch_3_1"
     },
     {
+     "id": "us-11-has_first_epoch-epoch_1_1",
+     "edge_type": "has_first_epoch",
+     "source": "us-11",
+     "target": "epoch_1_1"
+    },
+    {
      "id": "us-1-overlies-us-10",
      "edge_type": "overlies",
      "source": "us-1",
@@ -360,10 +363,22 @@
      "target": "us-10"
     },
     {
+     "id": "us-11-overlies-us-10",
+     "edge_type": "overlies",
+     "source": "us-11",
+     "target": "us-10"
+    },
+    {
      "id": "us-9-abuts-us-2",
      "edge_type": "abuts",
      "source": "us-9",
      "target": "us-2"
+    },
+    {
+     "id": "us-11-abuts-us-1",
+     "edge_type": "abuts",
+     "source": "us-11",
+     "target": "us-1"
     }
    ]
   }
