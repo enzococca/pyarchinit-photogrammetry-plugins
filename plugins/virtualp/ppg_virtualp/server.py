@@ -1,0 +1,296 @@
+"""The server of the application, on this computer only: the built pages, and the presentations kept as folders
+``<presentations>/<id>/`` (presentazione.json, immagini/, modelli/). Routes, checks and messages are those of
+``server/archivio.mjs`` of VirtualP."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import unicodedata
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+WEB = Path(__file__).parent / "web"
+TYPES = {".json": "application/json", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+         ".webp": "image/webp", ".gif": "image/gif", ".glb": "model/gltf-binary"}  # what a presentation may hold
+PAGE_TYPES = {**TYPES, ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript",
+              ".css": "text/css", ".wasm": "application/wasm", ".svg": "image/svg+xml",
+              ".task": "application/octet-stream", ".tflite": "application/octet-stream", ".gz": "application/gzip"}
+MAX_UPLOAD = 1024 ** 3
+MAX_JSON = 20_000_000
+LOCAL_HOST = re.compile(r"^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
+ROUTE = re.compile(r"^/(api/presentazioni|presentazioni|api/pdf)(?:/([^/]+))?(?:/(.*))?$")
+
+
+class Refused(Exception):
+    def __init__(self, status: int, text: str):
+        super().__init__(text)
+        self.status = status
+
+
+def id_from_title(title: str, used=()) -> str:
+    plain = unicodedata.normalize("NFD", title).encode("ascii", "ignore").decode().lower()
+    base = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:50] or "presentazione"
+    name, n = base, 2
+    while name in used:
+        name, n = f"{base}-{n}", n + 1
+    return name
+
+
+class Archive:
+    def __init__(self, root: Path):
+        self.root = Path(root).resolve()
+
+    def folder(self, pid: str) -> Path:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", pid):
+            raise Refused(400, "Nome di presentazione non valido")
+        return self.root / pid
+
+    def file(self, pid: str, path: str) -> Path:
+        """A file of a presentation: never outside its folder, and only of the types it may hold."""
+        base, pieces = self.folder(pid), path.split("/")
+        if any(not p or p.startswith(".") or re.search(r"[\\\0]", p) for p in pieces) \
+                or Path(path).suffix.lower() not in TYPES:
+            raise Refused(400, "File non ammesso")
+        return base.joinpath(*pieces)
+
+    def ids(self) -> list[str]:
+        self.root.mkdir(parents=True, exist_ok=True)
+        return [d.name for d in self.root.iterdir() if d.is_dir() and re.match(r"[a-z0-9]", d.name)]
+
+    def read(self, pid: str) -> dict:
+        try:
+            return json.loads((self.folder(pid) / "presentazione.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise Refused(404, "Presentazione non trovata") from None
+        except ValueError:
+            raise Refused(500, "Il file della presentazione è rovinato") from None
+
+    def write(self, pid: str, data) -> None:
+        if not isinstance(data, dict) or not isinstance(data.get("titolo"), str) or not isinstance(data.get("scene"), list):
+            raise Refused(400, "Presentazione non valida")
+        folder = self.folder(pid)
+        if not folder.is_dir():
+            raise Refused(404, "Presentazione non trovata")
+        new = folder / f"presentazione.json.{os.getpid()}-{threading.get_ident()}"
+        new.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+        new.replace(folder / "presentazione.json")  # all or nothing
+
+    def listed(self) -> list[dict]:
+        out = []
+        for pid in self.ids():
+            try:
+                data = self.read(pid)
+                changed = (self.folder(pid) / "presentazione.json").stat().st_mtime * 1000
+                out.append({"id": pid, "titolo": data["titolo"], "scene": len(data["scene"]), "modificata": changed})
+            except (Refused, OSError, KeyError, TypeError):
+                continue  # a broken folder does not hide the others
+        return sorted(out, key=lambda v: -v["modificata"])
+
+    def create(self, title) -> str:
+        name = str(title or "").strip() or "Nuova presentazione"
+        pid = id_from_title(name, self.ids())
+        self.folder(pid).mkdir()
+        self.write(pid, {"titolo": name, "scene": []})
+        return pid
+
+    def duplicate(self, pid: str) -> str:
+        data = self.read(pid)
+        title = f"{data['titolo']} (copia)"
+        new = id_from_title(title, self.ids())
+        shutil.copytree(self.folder(pid), self.folder(new))
+        self.write(new, {**data, "titolo": title})
+        return new
+
+    def trash(self, pid: str) -> None:
+        """Nothing is deleted: the folder goes into ``.cestino``."""
+        self.read(pid)
+        bin_ = self.root / ".cestino"
+        bin_.mkdir(exist_ok=True)
+        self.folder(pid).rename(bin_ / f"{pid}-{int(time.time() * 1000)}")
+
+
+def pptx_to_pdf(data: bytes) -> bytes:
+    """PowerPoint to PDF with LibreOffice, in a temporary folder."""
+    with tempfile.TemporaryDirectory(prefix="virtualp-") as tmp:
+        deck = Path(tmp) / "slide.pptx"
+        deck.write_bytes(data)
+        for program in ("soffice", "/Applications/LibreOffice.app/Contents/MacOS/soffice", "libreoffice"):
+            try:
+                subprocess.run([program, f"-env:UserInstallation={(Path(tmp) / 'profilo').as_uri()}", "--headless",
+                                "--convert-to", "pdf", "--outdir", tmp, str(deck)],
+                               check=True, capture_output=True, timeout=180, close_fds=False)
+            except FileNotFoundError:
+                continue
+            except (subprocess.SubprocessError, OSError):
+                raise Refused(422, "La conversione non è riuscita. Esporta la presentazione in PDF da PowerPoint "
+                                   "e importa quello.") from None
+            pdf = Path(tmp) / "slide.pdf"
+            if not pdf.is_file():
+                raise Refused(422, "LibreOffice non riesce ad aprire questo file. Prova a esportarlo in PDF da PowerPoint.")
+            return pdf.read_bytes()
+    raise Refused(501, "Per i file PowerPoint serve LibreOffice. In alternativa esporta in PDF e importa quello.")
+
+
+class _Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self._handle()
+
+    do_HEAD = do_POST = do_PUT = do_DELETE = do_GET
+
+    def _send(self, status: int, body: bytes, kind: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, value, status: int = 200) -> None:
+        self._send(status, json.dumps(value, ensure_ascii=False).encode(), "application/json")
+
+    def _file(self, path: Path) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", PAGE_TYPES.get(path.suffix.lower(), "application/octet-stream"))
+        self.send_header("Content-Length", str(path.stat().st_size))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command != "HEAD":
+            with path.open("rb") as f:
+                shutil.copyfileobj(f, self.wfile)
+
+    def _length(self, most: int) -> int:
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise Refused(400, "Dati non leggibili") from None
+        if n < 0 or n > most:
+            raise Refused(413, "File troppo grande")
+        return n
+
+    def _body(self) -> dict:
+        try:
+            data = json.loads(self.rfile.read(self._length(MAX_JSON)).decode("utf-8") or "{}")
+        except ValueError:
+            raise Refused(400, "Dati non leggibili") from None
+        return data
+
+    def _handle(self):
+        try:
+            # only from this computer, and changes only from the application's pages (other sites cannot send the header)
+            if not LOCAL_HOST.match(self.headers.get("Host") or ""):
+                raise Refused(403, "Accesso non consentito")
+            read = self.command in ("GET", "HEAD")
+            if not read and self.headers.get("X-VirtualP") != "1":
+                raise Refused(403, "Accesso non consentito")
+            path = urlsplit(self.path).path
+            m = ROUTE.match(path)
+            if m is None:
+                return self._static(path, read)
+            what, pid, rest = m[1], unquote(m[2] or ""), unquote(m[3] or "")
+            archive = self.server.archive
+            if what == "presentazioni":
+                if not read or not pid or not rest:
+                    raise Refused(404, "Non trovato")
+                f = archive.file(pid, rest)
+                if not f.is_file():
+                    raise Refused(404, f"File non trovato: {rest}")
+                return self._file(f)
+            if what == "api/pdf":
+                if self.command != "POST":
+                    raise Refused(405, "Metodo non ammesso")
+                return self._send(200, pptx_to_pdf(self.rfile.read(self._length(MAX_UPLOAD))), "application/pdf")
+            kind = (self.command, bool(pid), "" if not rest else "duplica" if rest == "duplica" else "file")
+            if kind == ("GET", False, ""):
+                return self._json(archive.listed())
+            if kind == ("POST", False, ""):
+                return self._json({"id": archive.create(self._body().get("titolo"))}, 201)
+            if kind == ("GET", True, ""):
+                return self._json(archive.read(pid))
+            if kind == ("PUT", True, ""):
+                archive.write(pid, self._body())
+                return self._json({"ok": True})
+            if kind == ("DELETE", True, ""):
+                archive.trash(pid)
+                return self._json({"ok": True})
+            if kind == ("POST", True, "duplica"):
+                return self._json({"id": archive.duplicate(pid)}, 201)
+            if kind == ("PUT", True, "file"):
+                return self._upload(pid, rest)
+            raise Refused(405, "Metodo non ammesso")
+        except Refused as exc:
+            self._json({"errore": str(exc)}, exc.status)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except OSError:
+            self._json({"errore": "Errore nel salvataggio su disco"}, 500)
+
+    def _upload(self, pid: str, rest: str) -> None:
+        archive = self.server.archive
+        archive.read(pid)
+        if not re.match(r"(immagini|modelli)/", rest):
+            raise Refused(400, "File non ammesso")
+        left = self._length(MAX_UPLOAD)
+        f = archive.file(pid, rest)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        partial = f.with_name(f.name + ".parziale")
+        try:
+            with partial.open("wb") as out:
+                while left:
+                    block = self.rfile.read(min(left, 1 << 20))
+                    if not block:
+                        raise Refused(400, "Invio interrotto")
+                    out.write(block)
+                    left -= len(block)
+            partial.replace(f)
+        finally:
+            partial.unlink(missing_ok=True)
+        self._json({"ok": True}, 201)
+
+    def _static(self, path: str, read: bool) -> None:
+        if not read:
+            raise Refused(404, "Non trovato")
+        rel = unquote(path).lstrip("/") or "index.html"
+        pieces = rel.split("/")
+        if any(not p or p.startswith(".") or re.search(r"[\\\0:]", p) for p in pieces):
+            raise Refused(404, "Non trovato")
+        for root in (self.server.extra if pieces[0] == "models" else None, self.server.web):
+            if root is not None and root.joinpath(*pieces).is_file():
+                return self._file(root.joinpath(*pieces))
+        raise Refused(404, "Non trovato")
+
+
+class Server:
+    def __init__(self, httpd: ThreadingHTTPServer):
+        self._httpd = httpd
+        self.url = f"http://127.0.0.1:{httpd.server_address[1]}"
+        self.presentations: Path = httpd.archive.root
+        self._thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+
+
+def serve(presentations: Path, web: Path = WEB, extra: Path | None = None, port: int = 0) -> Server:
+    """The application on 127.0.0.1 (``port`` 0: a free one), in a thread of its own."""
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
+    httpd.daemon_threads = True
+    httpd.archive = Archive(presentations)
+    httpd.web, httpd.extra = Path(web), None if extra is None else Path(extra)
+    return Server(httpd)
