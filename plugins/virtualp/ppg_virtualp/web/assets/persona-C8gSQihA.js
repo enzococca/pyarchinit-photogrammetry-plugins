@@ -1,0 +1,18 @@
+import{i,n}from"./vision_bundle-Dk1N25T8.js";var t=`#version 300 es
+in vec2 p; out vec2 uv; uniform vec2 k; void main(){ uv = vec2(-p.x, -p.y) * k * .5 + .5; gl_Position = vec4(p, 0., 1.); }`,r=`#version 300 es
+precision highp float; in vec2 uv; out vec4 o; uniform sampler2D video, maschera; uniform float t, olo, righe; uniform vec3 tinta;
+float h(float n){ return fract(sin(n * 91.7) * 4375.5); }
+void main(){
+  vec2 q = uv;
+  if (olo > .5) { float g = step(.985, h(floor(t * 9.))); q.x += g * (h(floor(uv.y * 40.) + floor(t * 30.)) - .5) * .05; }
+  float m = 0.; vec2 e = 1. / vec2(textureSize(maschera, 0)); // bordo morbido
+  for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) m += texture(maschera, q + vec2(i, j) * e * .8).r / 9.;
+  float a = smoothstep(.6, .9, m);
+  vec3 c = texture(video, q).rgb;
+  if (olo > .5) {
+    float l = dot(c, vec3(.3, .59, .11)), bordo = smoothstep(.6, .8, m) * (1. - smoothstep(.85, .99, m));
+    float s = .78 + .22 * sin(gl_FragCoord.y * righe - t * 7.), f = .95 + .05 * sin(t * 41.) * sin(t * 13.);
+    c = (tinta * (.12 + 1.15 * pow(l, .85)) + vec3(.5) * pow(l, 3.) + tinta * bordo * .9) * s * f; a *= .9;
+  }
+  o = vec4(c * a, a);
+}`;async function e(e,a,{ologramma:o,tinta:s}){let c=await i.forVisionTasks(new URL(`wasm`,document.baseURI).href),l=i=>({baseOptions:{modelAssetPath:new URL(`models/persona.tflite`,document.baseURI).href,delegate:i},runningMode:`VIDEO`,outputConfidenceMasks:!0,outputCategoryMask:!1}),u=await n.createFromOptions(c,l(`GPU`)).catch(()=>n.createFromOptions(c,l(`CPU`))),d=a.getContext(`webgl2`,{premultipliedAlpha:!0,antialias:!1});if(!d)throw Error(`WebGL2 non disponibile`);let f=d.createProgram();for(let[i,n]of[[d.VERTEX_SHADER,t],[d.FRAGMENT_SHADER,r]]){let t=d.createShader(i);if(d.shaderSource(t,n),d.compileShader(t),!d.getShaderParameter(t,d.COMPILE_STATUS))throw Error(d.getShaderInfoLog(t));d.attachShader(f,t)}d.linkProgram(f),d.useProgram(f),d.bindBuffer(d.ARRAY_BUFFER,d.createBuffer()),d.bufferData(d.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),d.STATIC_DRAW);let p=d.getAttribLocation(f,`p`);d.enableVertexAttribArray(p),d.vertexAttribPointer(p,2,d.FLOAT,!1,0,0);let m=i=>d.getUniformLocation(f,i),[h,g]=[0,1].map(i=>{let n=d.createTexture();d.activeTexture(d.TEXTURE0+i),d.bindTexture(d.TEXTURE_2D,n);for(let[i,n]of[[d.TEXTURE_MIN_FILTER,d.LINEAR],[d.TEXTURE_MAG_FILTER,d.LINEAR],[d.TEXTURE_WRAP_S,d.CLAMP_TO_EDGE],[d.TEXTURE_WRAP_T,d.CLAMP_TO_EDGE]])d.texParameteri(d.TEXTURE_2D,i,n);return n});d.uniform1i(m(`video`),0),d.uniform1i(m(`maschera`),1),d.uniform1f(m(`olo`),+!!o),d.uniform3fv(m(`tinta`),s),d.pixelStorei(d.UNPACK_ALIGNMENT,1);let _=-1,v=null,y;return i=>{if(e.readyState<2||e.currentTime===_)return;_=e.currentTime;let n=u.segmentForVideo(e,i),t=n.confidenceMasks[0],r=t.getAsFloat32Array();v?.length!==r.length&&(v=Float32Array.from(r),y=new Uint8Array(r.length));for(let i=0;i<r.length;i++)v[i]+=(r[i]-v[i])*.65,y[i]=v[i]*255;d.activeTexture(d.TEXTURE1),d.bindTexture(d.TEXTURE_2D,g),d.texImage2D(d.TEXTURE_2D,0,d.R8,t.width,t.height,0,d.RED,d.UNSIGNED_BYTE,y),n.close(),d.activeTexture(d.TEXTURE0),d.bindTexture(d.TEXTURE_2D,h),d.texImage2D(d.TEXTURE_2D,0,d.RGB,d.RGB,d.UNSIGNED_BYTE,e);let o=innerWidth,s=innerHeight,c=Math.min(devicePixelRatio,2);(a.width!==Math.round(o*c)||a.height!==Math.round(s*c))&&(a.width=Math.round(o*c),a.height=Math.round(s*c));let l=Math.max(o/e.videoWidth,s/e.videoHeight);d.uniform2f(m(`k`),o/(e.videoWidth*l),s/(e.videoHeight*l)),d.uniform1f(m(`t`),i/1e3%1e3),d.uniform1f(m(`righe`),2.1/c),d.viewport(0,0,a.width,a.height),d.clearColor(0,0,0,0),d.clear(d.COLOR_BUFFER_BIT),d.drawArrays(d.TRIANGLES,0,3)}}export{e as ritaglia};

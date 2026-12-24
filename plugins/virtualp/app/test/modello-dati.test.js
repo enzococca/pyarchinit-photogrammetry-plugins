@@ -1,0 +1,37 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { leggiEm, ordineCostruzione, smonta, unitaDellaScena } from '../src/modello-dati.js'
+
+const dir = new URL('../../ppg_virtualp/example/', import.meta.url)
+const em = leggiEm(JSON.parse(readFileSync(new URL('em.json', dir))))
+const us = s => em.unita.find(u => u.sigla === s)
+
+test('la torre: 12 unità, ognuna con fase e proxy', () => {
+  assert.equal(em.unita.length, 12)
+  for (const u of em.unita) { assert.ok(u.fase, u.nome); assert.ok(existsSync(new URL(`EM/proxies/${u.nome}.glb`, dir)), u.nome) }
+})
+test('i rapporti si leggono dai due lati', () => {
+  assert.deepEqual(us('USM 1').rapporti, { Copre: ['US 10'], 'Coperto da': ['USM 2'] })
+  assert.deepEqual(us('US 9').rapporti['Si appoggia a'], ['USM 2'])
+})
+test('solo le USVs sono ipotesi', () => assert.deepEqual(em.unita.filter(u => u.ipotesi).map(u => u.sigla), ['USVs 101', 'USVs 102']))
+test('em.json con un grafo solo (formato precedente)', () => {
+  assert.equal(leggiEm({ graph: { name: 'x', nodes: [{ id: 'a', node_type: 'US', name: 'US1' }], edges: [] } }).unita[0].nome, 'US1')
+})
+test('smontando, chi sta sopra resta sopra e chi è di lato va in fuori', () => {
+  const s = smonta([{ id: 'a', centro: [0, 0, 0] }, { id: 'b', centro: [0, 5, 0] }, { id: 'c', centro: [0, 10, 0] }, { id: 'l', centro: [6, 1, 0] }])
+  assert.ok(s.get('a')[1] < s.get('l')[1] && s.get('l')[1] < s.get('b')[1] && s.get('b')[1] < s.get('c')[1])
+  assert.ok(s.get('l')[0] > 1 && s.get('b')[0] === 0)
+})
+test('si costruisce per fasi, dal basso, con le ipotesi in fondo alla fase', () => {
+  const p = (id, inizio, base, ipotesi = false) => ({ id, base, unita: { fase: { inizio }, ipotesi } })
+  assert.deepEqual(ordineCostruzione([p('crollo', 1600, 0), p('tetto', 1320, 8, true), p('alto', 1320, 9), p('base', 1180, 0), p('muro', 1180, 3)]).map(x => x.id),
+    ['base', 'muro', 'alto', 'tetto', 'crollo'])
+})
+test('scena: solo le parti presenti, coi testi riscritti; i proxy senza em.json valgono da soli', () => {
+  const doc = JSON.parse(readFileSync(new URL('em.json', dir)))
+  const u = unitaDellaScena(doc, { parti: ['1.USM2', 'colonna'], schede: { '1.USM2': { definizione: 'Mia', descrizione: '' } } }).unita
+  assert.deepEqual(u.map(x => [x.sigla, x.definizione]), [['USM 2', 'Mia'], ['colonna', '']]); assert.match(u[0].descrizione, /scarpa/)
+  assert.equal(unitaDellaScena(null, { parti: ['tetto'] }).unita[0].nome, 'tetto')
+})

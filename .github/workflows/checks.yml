@@ -55,6 +55,19 @@ jobs:
       - name: Index, wheels, plugins started by the program
         run: python scripts/check_index.py --load
 
+  virtualp-web:
+    name: web application of virtualp
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build and tests
+        run: cd plugins/virtualp/app && ./build.sh && npm test
+      - name: The committed application is the one built from the sources
+        run: git status --porcelain plugins/virtualp/ppg_virtualp/web | tee /dev/stderr | wc -l | grep -qx 0
+
   plugins:
     name: tests of ${{ matrix.plugin }}
     runs-on: ubuntu-24.04
@@ -64,7 +77,7 @@ jobs:
       matrix:
         plugin: [plugins/anomalies, plugins/architecture, plugins/blender-em, plugins/conservation, plugins/corona, plugins/flightplan, plugins/geoarchaeology, plugins/geophysics, plugins/giornale-scavo, plugins/gis-archive, plugins/masonry, plugins/mesh-tools, plugins/photocad,
                  plugins/powerlines, plugins/roboflow, plugins/samgeo, plugins/geoai, plugins/landscape, plugins/sentinel2, plugins/shipwreck, plugins/spirula,
-                 plugins/terrain, plugins/terrio, plugins/underwater, template]
+                 plugins/terrain, plugins/terrio, plugins/underwater, plugins/virtualp, template]
     services:
       postgis:
         image: postgis/postgis:17-3.5

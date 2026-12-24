@@ -1,0 +1,355 @@
+{
+ "header": {
+  "format": "em.json"
+ },
+ "active_graph_id": "torre-esempio",
+ "graphs": {
+  "torre-esempio": {
+   "graph_id": "torre-esempio",
+   "name": "Torre di esempio (dati inventati)",
+   "nodes": [
+    {
+     "id": "epoch_1_1",
+     "node_type": "EpochNode",
+     "name": "Fase 1 - Impianto",
+     "description": "",
+     "data": {
+      "start_time": 1180,
+      "end_time": 1250,
+      "color": "#d9a35f",
+      "periodo": "1",
+      "fase": "1"
+     }
+    },
+    {
+     "id": "epoch_2_1",
+     "node_type": "EpochNode",
+     "name": "Fase 2 - Sopraelevazione",
+     "description": "",
+     "data": {
+      "start_time": 1320,
+      "end_time": 1380,
+      "color": "#cf6f4c",
+      "periodo": "2",
+      "fase": "1"
+     }
+    },
+    {
+     "id": "epoch_3_1",
+     "node_type": "EpochNode",
+     "name": "Fase 3 - Abbandono e crollo",
+     "description": "",
+     "data": {
+      "start_time": 1600,
+      "end_time": 1750,
+      "color": "#8f9b6a",
+      "periodo": "3",
+      "fase": "1"
+     }
+    },
+    {
+     "id": "us-10",
+     "node_type": "US",
+     "name": "1.US10",
+     "description": "Livello naturale di argilla compatta, spianato prima della costruzione.",
+     "data": {
+      "us": "10",
+      "area": "1",
+      "unita_tipo": "US",
+      "definizione": "Banco argilloso",
+      "volume": null
+     }
+    },
+    {
+     "id": "us-1",
+     "node_type": "US",
+     "name": "1.USM1",
+     "description": "Fondazione in ciottoli e scaglie legati con malta di calce, gettata contro terra.",
+     "data": {
+      "us": "1",
+      "area": "1",
+      "unita_tipo": "USM",
+      "definizione": "Fondazione a sacco",
+      "volume": 71.7
+     }
+    },
+    {
+     "id": "us-2",
+     "node_type": "US",
+     "name": "1.USM2",
+     "description": "Basamento a scarpa in grandi conci squadrati, con porta ad arco sul lato principale.",
+     "data": {
+      "us": "2",
+      "area": "1",
+      "unita_tipo": "USM",
+      "definizione": "Zoccolo a scarpa",
+      "volume": 97.7
+     }
+    },
+    {
+     "id": "us-3",
+     "node_type": "US",
+     "name": "1.USM3",
+     "description": "Paramento in conci di calcare su corsi regolari; feritoie strombate su tre lati.",
+     "data": {
+      "us": "3",
+      "area": "1",
+      "unita_tipo": "USM",
+      "definizione": "Muratura del primo piano",
+      "volume": 79.7
+     }
+    },
+    {
+     "id": "us-4",
+     "node_type": "US",
+     "name": "1.US4",
+     "description": "Travi e tavolato in legno di quercia, con botola per la scala a pioli.",
+     "data": {
+      "us": "4",
+      "area": "1",
+      "unita_tipo": "US",
+      "definizione": "Solaio ligneo del primo piano",
+      "volume": 2.6
+     }
+    },
+    {
+     "id": "us-5",
+     "node_type": "US",
+     "name": "1.USM5",
+     "description": "Prosegue il paramento sottostante; fori da ponte allineati e una finestra per lato.",
+     "data": {
+      "us": "5",
+      "area": "1",
+      "unita_tipo": "USM",
+      "definizione": "Muratura del secondo piano",
+      "volume": 65.4
+     }
+    },
+    {
+     "id": "us-6",
+     "node_type": "US",
+     "name": "1.US6",
+     "description": "Solaio analogo a US 4, poggiato sulla risega interna del muro.",
+     "data": {
+      "us": "6",
+      "area": "1",
+      "unita_tipo": "US",
+      "definizione": "Solaio ligneo del secondo piano",
+      "volume": 2.7
+     }
+    },
+    {
+     "id": "us-7",
+     "node_type": "US",
+     "name": "1.USM7",
+     "description": "Muratura in mattoni che sopraeleva la torre; coppie di finestre ad arco su ogni lato.",
+     "data": {
+      "us": "7",
+      "area": "1",
+      "unita_tipo": "USM",
+      "definizione": "Sopraelevazione in laterizio",
+      "volume": 49.9
+     }
+    },
+    {
+     "id": "us-8",
+     "node_type": "US",
+     "name": "1.US8",
+     "description": "Tavolato in castagno su travi, pertinente alla sopraelevazione.",
+     "data": {
+      "us": "8",
+      "area": "1",
+      "unita_tipo": "US",
+      "definizione": "Solaio della cella superiore",
+      "volume": 2.8
+     }
+    },
+    {
+     "id": "us-101",
+     "node_type": "USVs",
+     "name": "1.USVs101",
+     "description": "Ricostruzione ipotetica del coronamento, proposta per confronto con torri coeve.",
+     "data": {
+      "us": "101",
+      "area": "1",
+      "unita_tipo": "USVs",
+      "definizione": "Coronamento merlato (ipotesi)",
+      "volume": null
+     }
+    },
+    {
+     "id": "us-102",
+     "node_type": "USVs",
+     "name": "1.USVs102",
+     "description": "Copertura ipotetica a quattro falde in coppi, arretrata rispetto ai merli.",
+     "data": {
+      "us": "102",
+      "area": "1",
+      "unita_tipo": "USVs",
+      "definizione": "Copertura a padiglione (ipotesi)",
+      "volume": null
+     }
+    },
+    {
+     "id": "us-9",
+     "node_type": "US",
+     "name": "1.US9",
+     "description": "Accumulo di conci e laterizi ai piedi della torre, dal disfacimento della parte alta.",
+     "data": {
+      "us": "9",
+      "area": "1",
+      "unita_tipo": "US",
+      "definizione": "Strato di crollo",
+      "volume": null
+     }
+    }
+   ],
+   "edges": [
+    {
+     "id": "us-10-has_first_epoch-epoch_1_1",
+     "edge_type": "has_first_epoch",
+     "source": "us-10",
+     "target": "epoch_1_1"
+    },
+    {
+     "id": "us-1-has_first_epoch-epoch_1_1",
+     "edge_type": "has_first_epoch",
+     "source": "us-1",
+     "target": "epoch_1_1"
+    },
+    {
+     "id": "us-2-has_first_epoch-epoch_1_1",
+     "edge_type": "has_first_epoch",
+     "source": "us-2",
+     "target": "epoch_1_1"
+    },
+    {
+     "id": "us-3-has_first_epoch-epoch_1_1",
+     "edge_type": "has_first_epoch",
+     "source": "us-3",
+     "target": "epoch_1_1"
+    },
+    {
+     "id": "us-4-has_first_epoch-epoch_1_1",
+     "edge_type": "has_first_epoch",
+     "source": "us-4",
+     "target": "epoch_1_1"
+    },
+    {
+     "id": "us-5-has_first_epoch-epoch_1_1",
+     "edge_type": "has_first_epoch",
+     "source": "us-5",
+     "target": "epoch_1_1"
+    },
+    {
+     "id": "us-6-has_first_epoch-epoch_1_1",
+     "edge_type": "has_first_epoch",
+     "source": "us-6",
+     "target": "epoch_1_1"
+    },
+    {
+     "id": "us-7-has_first_epoch-epoch_2_1",
+     "edge_type": "has_first_epoch",
+     "source": "us-7",
+     "target": "epoch_2_1"
+    },
+    {
+     "id": "us-8-has_first_epoch-epoch_2_1",
+     "edge_type": "has_first_epoch",
+     "source": "us-8",
+     "target": "epoch_2_1"
+    },
+    {
+     "id": "us-101-has_first_epoch-epoch_2_1",
+     "edge_type": "has_first_epoch",
+     "source": "us-101",
+     "target": "epoch_2_1"
+    },
+    {
+     "id": "us-102-has_first_epoch-epoch_2_1",
+     "edge_type": "has_first_epoch",
+     "source": "us-102",
+     "target": "epoch_2_1"
+    },
+    {
+     "id": "us-9-has_first_epoch-epoch_3_1",
+     "edge_type": "has_first_epoch",
+     "source": "us-9",
+     "target": "epoch_3_1"
+    },
+    {
+     "id": "us-1-overlies-us-10",
+     "edge_type": "overlies",
+     "source": "us-1",
+     "target": "us-10"
+    },
+    {
+     "id": "us-2-overlies-us-1",
+     "edge_type": "overlies",
+     "source": "us-2",
+     "target": "us-1"
+    },
+    {
+     "id": "us-3-overlies-us-2",
+     "edge_type": "overlies",
+     "source": "us-3",
+     "target": "us-2"
+    },
+    {
+     "id": "us-4-overlies-us-2",
+     "edge_type": "overlies",
+     "source": "us-4",
+     "target": "us-2"
+    },
+    {
+     "id": "us-5-overlies-us-3",
+     "edge_type": "overlies",
+     "source": "us-5",
+     "target": "us-3"
+    },
+    {
+     "id": "us-6-overlies-us-3",
+     "edge_type": "overlies",
+     "source": "us-6",
+     "target": "us-3"
+    },
+    {
+     "id": "us-7-overlies-us-5",
+     "edge_type": "overlies",
+     "source": "us-7",
+     "target": "us-5"
+    },
+    {
+     "id": "us-8-overlies-us-5",
+     "edge_type": "overlies",
+     "source": "us-8",
+     "target": "us-5"
+    },
+    {
+     "id": "us-101-overlies-us-7",
+     "edge_type": "overlies",
+     "source": "us-101",
+     "target": "us-7"
+    },
+    {
+     "id": "us-102-overlies-us-7",
+     "edge_type": "overlies",
+     "source": "us-102",
+     "target": "us-7"
+    },
+    {
+     "id": "us-9-overlies-us-10",
+     "edge_type": "overlies",
+     "source": "us-9",
+     "target": "us-10"
+    },
+    {
+     "id": "us-9-abuts-us-2",
+     "edge_type": "abuts",
+     "source": "us-9",
+     "target": "us-2"
+    }
+   ]
+  }
+ }
+}
