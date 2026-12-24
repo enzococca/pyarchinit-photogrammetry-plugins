@@ -44,6 +44,8 @@ The application's own interface and voice commands are in Italian.
 **Plans by phase**: add GeoJSON polygons of the units, or an image per phase, in the builder.
 **Photos, videos, PDF**: attach them to a unit in the builder; on the card, hold a finger on the thumbnail (or `M`),
 then play and pause the video, turn the pages of the PDF, pick a paragraph.
+**Read aloud**: «Leggi», `L` or «computer leggi» reads the chosen paragraph, or the page, with an Italian voice installed
+on the computer (the text goes nowhere); «Basta leggere» or «smetti di leggere» stops it.
 
 Mouse: hover points, click pinches, wheel zooms. Keys: `S` take apart, `C` rebuild, `R` reset, `H` hide the
 buttons, `F` full screen, `G` spin, `Esc` back.

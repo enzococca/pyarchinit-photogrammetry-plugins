@@ -3,7 +3,9 @@ what is there today, under the volumes and the reconstructions."""
 from __future__ import annotations
 
 import hashlib
+import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import trimesh
@@ -49,8 +51,13 @@ def survey_glb(chunk, low, high, origin, name: str, progress=None, cache: Path |
         return None
     image, texcoords = None, None
     if pages and pages[0].suffix.lower() != ".obj" and mesh.texcoords is not None:
-        source, texcoords = display_texture(chunk, mesh.texcoords, mesh.texnumber)  # the pages in one image
-        image = cv2.imread(str(source), cv2.IMREAD_COLOR)
+        with tempfile.TemporaryDirectory(prefix="virtualp-") as tmp:
+            # the pages in one image, made here: in the chunk's folder it would replace that of the 3D view
+            aside = Path(tmp) if cache is None else Path(cache)
+            aside.mkdir(parents=True, exist_ok=True)
+            source, texcoords = display_texture(SimpleNamespace(product_path=chunk.product_path, data_dir=aside),
+                                                mesh.texcoords, mesh.texnumber)
+            image = cv2.imread(str(source), cv2.IMREAD_COLOR)
         texcoords = texcoords[inside]
     used, cut = np.unique(faces[inside], return_inverse=True)
     verts, cut = mesh.xyz[used], cut.reshape(-1, 3)

@@ -1,12 +1,13 @@
 // Riconoscimento vocale italiano sul computer (Vosk): l'audio non esce da qui.
-import { CHIAVE, capisci } from './comandi-voce.js'
+import { CHIAVE, capisci, pulita } from './comandi-voce.js'
+import { FERMA, fermaLettura } from './lettura.js'
 
 const NODO = `registerProcessor('orecchio', class extends AudioWorkletProcessor {
   constructor() { super(); this.b = new Float32Array(2048); this.n = 0 }
   process([i]) { const c = i[0]; if (c) for (const v of c) { this.b[this.n++] = v; if (this.n === 2048) { this.port.postMessage(this.b); this.b = new Float32Array(2048); this.n = 0 } } return true }
 })`
 
-export async function ascolta({ modo, esegui, dillo }) {
+export async function ascolta({ modo, esegui, dillo, leggendo = () => false }) {
   const flusso = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
   const { createModel } = await import('vosk-browser')
   const modello = await createModel(new URL('models/voce-it.tar.gz', document.baseURI).href)
@@ -34,6 +35,11 @@ export async function ascolta({ modo, esegui, dillo }) {
 
   const finale = ({ text, result = [] }) => {
     parziale = ''
+    // mentre legge, il microfono sente anche la lettura: valgono solo lo stop e i comandi con la parola chiave
+    if (text && leggendo()) {
+      if (fermaLettura(text)) { esegui(['leggi', false]); return dillo('Smetto di leggere', 1800) }
+      if (!pulita(text).split(' ').includes(CHIAVE)) return
+    }
     const c = text && capisci(text, frasi, modo); if (!c) return
     // sicurezza delle parole del comando: quelle dopo l'ultimo "computer"
     const da = result.map(p => p.word).lastIndexOf(CHIAVE), parole = result.slice(da + 1).filter(p => p.word !== '[unk]')
@@ -46,7 +52,7 @@ export async function ascolta({ modo, esegui, dillo }) {
   return {
     impara(nuove) { // a ogni scena cambiano le frasi possibili
       frasi = nuove; parziale = ''
-      const lista = [CHIAVE, '[unk]', ...[...frasi.keys()].flatMap(f => (modo === 'diretto' ? [f, `${CHIAVE} ${f}`] : [`${CHIAVE} ${f}`]))]
+      const lista = [CHIAVE, '[unk]', ...(frasi.has('smetti di leggere') ? FERMA : []), ...[...frasi.keys()].flatMap(f => (modo === 'diretto' ? [f, `${CHIAVE} ${f}`] : [`${CHIAVE} ${f}`]))]
       const vecchio = orecchio, nuovo = new modello.KaldiRecognizer(audio.sampleRate, JSON.stringify(lista))
       nuovo.setWords(true)
       nuovo.on('result', m => nuovo === orecchio && finale(m.result))

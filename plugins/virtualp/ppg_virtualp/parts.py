@@ -2,6 +2,7 @@
 parts, the lowest point at 0). The textured look when the unit has one, else the volume of its PLY."""
 from __future__ import annotations
 
+import hashlib
 import re
 import unicodedata
 from pathlib import Path
@@ -12,6 +13,7 @@ import trimesh
 from pyarchinit_photogrammetry.core.progress import Cancelled, as_progress
 from pyarchinit_photogrammetry.io import site_reconstructions, site_volumes
 
+from .server import RESERVED
 from .survey import survey_glb
 
 SURVEY = "rilievo"  # the part that is the model of the chunk itself
@@ -21,9 +23,13 @@ FEW_PARTS = 20  # over this many, the textures of the looks are halved: all of t
 def _stem(name: str, used: set[str]) -> str:
     plain = unicodedata.normalize("NFD", name).encode("ascii", "ignore").decode()
     base = re.sub(r"[^A-Za-z0-9._-]+", "_", plain).strip("._-") or "unita"
-    stem, n = base, 2
+    if RESERVED.match(base):
+        base = f"u_{base}"
+    # a name that had to be changed carries its own mark: its file is the same whatever the other units are
+    stem = base if base == name else f"{base}-{hashlib.sha1(name.encode()).hexdigest()[:4]}"
+    first, n = stem, 2
     while stem.lower() in used:  # also on a disk that does not tell capitals apart
-        stem, n = f"{base}-{n}", n + 1
+        stem, n = f"{first}-{n}", n + 1
     used.add(stem.lower())
     return stem
 
@@ -60,9 +66,12 @@ def write_parts(chunk, folder: Path, notes: list[str], progress=None, cache: Pat
         except Exception as exc:  # noqa: BLE001 - a missing or broken file leaves the unit out, never the rest
             notes.append(f"{chunk.label}: {name} ({exc.__class__.__name__}: {exc})")
             continue
-        read.append((_stem(name, used), entry, look, mesh))
+        read.append((name, entry, look, mesh))
     if not read:
         return []
+    # stems given in the order of the names, so that they do not change with that of the list
+    stems = {i: _stem(read[i][0], used) for i in sorted(range(len(read)), key=lambda i: read[i][0])}
+    read = [(stems[i], *item[1:]) for i, item in enumerate(read)]
     low = np.min([m.bounds[0] for *_, m in read], axis=0)
     high = np.max([m.bounds[1] for *_, m in read], axis=0)
     origin = np.array([(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2]])
@@ -70,15 +79,21 @@ def write_parts(chunk, folder: Path, notes: list[str], progress=None, cache: Pat
     side = 2048 if len(read) <= FEW_PARTS else 1024
     parts = []
     for stem, entry, look, mesh in read:
-        if look is not None:
-            data, at = look
-            shift = _up((np.asarray(at, float) - origin)[None])[0]
-            glb = site_reconstructions.repack_glb(data, shift.tolist(), stem, side)
-        else:  # a new mesh: no colours of its own, VirtualP gives it that of its phase
-            plain = trimesh.Trimesh(_up(mesh.vertices - origin), mesh.faces, process=False)
-            glb = plain.export(file_type="glb")
-        (out / f"{stem}.glb").write_bytes(glb)
+        try:
+            if look is not None:
+                data, at = look
+                shift = _up((np.asarray(at, float) - origin)[None])[0]
+                glb = site_reconstructions.repack_glb(data, shift.tolist(), stem, side)
+            else:  # a new mesh: no colours of its own, VirtualP gives it that of its phase
+                plain = trimesh.Trimesh(_up(mesh.vertices - origin), mesh.faces, process=False)
+                glb = plain.export(file_type="glb")
+            (out / f"{stem}.glb").write_bytes(glb)
+        except Exception as exc:  # noqa: BLE001 - one bad unit does not stop the others
+            notes.append(f"{chunk.label}: {entry.get('name') or stem} ({exc.__class__.__name__}: {exc})")
+            continue
         parts.append({"stem": stem, "entry": entry, "look": look is not None})
+    if not parts:
+        return []
     try:
         survey = survey_glb(chunk, low, high, origin, SURVEY, progress.sub(0.35, 0.5), cache)
     except Cancelled:

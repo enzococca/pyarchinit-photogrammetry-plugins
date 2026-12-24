@@ -26,6 +26,8 @@ PAGE_TYPES = {**TYPES, ".html": "text/html; charset=utf-8", ".js": "text/javascr
 MAX_UPLOAD = 1024 ** 3
 MAX_JSON = 20_000_000
 LOCAL_HOST = re.compile(r"^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
+# names Windows reads as devices, whatever their ending
+RESERVED = re.compile(r"^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$", re.IGNORECASE)
 ROUTE = re.compile(r"^/(api/presentazioni|presentazioni|api/pdf)(?:/([^/]+))?(?:/(.*))?$")
 
 
@@ -38,6 +40,8 @@ class Refused(Exception):
 def id_from_title(title: str, used=()) -> str:
     plain = unicodedata.normalize("NFD", title).encode("ascii", "ignore").decode().lower()
     base = re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:50] or "presentazione"
+    if RESERVED.match(base):
+        base = f"{base}-p"
     name, n = base, 2
     while name in used:
         name, n = f"{base}-{n}", n + 1
@@ -56,7 +60,8 @@ class Archive:
     def file(self, pid: str, path: str) -> Path:
         """A file of a presentation: never outside its folder, and only of the types it may hold."""
         base, pieces = self.folder(pid), path.split("/")
-        if any(not p or p.startswith(".") or re.search(r"[\\\0]", p) for p in pieces) \
+        if any(not p or p.startswith(".") or re.search(r"[\\\0:]|[. ]$", p)
+               or RESERVED.match(p) for p in pieces) \
                 or Path(path).suffix.lower() not in TYPES:
             raise Refused(400, "File non ammesso")
         return base.joinpath(*pieces)
@@ -192,6 +197,8 @@ class _Handler(BaseHTTPRequestHandler):
                     length -= len(block)
 
     def _length(self, most: int) -> int:
+        if self.headers.get("Transfer-Encoding") or (self.command == "PUT" and self.headers.get("Content-Length") is None):
+            raise Refused(411, "Invio senza lunghezza: non è ammesso")
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:

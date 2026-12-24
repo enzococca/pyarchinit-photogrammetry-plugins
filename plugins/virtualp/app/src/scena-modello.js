@@ -338,6 +338,7 @@ export class ScenaModello {
     if (nome === 'pagina') return this.visore.pagina(v)
     if (nome === 'capoverso') return this.visore.capoverso(v)
     if (nome === 'riquadro') return this.visore.ingrandisci(v)
+    if (nome === 'leggi') return this.visore.leggi(v)
     if (nome === 'segnalibro') { const [a, b, s] = v, u = this.parti[a].unita, q = this.visore; return (q.media === u.media && q.i === b ? Promise.resolve() : Promise.resolve(q.apri(u.media, b, u.sigla))).then(() => q.segnalibro(s)) }
     if (nome === 'cammina') return void (this.immersa && this.#passo(v[0] * this.statura * 0.7, v[1] * this.statura * 0.7))
     if (nome === 'sali') return this.sali(v)

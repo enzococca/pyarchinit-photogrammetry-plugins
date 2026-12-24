@@ -1,6 +1,7 @@
 // Foto, video e PDF allegati alle unità: miniature nella scheda e visore, in un riquadro piccolo o ingrandito.
 import { crea } from './archivio.js'
 import { Documento } from './documento.js'
+import { Lettore, leggiPagina } from './lettura.js'
 
 export const VIDEO = /\.(mp4|webm|m4v)$/i, PDF = /\.pdf$/i
 export const genere = m => (VIDEO.test(m.file) ? 'video' : PDF.test(m.file) ? 'pdf' : 'foto')
@@ -18,6 +19,7 @@ export function miniature(media, url, apri) {
 export class Visore {
   media = null; i = 0; larga = PICCOLO; posto = null // larga: parte dello schermo; posto: centro del riquadro, null = al suo posto solito
   #preso = null
+  lettore = new Lettore()
   constructor(el, url, { sinistra = false, dillo = () => {} } = {}) {
     Object.assign(this, { el, url, sinistra, dillo })
     const tasto = (testo, fn, quando = () => true, ripeti) => { const b = crea('button', { onclick: () => { const t = fn(); if (t) this.dillo(t); b.blur() } }); b.testo = typeof testo === 'function' ? testo : () => testo; b.quando = quando; b.dataset.hit = 'comando'; if (ripeti) b.dataset.ripeti = 1; return b }
@@ -28,6 +30,7 @@ export class Visore {
     this.tasti = crea('div', { className: 'tasti' },
       tasto(() => (this.video?.paused ? 'Avvia' : 'Pausa'), () => this.pausa(), () => this.tipo === 'video'), tasto('Da capo', () => this.daCapo(), () => this.tipo === 'video'),
       tasto(() => (this.grande ? 'Pagina prima' : '‹ Pag.'), () => this.pagina('-1'), () => pdf() && this.doc?.pagine > 1, true), tasto(() => (this.grande ? 'Pagina dopo' : 'Pag. ›'), () => this.pagina('+1'), () => pdf() && this.doc?.pagine > 1, true),
+      tasto(() => (this.lettore.attivo ? 'Basta leggere' : 'Leggi'), () => this.leggi(!this.lettore.attivo), () => pdf() && this.doc?.voci.length),
       tasto('Capoverso', () => this.capoverso('+1'), () => pdf() && this.doc?.voci.length, true), tasto(() => (this.grande ? 'Pagina intera' : 'Intera'), () => this.capoverso(null), () => pdf() && this.doc?.scelto),
       tasto(() => (this.grande ? 'Riduci' : 'Ingrandisci'), () => this.ingrandisci(!this.grande)), tasto(() => (this.grande ? 'Altro allegato' : 'Altro'), () => this.scorri(1), molti), tasto('Chiudi', () => this.chiudi()))
     el.replaceChildren(this.testa, this.corpo, this.barra, this.segni, this.tasti); el.dataset.hit = 'riquadro'
@@ -45,7 +48,7 @@ export class Visore {
     Object.assign(this, { media, sigla }); return this.#mostra(limita(i, 0, media.length - 1))
   }
   scorri(d) { return this.#mostra((this.i + d + this.media.length) % this.media.length) }
-  #svuota() { if (this.video) { this.video.pause(); this.video.removeAttribute('src'); this.video.load() } this.doc?.chiudi(); this.video = this.doc = this.foto = null; this.corpo.replaceChildren() }
+  #svuota() { this.lettore.ferma(); if (this.video) { this.video.pause(); this.video.removeAttribute('src'); this.video.load() } this.doc?.chiudi(); this.video = this.doc = this.foto = null; this.corpo.replaceChildren() }
   #mostra(i) {
     this.#svuota(); this.i = i; const m = this.m, src = this.url(m.file)
     this.el.classList.add('aperto'); this.barra.hidden = this.tipo !== 'video'; this.segni.replaceChildren()
@@ -69,20 +72,28 @@ export class Visore {
   ingrandisci(si) { if (!this.aperto) return; this.larga = si ? GRANDE : PICCOLO; if (si) this.prima = this.posto; this.posto = si ? null : this.prima ?? null; this.#aggiorna() }
   async pagina(v) {
     const d = this.doc; if (!d) return 'Apri prima un documento'
-    await d.pronto; const n = typeof v === 'string' ? d.n + +v : v
+    this.lettore.ferma(); await d.pronto; const n = typeof v === 'string' ? d.n + +v : v
     if (!(await d.vai(n))) return n < 1 ? 'È la prima pagina' : `Il documento ha ${d.pagine === 1 ? 'una pagina' : `${d.pagine} pagine`}`
     this.#aggiorna()
   }
   async capoverso(v) {
     const d = this.doc; if (!d) return 'Apri prima un documento'
-    await d.pronto; if (!d.voci.length && v !== null) return 'In questa pagina non c\'è testo da scegliere: forse è una scansione'
+    this.lettore.ferma(); await d.pronto; if (!d.voci.length && v !== null) return 'In questa pagina non c\'è testo da scegliere: forse è una scansione'
     let n = typeof v === 'string' ? (d.scelto ?? (+v > 0 ? 0 : d.voci.length + 1)) + +v : v
     if (typeof v === 'string' && n > d.voci.length && d.n < d.pagine) { await d.vai(d.n + 1); n = d.voci.length ? 1 : null }
     else if (typeof v === 'string' && n < 1 && d.n > 1) { await d.vai(d.n - 1); n = d.voci.length || null }
     if (n !== null && (n < 1 || n > d.voci.length)) return `In questa pagina ci sono ${d.voci.length} capoversi`
     d.scegli(n); this.#aggiorna()
   }
-  async segnalibro(s) { const d = this.doc; if (!d) return; await d.pronto; if (!(await d.vai(s.pagina, s.capoverso || null))) return 'Quella pagina non c\'è'; this.#aggiorna() }
+  async leggi(si) {
+    const d = this.doc; if (!si) { this.lettore.ferma(); return this.#aggiorna() }
+    if (!d) return 'Apri prima un documento'
+    await d.pronto; if (this.doc !== d) return
+    if (!d.voci.length) return 'In questa pagina non c\'è testo da leggere: forse è una scansione'
+    if (!leggiPagina(this.lettore, d, () => this.#aggiorna())) return 'Su questo computer non c\'è una voce italiana per leggere'
+    this.#aggiorna()
+  }
+  async segnalibro(s) { const d = this.doc; if (!d) return; this.lettore.ferma(); await d.pronto; if (!(await d.vai(s.pagina, s.capoverso || null))) return 'Quella pagina non c\'è'; this.#aggiorna() }
 
   // --- aspetto
 

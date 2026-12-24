@@ -212,6 +212,7 @@ addEventListener('keydown', e => {
   else if (k === 'h') comandi.classList.toggle('nascosti')
   else if (k === 'e' && scena?.siEntra) scena.immersa ? scena.esci() : scena.entra()
   else if (k === 'm' && scena?.visore) { const t = scena.voce('media', scena.visore.aperto ? null : 0); if (t) avviso(t, 2500) }
+  else if (k === 'l' && scena?.visore?.aperto) scena.visore.leggi(!scena.visore.lettore.attivo).then(t => t && avviso(t, 2500))
   else if (k === 's') scena?.alterna?.()
   else if (k === 'g' && scena?.voce) scena.voce('ruota', scena.rotazione ? 0 : 1)
   else if (k === 'v' && voce) { const si = voce.alterna(); $('voce').classList.toggle('muta', !si); dillo(si ? 'Ascolto' : 'Voce sospesa', 1500) }
@@ -246,7 +247,7 @@ async function avvia(quale, webcam, prima = 0) {
   if (acceso && look.ritaglia) accendiPersona()
   if (look.voce !== 'no' && !anteprima) {
     $('voce').hidden = false; dillo('Preparo la voce…', 60000)
-    import('./voce.js').then(m => m.ascolta({ modo: look.voce, esegui, dillo })).then(v => { voce = v; insegna(); dillo(look.voce === 'parola' ? 'Di\' "computer" e un comando' : 'Ascolto i comandi', 3500) })
+    import('./voce.js').then(m => m.ascolta({ modo: look.voce, esegui, dillo, leggendo: () => !!scena?.visore?.lettore.attivo })).then(v => { voce = v; insegna(); dillo(look.voce === 'parola' ? 'Di\' "computer" e un comando' : 'Ascolto i comandi', 3500) })
       .catch(e => { console.error(e); $('voce').hidden = true; avviso('I comandi vocali non sono partiti: controlla il permesso del microfono nel browser. Mani e tasti funzionano.', 10000) })
   }
   if (acceso && look.testa !== 'no') import('./testa.js').then(m => m.seguiTesta(video, puntatori, look.testa)).then(t => { testa = t }).catch(e => { console.error(e); avviso('Il riconoscimento della testa non è partito. Mani e mouse funzionano.', 10000) })

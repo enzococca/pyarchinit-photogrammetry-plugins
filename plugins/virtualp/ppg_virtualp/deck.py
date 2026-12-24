@@ -17,7 +17,11 @@ PHOTO_SIDE = 1200
 
 
 class NothingToShow(ValueError):
-    """The chunk has no volume of a unit to show."""
+    """The chunk has no volume of a unit to show; ``notes``: why those it has were left out."""
+
+    def __init__(self, notes=()):
+        self.notes = list(notes)
+        super().__init__("\n".join(self.notes))
 
 
 def _bring_media(document: dict, folder: Path, notes: list[str]) -> None:
@@ -74,7 +78,7 @@ def generate(chunk, root: Path, title: str, pa=None, sito: str | None = None, pr
     shutil.rmtree(build, ignore_errors=True)
     parts = write_parts(chunk, build, notes, progress.sub(0.0, 0.85), folder / "cache")
     if not parts:
-        raise NothingToShow(notes[0] if notes else chunk.label)
+        raise NothingToShow(notes)
     try:
         document = em_document(title, parts, pa, sito)
     except Exception as exc:  # noqa: BLE001 - the database does not answer: the model goes without its forms
@@ -95,7 +99,8 @@ def generate(chunk, root: Path, title: str, pa=None, sito: str | None = None, pr
     if mine is None:
         mine = {"posto": "sinistra", "schede": {}}
         scenes.append(mine)
-    mine.update(tipo="modello", titolo=title, progetto=MODEL, parti=[p["stem"] for p in parts], generata=True)
+    mine.setdefault("titolo", title)  # as given in the builder, if it was
+    mine.update(tipo="modello", progetto=MODEL, parti=[p["stem"] for p in parts], generata=True)
     if getattr(chunk, "key", None) is not None:
         mine["chunk"] = chunk.key
     media = {}  # what was attached by hand in the builder stays; the photographs of PyArchInit are these of now
@@ -106,7 +111,8 @@ def generate(chunk, root: Path, title: str, pa=None, sito: str | None = None, pr
     mine["media"] = {name: found for name, found in media.items() if found}
     if not mine["media"]:
         del mine["media"]
-    deck.update(titolo=title, scene=scenes)
+    deck.setdefault("titolo", title)
+    deck["scene"] = scenes
     new = folder / "presentazione.json.nuovo"
     new.write_text(json.dumps(deck, indent=1, ensure_ascii=False), encoding="utf-8")
     new.replace(file)

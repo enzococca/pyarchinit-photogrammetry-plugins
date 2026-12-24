@@ -9,6 +9,8 @@ from the data of the project.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 import webbrowser
 from pathlib import Path
@@ -25,6 +27,31 @@ EXAMPLE = Path(__file__).parent / "example"  # an invented tower: a presentation
 def no_units() -> str:
     return t("Nel chunk non ci sono volumi delle US da mostrare: creali con il pannello Proxy US.",
              "The chunk has no unit volumes to show: make them with the Proxy US pane.")
+
+
+def _mark(value) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _copy_example(root: Path) -> None:
+    """The example in ``root/esempio``; brought up to date with the plugin's one only while nothing was done on it."""
+    copy, stamp = root / "esempio", root / ".origine.json"
+    shipped = _mark(b"".join(f.relative_to(EXAMPLE).as_posix().encode() + f.read_bytes()
+                             for f in sorted(EXAMPLE.rglob("*")) if f.is_file()))
+
+    def deck() -> str:
+        data = json.loads((copy / "presentazione.json").read_text(encoding="utf-8"))
+        return _mark(json.dumps(data, sort_keys=True).encode())
+
+    if (copy / "presentazione.json").is_file():
+        try:
+            before = json.loads(stamp.read_text(encoding="utf-8"))
+            if before["shipped"] == shipped or before["deck"] != deck():
+                return
+        except (OSError, ValueError, KeyError, TypeError):
+            return  # not known where it comes from: it stays
+    shutil.copytree(EXAMPLE, copy, dirs_exist_ok=True)
+    stamp.write_text(json.dumps({"shipped": shipped, "deck": deck()}), encoding="utf-8")
 
 
 class VirtualPPlugin(Plugin):
@@ -48,6 +75,16 @@ class VirtualPPlugin(Plugin):
                            tip=t("Il modello italiano dei comandi a voce (Vosk, Apache 2.0)",
                                  "The Italian model of the voice commands (Vosk, Apache 2.0)"))
         context.add_command("virtualp", self.command, help="prepare the presentation of a project for VirtualP")
+        context.on_refresh(self._follow)
+
+    def _follow(self) -> None:
+        """Another project: the server of the one before stops (that of the example stays)."""
+        if self.server is None or self.server.presentations == (self.context.data_dir / "esempio").resolve():
+            return
+        doc = self.context.app.document
+        here = doc.files_dir / "virtualp" if doc is not None and doc.path is not None else None
+        if here is None or here.resolve() != self.server.presentations:
+            self.deactivate()
 
     def deactivate(self) -> None:
         if self.server is not None:
@@ -88,12 +125,12 @@ class VirtualPPlugin(Plugin):
             progress(0.0, t("preparo la presentazione", "preparing the presentation"))
             try:
                 return generate(chunk, root, title, pa, sito, progress)
-            except NothingToShow:
-                return None
+            except NothingToShow as exc:
+                return exc
 
         def done(result) -> None:
-            if result is None:
-                self._say(no_units())
+            if isinstance(result, NothingToShow):
+                self._say("\n".join([no_units(), *result.notes[:12]]))
                 return
             pid, notes = result
             self._open(root, pid)
@@ -104,8 +141,7 @@ class VirtualPPlugin(Plugin):
 
     def open_example(self) -> None:
         root = self.context.data_dir / "esempio"
-        if not (root / "esempio" / "presentazione.json").is_file():  # kept as it is, with what was done on it
-            shutil.copytree(EXAMPLE, root / "esempio", dirs_exist_ok=True)
+        _copy_example(root)
         self._open(root, "esempio")
 
     def download_voice(self) -> None:
@@ -164,9 +200,17 @@ class VirtualPPlugin(Plugin):
                 print(f"no chunk {a.chunk or ''} in {a.project}")
                 return 2
             root = doc.files_dir / "virtualp"
-            pid, notes = generate(chunk, root, doc.path.stem)
-        except NothingToShow:
-            print(no_units())
+            pa, sito = None, str(doc.meta.get("sito") or "") or None
+            if sito or any(e.get("sito") for e in chunk.meta.get("proxies") or []):
+                try:  # the forms of the units, from the PyArchInit of config.cfg; only read
+                    from pyarchinit_photogrammetry.pyarchinit import PyArchInit
+
+                    pa = PyArchInit.connect()
+                except Exception as exc:  # noqa: BLE001 - without it the model goes without its forms
+                    print(f"PyArchInit: {exc}")
+            pid, notes = generate(chunk, root, doc.path.stem, pa, sito)
+        except NothingToShow as exc:
+            print("\n".join([no_units(), *exc.notes]))
             return 2
         except (ValueError, OSError) as exc:
             print(exc)

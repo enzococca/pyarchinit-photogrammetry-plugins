@@ -52,7 +52,7 @@ def em_document(name: str, parts: list[dict], pa=None, sito: str | None = None) 
                 dates[(_text(r.get("periodo")), _text(r.get("fase")))] = r
         return forms[site]
 
-    nodes, epochs, found = [], {}, []
+    nodes, epochs, found, units = [], {}, [], []
     for part in parts:
         entry = part["entry"]
         if entry is None:  # the model of the chunk itself
@@ -72,13 +72,7 @@ def em_document(name: str, parts: list[dict], pa=None, sito: str | None = None) 
                 "data": {"us": _text(entry.get("us")), "area": _text(entry.get("area")), "unita_tipo": tipo,
                          "definizione": _text(form.get("d_stratigrafica")), "volume": entry.get("volume_m3")}}
         if form.get("id_us") is not None:
-            photos = []
-            for row in pa.media_rows([form["id_us"]]).get(int(form["id_us"]), []):
-                file = row.get("resize") or row.get("original") or row.get("thumb")
-                if file is not None:  # where it is now: the deck copies it beside the model
-                    photos.append({"file": str(file), "titolo": _text(row.get("descrizione"))})
-            if photos:
-                node["data"]["media"] = photos[:PHOTOS]
+            units.append((node, int(form["id_us"])))
         if part.get("veil"):
             node["data"]["velo"] = True
         nodes.append(node)
@@ -88,6 +82,16 @@ def em_document(name: str, parts: list[dict], pa=None, sito: str | None = None) 
         if period:
             epochs.setdefault((period, phase), []).append(node["id"])
         found.append((node, entry, form))
+
+    rows = pa.media_rows([i for _, i in units]) if units else {}  # once: each call reads every link
+    for node, id_us in units:
+        photos = []
+        for row in rows.get(id_us, []):
+            file = row.get("resize") or row.get("original") or row.get("thumb")
+            if file is not None:  # where it is now: the deck copies it beside the model
+                photos.append({"file": str(file), "titolo": _text(row.get("descrizione"))})
+        if photos:
+            node["data"]["media"] = photos[:PHOTOS]
 
     edges = []
     for n, key in enumerate(sorted(epochs, key=lambda k: (_order(k[0]), _order(k[1]))), 1):

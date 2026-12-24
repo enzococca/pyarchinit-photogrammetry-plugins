@@ -41,6 +41,8 @@ i volumi delle unità reali ci stanno sopra come un velo. La scheda di un'unità
 **Piante per fasi**: nel costruttore si aggiungono i poligoni GeoJSON delle US, o un'immagine per fase.
 **Foto, video, PDF**: si allegano a un'unità nel costruttore; dalla scheda si aprono tenendo il dito sulla miniatura
 (o `M`), poi si ferma e riavvia il video, si va a una pagina del PDF, si sceglie un capoverso.
+**Lettura ad alta voce**: «Leggi», `L` o «computer leggi» legge il capoverso scelto, o la pagina, con una voce italiana
+installata sul computer (il testo non esce da lì); «Basta leggere» o «smetti di leggere» la ferma.
 
 Voce (da «Aspetto»): «smonta», «rimonta», «ricostruisci», «gira», «ferma», «ingrandisci», «riduci», «vista dall'alto»,
 «unità sette», «isola questo», «togli questo», «azzera». Mouse: passaggio = indicare, clic = pizzico, rotella =

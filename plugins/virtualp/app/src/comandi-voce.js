@@ -54,6 +54,8 @@ const CARTE = [
   [['prossima pagina', 'pagina successiva', 'pagina dopo', 'volta pagina'], ['pagina', '+1']], [['pagina precedente', 'pagina prima'], ['pagina', '-1']],
   [['prossimo capoverso', 'capoverso successivo', 'prossimo paragrafo', 'paragrafo successivo'], ['capoverso', '+1']], [['capoverso precedente', 'paragrafo precedente'], ['capoverso', '-1']],
   [['tutta la pagina', 'pagina intera'], ['capoverso', null]],
+  [['leggi', 'leggi ad alta voce', 'leggimi', 'leggi il capoverso', 'leggi la pagina'], ['leggi', true]],
+  [['smetti di leggere', 'basta leggere', 'ferma la lettura', 'silenzio', 'stop', 'basta'], ['leggi', false]],
 ]
 const IMMAGINI = [
   [['mostra tutte', 'apri tutte', 'mostra tutto', 'apri tutto'], ['tutte', true]], [['chiudi tutte', 'chiudi tutto'], ['tutte', false]],
