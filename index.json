@@ -481,6 +481,26 @@
       "requires": [],
       "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/underwater-v0.1.1/ppg_underwater-0.1.1-py3-none-any.whl",
       "sha256": "29eba0aa410e2477dd1b5699815d7361ddc6724e442b6340522b3ce00aea55ae"
+    },
+    {
+      "name": "virtualp",
+      "version": "0.1.0",
+      "title": "VirtualP",
+      "description": "Live presentations of an excavation in the browser: the reconstruction you take apart and rebuild with your hands or your voice, over the webcam; prepared from the units of the project",
+      "i18n": {
+        "it": {
+          "title": "VirtualP",
+          "description": "Presentazioni dal vivo di uno scavo nel browser: la ricostruzione che si smonta e rimonta con le mani o con la voce, sopra la webcam; preparate dalle unità del progetto"
+        }
+      },
+      "author": "Enzo Cocca",
+      "homepage": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/tree/main/plugins/virtualp",
+      "license": "GPL-2.0-or-later",
+      "api": 1,
+      "min_app": "2.5.7",
+      "requires": [],
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/virtualp-v0.1.0/ppg_virtualp-0.1.0-py3-none-any.whl",
+      "sha256": "8f8f5c46859c99837dd1a1b6784cfa0b661bd14acb83fcaa92871fa746cb67b1"
     }
   ]
 }
