@@ -91,3 +91,12 @@ def test_hypotheses_are_marked(tmp_path):
     nodes, edges = graph(em_document("x", parts))
     assert nodes["USVs1"]["node_type"] == "USVs" and nodes["USVs1"]["data"]["unita_tipo"] == "USVs"
     assert edges and nodes["Umm an-Nar"]["data"]["periodo"] == "Umm an-Nar"
+
+
+def test_every_unit_is_a_node_virtualp_reads(tmp_path):
+    """VirtualP skips node types it does not know (USM among them): the unit type stays in the data."""
+    parts = write_parts(chunk_with(tmp_path, ("1.USM1", "1", "USM"), ("WSU2", "2", "WSU"), ("USVn3", "3", "USVn")),
+                        tmp_path / "out", [])
+    nodes = graph(em_document("x", parts))[0]
+    assert [(n["node_type"], n["data"]["unita_tipo"]) for n in nodes.values()] == [
+        ("US", "USM"), ("US", "WSU"), ("USVn", "USVn")]

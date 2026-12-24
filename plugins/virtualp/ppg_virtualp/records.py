@@ -64,7 +64,8 @@ def em_document(name: str, parts: list[dict], pa=None, sito: str | None = None) 
         site = sito or _text(entry.get("sito"))
         form = _form(rows_of(site), entry) if pa is not None and site and _text(entry.get("us")) else None
         form = form or {}
-        node = {"id": f"u-{part['stem']}", "node_type": tipo, "name": part["stem"],
+        kind = tipo if tipo.startswith("USV") else "US"  # VirtualP skips the types it does not know
+        node = {"id": f"u-{part['stem']}", "node_type": kind, "name": part["stem"],
                 "description": _text(form.get("descrizione")) or _text(form.get("d_interpretativa")),
                 "data": {"us": _text(entry.get("us")), "area": _text(entry.get("area")), "unita_tipo": tipo,
                          "definizione": _text(form.get("d_stratigrafica")), "volume": entry.get("volume_m3")}}
