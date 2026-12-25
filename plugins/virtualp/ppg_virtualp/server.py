@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -272,7 +273,10 @@ class _Handler(BaseHTTPRequestHandler):
         if jarvis is None:
             raise Refused(404, "Non trovato")
         if read and not what:
-            return self._json({**jarvis.status(), "strumenti": jarvis.specs()})
+            return self._json({**jarvis.status(), "strumenti": jarvis.specs() + jarvis.actions()})
+        # what spends, reads the project or acts: only the page opened by this program (not any process on it)
+        if jarvis.token and not secrets.compare_digest(self.headers.get("X-Jarvis") or "", jarvis.token):
+            raise Refused(403, "Per usare Jarvis apri la presentazione dal programma")
         if self.command == "PUT" and what.startswith("file/"):
             return self._recording(jarvis, what[len("file/"):])
         if self.command != "POST":
@@ -286,6 +290,13 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(jarvis.run(str(body.get("nome")), body.get("argomenti")))
         if what == "vista":
             return self._json(jarvis.shot())
+        if what == "azione":
+            return self._json(jarvis.act(str(body.get("nome")), body.get("argomenti"),
+                                         body.get("confermata") is True, body.get("chunk")))
+        if what == "azione/stato":
+            return self._json(jarvis.job(str(body.get("lavoro"))))
+        if what == "azione/ferma":
+            return self._json(jarvis.stop())
         raise Refused(404, "Non trovato")
 
     def _recording(self, jarvis, name: str) -> None:
@@ -342,6 +353,7 @@ class _Handler(BaseHTTPRequestHandler):
 class Server:
     def __init__(self, httpd: ThreadingHTTPServer):
         self._httpd = httpd
+        self.jarvis = httpd.jarvis
         self.url = f"http://127.0.0.1:{httpd.server_address[1]}"
         self.presentations: Path = httpd.archive.root
         self._thread = threading.Thread(target=httpd.serve_forever, daemon=True)

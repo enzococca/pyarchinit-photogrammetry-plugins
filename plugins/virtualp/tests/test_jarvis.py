@@ -42,7 +42,7 @@ def openai():
 
 
 def test_the_secret_is_asked_with_the_key_that_never_reaches_the_browser(tmp_path, openai):
-    s = serve(tmp_path, web=tmp_path, jarvis=Jarvis(tmp_path / "r", get_key=lambda k: "sk-vera", url=openai))
+    s = serve(tmp_path, web=tmp_path, jarvis=Jarvis(tmp_path / "r", get_key=lambda k: "sk-vera", url=openai, token=""))
     try:
         status, data, _ = ask(s, "POST", "/api/jarvis/segreto", {"modello": "gpt-realtime-2.1-mini"})
         assert status == 200 and json.loads(data) == {"segreto": "ek_breve", "scade": 99}
@@ -135,7 +135,7 @@ def test_without_a_project_there_are_no_tools(tmp_path):
 
 
 def test_screenshots_and_recordings_are_saved_without_overwriting(tmp_path):
-    s = serve(tmp_path, web=tmp_path, jarvis=Jarvis(tmp_path / "r", get_key=lambda k: None))
+    s = serve(tmp_path, web=tmp_path, jarvis=Jarvis(tmp_path / "r", get_key=lambda k: None, token=""))
     try:
         for expected in ("jarvis-1.png", "jarvis-1-2.png"):
             status, data, _ = ask(s, "PUT", "/api/jarvis/file/jarvis-1.png", b"immagine")

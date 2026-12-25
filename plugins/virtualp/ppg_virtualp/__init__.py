@@ -105,7 +105,8 @@ class VirtualPPlugin(Plugin):
             self.deactivate()
         if self.server is None:
             self.server = serve(root, web=WEB, extra=self.context.data_dir, jarvis=self._jarvis(root))
-        url = f"{self.server.url}/costruttore.html?p={pid}"
+        # after the #: the pass of this run for Jarvis, which the page keeps and no other program sees
+        url = f"{self.server.url}/costruttore.html?p={pid}#jarvis={self.server.jarvis.token}"
         webbrowser.open(url)
         return url
 
@@ -119,7 +120,8 @@ class VirtualPPlugin(Plugin):
         return Jarvis(Path(root) / "registrazioni", document=lambda: app.document, project=doc.path if own else None,
                       pa=lambda: getattr(window, "pa", None),
                       sito=str(doc.meta.get("sito") or "") or None if own else None,
-                      view=None if window is None else self._view)
+                      view=None if window is None else self._view, window=window,
+                      gui=None if window is None else self.context.call_in_gui)
 
     def _view(self) -> bytes | None:
         """The view shown by the program now as a PNG; asked from the server's thread."""
@@ -263,11 +265,11 @@ class VirtualPPlugin(Plugin):
             return 0
         from .jarvis import Jarvis
 
-        server = serve(root, web=WEB, extra=self.context.data_dir,
-                       jarvis=Jarvis(root / "registrazioni", document=lambda: doc, project=doc.path, pa=lambda: pa,
-                                     sito=sito))
-        print(f"{server.url}/costruttore.html?p={pid}\n" + t("Ctrl+C per chiudere.", "Ctrl+C to stop."))
-        webbrowser.open(f"{server.url}/costruttore.html?p={pid}")
+        jarvis = Jarvis(root / "registrazioni", document=lambda: doc, project=doc.path, pa=lambda: pa, sito=sito)
+        server = serve(root, web=WEB, extra=self.context.data_dir, jarvis=jarvis)
+        url = f"{server.url}/costruttore.html?p={pid}#jarvis={jarvis.token}"
+        print(f"{url}\n" + t("Ctrl+C per chiudere.", "Ctrl+C to stop."))
+        webbrowser.open(url)
         try:
             import threading
 
