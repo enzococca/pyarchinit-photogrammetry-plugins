@@ -484,13 +484,13 @@
     },
     {
       "name": "virtualp",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "title": "VirtualP",
-      "description": "Live presentations of an excavation in the browser: the reconstruction you take apart and rebuild with your hands or your voice, over the webcam; prepared from the units of the project",
+      "description": "Live presentations of an excavation in the browser: the reconstruction you take apart and rebuild with your hands or your voice, over the webcam, and a voice assistant (OpenAI) to talk with; prepared from the units of the project",
       "i18n": {
         "it": {
           "title": "VirtualP",
-          "description": "Presentazioni dal vivo di uno scavo nel browser: la ricostruzione che si smonta e rimonta con le mani o con la voce, sopra la webcam; preparate dalle unità del progetto"
+          "description": "Presentazioni dal vivo di uno scavo nel browser: la ricostruzione che si smonta e rimonta con le mani o con la voce, sopra la webcam; con un assistente vocale (OpenAI) con cui dialogare; preparate dalle unità del progetto"
         }
       },
       "author": "Enzo Cocca",
@@ -499,8 +499,8 @@
       "api": 1,
       "min_app": "2.5.7",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/virtualp-v0.1.0/ppg_virtualp-0.1.0-py3-none-any.whl",
-      "sha256": "8f8f5c46859c99837dd1a1b6784cfa0b661bd14acb83fcaa92871fa746cb67b1"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/virtualp-v0.2.0/ppg_virtualp-0.2.0-py3-none-any.whl",
+      "sha256": "372789a8947762293e3ce7b5b9f4f4713fdeb7f4efb5495b24557ca0709b8e1d"
     }
   ]
 }
