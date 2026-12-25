@@ -54,9 +54,31 @@ Voce (da «Aspetto»): «smonta», «rimonta», «ricostruisci», «gira», «fe
 zoom. Tasti: `S` smonta, `C` ricostruisce, `R` azzera, `H` nasconde i pulsanti, `F` schermo intero, `G` gira,
 `Esc` indietro.
 
+## Jarvis: parlare con la presentazione
+
+Con una chiave OpenAI registrata nel programma (pannello *Assistente*) nella presentazione compare il pulsante
+**Jarvis**. Chiedigli dello scavo e risponde in italiano muovendo il modello: mostra le unità, smonta il
+monumento, cambia fase o scena, apre gli allegati e legge le pagine dei PDF. Legge il progetto con gli stessi
+strumenti di sola lettura dell'assistente del programma (allineamento, marker, DEM, nuvole, modello) e le schede
+US, quindi puoi chiedergli di cercare problemi e proporre soluzioni. Nel progetto non modifica nulla.
+
+- **Microfono**: a tasto (`J`, il pulsante col mouse, o il dito fermo sopra) oppure sempre in ascolto.
+- **Voce**: modello completo o economico, scelto col pulsante prima di avviarlo.
+- **Foto** e **Registra** (anche a voce): immagini e filmato della presentazione con la tua voce e la sua,
+  salvati in `virtualp/registrazioni` nella cartella del progetto. Il browser cattura solo dopo un clic o un
+  tasto, quindi se lo chiedi a voce compare **Avvia**. Quando il browser lo chiede, scegli la scheda della
+  presentazione. Nell'audio del filmato non ci sono i suoni dei video e della lettura ad alta voce.
+- Jarvis si chiude dopo cinque minuti di silenzio; OpenAI chiude una conversazione dopo un'ora. Mentre è acceso,
+  le frasi vocali fisse sono sospese.
+
+**Cosa esce dal computer con Jarvis**: l'audio della stanza e ciò che legge del progetto, così com'è (nomi,
+testi, documenti, coordinate, nomi dei file), inviati a OpenAI e pagati a consumo sulla tua chiave. La chiave
+resta nel programma; il browser riceve solo un segreto di breve durata.
+
 ## Cosa si scarica, cosa resta sul computer
 
-Il server risponde solo su `127.0.0.1`; webcam e microfono sono elaborati sul tuo computer. L'unico download è il
+Il server risponde solo su `127.0.0.1`; webcam e microfono sono elaborati sul tuo computer (tranne con
+Jarvis, qui sopra). L'unico download è il
 modello vocale italiano (47 MB, Vosk, Apache 2.0), quando scegli **Scarica la voce**. Le presentazioni stanno nella
 cartella `.ppg.files` del progetto, in `virtualp/`; il plugin i tuoi dati li legge soltanto.
 

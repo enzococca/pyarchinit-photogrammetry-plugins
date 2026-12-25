@@ -55,9 +55,31 @@ The textured survey model needs Open3D: the packaged application has it; with `p
 Mouse: hover points, click pinches, wheel zooms. Keys: `S` take apart, `C` rebuild, `R` reset, `H` hide the
 buttons, `F` full screen, `G` spin, `Esc` back.
 
+## Jarvis: talk with the presentation
+
+With an OpenAI key registered in the program (*Assistente* pane) a **Jarvis** button appears in the show. Ask it
+about the excavation and it answers in Italian while moving the model: it shows units, takes the monument apart,
+changes phase or scene, opens attachments and reads the PDF pages. It reads the project with the same read-only
+tools as the program's assistant (alignment, markers, DEM, clouds, model) and the units' forms, so you can ask it
+to look for problems and suggest what to do. It changes nothing in the project.
+
+- **Microphone**: hold to talk (`J`, the button with the mouse, or a finger held on it) or always listening.
+- **Voice**: complete or cheaper model, chosen with the button before starting.
+- **Foto** and **Registra** (or by voice): pictures and a film of the presentation with your voice and Jarvis's,
+  saved in `virtualp/registrazioni` in the project's folder. The browser captures only after a click or a key, so
+  when asked by voice an **Avvia** button appears. Choose the presentation's tab when the browser asks. Sounds of
+  videos and of the read-aloud voice are not in the film's sound.
+- Jarvis stops after five minutes of silence; OpenAI closes a conversation after one hour. While it is on, the
+  fixed spoken phrases are off.
+
+**What leaves your computer with Jarvis**: the room's audio and whatever it reads of the project, as they are
+(names, texts, documents, coordinates, file names), sent to OpenAI and paid per use on your key. The key stays in
+the program; the browser only gets a short-lived secret.
+
 ## What is downloaded, what stays on your computer
 
-The server answers on `127.0.0.1` only, and camera and microphone are processed on your computer. The only
+The server answers on `127.0.0.1` only, and camera and microphone are processed on your computer (except with
+Jarvis, above). The only
 download is the Italian speech model (47 MB, Vosk, Apache 2.0), when you choose **Scarica la voce**.
 Presentations are kept in the project's `.ppg.files` folder, under `virtualp/`; the plugin only reads your data.
 
