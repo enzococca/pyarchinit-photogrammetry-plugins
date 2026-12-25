@@ -65,7 +65,7 @@ def test_second_present_reuses_the_server(world):
     world.state.document = project(world.tmp)
     world.plugin.present()
     world.plugin.present()
-    assert world.opened[0] == world.opened[1] and world.opened[0].endswith("/costruttore.html?p=torre")
+    assert world.opened[0] == world.opened[1] and world.opened[0].split("#")[0].endswith("/costruttore.html?p=torre")
     base = world.opened[0].split("/costruttore")[0]
     assert json.loads(get(f"{base}/api/presentazioni/torre"))["scene"][0]["parti"] == ["1.US1"]
     assert b"<html" in get(world.opened[0]).lower()

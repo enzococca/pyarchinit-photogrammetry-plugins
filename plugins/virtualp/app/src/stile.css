@@ -157,3 +157,20 @@ body.dentro:is([data-sfondo=webcam], [data-sfondo=sfocato]) { background: radial
 #frasi button { min-height: 32px; padding: .2em .7em; border: 1px solid rgb(243 237 225 / .25); border-radius: 4px; background: linear-gradient(90deg, var(--filo) calc(var(--attesa, 0) * 100%), transparent 0); text-align: left } #frasi button:is(:hover, .indicata) { border-color: var(--ocra) }
 #comandi.nascosti ~ :is(#cosa-dire, #frasi) { display: none }
 #fasi { bottom: 20vh }
+
+/* Jarvis */
+#jarvis { position: fixed; right: 3vw; bottom: 2.6vh; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; z-index: 6 }
+#jarvis button { min-height: 42px; padding: 0 1.1em; border: 1px solid rgb(243 237 225 / .28); border-radius: 99px; background: linear-gradient(90deg, var(--filo) calc(var(--attesa, 0) * 100%), transparent 0), var(--vetro); font-weight: 600; font-size: clamp(13px, 1vw, 17px); touch-action: none; user-select: none }
+#jarvis button[hidden] { display: none } #jarvis button:disabled { opacity: .5; cursor: default }
+#jarvis button:is(:hover, .indicata) { border-color: var(--ocra) }
+#jarvis-parla:active, #jarvis[data-stato="ti ascolto"] #jarvis-parla { background: var(--ocra); color: var(--notte) }
+#jarvis-stato { margin: 0; padding: .3em 1em; border-radius: 99px; background: var(--vetro); font-weight: 600 } #jarvis-stato:empty { display: none }
+#jarvis[data-stato="parla"] #jarvis-stato { color: var(--ocra) }
+#comandi.nascosti ~ #jarvis button { display: none }
+#jarvis.registra #jarvis-registra { border-color: #e5533d; color: #ff8a75 }
+#jarvis-conferma { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, 90vw); max-height: 80vh; display: flex; flex-direction: column; gap: 10px; padding: 18px 22px; border: 1px solid var(--ocra); border-radius: 10px; background: rgb(from var(--vetro) r g b / .96); z-index: 8 }
+#jarvis-conferma[hidden] { display: none } #jarvis-conferma h2 { margin: 0; color: var(--ocra) } #jarvis-conferma p { margin: 0 }
+#jarvis-conferma pre { margin: 0; padding: 10px; overflow: auto; max-height: 45vh; white-space: pre-wrap; border: 1px solid var(--filo); border-radius: 6px }
+#jarvis-conferma div { display: flex; gap: 10px; justify-content: flex-end }
+#jarvis-conferma button { min-height: 46px; padding: 0 1.4em; border: 1px solid rgb(243 237 225 / .28); border-radius: 99px; background: linear-gradient(90deg, var(--filo) calc(var(--attesa, 0) * 100%), transparent 0), var(--vetro); font-weight: 600 }
+#jarvis-conferma button[hidden] { display: none } #jarvis-conferma button:is(:hover, .indicata) { border-color: var(--ocra) }

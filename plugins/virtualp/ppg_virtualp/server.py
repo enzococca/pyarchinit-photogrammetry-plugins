@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -24,6 +25,7 @@ PAGE_TYPES = {**TYPES, ".html": "text/html; charset=utf-8", ".js": "text/javascr
               ".css": "text/css", ".wasm": "application/wasm", ".svg": "image/svg+xml",
               ".task": "application/octet-stream", ".tflite": "application/octet-stream", ".gz": "application/gzip"}
 MAX_UPLOAD = 1024 ** 3
+MAX_RECORDING = 4 << 30  # a long talk, filmed
 MAX_JSON = 20_000_000
 LOCAL_HOST = re.compile(r"^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 # names Windows reads as devices, whatever their ending
@@ -223,6 +225,8 @@ class _Handler(BaseHTTPRequestHandler):
             if not read and self.headers.get("X-VirtualP") != "1":
                 raise Refused(403, "Accesso non consentito")
             path = urlsplit(self.path).path
+            if path == "/api/jarvis" or path.startswith("/api/jarvis/"):
+                return self._jarvis(path[len("/api/jarvis/"):], read)
             m = ROUTE.match(path)
             if m is None:
                 return self._static(path, read)
@@ -264,6 +268,53 @@ class _Handler(BaseHTTPRequestHandler):
         except OSError:
             self._json({"errore": "Errore nel salvataggio su disco"}, 500)
 
+    def _jarvis(self, what: str, read: bool) -> None:
+        jarvis = self.server.jarvis
+        if jarvis is None:
+            raise Refused(404, "Non trovato")
+        if read and not what:
+            return self._json({**jarvis.status(), "strumenti": jarvis.specs() + jarvis.actions()})
+        # what spends, reads the project or acts: only the page opened by this program (not any process on it)
+        if jarvis.token and not secrets.compare_digest(self.headers.get("X-Jarvis") or "", jarvis.token):
+            raise Refused(403, "Per usare Jarvis apri la presentazione dal programma")
+        if self.command == "PUT" and what.startswith("file/"):
+            return self._recording(jarvis, what[len("file/"):])
+        if self.command != "POST":
+            raise Refused(405, "Metodo non ammesso")
+        body = self._body()
+        if not isinstance(body, dict):
+            raise Refused(400, "Dati non leggibili")
+        if what == "segreto":
+            return self._json(jarvis.secret(str(body.get("modello"))))
+        if what == "strumento":
+            return self._json(jarvis.run(str(body.get("nome")), body.get("argomenti")))
+        if what == "vista":
+            return self._json(jarvis.shot())
+        if what == "azione":
+            return self._json(jarvis.act(str(body.get("nome")), body.get("argomenti"),
+                                         body.get("confermata") is True, body.get("chunk")))
+        if what == "azione/stato":
+            return self._json(jarvis.job(str(body.get("lavoro"))))
+        if what == "azione/ferma":
+            return self._json(jarvis.stop())
+        raise Refused(404, "Non trovato")
+
+    def _recording(self, jarvis, name: str) -> None:
+        left = self._length(MAX_RECORDING)
+        f = jarvis.place(unquote(name))
+        try:
+            with f.open("wb") as out:
+                while left:
+                    block = self.rfile.read(min(left, 1 << 20))
+                    if not block:
+                        raise Refused(400, "Invio interrotto")
+                    out.write(block)
+                    left -= len(block)
+        except (Refused, OSError):
+            f.unlink(missing_ok=True)
+            raise
+        self._json({"file": f.name}, 201)
+
     def _upload(self, pid: str, rest: str) -> None:
         archive = self.server.archive
         archive.read(pid)
@@ -302,6 +353,7 @@ class _Handler(BaseHTTPRequestHandler):
 class Server:
     def __init__(self, httpd: ThreadingHTTPServer):
         self._httpd = httpd
+        self.jarvis = httpd.jarvis
         self.url = f"http://127.0.0.1:{httpd.server_address[1]}"
         self.presentations: Path = httpd.archive.root
         self._thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -312,10 +364,11 @@ class Server:
         self._httpd.server_close()
 
 
-def serve(presentations: Path, web: Path = WEB, extra: Path | None = None, port: int = 0) -> Server:
+def serve(presentations: Path, web: Path = WEB, extra: Path | None = None, port: int = 0, jarvis=None) -> Server:
     """The application on 127.0.0.1 (``port`` 0: a free one), in a thread of its own."""
     httpd = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
     httpd.daemon_threads = True
     httpd.archive = Archive(presentations)
     httpd.web, httpd.extra = Path(web), None if extra is None else Path(extra)
+    httpd.jarvis = jarvis
     return Server(httpd)

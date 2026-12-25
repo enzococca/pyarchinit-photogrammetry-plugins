@@ -55,10 +55,40 @@ The textured survey model needs Open3D: the packaged application has it; with `p
 Mouse: hover points, click pinches, wheel zooms. Keys: `S` take apart, `C` rebuild, `R` reset, `H` hide the
 buttons, `F` full screen, `G` spin, `Esc` back.
 
+## Jarvis: talk with the presentation
+
+With an OpenAI key registered in the program (*Assistente* pane) a **Jarvis** button appears in the show. Ask it
+about the excavation and it answers in Italian while moving the model: it shows units, takes the monument apart,
+changes phase or scene, opens attachments and reads the PDF pages. It reads the project with the same read-only
+tools as the program's assistant (alignment, markers, DEM, clouds, model) and the units' forms, so you can ask it
+to look for problems and suggest what to do.
+
+**Acting on the project** (with the project open in the program): it can show views, select photos, draw stones,
+build the DEM, orthomosaic, clouds or model again, segment units, export, run a script and save. What only changes
+the view runs at once; everything else shows a card to confirm, by mouse, finger or `Enter` (`Esc` refuses). A
+spoken "yes" is never enough, and a script, shown in full, is confirmed only by mouse or keyboard. Read it before
+confirming: it runs with all your rights. What the program can undo can be undone from its *Edit* menu; save dialogs
+open in the program's window. Jarvis works only in the page opened from the program.
+
+- **Microphone**: hold to talk (`J`, the button with the mouse, or a finger held on it) or always listening.
+- **Voice**: complete or cheaper model, chosen with the button before starting.
+- **Foto** and **Registra** (or by voice): pictures and a film of the presentation with your voice and Jarvis's,
+  saved in `virtualp/registrazioni` in the project's folder. The browser captures only after a click or a key, so
+  when asked by voice an **Avvia** button appears. Choose the presentation's tab when the browser asks. Sounds of
+  videos and of the read-aloud voice are not in the film's sound.
+- Jarvis stops after five minutes of silence; OpenAI closes a conversation after one hour. While it is on, the
+  fixed spoken phrases are off.
+
+**What leaves your computer with Jarvis**: the room's audio and whatever it reads of the project, as they are
+(names, texts, documents, coordinates, file names), sent to OpenAI and paid per use on your key. The key stays in
+the program; the browser only gets a short-lived secret.
+
 ## What is downloaded, what stays on your computer
 
-The server answers on `127.0.0.1` only, and camera and microphone are processed on your computer. The only
+The server answers on `127.0.0.1` only, and camera and microphone are processed on your computer (except with
+Jarvis, above). The only
 download is the Italian speech model (47 MB, Vosk, Apache 2.0), when you choose **Scarica la voce**.
-Presentations are kept in the project's `.ppg.files` folder, under `virtualp/`; the plugin only reads your data.
+Presentations are kept in the project's `.ppg.files` folder, under `virtualp/`; apart from the actions of Jarvis you confirm, the plugin only
+reads your data.
 
 License GPL-2.0-or-later; see [THIRD-PARTY.md](THIRD-PARTY.md) for what travels with it.

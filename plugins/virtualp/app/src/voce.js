@@ -19,10 +19,10 @@ export async function ascolta({ modo, esegui, dillo, leggendo = () => false }) {
   const sveglia = () => audio.state === 'suspended' && audio.resume()
   sveglia(); addEventListener('pointerdown', sveglia); addEventListener('keydown', sveglia)
 
-  let frasi = new Map(), orecchio = null, acceso = true, parziale = ''
+  let frasi = new Map(), orecchio = null, acceso = true, sospeso = false, parziale = ''
   let rumore = 0.004, zitto = 0, parlato = 0 // rumore di fondo stimato, ms di silenzio, ms di voce
   nodo.port.onmessage = e => {
-    if (!acceso || !orecchio) return
+    if (!acceso || sospeso || !orecchio) return
     const ms = (e.data.length / audio.sampleRate) * 1000
     let q = 0; for (const v of e.data) q += v * v
     const forza = Math.sqrt(q / e.data.length)
@@ -59,6 +59,7 @@ export async function ascolta({ modo, esegui, dillo, leggendo = () => false }) {
       nuovo.on('partialresult', m => { if (nuovo === orecchio) parziale = m.result.partial })
       orecchio = nuovo; vecchio?.remove()
     },
+    sospendi(si) { sospeso = si; parziale = '' }, // parla Jarvis: le frasi non valgono
     alterna() { acceso = !acceso; flusso.getTracks().forEach(t => { t.enabled = acceso }); return acceso },
   }
 }

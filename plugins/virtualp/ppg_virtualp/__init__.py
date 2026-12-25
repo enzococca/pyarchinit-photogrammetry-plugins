@@ -13,13 +13,14 @@ import hashlib
 import json
 import shutil
 import webbrowser
+import threading
 from pathlib import Path
 
 from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import t
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 WEB = Path(__file__).parent / "web"  # the application built from app/ (app/build.sh)
 EXAMPLE = Path(__file__).parent / "example"  # an invented tower: a presentation with model, plan and attachments
 
@@ -103,10 +104,52 @@ class VirtualPPlugin(Plugin):
         if self.server is not None and self.server.presentations != Path(root).resolve():
             self.deactivate()
         if self.server is None:
-            self.server = serve(root, web=WEB, extra=self.context.data_dir)
-        url = f"{self.server.url}/costruttore.html?p={pid}"
+            self.server = serve(root, web=WEB, extra=self.context.data_dir, jarvis=self._jarvis(root))
+        # after the #: the pass of this run for Jarvis, which the page keeps and no other program sees
+        url = f"{self.server.url}/costruttore.html?p={pid}#jarvis={self.server.jarvis.token}"
         webbrowser.open(url)
         return url
+
+    def _jarvis(self, root: Path):
+        """Jarvis for the presentations of ``root``: with the tools of the open project when they are its own."""
+        from .jarvis import Jarvis
+
+        app, window = self.context.app, self.context.window
+        doc = app.document
+        own = doc is not None and doc.path is not None and (doc.files_dir / "virtualp").resolve() == Path(root).resolve()
+        return Jarvis(Path(root) / "registrazioni", document=lambda: app.document, project=doc.path if own else None,
+                      pa=lambda: getattr(window, "pa", None),
+                      sito=str(doc.meta.get("sito") or "") or None if own else None,
+                      view=None if window is None else self._view, window=window,
+                      gui=None if window is None else self.context.call_in_gui)
+
+    def _view(self) -> bytes | None:
+        """The view shown by the program now as a PNG; asked from the server's thread."""
+        done, out = threading.Event(), []
+
+        def grab():
+            try:
+                from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+                from PySide6.QtGui import QImage
+
+                widget = self.context.window.tabs.currentWidget()
+                widget = getattr(widget, "canvas", widget)  # the 3D view draws on its canvas
+                if hasattr(widget, "grab_array"):  # the 3D view: its own frame
+                    rgb = widget.grab_array().copy(order="C")
+                    image = QImage(rgb.data, rgb.shape[1], rgb.shape[0], 3 * rgb.shape[1], QImage.Format.Format_RGB888)
+                else:
+                    image = widget.grab().toImage()
+                data = QByteArray()
+                buffer = QBuffer(data)
+                buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+                image.save(buffer, "PNG")
+                out.append(bytes(data))
+            finally:
+                done.set()
+
+        self.context.call_in_gui(grab)
+        done.wait(10)
+        return out[0] if out else None
 
     # ------------------------------------------------------------------ window
     def present(self) -> None:
@@ -220,9 +263,13 @@ class VirtualPPlugin(Plugin):
         print(root / pid)
         if a.no_open:
             return 0
-        server = serve(root, web=WEB, extra=self.context.data_dir)
-        print(f"{server.url}/costruttore.html?p={pid}\n" + t("Ctrl+C per chiudere.", "Ctrl+C to stop."))
-        webbrowser.open(f"{server.url}/costruttore.html?p={pid}")
+        from .jarvis import Jarvis
+
+        jarvis = Jarvis(root / "registrazioni", document=lambda: doc, project=doc.path, pa=lambda: pa, sito=sito)
+        server = serve(root, web=WEB, extra=self.context.data_dir, jarvis=jarvis)
+        url = f"{server.url}/costruttore.html?p={pid}#jarvis={jarvis.token}"
+        print(f"{url}\n" + t("Ctrl+C per chiudere.", "Ctrl+C to stop."))
+        webbrowser.open(url)
         try:
             import threading
 

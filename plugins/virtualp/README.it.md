@@ -54,10 +54,41 @@ Voce (da «Aspetto»): «smonta», «rimonta», «ricostruisci», «gira», «fe
 zoom. Tasti: `S` smonta, `C` ricostruisce, `R` azzera, `H` nasconde i pulsanti, `F` schermo intero, `G` gira,
 `Esc` indietro.
 
+## Jarvis: parlare con la presentazione
+
+Con una chiave OpenAI registrata nel programma (pannello *Assistente*) nella presentazione compare il pulsante
+**Jarvis**. Chiedigli dello scavo e risponde in italiano muovendo il modello: mostra le unità, smonta il
+monumento, cambia fase o scena, apre gli allegati e legge le pagine dei PDF. Legge il progetto con gli stessi
+strumenti di sola lettura dell'assistente del programma (allineamento, marker, DEM, nuvole, modello) e le schede
+US, quindi puoi chiedergli di cercare problemi e proporre soluzioni.
+
+**Agire sul progetto** (con il progetto aperto nel programma): può mostrare le viste, selezionare foto, disegnare
+le pietre, ricostruire DEM, ortofoto, nuvole o modello, segmentare le US, esportare, eseguire uno script e salvare.
+Ciò che cambia solo la vista parte subito; tutto il resto mostra una scheda da confermare col mouse, col dito o con
+`Invio` (`Esc` rifiuta). Un «sì» a voce non basta mai, e uno script, mostrato per intero, si conferma solo col
+mouse o la tastiera. Leggilo prima di confermare: gira con tutti i tuoi permessi. Quello che il programma sa
+annullare si annulla dal suo menu *Modifica*; le finestre per salvare i file si aprono nel programma. Jarvis
+funziona solo nella pagina aperta dal programma.
+
+- **Microfono**: a tasto (`J`, il pulsante col mouse, o il dito fermo sopra) oppure sempre in ascolto.
+- **Voce**: modello completo o economico, scelto col pulsante prima di avviarlo.
+- **Foto** e **Registra** (anche a voce): immagini e filmato della presentazione con la tua voce e la sua,
+  salvati in `virtualp/registrazioni` nella cartella del progetto. Il browser cattura solo dopo un clic o un
+  tasto, quindi se lo chiedi a voce compare **Avvia**. Quando il browser lo chiede, scegli la scheda della
+  presentazione. Nell'audio del filmato non ci sono i suoni dei video e della lettura ad alta voce.
+- Jarvis si chiude dopo cinque minuti di silenzio; OpenAI chiude una conversazione dopo un'ora. Mentre è acceso,
+  le frasi vocali fisse sono sospese.
+
+**Cosa esce dal computer con Jarvis**: l'audio della stanza e ciò che legge del progetto, così com'è (nomi,
+testi, documenti, coordinate, nomi dei file), inviati a OpenAI e pagati a consumo sulla tua chiave. La chiave
+resta nel programma; il browser riceve solo un segreto di breve durata.
+
 ## Cosa si scarica, cosa resta sul computer
 
-Il server risponde solo su `127.0.0.1`; webcam e microfono sono elaborati sul tuo computer. L'unico download è il
+Il server risponde solo su `127.0.0.1`; webcam e microfono sono elaborati sul tuo computer (tranne con
+Jarvis, qui sopra). L'unico download è il
 modello vocale italiano (47 MB, Vosk, Apache 2.0), quando scegli **Scarica la voce**. Le presentazioni stanno nella
-cartella `.ppg.files` del progetto, in `virtualp/`; il plugin i tuoi dati li legge soltanto.
+cartella `.ppg.files` del progetto, in `virtualp/`; senza le azioni di Jarvis che confermi, il plugin i tuoi dati
+li legge soltanto.
 
 Licenza GPL-2.0-or-later; vedi [THIRD-PARTY.md](THIRD-PARTY.md) per ciò che viaggia con il plugin.
