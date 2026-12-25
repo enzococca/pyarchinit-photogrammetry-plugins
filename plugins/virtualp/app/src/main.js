@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { api, crea, indirizzo } from './archivio.js'
 import { aspetto } from './aspetto.js'
 import { frasario, pulita, suggerimenti } from './comandi-voce.js'
+import { comandiJarvis } from './jarvis-comandi.js'
 import { DueMani, UnaMano } from './gesti.js'
 import { disegnaMani } from './mani-luce.js'
 import { Puntatori } from './puntatori.js'
@@ -19,7 +20,7 @@ addEventListener('resize', misura); misura()
 
 const domanda = new URLSearchParams(location.search), anteprima = domanda.has('anteprima')
 const puntatori = new Puntatori()
-let look, sfondo, persona, testa, voce
+let look, sfondo, persona, testa, voce, jarvis, caricamento
 let deck, id, scena = null, indice = -1, turno = 0
 
 document.body.classList.toggle('anteprima', anteprima)
@@ -90,10 +91,19 @@ function esegui([nome, v]) { // restituisce un testo solo se c'è qualcosa da sp
   if (nome === 'scena') {
     const n = v === '+1' ? indice + 1 : v === '-1' ? indice - 1 : v === -1 ? deck.scene.length - 1 : v
     if (n < 0 || n >= deck.scene.length) return v === '-1' ? 'Sei alla prima scena' : 'Sei all\'ultima scena'
-    vai(n)
+    caricamento = vai(n)
   } else if (nome === 'frasi') mostraFrasi(v)
   else if (nome === 'pulsanti') comandi.classList.toggle('nascosti', !v)
   else { const t = scena?.voce(nome, v); if (t?.then) t.then(t => t && dillo(t, 3000)); else return t }
+}
+
+// ciò che Jarvis vede e comanda: la scena di adesso, con gli stessi comandi della voce
+const perJarvis = {
+  titoli: () => deck.scene.map(s => s.titolo), indice: () => indice, tipo: () => deck.scene[indice].tipo, scena: () => scena,
+  comando([nome, v]) {
+    if (nome === 'scena') { caricamento = null; const t = esegui([nome, v]); return t ?? Promise.resolve(caricamento).then(() => undefined) }
+    return scena?.voce(nome, v)
+  },
 }
 
 function pulsanti(s) {
@@ -113,7 +123,7 @@ function bersaglio(p) {
   for (const el of document.querySelectorAll('[data-hit]')) {
     if (comandi.contains(el) && comandi.classList.contains('nascosti')) continue
     if (el.closest('#scheda:not(.aperta)')) continue
-    if (scena?.occupata && el.dataset.hit !== 'comando' && !el.closest('.grande')) continue // ciò che sta dietro la schermata grande
+    if (scena?.occupata && !['comando', 'tieni'].includes(el.dataset.hit) && !el.closest('.grande')) continue // ciò che sta dietro la schermata grande
     const r = el.getBoundingClientRect()
     if (!r.width) continue
     if (el.dataset.hit === 'capoverso') { const c = el.closest('.corpo').getBoundingClientRect(); if (p.x < c.left || p.x > c.right || p.y < c.top || p.y > c.bottom) continue }
@@ -135,6 +145,7 @@ let annuncio = null
 
 function interazione(ora) {
   const liberi = []
+  let tenuto = false // dito fermo su "Tieni per parlare"
   document.querySelectorAll('.indicata').forEach(e => e.classList.remove('indicata'))
   document.querySelectorAll('[data-hit=comando]').forEach(b => {
     b.style.removeProperty('--attesa')
@@ -162,6 +173,7 @@ function interazione(ora) {
     if (!el) { if (premuto) s.libero = true; if (premuto || !p.pizzico) liberi.push(p); continue }
     el.classList.add('indicata')
     const ms = ora - s.da
+    if (el.dataset.hit === 'tieni') { if (p.mano && ms > 250) tenuto = true; continue }
     if (el.dataset.hit === 'comando') {
       if (!p.mano) continue // il mouse usa il clic normale
       if (!s.fatto) el.style.setProperty('--attesa', Math.min(1, ms / ATTESA))
@@ -172,6 +184,7 @@ function interazione(ora) {
       if (premuto) scena?.premi?.(el)
     }
   }
+  jarvis?.mano(tenuto)
   scena?.puntatori?.(liberi, ora)
   puntatori.fineFotogramma()
 }
@@ -232,10 +245,12 @@ addEventListener('keydown', e => {
   else if (k === 's') scena?.alterna?.()
   else if (k === 'g' && scena?.voce) scena.voce('ruota', scena.rotazione ? 0 : 1)
   else if (k === 'v' && voce) { const si = voce.alterna(); $('voce').classList.toggle('muta', !si); dillo(si ? 'Ascolto' : 'Voce sospesa', 1500) }
+  else if (k === 'j') jarvis?.giu(e)
   else if (k === 'c') scena?.costruisci?.()
   else if (k === 'r') scena?.reset()
   else if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()
 })
+addEventListener('keyup', e => { if (e.key.toLowerCase() === 'j') jarvis?.su() })
 addEventListener('wheel', e => scena?.rotella?.(e.deltaY), { passive: true })
 
 async function avvia(quale, webcam, prima = 0) {
@@ -261,6 +276,9 @@ async function avvia(quale, webcam, prima = 0) {
   renderer.setAnimationLoop(ciclo)
   vai(Math.min(prima, deck.scene.length - 1))
   if (acceso && look.ritaglia) accendiPersona()
+  if (!anteprima) jarvis = comandiJarvis({ api, contesto: perJarvis, avviso, acceso: si => { // mentre c'è Jarvis, i comandi a frasi tacciono
+    voce?.sospendi(si); $('voce').classList.toggle('muta', si); if (si) scena?.voce?.('leggi', false)
+  } })
   if (look.voce !== 'no' && !anteprima) {
     $('voce').hidden = $('cosa-dire').hidden = false; dillo('Preparo la voce…', 60000)
     import('./voce.js').then(m => m.ascolta({ modo: look.voce, esegui, dillo, leggendo: () => !!scena?.visore?.lettore.attivo })).then(v => { voce = v; insegna(); dillo(look.voce === 'parola' ? 'Di\' "computer" e un comando' : 'Ascolto i comandi', 3500) })
