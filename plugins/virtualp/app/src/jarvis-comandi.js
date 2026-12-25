@@ -1,6 +1,6 @@
 // I comandi di Jarvis sullo schermo: avvio, modo del microfono, modello, tasto J, dito sul pulsante.
 import { crea } from './archivio.js'
-import { Azioni } from './azioni.js'
+import { Azioni, puoConfermare, riassunto } from './azioni.js'
 import { Jarvis } from './jarvis.js'
 import { esegui, funzioni } from './jarvis-funzioni.js'
 import { Registra } from './registra.js'
@@ -33,11 +33,11 @@ export function comandiJarvis({ api, contesto, avviso, acceso }) {
     if (q.codice) delete si.dataset.hit; else si.dataset.hit = 'comando' // il codice non si conferma col dito davanti alla webcam
     if (!q.lavora) aperta = performance.now()
   }, esito: (nome, r) => {
-    avviso(r.rifiutata ? `${nome}: non eseguita` : r.error ? `${nome}: ${r.error}` : r.stopped ? `${nome}: fermata` : `${nome}: fatto`, 8000)
+    avviso(riassunto(nome, r), 8000)
     jarvis.di(`Esito dell’azione «${nome}»: ${JSON.stringify(r)}`)
   } })
-  const conferma = () => { if (performance.now() - aperta > 800) azioni.conferma() } // un tasto già in corsa non conferma
-  si.addEventListener('click', () => { si.blur(); conferma() })
+  const conferma = fidato => { if (puoConfermare(performance.now() - aperta, fidato)) azioni.conferma() }
+  si.addEventListener('click', e => { si.blur(); conferma(e.isTrusted) })
   no.addEventListener('click', () => { no.blur(); azioni.annulla() })
   ferma.addEventListener('click', () => { ferma.blur(); azioni.ferma() })
 
@@ -99,9 +99,9 @@ export function comandiJarvis({ api, contesto, avviso, acceso }) {
   return {
     jarvis,
     tasto(k) { // Invio conferma ed Esc rifiuta la richiesta sullo schermo
-      if (carta.hidden || !azioni.inAttesa || (k !== 'enter' && k !== 'escape')) return false
-      k === 'enter' ? conferma() : azioni.annulla()
-      return true
+      if (carta.hidden || (k !== 'enter' && k !== 'escape')) return false
+      if (azioni.inAttesa) k === 'enter' ? conferma(true) : azioni.annulla()
+      return true // mentre lavora Esc non deve portare via dalla presentazione: per fermare c'è "Ferma"
     },
     giu(e) { // tasto J
       if (!conFinestra || e.repeat) return

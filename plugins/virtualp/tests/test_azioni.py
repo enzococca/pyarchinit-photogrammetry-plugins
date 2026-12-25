@@ -132,3 +132,30 @@ def test_the_routes_need_the_token_of_this_run(tmp_path, world):
         time.sleep(0)
     finally:
         s.close()
+
+
+def test_save_waits_for_the_step_that_is_running(world):
+    jarvis, window, _, doc = world
+    window.runner.busy = True
+    out = jarvis.act("salva_progetto", {}, confirmed=True, chunk=doc.chunk.key)
+    assert "in corso" in finished(jarvis, out)["esito"]["error"] and not window.saved
+
+
+def test_a_window_that_cannot_be_reached_leaves_no_action_stuck(world):
+    jarvis, window, _, _ = world
+
+    def gone(function):
+        raise RuntimeError("Internal C++ object already deleted")
+
+    good, jarvis.gui = jarvis.gui, gone
+    assert "deleted" in finished(jarvis, jarvis.act("act_show", {"what": "dem"}))["esito"]["error"]
+    jarvis.gui = good
+    assert "lavoro" in jarvis.act("act_show", {"what": "dem"})
+
+
+def test_a_long_answer_stays_a_failure(world):
+    jarvis, window, _, doc = world
+    out = jarvis.act("act_stones", {}, confirmed=True, chunk=doc.chunk.key)
+    window.done({"error": "x" * 50000})
+    result = finished(jarvis, out)["esito"]
+    assert result["tagliato"] and result["error"].startswith("x") and len(json.dumps(result)) < 30000

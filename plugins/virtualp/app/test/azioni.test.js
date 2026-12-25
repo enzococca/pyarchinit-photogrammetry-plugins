@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { Azioni } from '../src/azioni.js'
+import { Azioni, puoConfermare, riassunto } from '../src/azioni.js'
 
 const attendi = () => new Promise(r => setTimeout(r, 5))
 function mondo(risposte) {
@@ -59,4 +59,18 @@ test('mentre lavora non se ne apre un’altra e si può fermare', async () => {
   await m.a.ferma(); assert.equal(m.mandate.at(-1)[0], 'jarvis/azione/ferma')
   m.a.pausa = async () => {}; vai(); await p
   assert.equal(m.esiti.length, 1)
+})
+
+test('l’avviso dice com’è andata davvero', () => {
+  assert.equal(riassunto('Esporta', { ran: true }), 'Esporta: fatto')
+  assert.equal(riassunto('Esporta', { declined: true }), 'Esporta: annullata, niente è stato scritto')
+  assert.equal(riassunto('Pietre', { error: 'manca' }), 'Pietre: manca')
+  assert.equal(riassunto('Pietre', { stopped: true }), 'Pietre: fermata')
+  assert.equal(riassunto('Pietre', { rifiutata: true }), 'Pietre: non eseguita')
+  assert.equal(riassunto('Pietre', {}), 'Pietre: esito non riconosciuto')
+})
+
+test('un tasto già in corsa, o un dito già fermo lì, non confermano', () => {
+  assert.equal(puoConfermare(500, true), false); assert.equal(puoConfermare(900, true), true)
+  assert.equal(puoConfermare(950, false), false); assert.equal(puoConfermare(1600, false), true)
 })

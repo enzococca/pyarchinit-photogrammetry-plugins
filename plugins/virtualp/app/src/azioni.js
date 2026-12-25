@@ -3,6 +3,13 @@
 const ATTESA = 'Ho mostrato sullo schermo la richiesta di conferma: chi presenta deve confermare a mano o con un tasto. L’esito arriverà in un messaggio.'
 const OCCUPATO = { error: 'c’è già un’azione in attesa o in corso' }
 
+export function riassunto(titolo, r) {
+  const come = r.rifiutata ? 'non eseguita' : r.error ? r.error : r.stopped ? 'fermata' : r.declined ? 'annullata, niente è stato scritto' : r.ran ? 'fatto' : 'esito non riconosciuto'
+  return `${titolo}: ${come}`
+}
+// ms da quando la scheda è aperta. Il dito preme dopo 900 ms di sosta: se era già lì quando è comparsa, non vale
+export const puoConfermare = (ms, fidato) => ms > (fidato ? 800 : 1500)
+
 export class Azioni {
   #richiesta = null; #occupato = false
 

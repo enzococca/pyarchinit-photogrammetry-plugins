@@ -46,6 +46,19 @@ SAVE = {"type": "function", "name": "salva_progetto", "description": "Salva il p
         "parameters": {"type": "object", "properties": {}}}
 
 
+def _busy(window) -> bool:
+    """A step of the program is running, or one of its dialogs waits for an answer."""
+    if getattr(window.runner, "busy", False):
+        return True
+    try:
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        return isinstance(app, QApplication) and app.activeModalWidget() is not None
+    except ImportError:
+        return False
+
+
 class Jarvis:
     """``document``: the open project now (None without); ``project``: the path of the project of the presentation;
     ``pa``: the PyArchInit connection now; ``recordings``: where screenshots and recordings go."""
@@ -171,13 +184,18 @@ class Jarvis:
                 if doc_now is not doc or (doc_now.chunk.key if doc_now.chunk is not None else None) != key:
                     return done({"error": "nel frattempo è cambiato il progetto o il chunk: non parte"})
                 if action is None:
+                    if _busy(self.window):  # half a step would be written
+                        return done({"error": "un'elaborazione è in corso nel programma: salva quando è finita"})
                     return done({"ran": True} if self.window.save_document() else
                                 {"error": "il progetto non è stato salvato"})
                 self.window.run_action(action, arguments, done)
             except Exception as exc:  # noqa: BLE001 - said to whoever asked, the server goes on
                 done({"error": f"{type(exc).__name__}: {exc}"})
 
-        self.gui(start)
+        try:
+            self.gui(start)
+        except Exception as exc:  # noqa: BLE001 - the window is gone: the action ends here
+            done({"error": f"{type(exc).__name__}: {exc}"})
         return {"lavoro": job}
 
     def job(self, job: str) -> dict:
@@ -187,8 +205,11 @@ class Jarvis:
         if result is None:
             return {"fatto": False}
         text = json.dumps(result, ensure_ascii=False, default=str)
-        return {"fatto": True, "esito": {"tagliato": True, "testo": text[:MOST]} if len(text) > MOST
-                else json.loads(text)}
+        if len(text) <= MOST:
+            return {"fatto": True, "esito": json.loads(text)}
+        kept = {k: (v[:2000] if isinstance(v, str) else v) for k, v in result.items()
+                if k in ("ran", "error", "stopped", "declined")}  # how it went is never cut away
+        return {"fatto": True, "esito": {**kept, "tagliato": True, "testo": text[:MOST]}}
 
     def stop(self) -> dict:
         if None in self._jobs.values():
