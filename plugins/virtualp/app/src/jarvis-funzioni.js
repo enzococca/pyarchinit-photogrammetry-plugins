@@ -31,6 +31,8 @@ export function funzioni() {
     fn('apri_immagine', 'Nelle scene di immagini ne apre una, per titolo.', { titolo: testo }),
     fn('punto', 'Nelle scene di immagini va a una nota, per titolo.', { titolo: testo }),
     fn('chiudi_immagine', 'Nelle scene di immagini chiude quella aperta.'),
+    fn('foto', 'Salva un’immagine di quello che si vede: della presentazione (virtualp) o della vista aperta nel programma.', { di: tra('virtualp', 'programma') }),
+    fn('registra', 'Avvia (si=true) o ferma e salva la registrazione della presentazione con le voci.', { si }),
   ]
 }
 
@@ -105,6 +107,8 @@ const AZIONI = {
     return i < 0 ? manca(`Nota non trovata. Ci sono: ${p.map(x => x.titolo).join(', ') || 'nessuna'}`) : manda(c, 'punto', p[i].dove)
   },
   chiudi_immagine: c => manda(c, 'chiudi'),
+  foto: (c, { di }) => c.foto(di === 'programma' ? 'programma' : 'virtualp'),
+  registra: (c, { si }) => c.registra(!!si),
 }
 
 export async function esegui(contesto, nome, args = {}) {

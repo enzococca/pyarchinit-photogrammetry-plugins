@@ -76,3 +76,10 @@ test('le dichiarazioni: ogni funzione eseguibile è dichiarata', () => {
   for (const n of ['cosa_vedi', 'mostra_unita', 'smonta', 'fase', 'apri_allegato', 'testo_pagina', 'cambia_scena']) assert.ok(f.some(x => x.name === n), n)
   assert.equal(new Set(f.map(x => x.name)).size, f.length)
 })
+
+test('foto e registrazione: a VirtualP o al programma', async () => {
+  const c = finto(), fatti = []
+  Object.assign(c, { foto: async di => { fatti.push(['foto', di]); return { salvata: 'a.png' } }, registra: async si => { fatti.push(['registra', si]); return { registrazione: 'avviata' } } })
+  assert.deepEqual(await esegui(c, 'foto', {}), { salvata: 'a.png' }); await esegui(c, 'foto', { di: 'programma' }); await esegui(c, 'registra', { si: true })
+  assert.deepEqual(fatti, [['foto', 'virtualp'], ['foto', 'programma'], ['registra', true]])
+})

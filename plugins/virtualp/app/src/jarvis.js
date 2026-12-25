@@ -7,11 +7,9 @@ export class Jarvis {
   acceso = false; audioLui = null
 
   constructor({ api, funzioni, esegui, modello, stato, pc = () => new RTCPeerConnection(), microfono = () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }),
-    offri = (...a) => fetch(...a), audio = () => Object.assign(new Audio(), { autoplay: true }), silenzio = 5 * 60_000 }) {
-    Object.assign(this, { api, funzioni, locale: esegui, modello, stato, pc, microfono, offri, audio, silenzio })
+    offri = (...a) => fetch(...a), audio = () => Object.assign(new Audio(), { autoplay: true }), silenzio = 5 * 60_000, sente = () => {} }) {
+    Object.assign(this, { api, funzioni, locale: esegui, modello, stato, pc, microfono, offri, audio, silenzio, sente })
   }
-
-  get flussoMicrofono() { return this.#flusso }
 
   async avvia(modo) {
     if (this.acceso) return
@@ -27,7 +25,7 @@ export class Jarvis {
       const { segreto } = await this.api('POST', 'jarvis/segreto', { modello: this.modello() })
       if (mollato()) return
       const peer = this.#peer = this.pc(), casse = this.audio()
-      peer.ontrack = e => { casse.srcObject = this.audioLui = e.streams[0] }
+      peer.ontrack = e => { casse.srcObject = this.audioLui = e.streams[0]; this.sente(this.audioLui) }
       peer.onconnectionstatechange = () => { if (!mollato() && peer.connectionState === 'failed') this.#cade('Collegamento con OpenAI perso') }
       peer.addTrack(this.#traccia, flusso)
       const canale = this.#canale = peer.createDataChannel('oai-events')
@@ -49,6 +47,7 @@ export class Jarvis {
     this.#flusso?.getTracks().forEach(t => t.stop())
     this.#canale?.close(); this.#peer?.close()
     this.#flusso = this.#traccia = this.#canale = this.#peer = this.audioLui = null
+    this.sente(null)
     if (this.acceso) { this.acceso = false; this.stato('fermo') }
   }
 

@@ -13,6 +13,7 @@ import hashlib
 import json
 import shutil
 import webbrowser
+import threading
 from pathlib import Path
 
 from pyarchinit_photogrammetry.plugins import Plugin
@@ -117,7 +118,35 @@ class VirtualPPlugin(Plugin):
         own = doc is not None and doc.path is not None and (doc.files_dir / "virtualp").resolve() == Path(root).resolve()
         return Jarvis(Path(root) / "registrazioni", document=lambda: app.document, project=doc.path if own else None,
                       pa=lambda: getattr(window, "pa", None),
-                      sito=str(doc.meta.get("sito") or "") or None if own else None)
+                      sito=str(doc.meta.get("sito") or "") or None if own else None,
+                      view=None if window is None else self._view)
+
+    def _view(self) -> bytes | None:
+        """The view shown by the program now as a PNG; asked from the server's thread."""
+        done, out = threading.Event(), []
+
+        def grab():
+            try:
+                from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+                from PySide6.QtGui import QImage
+
+                widget = self.context.window.tabs.currentWidget()
+                if hasattr(widget, "grab_array"):  # the 3D view: its own frame
+                    rgb = widget.grab_array().copy(order="C")
+                    image = QImage(rgb.data, rgb.shape[1], rgb.shape[0], 3 * rgb.shape[1], QImage.Format.Format_RGB888)
+                else:
+                    image = widget.grab().toImage()
+                data = QByteArray()
+                buffer = QBuffer(data)
+                buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+                image.save(buffer, "PNG")
+                out.append(bytes(data))
+            finally:
+                done.set()
+
+        self.context.call_in_gui(grab)
+        done.wait(10)
+        return out[0] if out else None
 
     # ------------------------------------------------------------------ window
     def present(self) -> None:

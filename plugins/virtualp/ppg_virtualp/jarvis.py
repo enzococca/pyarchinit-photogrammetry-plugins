@@ -6,6 +6,9 @@ leaves this process), and the read-only tools of the program's assistant run on 
 from __future__ import annotations
 
 import json
+import os
+import re
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -17,6 +20,7 @@ SECRETS_URL = "https://api.openai.com/v1/realtime/client_secrets"
 MODELS = ("gpt-realtime-2.1", "gpt-realtime-2.1-mini")
 VOICE = "marin"
 MOST = 20_000  # characters of a tool result
+NAME = re.compile(r"[\w][\w\- ]{0,80}\.(png|webm)")
 INSTRUCTIONS = """Sei Jarvis, l'assistente vocale di una presentazione di scavo archeologico fatta con
 pyarchinit-photogrammetry e VirtualP. Parla in italiano, con frasi brevi, come a voce.
 - I fatti sullo scavo e sul progetto vengono solo dai risultati degli strumenti: se un dato non c'è, dillo.
@@ -80,6 +84,31 @@ class Jarvis:
             raise Refused(502, "OpenAI non si raggiunge: controlla la rete") from None
         except (ValueError, KeyError):
             raise Refused(502, "Risposta di OpenAI non riconosciuta") from None
+
+    # ------------------------------------------------------------------ screenshots and recordings
+    def place(self, name: str) -> Path:
+        """A new empty file for ``name`` in the recordings, never an existing one (``-2``, ``-3``...)."""
+        if not NAME.fullmatch(name):
+            raise Refused(400, "Nome di file non ammesso")
+        self.recordings.mkdir(parents=True, exist_ok=True)
+        stem, _, suffix = name.rpartition(".")
+        for n in range(1, 1000):
+            path = self.recordings / (name if n == 1 else f"{stem}-{n}.{suffix}")
+            try:
+                os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+                return path
+            except FileExistsError:
+                continue
+        raise Refused(409, "Troppi file con lo stesso nome")
+
+    def shot(self) -> dict:
+        """The view the program shows now, saved as a picture."""
+        data = self.view() if self.view is not None else None
+        if not data:
+            return {"error": "la vista del programma non è disponibile: apri il progetto nella finestra del programma"}
+        path = self.place(f"programma-{time.strftime('%Y%m%d-%H%M%S')}.png")
+        path.write_bytes(data)
+        return {"file": path.name}
 
     # ------------------------------------------------------------------ tools
     def _open(self):

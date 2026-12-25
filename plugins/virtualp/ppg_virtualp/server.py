@@ -24,6 +24,7 @@ PAGE_TYPES = {**TYPES, ".html": "text/html; charset=utf-8", ".js": "text/javascr
               ".css": "text/css", ".wasm": "application/wasm", ".svg": "image/svg+xml",
               ".task": "application/octet-stream", ".tflite": "application/octet-stream", ".gz": "application/gzip"}
 MAX_UPLOAD = 1024 ** 3
+MAX_RECORDING = 4 << 30  # a long talk, filmed
 MAX_JSON = 20_000_000
 LOCAL_HOST = re.compile(r"^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 # names Windows reads as devices, whatever their ending
@@ -272,6 +273,8 @@ class _Handler(BaseHTTPRequestHandler):
             raise Refused(404, "Non trovato")
         if read and not what:
             return self._json({**jarvis.status(), "strumenti": jarvis.specs()})
+        if self.command == "PUT" and what.startswith("file/"):
+            return self._recording(jarvis, what[len("file/"):])
         if self.command != "POST":
             raise Refused(405, "Metodo non ammesso")
         body = self._body()
@@ -281,7 +284,25 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json(jarvis.secret(str(body.get("modello"))))
         if what == "strumento":
             return self._json(jarvis.run(str(body.get("nome")), body.get("argomenti")))
+        if what == "vista":
+            return self._json(jarvis.shot())
         raise Refused(404, "Non trovato")
+
+    def _recording(self, jarvis, name: str) -> None:
+        left = self._length(MAX_RECORDING)
+        f = jarvis.place(unquote(name))
+        try:
+            with f.open("wb") as out:
+                while left:
+                    block = self.rfile.read(min(left, 1 << 20))
+                    if not block:
+                        raise Refused(400, "Invio interrotto")
+                    out.write(block)
+                    left -= len(block)
+        except (Refused, OSError):
+            f.unlink(missing_ok=True)
+            raise
+        self._json({"file": f.name}, 201)
 
     def _upload(self, pid: str, rest: str) -> None:
         archive = self.server.archive

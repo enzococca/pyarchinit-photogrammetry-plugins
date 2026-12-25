@@ -167,3 +167,4 @@ body.dentro:is([data-sfondo=webcam], [data-sfondo=sfocato]) { background: radial
 #jarvis-stato { margin: 0; padding: .3em 1em; border-radius: 99px; background: var(--vetro); font-weight: 600 } #jarvis-stato:empty { display: none }
 #jarvis[data-stato="parla"] #jarvis-stato { color: var(--ocra) }
 #comandi.nascosti ~ #jarvis button { display: none }
+#jarvis.registra #jarvis-registra { border-color: #e5533d; color: #ff8a75 }

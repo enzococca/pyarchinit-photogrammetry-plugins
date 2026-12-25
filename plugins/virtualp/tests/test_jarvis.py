@@ -131,3 +131,55 @@ def test_a_long_result_is_cut_and_says_so(world):
 
 def test_without_a_project_there_are_no_tools(tmp_path):
     assert Jarvis(tmp_path, get_key=lambda k: "x").specs() == []
+
+
+def test_screenshots_and_recordings_are_saved_without_overwriting(tmp_path):
+    s = serve(tmp_path, web=tmp_path, jarvis=Jarvis(tmp_path / "r", get_key=lambda k: None))
+    try:
+        for expected in ("jarvis-1.png", "jarvis-1-2.png"):
+            status, data, _ = ask(s, "PUT", "/api/jarvis/file/jarvis-1.png", b"immagine")
+            assert status == 201 and json.loads(data) == {"file": expected}
+        assert (tmp_path / "r" / "jarvis-1.png").read_bytes() == b"immagine"
+        assert ask(s, "PUT", "/api/jarvis/file/v.webm", b"video")[0] == 201
+        for bad in ("..%2Fx.png", "a.py", "a%3Ab.png", "a%2Fb.png", ".nascosto.png"):
+            assert ask(s, "PUT", f"/api/jarvis/file/{bad}", b"x")[0] in (400, 404), bad
+        assert ask(s, "PUT", "/api/jarvis/file/a.png", b"x", header=False)[0] == 403
+        assert not (tmp_path / "x.png").exists()
+    finally:
+        s.close()
+
+
+def test_the_view_of_the_program(tmp_path):
+    with_window = Jarvis(tmp_path / "r", view=lambda: b"\x89PNG finta", get_key=lambda k: None)
+    name = with_window.shot()["file"]
+    assert name.endswith(".png") and (tmp_path / "r" / name).read_bytes() == b"\x89PNG finta"
+    assert "programma" in Jarvis(tmp_path / "r", get_key=lambda k: None).shot()["error"]
+
+
+def test_the_view_is_grabbed_from_the_window_in_its_own_thread(tmp_path):
+    from ppg_virtualp import VirtualPPlugin
+    from PySide6.QtWidgets import QApplication, QLabel, QTabWidget
+
+    app = QApplication.instance() or QApplication([])
+    tabs = QTabWidget()
+    tabs.addTab(QLabel("vista"), "v")
+    tabs.resize(200, 100)
+    asked = []
+
+    class Context:
+        window = type("W", (), {"tabs": tabs})()
+
+        def call_in_gui(self, function):  # the window queues it; here the interface loop runs it
+            asked.append(function)
+
+    plugin = VirtualPPlugin()
+    plugin.context = Context()
+    out = []
+    worker = threading.Thread(target=lambda: out.append(plugin._view()))
+    worker.start()
+    while worker.is_alive():
+        app.processEvents()
+        if asked:
+            asked.pop()()
+        worker.join(0.01)
+    assert out[0].startswith(b"\x89PNG")
