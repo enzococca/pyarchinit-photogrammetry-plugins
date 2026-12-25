@@ -88,6 +88,7 @@ the program; the browser only gets a short-lived secret.
 The server answers on `127.0.0.1` only, and camera and microphone are processed on your computer (except with
 Jarvis, above). The only
 download is the Italian speech model (47 MB, Vosk, Apache 2.0), when you choose **Scarica la voce**.
-Presentations are kept in the project's `.ppg.files` folder, under `virtualp/`; the plugin only reads your data.
+Presentations are kept in the project's `.ppg.files` folder, under `virtualp/`; apart from the actions of Jarvis you confirm, the plugin only
+reads your data.
 
 License GPL-2.0-or-later; see [THIRD-PARTY.md](THIRD-PARTY.md) for what travels with it.

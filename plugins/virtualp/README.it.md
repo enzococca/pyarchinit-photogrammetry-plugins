@@ -88,6 +88,7 @@ resta nel programma; il browser riceve solo un segreto di breve durata.
 Il server risponde solo su `127.0.0.1`; webcam e microfono sono elaborati sul tuo computer (tranne con
 Jarvis, qui sopra). L'unico download è il
 modello vocale italiano (47 MB, Vosk, Apache 2.0), quando scegli **Scarica la voce**. Le presentazioni stanno nella
-cartella `.ppg.files` del progetto, in `virtualp/`; il plugin i tuoi dati li legge soltanto.
+cartella `.ppg.files` del progetto, in `virtualp/`; senza le azioni di Jarvis che confermi, il plugin i tuoi dati
+li legge soltanto.
 
 Licenza GPL-2.0-or-later; vedi [THIRD-PARTY.md](THIRD-PARTY.md) per ciò che viaggia con il plugin.
