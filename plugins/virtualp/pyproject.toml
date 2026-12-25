@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ppg-virtualp"
-version = "0.2.0"
+version = "0.2.1"
 description = "pyarchinit-photogrammetry plugin: live presentations of an excavation with hand gestures and voice (VirtualP), prepared from the project"
 readme = "README.md"
 license = "GPL-2.0-or-later"

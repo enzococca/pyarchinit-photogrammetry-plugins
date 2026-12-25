@@ -64,13 +64,14 @@ US, quindi puoi chiedergli di cercare problemi e proporre soluzioni.
 
 **Agire sul progetto** (con il progetto aperto nel programma): può mostrare le viste, selezionare foto, disegnare
 le pietre, ricostruire DEM, ortofoto, nuvole o modello, segmentare le US, esportare, eseguire uno script e salvare.
-Ciò che cambia solo la vista parte subito; tutto il resto mostra una scheda da confermare col mouse, col dito o con
-`Invio` (`Esc` rifiuta). Un «sì» a voce non basta mai, e uno script, mostrato per intero, si conferma solo col
-mouse o la tastiera. Leggilo prima di confermare: gira con tutti i tuoi permessi. Quello che il programma sa
+Ciò che cambia solo la vista parte subito; anche il resto parte subito (**Esegue subito**). Premendo quel pulsante
+(**Chiede conferma**) compare invece una scheda da confermare col mouse, col dito o con `Invio` (`Esc` rifiuta).
+Uno script scritto dal modello, mostrato per intero, si conferma sempre, col mouse o la tastiera. Leggilo prima di confermare: gira con tutti i tuoi permessi. Quello che il programma sa
 annullare si annulla dal suo menu *Modifica*; le finestre per salvare i file si aprono nel programma. Jarvis
 funziona solo nella pagina aperta dal programma.
 
 - **Microfono**: a tasto (`J`, il pulsante col mouse, o il dito fermo sopra) oppure sempre in ascolto.
+- **Lingua**: italiano, inglese, spagnolo, francese, tedesco o arabo; risponde in quella qualunque lingua parli.
 - **Voce**: modello completo o economico, scelto col pulsante prima di avviarlo.
 - **Foto** e **Registra** (anche a voce): immagini e filmato della presentazione con la tua voce e la sua,
   salvati in `virtualp/registrazioni` nella cartella del progetto. Il browser cattura solo dopo un clic o un

@@ -7,8 +7,8 @@ export class Jarvis {
   acceso = false; audioLui = null
 
   constructor({ api, funzioni, esegui, modello, stato, pc = () => new RTCPeerConnection(), microfono = () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }),
-    offri = (...a) => fetch(...a), audio = () => Object.assign(new Audio(), { autoplay: true }), silenzio = 5 * 60_000, sente = () => {}, ora = () => Date.now(), azioni = null }) {
-    Object.assign(this, { api, funzioni, locale: esegui, modello, stato, pc, microfono, offri, audio, silenzio, sente, ora, azioni })
+    offri = (...a) => fetch(...a), audio = () => Object.assign(new Audio(), { autoplay: true }), silenzio = 5 * 60_000, sente = () => {}, ora = () => Date.now(), azioni = null, lingua = () => 'it' }) {
+    Object.assign(this, { api, funzioni, locale: esegui, modello, stato, pc, microfono, offri, audio, silenzio, sente, ora, azioni, lingua })
   }
 
   async avvia(modo) {
@@ -23,7 +23,7 @@ export class Jarvis {
       const progetto = await this.api('GET', 'jarvis')
       if (mollato()) return
       this.#strumenti = progetto.strumenti ?? []
-      const { segreto } = await this.api('POST', 'jarvis/segreto', { modello: this.modello() })
+      const { segreto } = await this.api('POST', 'jarvis/segreto', { modello: this.modello(), lingua: this.lingua() })
       if (mollato()) return
       const peer = this.#peer = this.pc(), casse = this.audio()
       peer.ontrack = e => { casse.srcObject = this.audioLui = e.streams[0]; this.sente(this.audioLui) }
@@ -80,7 +80,8 @@ export class Jarvis {
   #vivo() { clearTimeout(this.#orologio); this.#orologio = setTimeout(() => this.ferma(), this.silenzio); this.#orologio.unref?.() }
   #prepara() {
     this.#manda({ type: 'session.update', session: { type: 'realtime', tools: this.#dichiarate(), tool_choice: 'auto',
-      audio: { input: { turn_detection: this.come === 'sempre' ? { type: 'semantic_vad', interrupt_response: true } : null } } } })
+      audio: { input: { noise_reduction: { type: 'far_field' }, // soglia alta: un colpo o il brusio della sala non interrompono
+        turn_detection: this.come === 'sempre' ? { type: 'server_vad', threshold: 0.85, prefix_padding_ms: 300, silence_duration_ms: 700, interrupt_response: true } : null } } } })
   }
   #dichiarate() { // un nome che OpenAI rifiuta farebbe cadere tutta la dichiarazione
     const nomi = new Set(this.funzioni.map(f => f.name))

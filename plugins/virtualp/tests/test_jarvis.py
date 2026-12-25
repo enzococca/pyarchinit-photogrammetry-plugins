@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
-from ppg_virtualp.jarvis import INSTRUCTIONS, Jarvis
+from ppg_virtualp.jarvis import Jarvis, instructions
 from ppg_virtualp.server import Refused, serve
 from pyarchinit_photogrammetry.assistant import plugin_tools
 from pyarchinit_photogrammetry.assistant.providers import ToolSpec
@@ -49,7 +49,7 @@ def test_the_secret_is_asked_with_the_key_that_never_reaches_the_browser(tmp_pat
         auth, body = OpenAI.seen[0]
         assert auth == "Bearer sk-vera"
         assert body == {"session": {"type": "realtime", "model": "gpt-realtime-2.1-mini",
-                                    "instructions": INSTRUCTIONS, "audio": {"output": {"voice": "marin"}}}}
+                                    "instructions": instructions("it"), "audio": {"output": {"voice": "marin"}}}}
         assert ask(s, "POST", "/api/jarvis/segreto", {"modello": "altro"})[0] == 400
         assert ask(s, "POST", "/api/jarvis/segreto", {"modello": "gpt-realtime-2.1"}, header=False)[0] == 403
         OpenAI.answer = 401
@@ -201,3 +201,9 @@ def test_the_3d_view_is_taken_from_its_canvas(tmp_path):
     plugin.context = SimpleNamespace(window=SimpleNamespace(tabs=tabs), call_in_gui=lambda function: function())
     picture = QImage.fromData(plugin._view())
     assert (picture.width(), picture.height()) == (30, 20) and picture.pixelColor(5, 5).name() == "#ff0000"
+
+
+def test_it_carries_out_commands_and_answers_in_the_language_chosen():
+    text = instructions("en")
+    assert "Rispondi sempre in inglese" in text and "senza chiedere conferma" in text
+    assert "Rispondi sempre in italiano" in instructions(None) and instructions("boh") == instructions("it")

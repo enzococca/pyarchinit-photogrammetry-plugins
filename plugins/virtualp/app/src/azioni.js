@@ -13,21 +13,23 @@ export const puoConfermare = (ms, fidato) => ms > (fidato ? 800 : 1500)
 export class Azioni {
   #richiesta = null; #occupato = false
 
-  constructor({ api, scheda, esito, pausa = () => new Promise(r => setTimeout(r, 700)) }) { Object.assign(this, { api, scheda, esito, pausa }) }
+  constructor({ api, scheda, esito, pausa = () => new Promise(r => setTimeout(r, 700)), conferme = () => true }) { Object.assign(this, { api, scheda, esito, pausa, conferme }) }
 
   get inAttesa() { return !!this.#richiesta }
 
   async chiedi(nome, argomenti = {}) {
     if (this.#occupato || this.#richiesta) return OCCUPATO
     this.#occupato = true
+    let subito = false
     try {
       const r = await this.api('POST', 'jarvis/azione', { nome, argomenti })
       if (r.lavoro) return await this.#segui(r.lavoro)
       if (!r.conferma) return r
       this.#richiesta = { nome, argomenti, ...r.conferma }
       this.scheda(this.#richiesta)
-      return { in_attesa: ATTESA }
-    } finally { this.#occupato = false }
+      subito = !this.conferme() && !r.conferma.codice // il codice scritto dal modello si conferma sempre
+      return subito ? { avviata: 'L’azione è partita. L’esito arriverà in un messaggio.' } : { in_attesa: ATTESA }
+    } finally { this.#occupato = false; if (subito) this.conferma() }
   }
 
   async conferma() {

@@ -6,17 +6,19 @@ import { esegui, funzioni } from './jarvis-funzioni.js'
 import { Registra } from './registra.js'
 
 const STATI = { collego: 'Mi collego…', ascolto: 'Jarvis ascolta', 'ti ascolto': 'Ti ascolto', pensa: 'Ci penso…', parla: 'Jarvis parla', fermo: '' }
+const LINGUE = { it: 'Risponde in italiano', en: 'Risponde in inglese', es: 'Risponde in spagnolo', fr: 'Risponde in francese', de: 'Risponde in tedesco', ar: 'Risponde in arabo' }
 const MODELLI = { 'gpt-realtime-2.1': 'Voce completa', 'gpt-realtime-2.1-mini': 'Voce economica' }
 const AVVISO = 'Jarvis manda a OpenAI l’audio della stanza e i dati del progetto così come sono (nomi, testi, documenti), e si paga a consumo sulla tua chiave. Premi di nuovo per avviarlo.'
 const leggi = (k, altro) => { try { return localStorage.getItem(k) ?? altro } catch { return altro } }
 const tieni = (k, v) => { try { localStorage.setItem(k, v) } catch {} }
 
 export function comandiJarvis({ api, contesto, avviso, acceso }) {
+  let lingua = leggi('jarvis-lingua', 'it'), conferme = leggi('jarvis-conferme', 'no') === 'si'
   let modo = leggi('jarvis-modo', 'tasto'), modello = leggi('jarvis-modello', 'gpt-realtime-2.1'), perche = '', conFinestra = false
   const premute = new Set() // cosa tiene premuto: 'tasto', 'mouse', 'mano'
   const stato = crea('p', { id: 'jarvis-stato', role: 'status' })
   const bottone = (id, testo, hit = 'comando') => { const b = crea('button', { id, textContent: testo }); b.dataset.hit = hit; return b }
-  const avvio = bottone('jarvis-avvio', 'Jarvis'), parla = bottone('jarvis-parla', 'Tieni per parlare', 'tieni'), come = bottone('jarvis-modo', ''), quale = bottone('jarvis-modello', '')
+  const avvio = bottone('jarvis-avvio', 'Jarvis'), parla = bottone('jarvis-parla', 'Tieni per parlare', 'tieni'), come = bottone('jarvis-modo', ''), quale = bottone('jarvis-modello', ''), parlaIn = bottone('jarvis-lingua', ''), chiede = bottone('jarvis-conferme', '')
   const scatta = bottone('jarvis-foto', 'Foto'), gira = bottone('jarvis-registra', 'Registra'), via = bottone('jarvis-via', 'Avvia')
   via.hidden = true
   // la scheda di conferma: ciò che modifica il progetto parte solo da qui
@@ -24,7 +26,7 @@ export function comandiJarvis({ api, contesto, avviso, acceso }) {
   const carta = crea('div', { id: 'jarvis-conferma', role: 'alertdialog', hidden: true }, titolo, dove, dettagli, crea('div', {}, no, ferma, si))
   carta.dataset.hit = 'pannello'
   let aperta = 0
-  const azioni = new Azioni({ api, scheda: q => {
+  const azioni = new Azioni({ api, conferme: () => conferme, scheda: q => {
     carta.hidden = !q
     if (!q) return
     titolo.textContent = q.titolo; dove.textContent = q.lavora ? 'In corso…' : q.codice ? 'Codice che verrà eseguito sul progetto. Confermalo col mouse o con Invio.' : `Chunk: ${q.chunk_nome}`
@@ -41,7 +43,7 @@ export function comandiJarvis({ api, contesto, avviso, acceso }) {
   no.addEventListener('click', () => { no.blur(); azioni.annulla() })
   ferma.addEventListener('click', () => { ferma.blur(); azioni.ferma() })
 
-  const barra = crea('div', { id: 'jarvis' }, stato, via, parla, scatta, gira, come, quale, avvio)
+  const barra = crea('div', { id: 'jarvis' }, stato, via, parla, scatta, gira, come, quale, parlaIn, chiede, avvio)
 
   async function salva(nome, blob) {
     try { return await api('PUT', `jarvis/file/${encodeURIComponent(nome)}`, blob) } catch (e) { // il disco o l'app non rispondono: non si perde
@@ -64,7 +66,7 @@ export function comandiJarvis({ api, contesto, avviso, acceso }) {
   via.addEventListener('click', () => { via.blur(); mostra(registra.conferma()) })
   addEventListener('beforeunload', e => { if (registra.attivo) e.preventDefault() })
 
-  const jarvis = new Jarvis({ api, funzioni: funzioni(), esegui: (n, a) => esegui(contesto, n, a), modello: () => modello, sente: f => registra.sente(f), azioni: (n, a) => azioni.chiedi(n, a), stato: s => {
+  const jarvis = new Jarvis({ api, funzioni: funzioni(), esegui: (n, a) => esegui(contesto, n, a), modello: () => modello, sente: f => registra.sente(f), azioni: (n, a) => azioni.chiedi(n, a), lingua: () => lingua, stato: s => {
     if (typeof s === 'object') return avviso(s.errore, 10000)
     stato.textContent = STATI[s] ?? s; barra.dataset.stato = s
     if (s === 'fermo') { premute.clear(); acceso(false) }
@@ -75,7 +77,10 @@ export function comandiJarvis({ api, contesto, avviso, acceso }) {
     parla.hidden = !jarvis.acceso || modo !== 'tasto'
     come.textContent = modo === 'tasto' ? 'Microfono: a tasto' : 'Microfono: sempre'
     quale.textContent = MODELLI[modello] ?? MODELLI['gpt-realtime-2.1']
-    come.hidden = quale.hidden = !!perche
+    come.hidden = quale.hidden = parlaIn.hidden = chiede.hidden = !!perche
+    parlaIn.textContent = LINGUE[lingua] ?? LINGUE.it
+    chiede.textContent = conferme ? 'Chiede conferma' : 'Esegue subito'
+    parlaIn.disabled = jarvis.acceso
     quale.disabled = jarvis.acceso
   }
   function accendi() {
@@ -90,6 +95,8 @@ export function comandiJarvis({ api, contesto, avviso, acceso }) {
   avvio.addEventListener('click', () => { avvio.blur(); jarvis.acceso ? jarvis.ferma() : accendi() })
   come.addEventListener('click', () => { come.blur(); modo = modo === 'tasto' ? 'sempre' : 'tasto'; tieni('jarvis-modo', modo); premute.clear(); jarvis.modo(modo); disegna() })
   quale.addEventListener('click', () => { quale.blur(); modello = Object.keys(MODELLI)[+(modello === 'gpt-realtime-2.1')]; tieni('jarvis-modello', modello); disegna() })
+  parlaIn.addEventListener('click', () => { parlaIn.blur(); const l = Object.keys(LINGUE); lingua = l[(l.indexOf(lingua) + 1) % l.length]; tieni('jarvis-lingua', lingua); disegna() })
+  chiede.addEventListener('click', () => { chiede.blur(); conferme = !conferme; tieni('jarvis-conferme', conferme ? 'si' : 'no'); disegna() })
   parla.addEventListener('pointerdown', e => { if (e.pointerType) { parla.setPointerCapture?.(e.pointerId); premi('mouse') } })
   for (const fine of ['pointerup', 'pointercancel', 'lostpointercapture']) parla.addEventListener(fine, () => lascia('mouse'))
   addEventListener('blur', () => { premute.clear(); jarvis.lascia() })

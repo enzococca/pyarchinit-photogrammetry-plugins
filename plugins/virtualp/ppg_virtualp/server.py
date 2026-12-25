@@ -285,7 +285,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             raise Refused(400, "Dati non leggibili")
         if what == "segreto":
-            return self._json(jarvis.secret(str(body.get("modello"))))
+            return self._json(jarvis.secret(str(body.get("modello")), str(body.get("lingua"))))
         if what == "strumento":
             return self._json(jarvis.run(str(body.get("nome")), body.get("argomenti")))
         if what == "vista":

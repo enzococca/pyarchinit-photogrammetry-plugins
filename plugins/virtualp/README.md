@@ -65,12 +65,14 @@ to look for problems and suggest what to do.
 
 **Acting on the project** (with the project open in the program): it can show views, select photos, draw stones,
 build the DEM, orthomosaic, clouds or model again, segment units, export, run a script and save. What only changes
-the view runs at once; everything else shows a card to confirm, by mouse, finger or `Enter` (`Esc` refuses). A
-spoken "yes" is never enough, and a script, shown in full, is confirmed only by mouse or keyboard. Read it before
+the view runs at once; the rest runs at once too (**Esegue subito**). Press that button (**Chiede conferma**) to
+have a card to confirm instead, by mouse, finger or `Enter` (`Esc` refuses). A script written by the model, shown
+in full, is always confirmed, by mouse or keyboard. Read it before
 confirming: it runs with all your rights. What the program can undo can be undone from its *Edit* menu; save dialogs
 open in the program's window. Jarvis works only in the page opened from the program.
 
 - **Microphone**: hold to talk (`J`, the button with the mouse, or a finger held on it) or always listening.
+- **Language**: Italian, English, Spanish, French, German or Arabic; it answers in that one whatever you speak.
 - **Voice**: complete or cheaper model, chosen with the button before starting.
 - **Foto** and **Registra** (or by voice): pictures and a film of the presentation with your voice and Jarvis's,
   saved in `virtualp/registrazioni` in the project's folder. The browser captures only after a click or a key, so
