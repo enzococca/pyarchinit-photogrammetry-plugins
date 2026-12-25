@@ -223,6 +223,8 @@ class _Handler(BaseHTTPRequestHandler):
             if not read and self.headers.get("X-VirtualP") != "1":
                 raise Refused(403, "Accesso non consentito")
             path = urlsplit(self.path).path
+            if path == "/api/jarvis" or path.startswith("/api/jarvis/"):
+                return self._jarvis(path[len("/api/jarvis/"):], read)
             m = ROUTE.match(path)
             if m is None:
                 return self._static(path, read)
@@ -263,6 +265,23 @@ class _Handler(BaseHTTPRequestHandler):
             pass
         except OSError:
             self._json({"errore": "Errore nel salvataggio su disco"}, 500)
+
+    def _jarvis(self, what: str, read: bool) -> None:
+        jarvis = self.server.jarvis
+        if jarvis is None:
+            raise Refused(404, "Non trovato")
+        if read and not what:
+            return self._json({**jarvis.status(), "strumenti": jarvis.specs()})
+        if self.command != "POST":
+            raise Refused(405, "Metodo non ammesso")
+        body = self._body()
+        if not isinstance(body, dict):
+            raise Refused(400, "Dati non leggibili")
+        if what == "segreto":
+            return self._json(jarvis.secret(str(body.get("modello"))))
+        if what == "strumento":
+            return self._json(jarvis.run(str(body.get("nome")), body.get("argomenti")))
+        raise Refused(404, "Non trovato")
 
     def _upload(self, pid: str, rest: str) -> None:
         archive = self.server.archive
@@ -312,10 +331,11 @@ class Server:
         self._httpd.server_close()
 
 
-def serve(presentations: Path, web: Path = WEB, extra: Path | None = None, port: int = 0) -> Server:
+def serve(presentations: Path, web: Path = WEB, extra: Path | None = None, port: int = 0, jarvis=None) -> Server:
     """The application on 127.0.0.1 (``port`` 0: a free one), in a thread of its own."""
     httpd = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
     httpd.daemon_threads = True
     httpd.archive = Archive(presentations)
     httpd.web, httpd.extra = Path(web), None if extra is None else Path(extra)
+    httpd.jarvis = jarvis
     return Server(httpd)

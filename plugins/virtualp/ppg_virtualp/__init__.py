@@ -103,10 +103,21 @@ class VirtualPPlugin(Plugin):
         if self.server is not None and self.server.presentations != Path(root).resolve():
             self.deactivate()
         if self.server is None:
-            self.server = serve(root, web=WEB, extra=self.context.data_dir)
+            self.server = serve(root, web=WEB, extra=self.context.data_dir, jarvis=self._jarvis(root))
         url = f"{self.server.url}/costruttore.html?p={pid}"
         webbrowser.open(url)
         return url
+
+    def _jarvis(self, root: Path):
+        """Jarvis for the presentations of ``root``: with the tools of the open project when they are its own."""
+        from .jarvis import Jarvis
+
+        app, window = self.context.app, self.context.window
+        doc = app.document
+        own = doc is not None and doc.path is not None and (doc.files_dir / "virtualp").resolve() == Path(root).resolve()
+        return Jarvis(Path(root) / "registrazioni", document=lambda: app.document, project=doc.path if own else None,
+                      pa=lambda: getattr(window, "pa", None),
+                      sito=str(doc.meta.get("sito") or "") or None if own else None)
 
     # ------------------------------------------------------------------ window
     def present(self) -> None:
@@ -220,7 +231,11 @@ class VirtualPPlugin(Plugin):
         print(root / pid)
         if a.no_open:
             return 0
-        server = serve(root, web=WEB, extra=self.context.data_dir)
+        from .jarvis import Jarvis
+
+        server = serve(root, web=WEB, extra=self.context.data_dir,
+                       jarvis=Jarvis(root / "registrazioni", document=lambda: doc, project=doc.path, pa=lambda: pa,
+                                     sito=sito))
         print(f"{server.url}/costruttore.html?p={pid}\n" + t("Ctrl+C per chiudere.", "Ctrl+C to stop."))
         webbrowser.open(f"{server.url}/costruttore.html?p={pid}")
         try:
