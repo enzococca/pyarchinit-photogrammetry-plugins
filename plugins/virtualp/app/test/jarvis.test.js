@@ -43,7 +43,7 @@ test('si collega con il segreto, dichiara le funzioni, tasto: microfono chiuso f
 
 test('sempre in ascolto: il turno lo decide il modello; si può cambiare a conversazione aperta', async () => {
   const m = mondo(); await m.j.avvia('sempre'); m.canale.onopen()
-  assert.equal(m.inviati[0].session.audio.input.turn_detection.type, 'semantic_vad'); assert.equal(m.traccia.enabled, true)
+  assert.equal(m.inviati[0].session.audio.input.turn_detection.type, 'server_vad'); assert.equal(m.traccia.enabled, true)
   m.inviati.length = 0; m.j.modo('tasto')
   assert.equal(m.inviati[0].session.audio.input.turn_detection, null); assert.equal(m.traccia.enabled, false)
 })
@@ -142,4 +142,12 @@ test('le azioni passano da Azioni, non dagli strumenti di lettura', async () => 
   m.arriva({ type: 'response.done', response: { output: [chiamata('a', 'act_build', '{"product":"dem"}'), chiamata('b', 'salva_progetto', '')] } }); await attendi(); await attendi()
   assert.deepEqual(fatte, [['act_build', { product: 'dem' }], ['salva_progetto', {}]])
   assert.ok(!m.richieste.some(r => r[1] === 'jarvis/strumento'))
+})
+
+test('il rumore non interrompe: riduzione del rumore e soglia alta; la lingua scelta va al server', async () => {
+  const m = mondo(); m.j.lingua = () => 'en'; await m.j.avvia('sempre'); m.canale.onopen()
+  const input = m.inviati[0].session.audio.input
+  assert.deepEqual(input.noise_reduction, { type: 'far_field' })
+  assert.equal(input.turn_detection.type, 'server_vad'); assert.ok(input.turn_detection.threshold >= 0.8)
+  assert.deepEqual(m.richieste.find(r => r[1] === 'jarvis/segreto')[2], { modello: 'gpt-realtime-2.1', lingua: 'en' })
 })

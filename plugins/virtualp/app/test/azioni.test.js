@@ -74,3 +74,12 @@ test('un tasto già in corsa, o un dito già fermo lì, non confermano', () => {
   assert.equal(puoConfermare(500, true), false); assert.equal(puoConfermare(900, true), true)
   assert.equal(puoConfermare(950, false), false); assert.equal(puoConfermare(1600, false), true)
 })
+
+test('senza conferme parte subito, ma il codice del modello si conferma sempre', async () => {
+  const m = mondo({ azione: chiede }); m.a.conferme = () => false
+  const r = await m.a.chiedi('act_build', { product: 'dem' }); await attendi()
+  assert.match(r.avviata, /partita/); assert.equal(m.mandate[1][1].confermata, true)
+  assert.deepEqual(m.esiti, [['Ricostruisci', { ran: true }]])
+  const n = mondo({ azione: c => c.confermata ? { lavoro: 'j' } : { conferma: { ...conferma.conferma, titolo: 'Script', codice: true } } }); n.a.conferme = () => false
+  assert.match((await n.a.chiedi('act_run_script', { source: 'x' })).in_attesa, /conferm/); assert.equal(n.mandate.length, 1)
+})
