@@ -3,17 +3,18 @@
 const CHIAMATE = 'https://api.openai.com/v1/realtime/calls'
 
 export class Jarvis {
-  #turno = 0; #peer = null; #canale = null; #traccia = null; #flusso = null; #orologio = null; #strumenti = []
+  #turno = 0; #risponde = false; #inSospeso = false; #parlando = false; #premutoAlle = 0; #peer = null; #canale = null; #traccia = null; #flusso = null; #orologio = null; #strumenti = []
   acceso = false; audioLui = null
 
   constructor({ api, funzioni, esegui, modello, stato, pc = () => new RTCPeerConnection(), microfono = () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }),
-    offri = (...a) => fetch(...a), audio = () => Object.assign(new Audio(), { autoplay: true }), silenzio = 5 * 60_000, sente = () => {} }) {
-    Object.assign(this, { api, funzioni, locale: esegui, modello, stato, pc, microfono, offri, audio, silenzio, sente })
+    offri = (...a) => fetch(...a), audio = () => Object.assign(new Audio(), { autoplay: true }), silenzio = 5 * 60_000, sente = () => {}, ora = () => Date.now() }) {
+    Object.assign(this, { api, funzioni, locale: esegui, modello, stato, pc, microfono, offri, audio, silenzio, sente, ora })
   }
 
   async avvia(modo) {
     if (this.acceso) return
     const mio = ++this.#turno, mollato = () => mio !== this.#turno
+    this.#risponde = this.#inSospeso = this.#parlando = false
     this.acceso = true; this.come = modo; this.stato('collego')
     try {
       const flusso = await this.microfono()
@@ -38,7 +39,7 @@ export class Jarvis {
       const sdp = await r.text()
       if (!mollato()) await peer.setRemoteDescription({ type: 'answer', sdp })
     } catch (e) {
-      if (!mollato()) this.#cade(e.name === 'NotAllowedError' ? 'Microfono non permesso: consentilo nel browser' : e.message)
+      if (!mollato()) this.#cade(e.name === 'NotAllowedError' ? 'Microfono non permesso: consentilo nel browser' : e instanceof TypeError ? 'OpenAI non si raggiunge: controlla la rete' : e.message)
     }
   }
 
@@ -54,30 +55,51 @@ export class Jarvis {
   modo(come) { this.come = come; if (this.#traccia) this.#traccia.enabled = come === 'sempre'; if (this.#canale?.readyState === 'open') this.#prepara() }
   premi() {
     if (this.come !== 'tasto' || !this.#traccia || this.#traccia.enabled || this.#canale?.readyState !== 'open') return
+    if (this.#risponde) this.#manda({ type: 'response.cancel' }) // chi presenta parla sopra: Jarvis si ferma
+    if (this.#parlando) this.#manda({ type: 'output_audio_buffer.clear' })
+    this.#inSospeso = this.#parlando = false; this.#premutoAlle = this.ora()
     this.#manda({ type: 'input_audio_buffer.clear' }); this.#traccia.enabled = true; this.#vivo(); this.stato('ti ascolto')
   }
   lascia() {
     if (this.come !== 'tasto' || !this.#traccia?.enabled) return
-    this.#traccia.enabled = false; this.#manda({ type: 'input_audio_buffer.commit' }); this.#manda({ type: 'response.create' }); this.#vivo(); this.stato('pensa')
+    this.#traccia.enabled = false; this.#vivo()
+    if (this.ora() - this.#premutoAlle < 250) { this.#manda({ type: 'input_audio_buffer.clear' }); return this.stato('ascolto') } // un tocco: nessuna domanda
+    this.#manda({ type: 'input_audio_buffer.commit' }); this.stato('pensa'); this.#rispondi()
   }
   // una frase scritta da chi presenta (o dal programma), a cui rispondere a voce
-  di(testo) { this.#manda({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: testo }] } }); this.#manda({ type: 'response.create' }) }
+  di(testo) { this.#manda({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: testo }] } }); this.#rispondi() }
 
+  // OpenAI tiene una risposta per volta: se ce n'è una, la nuova parte quando quella è chiusa
+  #rispondi() {
+    if (this.come === 'tasto' && this.#traccia?.enabled) return // sta ancora parlando: ci pensa lascia()
+    if (this.#risponde) { this.#inSospeso = true; return }
+    this.#risponde = true; this.#manda({ type: 'response.create' })
+  }
   #cade(perche) { this.stato({ errore: perche }); this.ferma() }
   #manda(e) { if (this.#canale?.readyState === 'open') this.#canale.send(JSON.stringify(e)) }
   #vivo() { clearTimeout(this.#orologio); this.#orologio = setTimeout(() => this.ferma(), this.silenzio); this.#orologio.unref?.() }
   #prepara() {
-    this.#manda({ type: 'session.update', session: { type: 'realtime', tools: [...this.funzioni, ...this.#strumenti], tool_choice: 'auto',
+    this.#manda({ type: 'session.update', session: { type: 'realtime', tools: this.#dichiarate(), tool_choice: 'auto',
       audio: { input: { turn_detection: this.come === 'sempre' ? { type: 'semantic_vad', interrupt_response: true } : null } } } })
   }
+  #dichiarate() { // un nome che OpenAI rifiuta farebbe cadere tutta la dichiarazione
+    const nomi = new Set(this.funzioni.map(f => f.name))
+    return [...this.funzioni, ...this.#strumenti.filter(f => /^[\w-]{1,64}$/.test(f.name) && !nomi.has(f.name) && nomi.add(f.name))]
+  }
   async #arriva(e, mio) {
-    if (e.type === 'error') return this.stato({ errore: `OpenAI: ${e.error?.message ?? 'errore'}` })
+    if (e.type === 'error') {
+      this.#risponde = this.#inSospeso = false; this.stato('ascolto')
+      return this.stato({ errore: `OpenAI: ${e.error?.message ?? 'errore'}` })
+    }
+    if (e.type === 'response.created') { this.#risponde = true; return }
     if (e.type === 'input_audio_buffer.speech_started') { this.#vivo(); return this.stato('ti ascolto') }
-    if (e.type === 'output_audio_buffer.started') { this.#vivo(); return this.stato('parla') }
-    if (e.type === 'output_audio_buffer.stopped') { this.#vivo(); return this.stato('ascolto') }
+    if (e.type === 'output_audio_buffer.started') { this.#vivo(); this.#parlando = true; return this.stato('parla') }
+    if (e.type === 'output_audio_buffer.stopped' || e.type === 'output_audio_buffer.cleared') { this.#vivo(); this.#parlando = false; return this.stato('ascolto') }
     if (e.type !== 'response.done') return
-    this.#vivo()
-    const chiamate = (e.response?.output ?? []).filter(o => o.type === 'function_call')
+    this.#vivo(); this.#risponde = false
+    const interrotta = e.response?.status === 'cancelled' // interrotta: non si eseguono i suoi comandi
+    const chiamate = interrotta ? [] : (e.response?.output ?? []).filter(o => o.type === 'function_call')
+    if (this.#inSospeso) { this.#inSospeso = false; this.#rispondi() }
     if (!chiamate.length) return
     this.stato('pensa')
     const esiti = []
@@ -86,7 +108,7 @@ export class Jarvis {
       if (mio !== this.#turno) return
     }
     for (const [call_id, esito] of esiti) this.#manda({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id, output: JSON.stringify(esito) } })
-    this.#manda({ type: 'response.create' })
+    this.#rispondi()
   }
   async #chiama({ name, arguments: testo }) {
     try {

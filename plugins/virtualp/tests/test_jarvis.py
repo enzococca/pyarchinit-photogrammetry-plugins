@@ -2,6 +2,7 @@
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 from ppg_virtualp.jarvis import INSTRUCTIONS, Jarvis
@@ -183,3 +184,20 @@ def test_the_view_is_grabbed_from_the_window_in_its_own_thread(tmp_path):
             asked.pop()()
         worker.join(0.01)
     assert out[0].startswith(b"\x89PNG")
+
+
+def test_the_3d_view_is_taken_from_its_canvas(tmp_path):
+    import numpy as np
+    from ppg_virtualp import VirtualPPlugin
+    from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QApplication, QTabWidget, QWidget
+
+    QApplication.instance() or QApplication([])
+    view = QWidget()  # as ModelView: the frame is on its canvas
+    view.canvas = SimpleNamespace(grab_array=lambda: np.full((20, 30, 3), (255, 0, 0), np.uint8))
+    tabs = QTabWidget()
+    tabs.addTab(view, "3d")
+    plugin = VirtualPPlugin()
+    plugin.context = SimpleNamespace(window=SimpleNamespace(tabs=tabs), call_in_gui=lambda function: function())
+    picture = QImage.fromData(plugin._view())
+    assert (picture.width(), picture.height()) == (30, 20) and picture.pixelColor(5, 5).name() == "#ff0000"

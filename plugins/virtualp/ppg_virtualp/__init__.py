@@ -131,6 +131,7 @@ class VirtualPPlugin(Plugin):
                 from PySide6.QtGui import QImage
 
                 widget = self.context.window.tabs.currentWidget()
+                widget = getattr(widget, "canvas", widget)  # the 3D view draws on its canvas
                 if hasattr(widget, "grab_array"):  # the 3D view: its own frame
                     rgb = widget.grab_array().copy(order="C")
                     image = QImage(rgb.data, rgb.shape[1], rgb.shape[0], 3 * rgb.shape[1], QImage.Format.Format_RGB888)

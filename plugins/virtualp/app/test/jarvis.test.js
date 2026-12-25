@@ -7,9 +7,10 @@ function mondo(opzioni = {}) {
   const inviati = [], stati = [], richieste = [], mandati = [], traccia = { enabled: true, fermata: false, stop() { this.fermata = true } }
   const canale = { readyState: 'open', send: t => inviati.push(JSON.parse(t)), close() {} }
   const peer = { addTrack() {}, createDataChannel: () => canale, createOffer: async () => ({ sdp: 'OFFERTA' }), setLocalDescription: async () => {}, setRemoteDescription: async d => { peer.risposta = d.sdp }, close() { peer.chiuso = true } }
+  const orologio = { t: 0 }
   const api = async (metodo, percorso, corpo) => {
     richieste.push([metodo, percorso, corpo])
-    if (percorso === 'jarvis') return { disponibile: true, strumenti: [{ type: 'function', name: 'markers', description: 'm', parameters: {} }] }
+    if (percorso === 'jarvis') return { disponibile: true, strumenti: opzioni.strumenti ?? [{ type: 'function', name: 'markers', description: 'm', parameters: {} }] }
     if (percorso === 'jarvis/segreto') { if (opzioni.senzaChiave) throw new Error('Manca la chiave'); return { segreto: 'ek_1' } }
     return { marker: 3 }
   }
@@ -17,11 +18,11 @@ function mondo(opzioni = {}) {
     api, modello: () => 'gpt-realtime-2.1', stato: s => stati.push(s),
     funzioni: [{ type: 'function', name: 'smonta', description: 's', parameters: {} }], esegui: async (nome, args) => { mandati.push([nome, args]); return { fatto: true } },
     pc: () => peer, microfono: opzioni.microfono ?? (async () => ({ getTracks: () => [traccia], getAudioTracks: () => [traccia] })),
-    offri: async (url, o) => { peer.chiamata = [url, o]; return { ok: true, text: async () => 'RISPOSTA' } }, audio: () => ({ }),
-    silenzio: opzioni.silenzio,
+    offri: opzioni.offri ?? (async (url, o) => { peer.chiamata = [url, o]; return { ok: true, text: async () => 'RISPOSTA' } }), audio: () => ({ }),
+    silenzio: opzioni.silenzio, ora: () => orologio.t,
   })
   const arriva = e => canale.onmessage({ data: JSON.stringify(e) })
-  return { j, inviati, stati, richieste, mandati, traccia, canale, peer, arriva }
+  return { j, inviati, stati, richieste, mandati, traccia, canale, peer, arriva, orologio }
 }
 const chiamata = (call_id, name, args) => ({ type: 'function_call', call_id, name, arguments: args })
 
@@ -36,7 +37,7 @@ test('si collega con il segreto, dichiara le funzioni, tasto: microfono chiuso f
   assert.equal(s.session.audio.input.turn_detection, null); assert.equal(m.traccia.enabled, false)
   m.inviati.length = 0; m.j.premi()
   assert.equal(m.traccia.enabled, true); assert.deepEqual(m.inviati.map(e => e.type), ['input_audio_buffer.clear'])
-  m.inviati.length = 0; m.j.lascia()
+  m.inviati.length = 0; m.orologio.t = 900; m.j.lascia()
   assert.equal(m.traccia.enabled, false); assert.deepEqual(m.inviati.map(e => e.type), ['input_audio_buffer.commit', 'response.create'])
 })
 
@@ -82,4 +83,54 @@ test('un errore di OpenAI si mostra e la conversazione resta', async () => {
   const m = mondo(); await m.j.avvia('sempre'); m.canale.onopen()
   m.arriva({ type: 'error', error: { message: 'limite' } })
   assert.deepEqual(m.stati.at(-1), { errore: 'OpenAI: limite' }); assert.equal(m.j.acceso, true)
+})
+
+const tipi = m => m.inviati.map(e => e.type)
+
+test('parlare sopra Jarvis: lo interrompe, e la risposta nuova parte quando quella vecchia è chiusa', async () => {
+  const m = mondo(); await m.j.avvia('tasto'); m.canale.onopen()
+  m.arriva({ type: 'response.created' }); m.arriva({ type: 'output_audio_buffer.started' }); m.inviati.length = 0
+  m.j.premi()
+  assert.deepEqual(tipi(m), ['response.cancel', 'output_audio_buffer.clear', 'input_audio_buffer.clear'])
+  m.inviati.length = 0; m.orologio.t = 900; m.j.lascia()
+  assert.deepEqual(tipi(m), ['input_audio_buffer.commit'])
+  m.arriva({ type: 'response.done', response: { status: 'cancelled', output: [chiamata('x', 'smonta', '{}')] } }); await attendi()
+  assert.deepEqual(tipi(m), ['input_audio_buffer.commit', 'response.create']); assert.deepEqual(m.mandati, [])
+})
+
+test('l’esito di una funzione non si perde se intanto è partita un’altra risposta', async () => {
+  const m = mondo(); await m.j.avvia('sempre'); m.canale.onopen(); m.inviati.length = 0
+  m.arriva({ type: 'response.done', response: { output: [chiamata('a', 'smonta', '{}')] } })
+  m.arriva({ type: 'response.created' }); await attendi(); await attendi()
+  assert.deepEqual(tipi(m), ['conversation.item.create'])
+  m.arriva({ type: 'response.done', response: { output: [] } })
+  assert.deepEqual(tipi(m), ['conversation.item.create', 'response.create'])
+})
+
+test('un tocco breve sul tasto non manda una domanda vuota', async () => {
+  const m = mondo(); await m.j.avvia('tasto'); m.canale.onopen(); m.inviati.length = 0
+  m.j.premi(); m.orologio.t = 80; m.j.lascia()
+  assert.deepEqual(tipi(m), ['input_audio_buffer.clear', 'input_audio_buffer.clear']); assert.equal(m.stati.at(-1), 'ascolto')
+})
+
+test('uno strumento con un nome che OpenAI non accetta, o già usato, non entra nella dichiarazione', async () => {
+  const brutti = ['smonta', 'con spazio', 'a'.repeat(65), 'punto.it', 'markers'].map(name => ({ type: 'function', name, description: 'x', parameters: {} }))
+  const m = mondo({ strumenti: [{ type: 'function', name: 'markers', description: 'm', parameters: {} }, ...brutti] })
+  await m.j.avvia('tasto'); m.canale.onopen()
+  assert.deepEqual(m.inviati[0].session.tools.map(t => t.name), ['smonta', 'markers'])
+})
+
+test('rete assente nell’aprire la chiamata: lo dice in italiano; dopo un errore torna in ascolto', async () => {
+  const m = mondo({ offri: async () => { throw new TypeError('Failed to fetch') } }); await m.j.avvia('tasto')
+  assert.match(m.stati.find(s => s.errore).errore, /non si raggiunge/)
+  const n = mondo(); await n.j.avvia('sempre'); n.canale.onopen()
+  n.arriva({ type: 'error', error: { message: 'x' } })
+  assert.equal(n.stati.at(-2), 'ascolto'); assert.equal(n.stati.at(-1).errore, 'OpenAI: x')
+})
+
+test('una funzione che finisce mentre tieni premuto non fa partire la risposta', async () => {
+  const m = mondo(); await m.j.avvia('tasto'); m.canale.onopen(); m.inviati.length = 0
+  m.arriva({ type: 'response.done', response: { output: [chiamata('a', 'smonta', '{}')] } }); m.j.premi(); await attendi(); await attendi()
+  assert.ok(!tipi(m).includes('response.create'))
+  m.orologio.t = 900; m.j.lascia(); assert.equal(tipi(m).filter(t => t === 'response.create').length, 1)
 })
