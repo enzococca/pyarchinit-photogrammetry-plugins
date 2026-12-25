@@ -7,8 +7,8 @@ export class Jarvis {
   acceso = false; audioLui = null
 
   constructor({ api, funzioni, esegui, modello, stato, pc = () => new RTCPeerConnection(), microfono = () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }),
-    offri = (...a) => fetch(...a), audio = () => Object.assign(new Audio(), { autoplay: true }), silenzio = 5 * 60_000, sente = () => {}, ora = () => Date.now() }) {
-    Object.assign(this, { api, funzioni, locale: esegui, modello, stato, pc, microfono, offri, audio, silenzio, sente, ora })
+    offri = (...a) => fetch(...a), audio = () => Object.assign(new Audio(), { autoplay: true }), silenzio = 5 * 60_000, sente = () => {}, ora = () => Date.now(), azioni = null }) {
+    Object.assign(this, { api, funzioni, locale: esegui, modello, stato, pc, microfono, offri, audio, silenzio, sente, ora, azioni })
   }
 
   async avvia(modo) {
@@ -114,6 +114,7 @@ export class Jarvis {
     try {
       const args = testo ? JSON.parse(testo) : {}
       if (this.funzioni.some(f => f.name === name)) return await this.locale(name, args)
+      if (this.azioni && /^(act_|salva_progetto$)/.test(name)) return await this.azioni(name, args)
       return await this.api('POST', 'jarvis/strumento', { nome: name, argomenti: args })
     } catch (e) { return { errore: e.message } }
   }

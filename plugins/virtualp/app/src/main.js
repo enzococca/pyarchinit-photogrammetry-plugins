@@ -225,6 +225,7 @@ addEventListener('keydown', e => {
   if (!deck || e.metaKey || e.ctrlKey || e.altKey) return
   if (e.target.closest?.('button') && (e.key === ' ' || e.key === 'Enter')) return
   const k = e.key.toLowerCase()
+  if (jarvis?.tasto(k)) return e.preventDefault()
   if (k === 'escape' && !$('frasi').hidden) return mostraFrasi(false)
   if ((k === '?' || k === 'd') && !$('cosa-dire').hidden) return mostraFrasi($('frasi').hidden)
   if (k === 'escape' && scena?.visore?.aperto) return scena.visore.chiudi()

@@ -61,7 +61,14 @@ With an OpenAI key registered in the program (*Assistente* pane) a **Jarvis** bu
 about the excavation and it answers in Italian while moving the model: it shows units, takes the monument apart,
 changes phase or scene, opens attachments and reads the PDF pages. It reads the project with the same read-only
 tools as the program's assistant (alignment, markers, DEM, clouds, model) and the units' forms, so you can ask it
-to look for problems and suggest what to do. It changes nothing in the project.
+to look for problems and suggest what to do.
+
+**Acting on the project** (with the project open in the program): it can show views, select photos, draw stones,
+build the DEM, orthomosaic, clouds or model again, segment units, export, run a script and save. What only changes
+the view runs at once; everything else shows a card to confirm, by mouse, finger or `Enter` (`Esc` refuses). A
+spoken "yes" is never enough, and a script, shown in full, is confirmed only by mouse or keyboard. Read it before
+confirming: it runs with all your rights. What the program can undo can be undone from its *Edit* menu; save dialogs
+open in the program's window. Jarvis works only in the page opened from the program.
 
 - **Microphone**: hold to talk (`J`, the button with the mouse, or a finger held on it) or always listening.
 - **Voice**: complete or cheaper model, chosen with the button before starting.

@@ -60,7 +60,15 @@ Con una chiave OpenAI registrata nel programma (pannello *Assistente*) nella pre
 **Jarvis**. Chiedigli dello scavo e risponde in italiano muovendo il modello: mostra le unità, smonta il
 monumento, cambia fase o scena, apre gli allegati e legge le pagine dei PDF. Legge il progetto con gli stessi
 strumenti di sola lettura dell'assistente del programma (allineamento, marker, DEM, nuvole, modello) e le schede
-US, quindi puoi chiedergli di cercare problemi e proporre soluzioni. Nel progetto non modifica nulla.
+US, quindi puoi chiedergli di cercare problemi e proporre soluzioni.
+
+**Agire sul progetto** (con il progetto aperto nel programma): può mostrare le viste, selezionare foto, disegnare
+le pietre, ricostruire DEM, ortofoto, nuvole o modello, segmentare le US, esportare, eseguire uno script e salvare.
+Ciò che cambia solo la vista parte subito; tutto il resto mostra una scheda da confermare col mouse, col dito o con
+`Invio` (`Esc` rifiuta). Un «sì» a voce non basta mai, e uno script, mostrato per intero, si conferma solo col
+mouse o la tastiera. Leggilo prima di confermare: gira con tutti i tuoi permessi. Quello che il programma sa
+annullare si annulla dal suo menu *Modifica*; le finestre per salvare i file si aprono nel programma. Jarvis
+funziona solo nella pagina aperta dal programma.
 
 - **Microfono**: a tasto (`J`, il pulsante col mouse, o il dito fermo sopra) oppure sempre in ascolto.
 - **Voce**: modello completo o economico, scelto col pulsante prima di avviarlo.

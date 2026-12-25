@@ -1,8 +1,19 @@
 // Dialogo con l'archivio delle presentazioni (ppg_virtualp/server.py)
+// il lasciapassare di Jarvis arriva dopo il # nell'indirizzo aperto dal programma: si tiene e si toglie di lì
+const GETTONE = 'jarvis-gettone'
+export function gettone(finestra = globalThis) {
+  try {
+    const m = /^#jarvis=([\w-]+)$/.exec(finestra.location?.hash ?? '')
+    if (m) { finestra.sessionStorage.setItem(GETTONE, m[1]); finestra.history.replaceState(null, '', finestra.location.pathname + finestra.location.search) }
+    return finestra.sessionStorage?.getItem(GETTONE) ?? ''
+  } catch { return '' }
+}
+gettone()
+
 export async function api(metodo, percorso, corpo) {
   const blob = corpo instanceof Blob
   let r
-  try { r = await fetch(`/api/${percorso}`, { method: metodo, headers: { 'X-VirtualP': '1' }, body: corpo === undefined || blob ? corpo : JSON.stringify(corpo) }) }
+  try { r = await fetch(`/api/${percorso}`, { method: metodo, headers: { 'X-VirtualP': '1', ...(gettone() ? { 'X-Jarvis': gettone() } : {}) }, body: corpo === undefined || blob ? corpo : JSON.stringify(corpo) }) }
   catch { throw new Error('L\'app non risponde: controlla che il progetto sia ancora aperto in pyarchinit-photogrammetry.') }
   if (r.headers.get('Content-Type')?.includes('pdf')) return r.arrayBuffer()
   const dati = await r.json().catch(() => ({}))

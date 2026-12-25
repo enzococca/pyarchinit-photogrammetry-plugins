@@ -1,5 +1,6 @@
 // I comandi di Jarvis sullo schermo: avvio, modo del microfono, modello, tasto J, dito sul pulsante.
 import { crea } from './archivio.js'
+import { Azioni } from './azioni.js'
 import { Jarvis } from './jarvis.js'
 import { esegui, funzioni } from './jarvis-funzioni.js'
 import { Registra } from './registra.js'
@@ -18,6 +19,28 @@ export function comandiJarvis({ api, contesto, avviso, acceso }) {
   const avvio = bottone('jarvis-avvio', 'Jarvis'), parla = bottone('jarvis-parla', 'Tieni per parlare', 'tieni'), come = bottone('jarvis-modo', ''), quale = bottone('jarvis-modello', '')
   const scatta = bottone('jarvis-foto', 'Foto'), gira = bottone('jarvis-registra', 'Registra'), via = bottone('jarvis-via', 'Avvia')
   via.hidden = true
+  // la scheda di conferma: ciò che modifica il progetto parte solo da qui
+  const titolo = crea('h2'), dove = crea('p'), dettagli = crea('pre'), si = bottone('jarvis-si', 'Conferma'), no = bottone('jarvis-no', 'No'), ferma = bottone('jarvis-ferma', 'Ferma')
+  const carta = crea('div', { id: 'jarvis-conferma', role: 'alertdialog', hidden: true }, titolo, dove, dettagli, crea('div', {}, no, ferma, si))
+  carta.dataset.hit = 'pannello'
+  let aperta = 0
+  const azioni = new Azioni({ api, scheda: q => {
+    carta.hidden = !q
+    if (!q) return
+    titolo.textContent = q.titolo; dove.textContent = q.lavora ? 'In corso…' : q.codice ? 'Codice che verrà eseguito sul progetto. Confermalo col mouse o con Invio.' : `Chunk: ${q.chunk_nome}`
+    dettagli.textContent = q.dettagli; dettagli.hidden = !q.dettagli
+    si.hidden = no.hidden = !!q.lavora; ferma.hidden = !q.lavora
+    if (q.codice) delete si.dataset.hit; else si.dataset.hit = 'comando' // il codice non si conferma col dito davanti alla webcam
+    if (!q.lavora) aperta = performance.now()
+  }, esito: (nome, r) => {
+    avviso(r.rifiutata ? `${nome}: non eseguita` : r.error ? `${nome}: ${r.error}` : r.stopped ? `${nome}: fermata` : `${nome}: fatto`, 8000)
+    jarvis.di(`Esito dell’azione «${nome}»: ${JSON.stringify(r)}`)
+  } })
+  const conferma = () => { if (performance.now() - aperta > 800) azioni.conferma() } // un tasto già in corsa non conferma
+  si.addEventListener('click', () => { si.blur(); conferma() })
+  no.addEventListener('click', () => { no.blur(); azioni.annulla() })
+  ferma.addEventListener('click', () => { ferma.blur(); azioni.ferma() })
+
   const barra = crea('div', { id: 'jarvis' }, stato, via, parla, scatta, gira, come, quale, avvio)
 
   async function salva(nome, blob) {
@@ -41,7 +64,7 @@ export function comandiJarvis({ api, contesto, avviso, acceso }) {
   via.addEventListener('click', () => { via.blur(); mostra(registra.conferma()) })
   addEventListener('beforeunload', e => { if (registra.attivo) e.preventDefault() })
 
-  const jarvis = new Jarvis({ api, funzioni: funzioni(), esegui: (n, a) => esegui(contesto, n, a), modello: () => modello, sente: f => registra.sente(f), stato: s => {
+  const jarvis = new Jarvis({ api, funzioni: funzioni(), esegui: (n, a) => esegui(contesto, n, a), modello: () => modello, sente: f => registra.sente(f), azioni: (n, a) => azioni.chiedi(n, a), stato: s => {
     if (typeof s === 'object') return avviso(s.errore, 10000)
     stato.textContent = STATI[s] ?? s; barra.dataset.stato = s
     if (s === 'fermo') { premute.clear(); acceso(false) }
@@ -72,9 +95,14 @@ export function comandiJarvis({ api, contesto, avviso, acceso }) {
   addEventListener('blur', () => { premute.clear(); jarvis.lascia() })
   addEventListener('pagehide', () => jarvis.ferma())
 
-  api('GET', 'jarvis').then(r => { perche = r.disponibile ? '' : r.perche; conFinestra = true; document.getElementById('comandi').after(barra); disegna() }).catch(() => {}) // senza server: niente Jarvis
+  api('GET', 'jarvis').then(r => { perche = r.disponibile ? '' : r.perche; conFinestra = true; document.getElementById('comandi').after(barra, carta); disegna() }).catch(() => {}) // senza server: niente Jarvis
   return {
     jarvis,
+    tasto(k) { // Invio conferma ed Esc rifiuta la richiesta sullo schermo
+      if (carta.hidden || !azioni.inAttesa || (k !== 'enter' && k !== 'escape')) return false
+      k === 'enter' ? conferma() : azioni.annulla()
+      return true
+    },
     giu(e) { // tasto J
       if (!conFinestra || e.repeat) return
       if (!jarvis.acceso) return accendi()

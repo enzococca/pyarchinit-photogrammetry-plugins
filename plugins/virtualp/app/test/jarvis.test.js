@@ -19,7 +19,7 @@ function mondo(opzioni = {}) {
     funzioni: [{ type: 'function', name: 'smonta', description: 's', parameters: {} }], esegui: async (nome, args) => { mandati.push([nome, args]); return { fatto: true } },
     pc: () => peer, microfono: opzioni.microfono ?? (async () => ({ getTracks: () => [traccia], getAudioTracks: () => [traccia] })),
     offri: opzioni.offri ?? (async (url, o) => { peer.chiamata = [url, o]; return { ok: true, text: async () => 'RISPOSTA' } }), audio: () => ({ }),
-    silenzio: opzioni.silenzio, ora: () => orologio.t,
+    silenzio: opzioni.silenzio, ora: () => orologio.t, azioni: opzioni.azioni,
   })
   const arriva = e => canale.onmessage({ data: JSON.stringify(e) })
   return { j, inviati, stati, richieste, mandati, traccia, canale, peer, arriva, orologio }
@@ -133,4 +133,13 @@ test('una funzione che finisce mentre tieni premuto non fa partire la risposta',
   m.arriva({ type: 'response.done', response: { output: [chiamata('a', 'smonta', '{}')] } }); m.j.premi(); await attendi(); await attendi()
   assert.ok(!tipi(m).includes('response.create'))
   m.orologio.t = 900; m.j.lascia(); assert.equal(tipi(m).filter(t => t === 'response.create').length, 1)
+})
+
+test('le azioni passano da Azioni, non dagli strumenti di lettura', async () => {
+  const fatte = []
+  const m = mondo({ azioni: async (n, a) => { fatte.push([n, a]); return { in_attesa: 'x' } } })
+  await m.j.avvia('sempre'); m.canale.onopen()
+  m.arriva({ type: 'response.done', response: { output: [chiamata('a', 'act_build', '{"product":"dem"}'), chiamata('b', 'salva_progetto', '')] } }); await attendi(); await attendi()
+  assert.deepEqual(fatte, [['act_build', { product: 'dem' }], ['salva_progetto', {}]])
+  assert.ok(!m.richieste.some(r => r[1] === 'jarvis/strumento'))
 })
