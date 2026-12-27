@@ -7,7 +7,7 @@ const NOME = { nome: { type: 'string', description: 'sigla (USM 7), numero o def
 
 export function funzioni() {
   return [
-    fn('cosa_vedi', 'Cosa c’è adesso sullo schermo: scena, unità, fasi, allegato e pagina aperti.'),
+    fn('cosa_vedi', 'Cosa c’è adesso sullo schermo: scena, unità, fasi, allegato e pagina aperti, dati di un grafico, eventi, misure, appunti di chi presenta.'),
     fn('mostra_unita', 'Indica un’unità stratigrafica e ne apre la scheda; restituisce i suoi dati.', NOME),
     fn('isola', 'Lascia in vista solo l’unità.', NOME), fn('togli', 'Nasconde l’unità.', NOME),
     fn('mostra_tutto', 'Rimette in vista tutte le unità.'),
@@ -31,6 +31,10 @@ export function funzioni() {
     fn('apri_immagine', 'Nelle scene di immagini ne apre una, per titolo.', { titolo: testo }),
     fn('punto', 'Nelle scene di immagini va a una nota, per titolo.', { titolo: testo }),
     fn('chiudi_immagine', 'Nelle scene di immagini chiude quella aperta.'),
+    fn('strato', 'Quando il modello ha i resti e la ricostruzione (strato in cosa_vedi): come è oggi, solo ricostruito, tutti e due, o ricostruzione in trasparenza.', { quale: tra('oggi', 'ricostruita', 'insieme', 'trasparente') }),
+    fn('misura', 'Misura il modello o un’unità e restituisce i valori; "via" toglie le misure.', { cosa: tra('modello', 'tutto', 'altezza', 'perimetro', 'area', 'volume', 'via'), nome: { type: 'string', description: 'l’unità da misurare; senza, tutto il modello' } }, ['cosa']),
+    fn('indica_dato', 'In un grafico, una linea del tempo o un confronto indica una voce, per titolo.', { titolo: testo }),
+    fn('tabella', 'In un grafico mostra i numeri in tabella, o torna al grafico.', { si }),
     fn('foto', 'Salva un’immagine di quello che si vede: della presentazione (virtualp) o della vista aperta nel programma.', { di: tra('virtualp', 'programma') }),
     fn('registra', 'Avvia (si=true) o ferma e salva la registrazione della presentazione con le voci.', { si }),
   ]
@@ -58,7 +62,7 @@ const AZIONI = {
     const s = c.scena(), n = s?.nomi ?? {}, q = s?.visore, u = (s?.info ?? s?.attiva)?.unita
     return { scena: c.titoli()[c.indice()], numero: c.indice() + 1, scene: c.titoli(), tipo: c.tipo(),
       unita: n.unita?.map(x => ({ sigla: x.sigla, definizione: x.definizione, fase: x.fase?.nome ?? null })), fasi: n.fasi,
-      indicata: u?.sigla ?? null, immagini: n.immagini, note: n.punti?.map(p => p.titolo), segnalibri: n.segnalibri?.map(x => x.titolo), dentro_il_modello: n.dentro,
+      indicata: u?.sigla ?? null, immagini: n.immagini, note: n.punti?.map(p => p.titolo), segnalibri: n.segnalibri?.map(x => x.titolo), dentro_il_modello: n.dentro, strato: s?.strato || undefined, misure: s?.metro?.dati || undefined, voci: n.voci?.map(v => v.dati), voce_indicata: s?.datoScelto?.titolo, appunti: c.appunti?.() || undefined,
       allegato: q?.aperto ? { tipo: q.tipo, titolo: q.m?.titolo ?? '', ...(q.doc ? { pagina: q.doc.n, pagine: q.doc.pagine } : {}) } : null }
   },
   async mostra_unita(c, { nome }) { const t = unita(c, nome); if (t.errore) return t; await manda(c, 'scheda', t.i); return { unita: scheda(t.u) } },
@@ -107,6 +111,18 @@ const AZIONI = {
     return i < 0 ? manca(`Nota non trovata. Ci sono: ${p.map(x => x.titolo).join(', ') || 'nessuna'}`) : manda(c, 'punto', p[i].dove)
   },
   chiudi_immagine: c => manda(c, 'chiudi'),
+  strato: (c, { quale }) => (c.scena()?.strato ? manda(c, 'strato', quale) : manca('Qui non ci sono i resti insieme alla ricostruzione: nel costruttore si accende con «Materiali veri».')),
+  async misura(c, { cosa, nome }) {
+    if (!c.scena()?.metro) return manca('In questa scena non c’è un modello da misurare')
+    if (nome && cosa !== 'via') { const t = unita(c, nome); if (t.errore) return t; await manda(c, 'scheda', t.i) }
+    const r = await manda(c, 'misura', !nome && cosa !== 'via' ? 'modello' : cosa === 'modello' ? 'tutto' : cosa), misure = c.scena().metro.dati
+    return cosa !== 'via' && misure && !r.nota ? { misure } : r
+  },
+  indica_dato(c, { titolo }) {
+    const v = c.scena()?.nomi?.voci ?? [], i = trova(v, titolo, 'titolo')
+    return i < 0 ? manca(`Voce non trovata. Ci sono: ${v.map(x => x.titolo).join(', ') || 'nessuna'}`) : manda(c, 'voce', i)
+  },
+  tabella: (c, { si }) => manda(c, 'tabella', !!si),
   foto: (c, { di }) => c.foto(di === 'programma' ? 'programma' : 'virtualp'),
   registra: (c, { si }) => c.registra(!!si),
 }

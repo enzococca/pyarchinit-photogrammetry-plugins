@@ -1,6 +1,6 @@
 // Tutti i modi di indicare finiscono qui: mani (MediaPipe) e mouse danno gli stessi puntatori.
 import { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision'
-import { Filtro, doppia, posa, punta, suSchermo } from './gesti.js'
+import { Filtro, Presa, doppia, posa, punta, suSchermo } from './gesti.js'
 
 const TENUTA = 250 // ms: la mano persa per qualche fotogramma non lascia cadere il pezzo
 const CONFERMA = 55 // ms: una posa nuova vale solo se dura almeno un paio di fotogrammi
@@ -52,7 +52,7 @@ export class Puntatori {
       // è la mano più vicina a dov'era prima: "destra" e "sinistra" a volte si scambiano
       let m = null, min = palmo * 2.5
       for (const q of libere) { const d = Math.hypot(q.x - x, q.y - y); if (d < min) { min = d; m = q } }
-      if (m) libere.delete(m); else { m = { id: `mano${++this.#numero}`, stato: {} }; this.#mani.set(m.id, m) }
+      if (m) libere.delete(m); else { m = { id: `mano${++this.#numero}`, stato: {}, presa: new Presa() }; this.#mani.set(m.id, m) }
 
       const chi = (esito.handedness ?? esito.handednesses)[i]?.[0] // destra/sinistra: media nel tempo, un'etichetta sola può sbagliare
       if (chi) m.destra = (m.destra ?? 0) * 0.85 + (chi.categoryName === 'Right' ? 1 : -1) * chi.score * 0.15
@@ -64,7 +64,14 @@ export class Puntatori {
       const tipo = m.stato.tipo, q = suSchermo(punta(p, tipo), v, s)
       Object.assign(m, { x, y, palmo: m.palmo ? m.palmo + (palmo - m.palmo) * 0.3 : palmo, px: q.x, py: q.y, tipo, vista: ora, punti: p.map(k => suSchermo(k, v, s)) })
       viste.push(m)
-      if (tipo !== 'indica' && tipo !== 'info' && tipo !== 'pizzico') { if (this.attivi.get(m.id)?.pizzico) this.attivi.delete(m.id); return }
+      const teneva = m.presa.tiene, tiene = m.presa.aggiorna(tipo, ora, { x, y, palmo })
+      if (tiene) { // chiudendo le dita la punta si sposta: da qui guida il palmo, e il cursore resta dov'era
+        const prima = this.attivi.get(m.id)
+        if (!teneva) { m.scarto = { x: (prima?.x ?? q.x) - x, y: (prima?.y ?? q.y) - y }; m.fx = new Filtro(); m.fy = new Filtro() }
+        m.puntava = ora; m.salto = null; m.era = 'presa'
+        this.attivi.set(m.id, { id: m.id, x: m.fx.next(x, ora) + m.scarto.x, y: m.fy.next(y, ora) + m.scarto.y, pizzico: true, soloPezzi: m.presa.soloPezzi, info: false, mano: true }); return
+      }
+      if (tipo !== 'indica' && tipo !== 'info') { if (this.attivi.get(m.id)?.pizzico) this.attivi.delete(m.id); return }
 
       if (!m.fx || ora - m.puntava > TENUTA) { m.fx = new Filtro(); m.fy = new Filtro(); m.salto = null; m.era = tipo }
       const vecchio = this.attivi.get(m.id)
@@ -73,12 +80,12 @@ export class Puntatori {
       if (m.era !== tipo) { m.fx = new Filtro(); m.fy = new Filtro() }
       m.era = tipo; m.puntava = ora
       const k = m.salto ? Math.exp(-(ora - m.salto.da) / 250) : 0
-      this.attivi.set(m.id, { id: m.id, x: m.fx.next(q.x, ora) + (m.salto?.x ?? 0) * k, y: m.fy.next(q.y, ora) + (m.salto?.y ?? 0) * k, pizzico: tipo === 'pizzico', info: tipo === 'info', mano: true })
+      this.attivi.set(m.id, { id: m.id, x: m.fx.next(q.x, ora) + (m.salto?.x ?? 0) * k, y: m.fy.next(q.y, ora) + (m.salto?.y ?? 0) * k, pizzico: false, info: tipo === 'info', mano: true })
     })
     this.viste = viste
     for (const [id, m] of this.#mani) {
-      if (ora - (m.puntava ?? 0) > TENUTA) this.attivi.delete(id)
-      if (ora - m.vista > TENUTA) this.#mani.delete(id)
+      if (ora - (m.puntava ?? 0) > (m.presa.tiene ? 500 : TENUTA)) this.attivi.delete(id)
+      if (ora - m.vista > (m.presa.tiene ? 500 : TENUTA)) this.#mani.delete(id)
     }
   }
 }

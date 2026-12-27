@@ -5,7 +5,7 @@ import { PDF, VIDEO } from './media.js'
 import { RISORSE_PDF, pdfjs as caricaPdf } from './documento.js'
 
 const pulito = nome => nome.normalize('NFC').replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N} _-]+/gu, '-').trim().slice(0, 60) || 'immagine'
-const unico = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+export const unico = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
 const inBlob = (tela, tipo, q) => new Promise((ok, no) => tela.toBlob(b => (b ? ok(b) : no(new Error('Immagine non leggibile'))), tipo, q))
 
 export async function immagine(id, file) {
@@ -22,7 +22,12 @@ export async function immagine(id, file) {
   return { file: percorso, titolo: file.name && file.name !== 'image.png' ? pulito(file.name).replace(/[-_]+/g, ' ') : '', proporzione: bmp.width / bmp.height }
 }
 
-const carica = (id, percorso, corpo) => api('PUT', `presentazioni/${id}/${percorso.split('/').map(encodeURIComponent).join('/')}`, corpo instanceof Blob ? corpo : new Blob([corpo]))
+export const carica = (id, percorso, corpo) => api('PUT', `presentazioni/${id}/${percorso.split('/').map(encodeURIComponent).join('/')}`, corpo instanceof Blob ? corpo : new Blob([corpo]))
+
+export async function filmato(id, f) {
+  if (!VIDEO.test(f.name)) throw new Error('Questo formato video non si vede nel browser: esportalo in MP4 (H.264).')
+  const file = `immagini/${pulito(f.name)}-${unico()}.${f.name.split('.').pop().toLowerCase()}`; await carica(id, file, f); return { file, titolo: pulito(f.name).replace(/[-_]+/g, ' ') }
+}
 
 // PowerPoint o PDF: ogni pagina diventa una slide. avanza(testo) racconta a che punto siamo.
 export async function slide(id, file, avanza) {

@@ -29,6 +29,11 @@ const MODELLO = [
   [['isola', 'isola questo', 'isola questa', 'solo questo', 'solo questa'], ['isola']], [['togli', 'togli questo', 'togli questa', 'nascondi questo', 'nascondi questa'], ['togli']],
   [['mostra tutto', 'fai vedere tutto'], ['mostra']], [['chiudi', 'chiudi la scheda'], ['scheda', null]],
 ]
+// originale e ricostruzione nella stessa scena
+const STRATI = [
+  [['com è oggi', 'com è adesso', 'solo l originale', 'mostra l originale', 'mostra i resti'], ['strato', 'oggi']], [['ricostruita', 'solo la ricostruzione', 'mostra la ricostruzione', 'com era', 'com era prima'], ['strato', 'ricostruita']],
+  [['insieme', 'tutti e due', 'mostra tutti e due', 'originale e ricostruzione', 'mostra originale e ricostruzione'], ['strato', 'insieme']], [['in trasparenza', 'ricostruzione in trasparenza', 'mostra in trasparenza'], ['strato', 'trasparente']],
+]
 const ENTRA = [[['entra', 'entra dentro', 'entra nel modello', 'portami dentro'], ['entra', true]]]
 // dentro il modello "avanti" e "indietro" sono passi; per le slide resta "prossima slide"
 const DENTRO = [
@@ -38,6 +43,16 @@ const DENTRO = [
   [['sali', 'vai su', 'piano di sopra', 'sali al piano di sopra'], ['sali', 1]], [['scendi', 'vai giù', 'piano di sotto', 'scendi al piano di sotto'], ['sali', -1]],
   [['girati', 'voltati'], ['volta', Math.PI]], [['guarda a destra', 'gira a destra'], ['volta', Math.PI / 4]], [['guarda a sinistra', 'gira a sinistra'], ['volta', -Math.PI / 4]],
 ]
+const MISURE = [
+  [['misura la distanza', 'misura una distanza', 'misura tra due punti', 'prendi una misura'], ['misura', 'distanza']], [['traccia un area', 'disegna un area', 'misura un contorno'], ['misura', 'traccia']],
+  [['misura questo', 'misura questa', 'quanto misura', 'mostra le misure'], ['misura', 'tutto']], [['misura l altezza', 'quanto è alto', 'quanto è alta'], ['misura', 'altezza']],
+  [['misura il perimetro', 'mostra il perimetro'], ['misura', 'perimetro']], [['misura l area', 'mostra l area', 'misura la superficie'], ['misura', 'area']], [['misura il volume', 'mostra il volume'], ['misura', 'volume']],
+  [['misura tutto', 'misura il modello', 'misura tutto il modello'], ['misura', 'modello']],
+]
+const MISURANDO = [
+  [['togli le misure', 'nascondi le misure', 'cancella le misure', 'fine misure'], ['misura', 'via']],
+]
+const A_PUNTI = [[['segna il punto', 'segna qui', 'segna'], ['misura', 'segna']], [['chiudi l area', 'chiudi il contorno'], ['misura', 'chiudi']], [['togli il punto', 'togli l ultimo punto'], ['misura', 'annulla']]]
 const CHIEDI = [[['cos è questo', 'cos è questa', 'che cos è', 'che cosa è', 'cosa è questo', 'cosa è questa', 'mostra la scheda'], ['chiedi']]]
 const MEDIA = [
   [['mostra le foto', 'mostra la foto', 'mostra foto', 'apri le foto', 'apri la foto', 'mostra gli allegati', 'apri gli allegati'], ['media', 0]],
@@ -45,6 +60,12 @@ const MEDIA = [
   [['prossima foto', 'foto successiva', 'altra foto'], ['media', '+1']], [['foto precedente'], ['media', '-1']],
   [['chiudi la foto', 'chiudi le foto', 'chiudi foto', 'chiudi il video'], ['media', null]],
 ]
+// la torre del codice
+const CODICE = [
+  [['mostra il codice', 'fammi vedere il codice', 'apri il codice'], ['codice', true]], [['nascondi il codice', 'chiudi il codice', 'senza codice'], ['codice', false]],
+  [['segui il percorso', 'inizia il percorso', 'mostra il percorso', 'il viaggio di una unità', 'fai partire il percorso'], ['percorso', true]], [['fine percorso', 'esci dal percorso', 'chiudi il percorso'], ['percorso', false]],
+]
+const PASSI = [[['avanti', 'prossimo passo', 'passo successivo', 'e poi', 'vai avanti'], ['passo', 1]], [['indietro', 'passo precedente', 'torna indietro', 'passo prima'], ['passo', -1]]]
 // con un allegato aperto; vengono prima delle altre: "ingrandisci" e "ferma" valgono per lui
 const RIQUADRO = [
   [['ingrandisci', 'più grande', 'a tutto schermo'], ['riquadro', true]], [['riduci', 'più piccolo', 'in piccolo', 'mettilo in piccolo'], ['riquadro', false]],
@@ -58,6 +79,15 @@ const CARTE = [
   [['leggi', 'leggi ad alta voce', 'leggimi', 'leggi il capoverso', 'leggi la pagina'], ['leggi', true]],
   [['smetti di leggere', 'basta leggere', 'ferma la lettura', 'silenzio', 'stop', 'basta'], ['leggi', false]],
 ]
+const MAPPA = [
+  [['più vicino', 'avanti', 'vai avanti', 'avvicinati', 'prossima tappa', 'scendi'], ['tappa', '+1']], [['più lontano', 'indietro', 'torna indietro', 'allontanati', 'tappa precedente', 'sali'], ['tappa', '-1']],
+  [['cosa c è intorno', 'mostra i dintorni', 'intorno', 'che cosa c è qui intorno'], ['intorno']], [['satellite', 'vista satellite', 'mostra il satellite'], ['satellite', true]], [['mostra la mappa', 'togli il satellite'], ['satellite', false]],
+  [['gira', 'gira intorno', 'gira la mappa'], ['ruota', 1]], [['gira al contrario'], ['ruota', -1]], [['ferma', 'fermati', 'stop', 'basta'], ['ruota', 0]], [['vista dall alto'], ['vista', 'alto']], [['vista inclinata', 'vista frontale'], ['vista', 'fronte']], [['chiudi', 'chiudi la scheda'], ['scheda', null]],
+]
+// grafici, linea del tempo, confronto: cose da indicare una alla volta
+const DATI = [[['prossimo dato', 'dato successivo'], ['voce', '+1']], [['dato precedente'], ['voce', '-1']], [['mostra la tabella', 'tabella', 'mostra i numeri'], ['tabella', true]], [['mostra il grafico', 'grafico', 'torna al grafico'], ['tabella', false]], [['chiudi', 'mostra tutto'], ['chiudi']]]
+const TEMPO = [[['avanti', 'vai avanti', 'prossimo evento', 'evento successivo', 'e poi'], ['voce', '+1']], [['indietro', 'torna indietro', 'evento precedente'], ['voce', '-1']], [['chiudi', 'mostra tutto', 'tutta la linea del tempo'], ['chiudi']]]
+const CONFRONTO = [[['prima', 'mostra il prima', 'com era', 'com era prima'], ['taglio', 100]], [['dopo', 'mostra il dopo', 'com è adesso', 'com è diventato'], ['taglio', 0]], [['metà', 'metà e metà', 'confronta', 'mostra il confronto'], ['taglio', 50]]]
 const IMMAGINI = [
   [['mostra tutte', 'apri tutte', 'mostra tutto', 'apri tutto'], ['tutte', true]], [['chiudi tutte', 'chiudi tutto'], ['tutte', false]],
   [['apri', 'apri questa', 'apri questo'], ['apri', null]], [['chiudi', 'chiudi questa'], ['chiudi']],
@@ -67,6 +97,7 @@ const IMMAGINI = [
 
 // Le frasi possibili adesso: quelle generali, quelle della scena e i nomi delle cose che contiene.
 // scena: {tipo, nomi: {immagini: [], punti: [{titolo, dove: [immagine, punto]}], unita: [{sigla, definizione}]}}
+const aVoce = t => t.replace(/ stratigrafici$/i, '') // parola che il riconoscitore non conosce
 export function frasario(titoli, scena) {
   const f = new Map(), metti = (frasi, azione) => { for (const x of [frasi].flat()) { const p = pulita(x); if (p && !f.has(p)) f.set(p, azione) } }
   const nomi = scena?.nomi, pezzi = scena?.tipo === 'modello' || scena?.tipo === 'pianta'
@@ -76,7 +107,11 @@ export function frasario(titoli, scena) {
     if (i <= 25) metti([`capoverso ${inLettere(i)}`, `paragrafo ${inLettere(i)}`, `vai al capoverso ${inLettere(i)}`], ['capoverso', i])
   }
   nomi?.segnalibri?.forEach(s => metti([`mostra ${s.titolo}`, `vai a ${s.titolo}`, `apri ${s.titolo}`], ['segnalibro', s.dove]))
-  for (const [frasi, azione] of [...(q ? RIQUADRO : []), ...(q?.tipo === 'video' ? FILMATO : []), ...(q?.tipo === 'pdf' ? CARTE : []), ...(nomi?.dentro ? DENTRO : []), ...OVUNQUE, ...(pezzi ? [...MODELLO, ...CHIEDI, ...(nomi?.media ? MEDIA : []), ...(nomi?.entra && !nomi.dentro ? ENTRA : [])] : IMMAGINI)]) metti(frasi, azione)
+  for (const [frasi, azione] of [...(nomi?.strati ? STRATI : []), ...(nomi?.codice ? CODICE : []), ...(nomi?.codice?.passo ? PASSI : []), ...(q ? RIQUADRO : []), ...(q?.tipo === 'video' ? FILMATO : []), ...(q?.tipo === 'pdf' ? CARTE : []), ...(nomi?.dentro ? DENTRO : []), ...(nomi?.tappe ? [...MAPPA, ...(nomi.mappa?.modello ? [[['apri il modello', 'mostra il modello', 'solo la torre', 'solo il modello'], ['modello']]] : []), ...(nomi.mappa?.libera ? [[['chiudi la mappa', 'esci dalla mappa', 'torna alla presentazione'], ['mappa', false]]] : [])] : []), ...(nomi?.tempo ? TEMPO : nomi?.confronto ? CONFRONTO : nomi?.voci ? DATI : []), ...(nomi?.filmato ? [...FILMATO, ...MEDIA.filter(([, a]) => a[0] === 'video')] : []), ...OVUNQUE, ...(pezzi ? [...(nomi?.misure?.modo ? A_PUNTI : []), ...(nomi?.misure?.attive ? MISURANDO : []), ...(nomi?.misure ? MISURE : []), ...MODELLO, ...CHIEDI, ...(nomi?.media ? MEDIA : []), ...(nomi?.entra && !nomi.dentro ? ENTRA : [])] : scena?.tipo === 'scheda' || nomi?.tappe || nomi?.voci ? [] : IMMAGINI)]) metti(frasi, azione)
+  nomi?.tappe?.forEach((t, i) => metti([`mostra ${t}`, `vai a ${t}`, `torna a ${t}`, t], ['tappa', i])); nomi?.segni?.forEach((s, i) => metti([`mostra ${s.titolo}`, `vai a ${s.titolo}`], ['segno', i]))
+  nomi?.voci?.forEach((x, i) => { metti([`mostra ${x.titolo}`, `indica ${x.titolo}`, `vai a ${x.titolo}`, ...(nomi.tempo ? [`evento ${inLettere(i + 1)}`] : nomi.confronto ? [x.titolo] : [`dato ${inLettere(i + 1)}`])], ['voce', i]) })
+  nomi?.campi?.forEach(c => metti([c.titolo, aVoce(c.titolo)].flatMap(t => [`mostra ${t}`, `indica ${t}`, t]), ['campo', c.chiave]))
+  nomi?.pagine?.forEach((t, i) => metti([t, aVoce(t)].flatMap(t => [`apri ${t}`, `scheda ${t}`]), ['linguetta', i]))
   nomi?.piani?.forEach((t, i) => metti([t, `vai al ${t}`, `sali al ${t}`, `scendi al ${t}`], ['piano', i]))
   nomi?.fasi?.forEach((t, i) => metti([`mostra ${t}`, t, `fase ${inLettere(i + 1)}`, `mostra fase ${inLettere(i + 1)}`, `mostra la fase ${inLettere(i + 1)}`], ['fase', i]))
   if (nomi?.fasi?.length) metti(['tutte le fasi', 'mostra tutte le fasi'], ['fase', null])
@@ -94,6 +129,7 @@ export function frasario(titoli, scena) {
   scena?.nomi?.unita?.forEach((u, i) => {
     const n = String(u.sigla).match(/\d+/)?.[0]
     if (n) metti([`unità ${n}`, `mostra unità ${n}`, `mostra livello ${n}`], ['scheda', i])
+    if (u.codice) metti([`mostra ${u.sigla}`, `indica ${u.sigla}`, ...(u.voce ? [`mostra ${u.voce}`, `indica ${u.voce}`] : [])], ['scheda', i])
     if (u.definizione) metti([`mostra ${u.definizione}`, `indica ${u.definizione}`], ['scheda', i])
     else if (!n) metti([`mostra ${u.sigla}`], ['scheda', i])
   })
@@ -106,14 +142,28 @@ export function suggerimenti(titoli, scena, indice = 0) {
   if (q?.tipo === 'video') g.push(['Video aperto', ['pausa', 'riparti', 'da capo', 'ingrandisci', 'riduci', 'chiudi']])
   if (q?.tipo === 'pdf') g.push(['Documento aperto', ['leggi', 'smetti di leggere', 'prossima pagina', 'pagina uno', 'capoverso due', 'prossimo capoverso', 'tutta la pagina', 'ingrandisci', 'riduci', 'chiudi']])
   if (q?.tipo === 'foto') g.push(['Foto aperta', ['prossima foto', 'ingrandisci', 'riduci', 'chiudi']])
+  if (n.codice) g.push(n.codice.passo ? ['Percorso', ['avanti', 'indietro', n.codice.mostrato ? 'nascondi il codice' : 'mostra il codice', 'fine percorso']] : ['Codice', ['segui il percorso', n.codice.mostrato ? 'nascondi il codice' : 'mostra il codice']])
   if (n.dentro) g.push(['Dentro il modello', ['avanti', 'indietro', 'a destra', 'a sinistra', 'guarda a destra', 'girati', ...(n.piani?.length > 1 ? ['sali', 'scendi', 'primo piano'] : []), 'esci']])
   if (pezzi) {
     g.push([scena.tipo === 'pianta' ? 'Pianta' : 'Modello', ['smonta', 'rimonta', ...(n.dentro ? [] : [...(n.entra ? ['entra'] : []), 'ricostruisci', 'gira', ...(q?.tipo === 'video' ? [] : ['ferma']), 'vista dall\'alto', 'vista frontale']), 'azzera']])
+    if (n.strati) g.push(['Originale e ricostruzione', ['com\'è oggi', 'ricostruita', 'insieme', 'in trasparenza']])
     g.push(['Mentre indichi un pezzo', ['cos\'è questo', 'isola questo', 'togli questo', 'mostra tutto', ...(n.media ? ['mostra le foto', 'avvia il video', 'apri il documento'] : [])]])
+    if (n.misure) g.push(['Misure', [...(n.misure.modo ? ['segna il punto', ...(n.misure.modo === 'traccia' ? ['chiudi l\'area'] : []), 'togli il punto'] : []), ...(n.misure.attive ? ['togli le misure'] : []), 'misura la distanza', 'traccia un\'area', 'misura questo', ...(n.misure.modo ? [] : ['misura il perimetro', 'misura l\'altezza']), 'misura il modello']])
     if (n.segnalibri?.length) g.push(['Segnalibri', n.segnalibri.slice(0, 5).map(s => `mostra ${s.titolo}`)])
-    if (n.fasi?.length > 1) g.push(['Fasi', [...n.fasi.slice(0, 5).map((_, i) => `fase ${inLettere(i + 1)}`), 'tutte le fasi']])
+    if (n.codice) g.push(['Chiama un pannello', n.unita.filter(u => u.codice?.righe && !u.ipotesi && u.livello > 1).slice(2, 40).filter((_, i) => i % 4 === 0).slice(0, 6).map(u => `mostra ${(u.voce ?? u.sigla).toLowerCase()}`)])
+    if (n.fasi?.length > 1) g.push([n.codice ? 'Piani' : 'Fasi', [...n.fasi.slice(0, n.codice ? 7 : 5).map((t, i) => (n.codice ? `mostra ${t.toLowerCase()}` : `fase ${inLettere(i + 1)}`)), n.codice ? 'mostra tutto' : 'tutte le fasi']])
     const u = n.unita?.find(u => /\d/.test(u.sigla)); if (u) g.push(['Per nome', [`unità ${inLettere(+u.sigla.match(/\d+/)[0])}`, ...(u.definizione ? [`mostra ${u.definizione}`] : [])]])
+  } else if (n.tappe) {
+    g.push(['Mappa', ['più vicino', 'più lontano', 'cosa c\'è intorno', 'satellite', 'mostra la mappa', 'gira', 'ferma', 'vista dall\'alto', 'apri il modello', 'chiudi la mappa']])
+    if (n.tappe.length) g.push(['Tappe', n.tappe.map(t => `mostra ${t}`)]); if (n.segni.length) g.push(['Qui intorno', n.segni.slice(0, 7).map(s => `mostra ${s.titolo}`)])
+  } else if (n.voci) {
+    const primi = n.voci.slice(0, 5).map(x => `mostra ${x.titolo}`)
+    if (n.tempo) g.push(['Linea del tempo', ['avanti', 'indietro', 'evento due', 'mostra tutto']], ['Eventi', primi]); else if (n.confronto) g.push(['Confronto', ['prima', 'dopo', 'metà e metà', ...primi]]); else g.push(['Grafico', [n.dati?.tabella ? 'mostra il grafico' : 'mostra la tabella', 'prossimo dato', 'mostra tutto']], ['Dati', primi])
+  } else if (scena?.tipo === 'scheda') {
+    g.push(['Campi', n.campi.slice(0, 7).map(c => `mostra ${aVoce(c.titolo).toLowerCase()}`)])
+    if (n.pagine.length) g.push(['Linguette', n.pagine.map(t => `apri ${aVoce(t).toLowerCase()}`)])
   } else {
+    if (n.filmato) g.push(['Video', ['avvia il video', 'pausa', 'riparti', 'da capo']])
     g.push(['Immagini', ['mostra tutte', 'chiudi tutte', ...(n.immagini?.filter(Boolean).slice(0, 3).map(t => `apri ${t}`) ?? []), 'ingrandisci', 'chiudi']])
     if (n.punti?.length) g.push(['Note', ['prossimo punto', 'punto uno', ...n.punti.filter(p => p.titolo).slice(0, 2).map(p => `mostra ${p.titolo}`)]])
   }

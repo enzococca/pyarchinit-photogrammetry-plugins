@@ -26,23 +26,32 @@ i volumi delle unità reali ci stanno sopra come un velo. La scheda di un'unità
 |---|---|
 | Indice | evidenzia un'unità |
 | Indice e medio | ne mostrano la scheda |
-| Pollice e indice uniti | la spostano; staccandoli si lascia |
-| Quattro dita di lato, pollice chiuso | girano il modello |
-| Palmo verso la webcam | sposta tutto |
-| Dorso verso la webcam | vista dal basso |
-| Mano piatta, pollice aperto | vista dall'alto |
-| Pugno tenuto chiuso (circa 1 s) | ricostruisce per fasi |
-| Pugno che si apre prima | smonta (per periodi quando ce n'è più di uno) |
-| Due indici che si allontanano / avvicinano | smonta / rimonta, seguendo le dita |
-| Due pizzichi che si allontanano / avvicinano | ingrandisce / rimpicciolisce |
+| Chiudere la mano sul pezzo indicato (pizzico o pugno) | lo prende; aprendola si lascia |
+| Mano aperta che torce su se stessa, come avvitando | gira il modello; si può torcere più volte |
+| Due indici che si allontanano / avvicinano | smonta / rimonta, seguendo le dita (per periodi quando ce n'è più di uno) |
+| Due mani chiuse (almeno una col pizzico) | allontanandole o avvicinandole ingrandisce / rimpicciolisce, insieme sposta tutto |
 | Dito fermo su un pulsante | lo preme |
+| Mano aperta e ferma | riposo: non fa niente |
+
+Ricostruzione e viste dall'alto o dal basso si chiamano con i pulsanti o a voce. Da «Aspetto» si può scegliere «Solo
+indicare», o «Indicare e girare».
 
 **Dentro il modello** («Entra», o `E`): si cammina fra le stanze con il palmo, si cambia piano con la mano piatta.
 **Piante per fasi**: nel costruttore si aggiungono i poligoni GeoJSON delle US, o un'immagine per fase.
 **Foto, video, PDF**: si allegano a un'unità nel costruttore; dalla scheda si aprono tenendo il dito sulla miniatura
 (o `M`), poi si ferma e riavvia il video, si va a una pagina del PDF, si sceglie un capoverso.
-**Lettura ad alta voce**: «Leggi», `L` o «computer leggi» legge il capoverso scelto, o la pagina, con una voce italiana
-installata sul computer (il testo non esce da lì); «Basta leggere» o «smetti di leggere» la ferma.
+**Originale e ricostruzione**: con «Materiali veri», nel pannello del modello del costruttore, si vedono le texture
+invece dell'ologramma; se ci sono sia i resti sia i pezzi ricostruiti, il primo pulsante passa da «Insieme» a «Com'è
+oggi» a «Ricostruita» (a voce anche «in trasparenza»), e smontando si solleva la ricostruzione mentre i resti stanno
+fermi.
+**Misure**: «Misura», `L` o «misura la distanza»: due punti, un'area a punti, un pezzo o tutto il modello. Se il
+modello non è in metri, nel costruttore si scrive quanto vale una sua unità.
+**Costruttore**: oltre al modello del progetto si aggiungono slide di testo, video, confronti prima e dopo, linee del
+tempo, grafici da una tabella (scritta, incollata da Excel o da un CSV), un modello 3D da un file solo (GLB, glTF,
+OBJ, STL, PLY, FBX), e si sceglie quali pezzi mostrare. Per cominciare ci sono sei bozze.
+**Lettura ad alta voce**: con un PDF aperto «Leggi», `L` o «computer leggi» legge il capoverso scelto, o la pagina,
+con una voce italiana installata sul computer (il testo non esce da lì); «Basta leggere» o «smetti di leggere» la
+ferma.
 
 Il rilievo texturizzato richiede Open3D: l'applicazione impacchettata ce l'ha; con `pip` si installa
 `pyarchinit-photogrammetry[mesh]`.
@@ -57,18 +66,23 @@ zoom. Tasti: `S` smonta, `C` ricostruisce, `R` azzera, `H` nasconde i pulsanti, 
 ## Jarvis: parlare con la presentazione
 
 Con una chiave OpenAI registrata nel programma (pannello *Assistente*) nella presentazione compare il pulsante
-**Jarvis**. Chiedigli dello scavo e risponde in italiano muovendo il modello: mostra le unità, smonta il
-monumento, cambia fase o scena, apre gli allegati e legge le pagine dei PDF. Legge il progetto con gli stessi
-strumenti di sola lettura dell'assistente del programma (allineamento, marker, DEM, nuvole, modello) e le schede
-US, quindi puoi chiedergli di cercare problemi e proporre soluzioni.
+**Jarvis**. Chiedigli dello scavo e risponde in italiano muovendo il modello: mostra le unità, smonta il monumento,
+cambia fase o scena, misura, passa dai resti alla ricostruzione, indica i dati di un grafico, apre gli allegati e
+legge le pagine dei PDF. Legge il progetto con gli stessi strumenti di sola lettura dell'assistente del programma
+(allineamento, marker, DEM, nuvole, modello) e le schede US, quindi puoi chiedergli di cercare problemi e proporre
+soluzioni.
 
-**Agire sul progetto** (con il progetto aperto nel programma): può mostrare le viste, selezionare foto, disegnare
-le pietre, ricostruire DEM, ortofoto, nuvole o modello, segmentare le US, esportare, eseguire uno script e salvare.
-Ciò che cambia solo la vista parte subito; anche il resto parte subito (**Esegue subito**). Premendo quel pulsante
-(**Chiede conferma**) compare invece una scheda da confermare col mouse, col dito o con `Invio` (`Esc` rifiuta).
-Uno script scritto dal modello, mostrato per intero, si conferma sempre, col mouse o la tastiera. Leggilo prima di confermare: gira con tutti i tuoi permessi. Quello che il programma sa
-annullare si annulla dal suo menu *Modifica*; le finestre per salvare i file si aprono nel programma. Jarvis
-funziona solo nella pagina aperta dal programma.
+**Agire sul progetto** (con il progetto aperto nel programma): può mostrare le viste, selezionare foto, disegnare le
+pietre, ricostruire DEM, ortofoto, nuvole o modello, segmentare le US, esportare, eseguire uno script e salvare. Ciò
+che cambia solo la vista parte subito; anche il resto parte subito (**Esegue subito**). Premendo quel pulsante, in
+**Opzioni**, (**Chiede conferma**) compare invece una scheda da confermare col mouse, col dito o con `Invio` (`Esc`
+rifiuta). Uno script scritto dal modello, mostrato per intero, si conferma sempre, col mouse o la tastiera. Leggilo
+prima di confermare: gira con tutti i tuoi permessi. Quello che il programma sa annullare si annulla dal suo menu
+*Modifica*; le finestre per salvare i file si aprono nel programma. Jarvis funziona solo nella pagina aperta dal
+programma.
+
+Le scelte qui sotto stanno in **Opzioni**, sopra il pulsante Jarvis. Gli «Appunti per Jarvis» di una scena, che nel
+costruttore scrivi tu, non si vedono: lui li usa per raccontarla.
 
 - **Microfono**: a tasto (`J`, il pulsante col mouse, o il dito fermo sopra) oppure sempre in ascolto.
 - **Lingua**: italiano, inglese, spagnolo, francese, tedesco o arabo; risponde in quella qualunque lingua parli.

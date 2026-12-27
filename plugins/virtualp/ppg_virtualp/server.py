@@ -80,6 +80,16 @@ class Archive:
         except ValueError:
             raise Refused(500, "Il file della presentazione è rovinato") from None
 
+    def parts(self, pid: str, model: str) -> list[str]:
+        """The names of the pieces of a model, for the builder to choose which to show."""
+        if not re.fullmatch(r"modelli/[^/]+", model):
+            raise Refused(400, "Modello non valido")
+        folder = self.file(pid, f"{model}/EM/proxies/x.glb").parent
+        names = [f.stem for f in folder.iterdir()
+                 if f.suffix.lower() == ".glb" and not f.name.startswith(".")] if folder.is_dir() else []
+        return sorted(names, key=lambda n: [(0, int(x), "") if x.isdecimal() else (1, 0, x)
+                                            for x in re.split(r"(\d+)", n.lower()) if x])
+
     def write(self, pid: str, data) -> None:
         if not isinstance(data, dict) or not isinstance(data.get("titolo"), str) or not isinstance(data.get("scene"), list):
             raise Refused(400, "Presentazione non valida")
@@ -250,6 +260,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._json({"id": archive.create(self._body().get("titolo"))}, 201)
             if kind == ("GET", True, ""):
                 return self._json(archive.read(pid))
+            if kind == ("GET", True, "file"):
+                return self._json(archive.parts(pid, rest))
             if kind == ("PUT", True, ""):
                 archive.write(pid, self._body())
                 return self._json({"ok": True})

@@ -6,8 +6,11 @@ import { comandiJarvis } from './jarvis-comandi.js'
 import { DueMani, UnaMano } from './gesti.js'
 import { disegnaMani } from './mani-luce.js'
 import { Puntatori } from './puntatori.js'
+import { ScenaConfronto } from './scena-confronto.js'
+import { ScenaGrafico } from './scena-grafico.js'
 import { ScenaModello } from './scena-modello.js'
 import { ScenaSchermate } from './scena-schermate.js'
+import { ScenaTempo } from './scena-tempo.js'
 import { Sfondo } from './sfondi.js'
 
 const $ = id => document.getElementById(id)
@@ -31,23 +34,25 @@ function avviso(testo, ms = 6000) {
   if (ms) avviso.t = setTimeout(() => { $('avviso').textContent = '' }, ms)
 }
 
+const PIANE = { grafico: ScenaGrafico, tempo: ScenaTempo, confronto: ScenaConfronto }
 const tre = dati => dati.tipo === 'modello' || dati.tipo === 'pianta' // le scene in 3D
 
+let guasta = false // una scena che non si apre non deve bloccare la presentazione
 async function vai(i) {
   if (i < 0 || i >= deck.scene.length || i === indice) return
-  const mio = ++turno
+  const mio = ++turno; guasta = false
   indice = i
   scena?.chiudi(); scena = null; immersione(false)
   const dati = deck.scene[i]
   $('titolo').textContent = anteprima ? '' : dati.titolo ?? ''
   const url = file => indirizzo(id, file)
   const nuova = tre(dati)
-    ? new ScenaModello(dati, { renderer, scheda: $('scheda'), filo: $('filo'), media: $('media'), fasi: $('fasi'), dillo: t => Promise.resolve(t).then(t => t && avviso(t, 3000)), url, stile: look.stile, chiaro: look.chiaro })
-    : new ScenaSchermate(dati, $('schermate'), url)
+    ? new ScenaModello(dati, { renderer, scheda: $('scheda'), filo: $('filo'), media: $('media'), fasi: $('fasi'), misure: $('misure'), dillo: t => Promise.resolve(t).then(t => t && avviso(t, 3000)), url, stile: look.stile, chiaro: look.chiaro })
+    : new (PIANE[dati.tipo] ?? ScenaSchermate)(dati, $('schermate'), url)
   pulsanti(nuova)
-  try { await nuova.pronta() } catch (e) { console.error(e); if (mio === turno) avviso(e.message, 0); return }
+  try { await nuova.pronta() } catch (e) { console.error(e); if (mio === turno) { guasta = true; avviso(e.message, 0) } return }
   if (mio !== turno) { if (tre(dati)) nuova.chiudi(); return }
-  scena = nuova; insegna()
+  scena = nuova; if (nuova.metro) pulsanti(nuova); insegna()
   if (nuova.mancanti?.length) avviso(`Proxy mancanti: ${nuova.mancanti.join(', ')}`)
 }
 
@@ -60,8 +65,8 @@ function immersione(dentro) {
     if (persona) { persona.fonte.piccola = dentro; if (dentro) persona.fonte.misure = null }
   }
   const immersa = !!scena?.immersa, luogo = scena?.luogo ?? ''
-  const vis = scena?.visore?.stato ?? ''
-  if (vis !== eraVisore) { eraVisore = vis; if (scena && immersa === eraImmersa) insegna() }
+  const vis = `${scena?.situazione ?? scena?.visore?.stato ?? ''}`
+  if (vis !== eraVisore) { eraVisore = vis; if (scena && immersa === eraImmersa) { insegna(); if (scena.metro) pulsanti(scena) } }
   if (immersa !== eraImmersa) { eraImmersa = immersa; if (scena) { pulsanti(scena); insegna() } }
   if (luogo !== eraLuogo) { eraLuogo = luogo; if (scena) $('titolo').textContent = [anteprima ? '' : deck.scene[indice].titolo, luogo].filter(Boolean).join(' · ') }
 }
@@ -99,7 +104,7 @@ function esegui([nome, v]) { // restituisce un testo solo se c'è qualcosa da sp
 
 // ciò che Jarvis vede e comanda: la scena di adesso, con gli stessi comandi della voce
 const perJarvis = {
-  titoli: () => deck.scene.map(s => s.titolo), indice: () => indice, tipo: () => deck.scene[indice].tipo, scena: () => scena,
+  titoli: () => deck.scene.map(s => s.titolo), indice: () => indice, tipo: () => deck.scene[indice].tipo, scena: () => scena, appunti: () => deck.scene[indice].appunti,
   comando([nome, v]) {
     if (nome === 'scena') { caricamento = null; const t = esegui([nome, v]); return t ?? Promise.resolve(caricamento).then(() => undefined) }
     return scena?.voce(nome, v)
@@ -140,7 +145,7 @@ const due = new DueMani(), una = new UnaMano()
 let gesto = { modo: null }, solo = { modo: null }
 const ATTESA = 900 // ms di dito fermo su un comando per premerlo senza pizzico
 
-const ANNUNCI = { visore: { costruisci: 'Chiudi' }, dentro: { esplodi: 'Smontato', costruisci: 'Esci', alto: 'Sali', basso: 'Scendi' }, modello: { esplodi: 'Smontato', costruisci: 'Ricostruzione', alto: 'Vista dall\'alto', basso: 'Vista dal basso' }, altro: { esplodi: 'Mostra tutte', costruisci: 'Chiudi tutte' } }
+const ANNUNCI = { alto: 'Sali', basso: 'Scendi' }
 let annuncio = null
 
 function interazione(ora) {
@@ -155,18 +160,18 @@ function interazione(ora) {
   gesto = scena?.dueMani && look.gesti === 'tutti' ? due.aggiorna(puntatori.viste, ora, scena.gesto) : { modo: null }
   if (gesto.modo || gesto.fine) scena.dueMani(gesto)
   if (gesto.modo === 'zoom' || gesto.modo === 'esplodi') { una.lascia(); solo = { modo: null }; stato.clear(); puntatori.fineFotogramma(); return } // le mani sono impegnate
-  if (look.gesti !== 'tutti' || scena?.presa) { una.lascia(); solo = { modo: null } }
-  else { solo = una.aggiorna(puntatori.viste, ora); if (solo.azione) { annuncio = { testo: ANNUNCI[scena.occupata && scena.visore ? 'visore' : scena.immersa ? 'dentro' : tre(deck.scene[indice]) ? 'modello' : 'altro'][solo.azione], fino: ora + 1300 } } scena?.unaMano?.(solo) }
+  if (look.gesti === 'indice' || scena?.presa) { una.lascia(); solo = { modo: null } }
+  else { solo = una.aggiorna(puntatori.viste, ora, look.gesti === 'tutti' && !!scena?.immersa); if (solo.azione) { annuncio = { testo: ANNUNCI[solo.azione], fino: ora + 1300 } } scena?.unaMano?.(solo) }
   for (const id of stato.keys()) if (!puntatori.attivi.has(id)) stato.delete(id)
   for (const q of puntatori.attivi.values()) {
-    const p = q.mano && !q.testa && look.gesti === 'indice' ? { ...q, pizzico: false } : q
+    const p = q.mano && !q.testa && look.gesti !== 'tutti' ? { ...q, pizzico: false } : q
     const s = stato.get(p.id) ?? { el: null, da: ora, fatto: false, pizzico: false, libero: false }
     stato.set(p.id, s)
     const premuto = p.pizzico && !s.pizzico
     s.pizzico = p.pizzico
     if (!p.pizzico) s.libero = false
     if (s.libero) { liberi.push(p); continue } // sta tenendo il modello: i comandi non lo interrompono
-    const el = bersaglio(p)
+    const el = p.soloPezzi && p.pizzico ? null : bersaglio(p)
     if (scena?.visore?.tieni(p, premuto, el)) { s.el = null; continue }
     if (el !== s.el) { s.el = el; s.da = ora; s.fatto = false }
     if (el?.dataset.hit === 'pannello') continue
@@ -199,10 +204,10 @@ function cursori() {
   const mia = !insieme && puntatori.viste.find(m => m.id === solo.id), modello = scena?.apertoA !== undefined
   if (mia) {
     nota.textContent = annuncio?.testo && performance.now() < annuncio.fino ? annuncio.testo
-      : solo.modo === 'pugno' ? (scena.occupata && scena.visore ? 'Tieni chiuso: chiude' : scena.immersa ? 'Tieni chiuso: esci. Apri: smonta' : modello ? 'Tieni chiuso: ricostruisce. Apri: smonta' : 'Tieni chiuso: chiude. Apri: mostra tutte') : !modello ? '' : scena.occupata ? '' : solo.modo === 'sposta' ? (scena.immersa ? 'Cammina' : 'Sposta') : solo.modo === 'gira' ? (scena.immersa ? 'Guardati intorno' : 'Gira') : ''
+      : !modello ? '' : scena.occupata ? '' : solo.modo === 'sposta' ? 'Cammina' : solo.modo === 'torci' ? (scena.immersa ? 'Guardati intorno' : 'Gira') : ''
     nota.style.left = `${Math.min(innerWidth - 200, Math.max(200, mia.x))}px`; nota.style.top = `${Math.max(40, mia.y - mia.palmo * 1.5)}px`
   }
-  nota.style.setProperty('--attesa', mia && solo.modo === 'pugno' ? solo.attesa : 0)
+  nota.style.setProperty('--attesa', 0)
   if (insieme) { nota.style.left = `${(mani[0].x + mani[1].x) / 2}px`; nota.style.top = `${(mani[0].y + mani[1].y) / 2}px` }
   while (box.children.length < mani.length) box.append(Object.assign(document.createElement('div'), { className: 'cursore' }))
   while (box.children.length > mani.length) box.lastChild.remove()
@@ -229,13 +234,14 @@ addEventListener('keydown', e => {
   if (k === 'escape' && !$('frasi').hidden) return mostraFrasi(false)
   if ((k === '?' || k === 'd') && !$('cosa-dire').hidden) return mostraFrasi($('frasi').hidden)
   if (k === 'escape' && scena?.visore?.aperto) return scena.visore.chiudi()
+  if (scena?.metro && ((k === 'l' && !scena.visore?.aperto) || (k === 'escape' && scena.metro.attivo))) { const t = scena.prendi(scena.metro.attivo ? 'via' : 'distanza'); return t && avviso(t, 3000) } // con un allegato aperto L lo legge
   if (scena?.immersa) { // dentro il modello le frecce sono passi; Pag su e Pag giù cambiano ancora scena
     const passo = { arrowup: [0, 1], arrowdown: [0, -1], arrowleft: [-1, 0], arrowright: [1, 0] }[k]
     if (passo) { e.preventDefault(); return scena.voce('cammina', passo) }
     if (/^[0-9]$/.test(k)) { const t = scena.piano(+k); return t && avviso(t, 2500) }
     if (k === 'escape') return scena.esci()
   }
-  if (k === 'arrowright' || k === 'pagedown' || k === ' ') { e.preventDefault(); if (scena && !scena.avanti()) vai(indice + 1) }
+  if (k === 'arrowright' || k === 'pagedown' || k === ' ') { e.preventDefault(); if (scena ? !scena.avanti() : guasta) vai(indice + 1) }
   else if (k === 'arrowleft' || k === 'pageup') vai(indice - 1)
   else if (k === 'escape' && !document.fullscreenElement && !anteprima) location.href = domanda.get('p') ? `/costruttore.html?p=${id}&scena=${indice}` : '/'
   else if (k === 't') { testa?.centra(); if (testa) avviso('Guarda dritto davanti a te per un secondo.', 1500) }

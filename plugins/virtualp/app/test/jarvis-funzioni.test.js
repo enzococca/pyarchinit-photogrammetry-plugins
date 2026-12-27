@@ -83,3 +83,13 @@ test('foto e registrazione: a VirtualP o al programma', async () => {
   assert.deepEqual(await esegui(c, 'foto', {}), { salvata: 'a.png' }); await esegui(c, 'foto', { di: 'programma' }); await esegui(c, 'registra', { si: true })
   assert.deepEqual(fatti, [['foto', 'virtualp'], ['foto', 'programma'], ['registra', true]])
 })
+
+test('strati, misure e dati delle scene nuove', async () => {
+  const c = finto(); Object.assign(c.scena(), { strato: 'insieme', metro: { dati: { altezza: '3 m' } } })
+  assert.deepEqual(await esegui(c, 'strato', { quale: 'oggi' }), { fatto: true }); assert.deepEqual(await esegui(c, 'misura', { cosa: 'altezza', nome: 'US 2' }), { misure: { altezza: '3 m' } }); await esegui(c, 'misura', { cosa: 'volume' }); await esegui(c, 'misura', { cosa: 'via' })
+  assert.deepEqual(c.detti, [['strato', 'oggi'], ['scheda', 1], ['misura', 'altezza'], ['misura', 'modello'], ['misura', 'via']]); assert.equal((await esegui(c, 'cosa_vedi')).strato, 'insieme')
+  assert.match((await esegui(finto(), 'strato', { quale: 'oggi' })).errore, /Materiali veri/); assert.match((await esegui(finto(), 'misura', { cosa: 'modello' })).errore, /misurare/)
+  const g = finto(undefined, { tipo: 'grafico', nomi: { unita: undefined, voci: [{ titolo: 'Bronzo', dati: { voce: 'Bronzo', US: '12' } }] } }); g.appunti = () => 'Dire del 2019'
+  assert.deepEqual((await esegui(g, 'cosa_vedi')).voci, [{ voce: 'Bronzo', US: '12' }]); assert.equal((await esegui(g, 'cosa_vedi')).appunti, 'Dire del 2019')
+  await esegui(g, 'indica_dato', { titolo: 'bronzo' }); await esegui(g, 'tabella', { si: true }); assert.deepEqual(g.detti, [['voce', 0], ['tabella', true]]); assert.match((await esegui(g, 'indica_dato', { titolo: 'Ferro' })).errore, /Bronzo/)
+})

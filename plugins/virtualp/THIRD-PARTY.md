@@ -8,4 +8,5 @@ below; because of the Apache-2.0 ones, the combined distribution is under GPL-3.
 | MediaPipe Tasks Vision and its models (hand, face, person) | Apache-2.0 |
 | pdf.js | Apache-2.0 |
 | vosk-browser, Vosk Italian small model (downloaded on request) | Apache-2.0 |
-| three.js | MIT |
+| Draco decoder (compressed 3D models) | Apache-2.0 |
+| three.js, with the meshoptimizer decoder and fflate | MIT |

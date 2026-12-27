@@ -29,23 +29,31 @@ The application's own interface and voice commands are in Italian.
 |---|---|
 | Index finger | highlights a unit |
 | Index and middle finger | show its form |
-| Thumb and index together | move it; open to drop it |
-| Four fingers sideways, thumb closed | turn the model |
-| Palm to the webcam | move everything |
-| Back of the hand to the webcam | view from below |
-| Flat hand, thumb open | view from above |
-| Fist held closed (about 1 s) | rebuild by phases |
-| Fist that opens sooner | take apart (by period when there is more than one) |
-| Two index fingers moving apart / together | take apart / put back, following the fingers |
-| Two pinches moving apart / together | enlarge / shrink |
+| Closing the hand on the unit you point at (pinch or fist) | takes it; open the hand to drop it |
+| Open hand twisting on itself, like a screw | turns the model; twist as many times as you like |
+| Two index fingers moving apart / together | take apart / put back, following the fingers (by period when there is more than one) |
+| Two closed hands (at least one of them pinching) | apart or together enlarge / shrink, side by side move everything |
 | Finger held on a button | presses it |
+| Open hand, still | rest: does nothing |
+
+Rebuilding and the views from above or below are on the buttons, or by voice. In «Aspetto» you can choose «Solo
+indicare» (point only) or «Indicare e girare» (point and turn).
 
 **Inside the model** («Entra», or `E`): walk through the rooms with your palm, change floor with the flat hand.
 **Plans by phase**: add GeoJSON polygons of the units, or an image per phase, in the builder.
 **Photos, videos, PDF**: attach them to a unit in the builder; on the card, hold a finger on the thumbnail (or `M`),
 then play and pause the video, turn the pages of the PDF, pick a paragraph.
-**Read aloud**: «Leggi», `L` or «computer leggi» reads the chosen paragraph, or the page, with an Italian voice installed
-on the computer (the text goes nowhere); «Basta leggere» or «smetti di leggere» stops it.
+**Original and reconstruction**: «Materiali veri», in the builder's panel of the model, shows the textures instead of
+the hologram; when there are both the remains and rebuilt parts, the first button goes from «Insieme» (both) to «Com'è
+oggi» (today) to «Ricostruita» (rebuilt), and by voice «in trasparenza» too; taken apart, the reconstruction rises and
+the remains stay still.
+**Measures**: «Misura», `L` or «misura la distanza»: two points, an area by points, one part or the whole model. If
+the model is not in metres, write in the builder what one of its units is worth.
+**Builder**: besides the model of the project you can add text slides, videos, before-and-after comparisons,
+timelines, charts from a table (typed, pasted from Excel or from a CSV), a 3D model from a single file (GLB, glTF,
+OBJ, STL, PLY, FBX), and choose which parts to show. Six drafts help you start.
+**Read aloud**: with a PDF open «Leggi», `L` or «computer leggi» reads the chosen paragraph, or the page, with an
+Italian voice installed on the computer (the text goes nowhere); «Basta leggere» or «smetti di leggere» stops it.
 
 The textured survey model needs Open3D: the packaged application has it; with `pip`, install
 `pyarchinit-photogrammetry[mesh]`.
@@ -57,19 +65,23 @@ buttons, `F` full screen, `G` spin, `Esc` back.
 
 ## Jarvis: talk with the presentation
 
-With an OpenAI key registered in the program (*Assistente* pane) a **Jarvis** button appears in the show. Ask it
-about the excavation and it answers in Italian while moving the model: it shows units, takes the monument apart,
-changes phase or scene, opens attachments and reads the PDF pages. It reads the project with the same read-only
-tools as the program's assistant (alignment, markers, DEM, clouds, model) and the units' forms, so you can ask it
-to look for problems and suggest what to do.
+With an OpenAI key registered in the program (*Assistente* pane) a **Jarvis** button appears in the show. Ask it about
+the excavation and it answers in Italian while moving the model: it shows units, takes the monument apart, changes
+phase or scene, measures, goes from the remains to the reconstruction, points at the data of a chart, opens
+attachments and reads the PDF pages. It reads the project with the same read-only tools as the program's assistant
+(alignment, markers, DEM, clouds, model) and the units' forms, so you can ask it to look for problems and suggest what
+to do.
 
-**Acting on the project** (with the project open in the program): it can show views, select photos, draw stones,
-build the DEM, orthomosaic, clouds or model again, segment units, export, run a script and save. What only changes
-the view runs at once; the rest runs at once too (**Esegue subito**). Press that button (**Chiede conferma**) to
-have a card to confirm instead, by mouse, finger or `Enter` (`Esc` refuses). A script written by the model, shown
-in full, is always confirmed, by mouse or keyboard. Read it before
-confirming: it runs with all your rights. What the program can undo can be undone from its *Edit* menu; save dialogs
-open in the program's window. Jarvis works only in the page opened from the program.
+**Acting on the project** (with the project open in the program): it can show views, select photos, draw stones, build
+the DEM, orthomosaic, clouds or model again, segment units, export, run a script and save. What only changes the view
+runs at once; the rest runs at once too (**Esegue subito**). Press that button, under **Opzioni**, (**Chiede
+conferma**) to have a card to confirm instead, by mouse, finger or `Enter` (`Esc` refuses). A script written by the
+model, shown in full, is always confirmed, by mouse or keyboard. Read it before confirming: it runs with all your
+rights. What the program can undo can be undone from its *Edit* menu; save dialogs open in the program's window.
+Jarvis works only in the page opened from the program.
+
+The choices below are under **Opzioni**, above the Jarvis button. The «Appunti per Jarvis» (notes for Jarvis) of a
+scene, which you write in the builder, are not shown: it uses them to tell the scene.
 
 - **Microphone**: hold to talk (`J`, the button with the mouse, or a finger held on it) or always listening.
 - **Language**: Italian, English, Spanish, French, German or Arabic; it answers in that one whatever you speak.

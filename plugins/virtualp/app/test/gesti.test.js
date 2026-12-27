@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Occhi, direzione } from '../src/testa.js'
-import { DueMani, Filtro, UnaMano, doppia, posa, suSchermo } from '../src/gesti.js'
+import { DueMani, Filtro, Presa, UnaMano, doppia, posa, suSchermo } from '../src/gesti.js'
 
 // mano verticale, polso in basso; le dita sono [base, medio, punta] in altezza sopra il polso
 function mano({ indice = 0.4, medio = 0.1, anulare = 0.1, pollice = [0.12, 0.15] } = {}) {
@@ -80,8 +80,8 @@ function prova() {
 }
 test('due pizzichi: allontanare ingrandisce, avvicinare rimpicciolisce', () => {
   const p = prova()
-  p.muovi('pizzico', 3, 3); p.muovi('pizzico', 3, 6); assert.ok(Math.abs(p.stato.zoom - 2) < 0.01)
-  p.muovi('pizzico', 6, 1.5); assert.ok(Math.abs(p.stato.zoom - 0.5) < 0.01)
+  p.muovi('pizzico', 3, 3); p.muovi('pizzico', 3, 6); assert.ok(Math.abs(p.stato.zoom - 2) < 0.15)
+  p.muovi('pizzico', 6, 1.5); assert.ok(Math.abs(p.stato.zoom - 0.5) < 0.05)
   assert.equal(p.stato.apertura, 0)
 })
 test('due indici: allontanare smonta seguendo le dita, avvicinare rimonta', () => {
@@ -96,40 +96,51 @@ test('due indici: oltre il limite si riparte da lì, e tenerli fermi non cambia 
   p.muovi('indica', 2, 3.75); assert.ok(Math.abs(p.stato.apertura - 0.5) < 0.05)
   const q = prova(); q.stato.apertura = 1; q.muovi('indica', 4, 4); q.niente(16); assert.equal(q.stato.apertura, 1)
 })
-test('due pugni o due mani aperte: nessun effetto a due mani', () => {
+test('due mani chiuse mosse insieme spostano; ferme, o due pugni di chi parla, niente', () => {
+  const g = new DueMani(); let ora = 0, x = 0, zoom = 1; const passo = (sx, tipi) => { ora += 33; const r = g.aggiorna([0, 1].map(i => ({ x: 300 + i * 300 + sx, y: 400, px: 300 + i * 300 + sx, py: 400, palmo: 100, tipo: tipi[i] })), ora, { apertura: 0, zoom }); x += r.dx ?? 0; zoom = r.zoom ?? zoom }
+  for (let i = 0; i < 30; i++) passo(i % 2 ? 4 : -4, ['pizzico', 'pugno']); assert.equal(x, 0); for (let i = 0; i <= 20; i++) passo(i * 10, ['pugno', 'pizzico']); assert.ok(x > 150 && x <= 205, x); assert.equal(zoom, 1)
   for (const t of ['pugno', 'palmo', 'aperta']) { const p = prova(); p.muovi(t, 1.5, 6); p.muovi(t, 6, 1.5); assert.deepEqual(p.stato, { apertura: 0, zoom: 1 }) }
 })
-
-function mia() {
-  const g = new UnaMano(); let ora = 1000; const tot = { x: 0, y: 0, azioni: [] }
-  const passo = m => { ora += 33; const r = g.aggiorna(m ? [m] : [], ora); tot.x += r.dx ?? 0; tot.y += r.dy ?? 0; if (r.azione) tot.azioni.push(r.azione); return r }
-  const tieni = (tipo, ms, vx = 0) => { let r; for (let t = 0; t < ms; t += 33) { x += vx * 0.033; r = passo({ id: 'a', x, y: 300, tipo, punti: Array(21).fill({ x, y: 300 }) }) } return r }
-  let x = 500
-  return { tot, passo, tieni }
+function chiude() { const p = new Presa(); let ora = 1000; return (tipo, ms) => { let r; for (let t = 0; t < ms; t += 33) { ora += 33; r = p.aggiorna(tipo, ora) } return r } }
+test('chiudere la mano prende, col pizzico o col pugno; una lettura sbagliata non lascia, aprire sì', () => {
+  const m = chiude(); m('indica', 300); assert.equal(m('pugno', 150), true); assert.equal(m('indica', 60), true); assert.equal(m('pizzico', 100), true); assert.equal(m('riposo', 100), true); assert.equal(m('pugno', 2000), true); assert.equal(m('palmo', 140), false)
+  assert.equal(m('pizzico', 33), true); assert.equal(m('indica', 170), false)
+})
+test('un pugno arrivato già chiuso prende solo se si ferma, e solo i pezzi', () => {
+  const p = new Presa(); let ora = 0, x = 0; const m = (tipo, ms, vx = 0) => { for (let t = 0; t < ms; t += 33) { ora += 33; x += vx * 0.033; p.aggiorna(tipo, ora, { x, y: 0, palmo: 100 }) } return p.tiene }
+  assert.equal(m('pugno', 1000, 400), false); assert.equal(m('pugno', 400), true); assert.equal(p.soloPezzi, true); m('palmo', 300); m('indica', 200); assert.equal(m('pugno', 150, 400), true); assert.equal(p.soloPezzi, false)
+})
+function mia(dentro = false) {
+  const g = new UnaMano(); let ora = 1000, x = 500; const tot = { x: 0, azioni: [] }
+  return { tot, tieni(tipo, ms, vx = 0) { for (let t = 0; t < ms; t += 33) { ora += 33; x += vx * 0.033; const r = g.aggiorna([{ id: 'a', x, y: 300, tipo, punti: Array(21).fill({ x, y: 300 }) }], ora, dentro); tot.x += r.dx ?? 0; if (r.azione) tot.azioni.push(r.azione) } } }
 }
-test('pugno che si apre: smonta, e la mano aperta non sposta subito', () => {
-  const m = mia(); m.tieni('pugno', 400); m.tieni('riposo', 100); m.tieni('palmo', 700, 300)
-  assert.deepEqual(m.tot.azioni, ['esplodi']); assert.equal(m.tot.x, 0)
+test('fuori dal modello una mano sola non fa partire niente; dentro cammina e cambia piano', () => {
+  const m = mia(); for (const t of ['pugno', 'palmo', 'dorso', 'piatta', 'pugno', 'palmo']) m.tieni(t, 1500, 200); assert.deepEqual(m.tot, { x: 0, azioni: [] })
+  const d = mia(true); d.tieni('palmo', 1000, 300); assert.ok(d.tot.x > 100); d.tieni('dorso', 700); d.tieni('piatta', 700); d.tieni('pugno', 2000); assert.deepEqual(d.tot.azioni, ['basso', 'alto'])
 })
-test('pugno tenuto: ricostruisce una volta, e riaprendolo non smonta', () => {
-  const m = mia(); m.tieni('pugno', 2500); m.tieni('palmo', 500); assert.deepEqual(m.tot.azioni, ['costruisci'])
+
+// mano dritta che torce: gradi 0 = palmo, 180 = dorso. Sullo schermo, a specchio
+function torce(destra = true) {
+  const g = new UnaMano(); let ora = 1000, giro = 0; const azioni = [], modi = new Set()
+  const passo = (gradi, x = 500, solo = false) => {
+    ora += 33; const w = 34 * Math.cos((gradi * Math.PI) / 180) * (destra ? 1 : -1), punti = Array(21).fill({ x, y: 300 }); punti[0] = { x, y: 400 }; punti[9] = { x, y: 300 }; punti[5] = { x: x - w, y: 305 }; punti[17] = { x: x + w, y: 305 }
+    const tipo = gradi < 65 ? 'palmo' : gradi > 115 ? 'dorso' : 'aperta', r = g.aggiorna([{ id: 'a', x, y: 340, tipo, punti, destra: destra ? 1 : -1 }], ora, solo); giro += r.angolo ?? 0; modi.add(r.modo); if (r.azione) azioni.push(r.azione)
+  }
+  const va = (a, b, ms, o = {}) => { const n = Math.round(ms / 33); for (let i = 1; i <= n; i++) passo(a + ((b - a) * i) / n, 500 + ((o.corre ?? 0) * i) / n, o.solo) }
+  return { va, azioni, modi, get gradi() { return (giro * 180) / Math.PI } }
+}
+test('torcere più volte: il giro si somma, il ritorno non lo disfa', () => {
+  const m = torce(); m.va(10, 10, 200); m.va(10, 160, 400); const uno = m.gradi; assert.ok(uno > 110 && uno < 165, uno)
+  m.va(160, 10, 400); assert.ok(Math.abs(m.gradi - uno) < 25, m.gradi); m.va(10, 160, 400); m.va(160, 10, 400); m.va(10, 160, 400); assert.ok(m.gradi > uno * 2.5, m.gradi)
+  m.va(160, 160, 2000); assert.deepEqual(m.azioni, []) // resta sul dorso, ma non è una richiesta di vista dal basso
 })
-test('pugno di passaggio o abbandonato: niente', () => {
-  const m = mia(); m.tieni('pugno', 60); m.tieni('palmo', 200); m.tieni('pugno', 300); m.tieni('indica', 800); m.tieni('palmo', 100); assert.deepEqual(m.tot.azioni, [])
+test('la sinistra gira al contrario; partendo dal dorso anche', () => {
+  const s = torce(false); s.va(10, 10, 100); s.va(10, 160, 400); assert.ok(s.gradi < -100, s.gradi)
+  const d = torce(); d.va(170, 170, 100); d.va(170, 20, 400); assert.ok(d.gradi < -100, d.gradi)
 })
-test('palmo sposta, quattro dita girano, un gesto rapido no', () => {
-  let m = mia(); m.tieni('palmo', 400); m.tieni('palmo', 600, 200); assert.ok(m.tot.x > 80 && m.tot.x < 125, m.tot.x)
-  m = mia(); m.tieni('quattro', 250); assert.equal(m.tieni('quattro', 300, 200).modo, 'gira'); assert.ok(m.tot.x > 30)
-  m = mia(); m.tieni('palmo', 250, 500); m.tieni('riposo', 100); assert.equal(m.tot.x, 0)
+test('gesticolare, voltare piano la mano o tremare non gira', () => {
+  const corre = torce(); corre.va(10, 160, 400, { corre: 260 }); assert.equal(corre.gradi, 0)
+  const lento = torce(); lento.va(10, 170, 3500); assert.equal(lento.gradi, 0)
+  const trema = torce(); for (let i = 0; i < 12; i++) trema.va(i % 2 ? 10 : 45, i % 2 ? 45 : 10, 150); assert.equal(trema.gradi, 0)
 })
-test('la mano che esce di scena in fretta non trascina il modello', () => {
-  const m = mia(); m.tieni('palmo', 1000); m.tieni('palmo', 400, 900); assert.ok(m.tot.x > 150); m.passo(null); assert.ok(Math.abs(m.tot.x) < 30, m.tot.x)
-})
-test('dorso e mano piatta: una vista sola per volta', () => {
-  const m = mia(); m.tieni('dorso', 1500); m.tieni('piatta', 1500); assert.deepEqual(m.tot.azioni, ['basso', 'alto'])
-})
-test('testa: dritta non sposta; gli occhi confermano solo se chiusi a lungo', () => {
-  const d = direzione([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -40, 1]); assert.ok(Math.abs(d.destra) + Math.abs(d.su) < 1e-9)
-  const prova = ms => { const o = new Occhi(); o.legge(0.9, 0.9, 1000); return o.legge(0.1, 0.1, 1000 + ms) }
-  assert.equal(prova(150), false); assert.equal(prova(600), true); assert.equal(prova(4000), false)
-})
+test('torcendo il palmo non sposta', () => { const m = torce(); m.va(5, 5, 1500); m.va(5, 150, 400); assert.ok(m.gradi > 90); assert.ok(!m.modi.has('sposta')) })

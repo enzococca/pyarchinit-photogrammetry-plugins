@@ -14,12 +14,12 @@ const tieni = (k, v) => { try { localStorage.setItem(k, v) } catch {} }
 
 export function comandiJarvis({ api, contesto, avviso, acceso }) {
   let lingua = leggi('jarvis-lingua', 'it'), conferme = leggi('jarvis-conferme', 'no') === 'si'
-  let modo = leggi('jarvis-modo', 'tasto'), modello = leggi('jarvis-modello', 'gpt-realtime-2.1'), perche = '', conFinestra = false
+  let modo = leggi('jarvis-modo', 'tasto'), modello = leggi('jarvis-modello', 'gpt-realtime-2.1'), perche = '', conFinestra = false, aperte = false
   const premute = new Set() // cosa tiene premuto: 'tasto', 'mouse', 'mano'
   const stato = crea('p', { id: 'jarvis-stato', role: 'status' })
   const bottone = (id, testo, hit = 'comando') => { const b = crea('button', { id, textContent: testo }); b.dataset.hit = hit; return b }
   const avvio = bottone('jarvis-avvio', 'Jarvis'), parla = bottone('jarvis-parla', 'Tieni per parlare', 'tieni'), come = bottone('jarvis-modo', ''), quale = bottone('jarvis-modello', ''), parlaIn = bottone('jarvis-lingua', ''), chiede = bottone('jarvis-conferme', '')
-  const scatta = bottone('jarvis-foto', 'Foto'), gira = bottone('jarvis-registra', 'Registra'), via = bottone('jarvis-via', 'Avvia')
+  const scelte = bottone('jarvis-opzioni', 'Opzioni'), scatta = bottone('jarvis-foto', 'Foto'), gira = bottone('jarvis-registra', 'Registra'), via = bottone('jarvis-via', 'Avvia')
   via.hidden = true
   // la scheda di conferma: ciò che modifica il progetto parte solo da qui
   const titolo = crea('h2'), dove = crea('p'), dettagli = crea('pre'), si = bottone('jarvis-si', 'Conferma'), no = bottone('jarvis-no', 'No'), ferma = bottone('jarvis-ferma', 'Ferma')
@@ -43,7 +43,7 @@ export function comandiJarvis({ api, contesto, avviso, acceso }) {
   no.addEventListener('click', () => { no.blur(); azioni.annulla() })
   ferma.addEventListener('click', () => { ferma.blur(); azioni.ferma() })
 
-  const barra = crea('div', { id: 'jarvis' }, stato, via, parla, scatta, gira, come, quale, parlaIn, chiede, avvio)
+  const barra = crea('div', { id: 'jarvis' }, stato, via, parla, come, quale, parlaIn, chiede, scelte, scatta, gira, avvio)
 
   async function salva(nome, blob) {
     try { return await api('PUT', `jarvis/file/${encodeURIComponent(nome)}`, blob) } catch (e) { // il disco o l'app non rispondono: non si perde
@@ -77,7 +77,8 @@ export function comandiJarvis({ api, contesto, avviso, acceso }) {
     parla.hidden = !jarvis.acceso || modo !== 'tasto'
     come.textContent = modo === 'tasto' ? 'Microfono: a tasto' : 'Microfono: sempre'
     quale.textContent = MODELLI[modello] ?? MODELLI['gpt-realtime-2.1']
-    come.hidden = quale.hidden = parlaIn.hidden = chiede.hidden = !!perche
+    scelte.hidden = !!perche; scelte.setAttribute('aria-expanded', String(aperte)); scelte.textContent = aperte ? 'Chiudi opzioni' : 'Opzioni'
+    come.hidden = quale.hidden = parlaIn.hidden = chiede.hidden = !!perche || !aperte // chiuse non coprono la scena
     parlaIn.textContent = LINGUE[lingua] ?? LINGUE.it
     chiede.textContent = conferme ? 'Chiede conferma' : 'Esegue subito'
     parlaIn.disabled = jarvis.acceso
@@ -93,6 +94,7 @@ export function comandiJarvis({ api, contesto, avviso, acceso }) {
   const lascia = chi => { if (premute.delete(chi) && !premute.size) jarvis.lascia() }
 
   avvio.addEventListener('click', () => { avvio.blur(); jarvis.acceso ? jarvis.ferma() : accendi() })
+  scelte.addEventListener('click', () => { scelte.blur(); aperte = !aperte; disegna() })
   come.addEventListener('click', () => { come.blur(); modo = modo === 'tasto' ? 'sempre' : 'tasto'; tieni('jarvis-modo', modo); premute.clear(); jarvis.modo(modo); disegna() })
   quale.addEventListener('click', () => { quale.blur(); modello = Object.keys(MODELLI)[+(modello === 'gpt-realtime-2.1')]; tieni('jarvis-modello', modello); disegna() })
   parlaIn.addEventListener('click', () => { parlaIn.blur(); const l = Object.keys(LINGUE); lingua = l[(l.indexOf(lingua) + 1) % l.length]; tieni('jarvis-lingua', lingua); disegna() })

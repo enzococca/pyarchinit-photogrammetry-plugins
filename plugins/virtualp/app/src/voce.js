@@ -35,6 +35,7 @@ export async function ascolta({ modo, esegui, dillo, leggendo = () => false }) {
 
   const finale = ({ text, result = [] }) => {
     parziale = ''
+    if (sospeso) return
     // mentre legge, il microfono sente anche la lettura: valgono solo lo stop e i comandi con la parola chiave
     if (text && leggendo()) {
       if (fermaLettura(text)) { esegui(['leggi', false]); return dillo('Smetto di leggere', 1800) }
@@ -59,7 +60,7 @@ export async function ascolta({ modo, esegui, dillo, leggendo = () => false }) {
       nuovo.on('partialresult', m => { if (nuovo === orecchio) parziale = m.result.partial })
       orecchio = nuovo; vecchio?.remove()
     },
-    sospendi(si) { sospeso = si; parziale = '' }, // parla Jarvis: le frasi non valgono
+    sospendi(si) { sospeso = si; parziale = ''; zitto = parlato = 0; if (si) orecchio?.reset?.() }, // parla Jarvis: le frasi non valgono
     alterna() { acceso = !acceso; flusso.getTracks().forEach(t => { t.enabled = acceso }); return acceso },
   }
 }

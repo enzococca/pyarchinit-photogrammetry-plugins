@@ -1,12 +1,16 @@
 import { api, crea, indirizzo } from './archivio.js'
+import { BOZZE } from './bozze.js'
+import { pannelloConfronto, pannelloGrafico, pannelloTempo, pannelloVideo, sceltaPezzi } from './costruttore-scene.js'
 import { COSA_FANNO, DENTRO_FANNO, GESTI, SFONDI, STILI, TESTA, VOCE, aspetto } from './aspetto.js'
-import { allegati, immagine, modello, piante, slide } from './importa.js'
+import { allegati, filmato, immagine, modello, piante, slide } from './importa.js'
 import { unitaDellaScena } from './modello-dati.js'
 import { Documento } from './documento.js'
-import { PDF, genere } from './media.js'
+import { PDF, VIDEO, genere } from './media.js'
 import { unitaDellaPianta } from './pianta.js'
 import { SLIDE, giro } from './scena-schermate.js'
 import { Sfondo } from './sfondi.js'
+import { lavagna } from './lavagna.js'
+import { leggiTabella } from './tabella.js'
 
 const $ = q => document.getElementById(q)
 const domanda = new URLSearchParams(location.search), id = domanda.get('p'), palco = $('palco'), strato = $('strato'), pannello = $('pannello')
@@ -59,7 +63,7 @@ function scegliFile({ accept, multiple = false, cartella = false }) {
 
 // --- scene
 
-const TIPI = { schermate: 'Schermate intorno a te', slide: 'Slide o immagine grande', modello: 'Modello 3D', pianta: 'Piante per fasi' }
+const TIPI = { schermate: 'Schermate intorno a te', slide: 'Slide o immagine grande', modello: 'Modello 3D', pianta: 'Piante per fasi', confronto: 'Confronto prima e dopo', tempo: 'Linea del tempo', grafico: 'Grafico o numeri' }
 function aggiungi(...nuove) {
   const dove = dati.scene.length ? i + 1 : 0
   dati.scene.splice(dove, 0, ...nuove); i = dove; vestito = false; voce = punto = null; note = false
@@ -74,9 +78,12 @@ function sposta(da, a) {
 function elencoScene() {
   $('scene').replaceChildren(...dati.scene.map((s, n) => {
     const mini = crea('div', { className: 'mini' })
-    const foto = s.tipo === 'slide' ? (s.file ? [{ file: s.file, x: SLIDE[s.posto][0], y: 50, larghezza: SLIDE[s.posto][2] }] : []) : s.schermate ?? []
+    if (s.righe) mini.append(lavagna(s))
+    if (s.tipo === 'grafico' || s.tipo === 'tempo' || (s.tipo === 'confronto' && !s.prima?.file)) mini.textContent = { grafico: 'Grafico', tempo: 'Linea del tempo', confronto: 'Prima e dopo' }[s.tipo]
+    if (VIDEO.test(s.file ?? '')) mini.textContent = 'Video'
+    const foto = s.tipo === 'confronto' ? [s.prima, s.dopo].flatMap((v, k) => (v?.file ? [{ file: v.file, x: k ? 74 : 26, y: 50, larghezza: 46 }] : [])) : s.tipo === 'slide' ? (s.file && !VIDEO.test(s.file) ? [{ file: s.file, x: SLIDE[s.posto][0], y: 50, larghezza: SLIDE[s.posto][2] }] : []) : s.schermate ?? []
     mini.append(...foto.map(f => { const m = crea('img', { src: url(f.file), alt: '', draggable: false }); Object.assign(m.style, { left: `${f.x}%`, top: `${f.y}%`, width: `${f.larghezza}%` }); return m }))
-    if (s.tipo === 'modello') mini.textContent = s.parti ? `3D, ${s.parti.length} parti` : '3D'
+    if (s.tipo === 'modello') mini.textContent = s.parti ? (s.parti.length === 1 ? '3D, un pezzo' : `3D, ${s.parti.length} pezzi`) : '3D'
     if (s.tipo === 'pianta') mini.textContent = 'Pianta'
     const li = crea('li', { className: n === i ? 'scelta' : '', draggable: true, tabIndex: 0,
       onclick: () => { if (n !== i) vaiA(n) }, onkeydown: e => { if (e.key === 'Enter' && e.target === li) vaiA(n) },
@@ -86,15 +93,34 @@ function elencoScene() {
     }, mini, crea('span', { textContent: s.titolo || TIPI[s.tipo] }), crea('div', { className: 'sposta' },
       crea('button', { textContent: 'Su', disabled: n === 0, onclick: e => { e.stopPropagation(); sposta(n, n - 1) } }),
       crea('button', { textContent: 'Giù', disabled: n === dati.scene.length - 1, onclick: e => { e.stopPropagation(); sposta(n, n + 1) } }),
+      crea('button', { textContent: 'Duplica', onclick: e => { e.stopPropagation(); dati.scene.splice(n + 1, 0, structuredClone(s)); i = n + 1; voce = punto = null; note = false; cambiato({ ridisegna: true }) } }),
       crea('button', { textContent: 'Elimina', onclick: e => { e.stopPropagation(); dati.scene.splice(n, 1); i = limita(i, 0, Math.max(0, dati.scene.length - 1)); voce = punto = null; note = false; cambiato({ ridisegna: true }); avviso('Scena eliminata. Con Annulla la recuperi.', 4000) } })))
     return li
   }))
 }
 
+const nuovaTesto = () => { aggiungi({ tipo: 'slide', titolo: '', righe: [], posto: 'destra' }); pannello.querySelector('input')?.focus() }
 const nuovaSchermate = () => aggiungi({ tipo: 'schermate', titolo: '', schermate: [] })
 async function nuovaSlide() {
   const [f] = await scegliFile({ accept: 'image/*' })
   if (f) await occupato(async dillo => { dillo('Copio l\'immagine…'); const m = await immagine(id, f); aggiungi({ tipo: 'slide', titolo: m.titolo, file: m.file, posto: 'destra', punti: [] }) })
+}
+async function nuovoVideo() {
+  const [f] = await scegliFile({ accept: 'video/mp4,video/webm,.m4v' })
+  if (f) await occupato(async dillo => { dillo('Copio il video…'); aggiungi({ tipo: 'slide', ...await filmato(id, f), posto: 'destra' }) })
+}
+const nuovoGrafico = () => aggiungi({ tipo: 'grafico', titolo: '', forma: 'colonne', tabella: 'Voce;Valore\nPrima;10\nSeconda;18\nTerza;7', unita: '', fonte: 'Numeri di esempio: sostituiscili con i tuoi', posto: 'destra' })
+const nuovoTempo = () => aggiungi({ tipo: 'tempo', titolo: '', posto: 'sinistra', eventi: [{ data: '2000', titolo: 'Primo evento', testo: '' }, { data: '2010', titolo: 'Secondo evento', testo: '' }] })
+async function nuovoConfronto() {
+  const files = (await scegliFile({ accept: 'image/*', multiple: true })).slice(0, 2)
+  if (files.length) await occupato(async dillo => { dillo('Copio le immagini…'); const m = []; for (const f of files) m.push(await immagine(id, f)); aggiungi({ tipo: 'confronto', titolo: '', posto: 'destra', prima: { file: m[0].file, titolo: 'Prima' }, dopo: m[1] ? { file: m[1].file, titolo: 'Dopo' } : { titolo: 'Dopo' } }) })
+}
+async function modelloUnico() { // un oggetto, un edificio, un pezzo di macchina: un file solo, diviso nei suoi pezzi
+  const [f] = await scegliFile({ accept: '.glb,.gltf,.obj,.stl,.ply,.fbx' })
+  if (f) await occupato(async dillo => {
+    const m = await (await import('./modello-importa.js')).modelloUnico(id, f, dillo); aggiungi({ tipo: 'modello', titolo: m.titolo, progetto: m.progetto, parti: m.parti, posto: 'sinistra', unico: true, entra: false })
+    setTimeout(() => avviso(m.parti.length > 1 ? `${m.parti.length} pezzi: a destra scrivi nome e descrizione di ognuno.` : 'Il file è un pezzo solo: si gira e si misura, ma non si smonta.'), 50)
+  })
 }
 async function nuovoModello() {
   const files = await scegliFile({ cartella: true })
@@ -134,8 +160,9 @@ async function importaSlide(file) {
   if (f) await occupato(async dillo => { const s = await slide(id, f, dillo); aggiungi(...s) })
 }
 $('aggiungi').append(crea('p', { textContent: 'Aggiungi una scena' }),
-  crea('button', { textContent: TIPI.schermate, onclick: nuovaSchermate }), crea('button', { textContent: TIPI.slide, onclick: nuovaSlide }),
-  crea('button', { textContent: TIPI.modello, onclick: nuovoModello }), crea('button', { textContent: TIPI.pianta, onclick: nuovaPianta }), crea('button', { textContent: 'Importa PowerPoint o PDF', onclick: () => importaSlide() }))
+  crea('button', { textContent: TIPI.schermate, onclick: nuovaSchermate }), crea('button', { textContent: TIPI.slide, onclick: nuovaSlide }), crea('button', { textContent: 'Slide di testo', onclick: nuovaTesto }),
+  crea('button', { textContent: 'Video', onclick: nuovoVideo }), crea('button', { textContent: TIPI.confronto, onclick: nuovoConfronto }), crea('button', { textContent: TIPI.tempo, onclick: nuovoTempo }), crea('button', { textContent: TIPI.grafico, onclick: nuovoGrafico }),
+  crea('button', { textContent: 'Modello 3D, da un file', onclick: modelloUnico }), crea('button', { textContent: 'Modello 3D, da una cartella', title: 'Una cartella con un file .glb per pezzo, come quelle di pyarchinit-photogrammetry', onclick: nuovoModello }), crea('button', { textContent: TIPI.pianta, onclick: nuovaPianta }), crea('button', { textContent: 'Importa PowerPoint o PDF', onclick: () => importaSlide() }))
 
 // --- immagini sul palco
 
@@ -185,29 +212,32 @@ function trascina(el, muovi, fine) {
 const sagoma = x => { const d = crea('div'); d.innerHTML = '<svg class="sagoma" viewBox="0 0 200 220" aria-hidden="true"><path d="M100 12c25 0 40 19 40 46 0 20-8 36-20 45v14c0 8 6 12 16 15 34 9 58 22 60 88H4c2-66 26-79 60-88 10-3 16-7 16-15v-14C68 94 60 78 60 58c0-27 15-46 40-46z"/></svg>'; d.firstChild.style.left = `${x}%`; return d.firstChild }
 const didascalia = (t, s) => crea('div', {}, crea('b', { textContent: t }), crea('small', { textContent: s ?? '' }))
 const vuoto = (testo, ...azioni) => crea('div', { className: 'vuoto' }, crea('p', { textContent: testo }), ...azioni)
-const conPunti = () => (scena()?.tipo === 'slide' ? scena() : scena()?.schermate?.[voce])
+const conPunti = () => (VIDEO.test(scena()?.file ?? '') ? null : scena()?.tipo === 'slide' ? scena() : scena()?.schermate?.[voce])
 
 function disegna() {
   const s = scena(), aiuto = $('aiuto'); aiuto.textContent = ''
   const vecchio = palco.querySelector('iframe')
   if (!s) {
-    strato.replaceChildren(sagoma(50), vuoto('Da dove vuoi cominciare?', crea('button', { textContent: 'Importa PowerPoint o PDF', onclick: () => importaSlide() }), crea('button', { textContent: TIPI.schermate, onclick: nuovaSchermate }), crea('button', { textContent: TIPI.modello, onclick: nuovoModello })))
-    aiuto.textContent = 'Puoi anche trascinare qui le tue immagini o un file PowerPoint.'; return
+    strato.replaceChildren(sagoma(50), vuoto('Da dove vuoi cominciare?', crea('button', { textContent: 'Importa PowerPoint o PDF', onclick: () => importaSlide() }), crea('button', { textContent: TIPI.schermate, onclick: nuovaSchermate }), crea('button', { textContent: 'Modello 3D, da un file', onclick: modelloUnico })))
+    aiuto.textContent = 'A destra trovi le bozze per cominciare. Puoi anche trascinare qui le tue immagini o un file PowerPoint.'; return
   }
-  if (s.tipo === 'modello' || s.tipo === 'pianta') { // il modello si vede e si prova com'è in scena
-    const chiave = JSON.stringify([i, s.progetto, s.posto, s.parti, s.schede, s.media, s.entra, s.statura, s.inverti, s.nomiFasi, dati.stile, dati.sfondo, dati.sfondoFile])
+  const manca = s.tipo === 'confronto' && !(s.prima?.file && s.dopo?.file) ? 'Scegli a destra le due immagini da confrontare.' : s.tipo === 'tempo' && !s.eventi?.length ? 'Aggiungi a destra il primo evento.' : s.tipo === 'grafico' && leggiTabella(s.tabella).errore ? 'Scrivi o incolla la tabella qui a destra.' : ''
+  if (manca) { vecchio?.remove(); strato.replaceChildren(sagoma(50), vuoto(manca)); return }
+  if (['modello', 'pianta', 'grafico', 'tempo', 'confronto'].includes(s.tipo) || VIDEO.test(s.file ?? '')) { // il modello si vede e si prova com'è in scena
+    const chiave = JSON.stringify([i, { ...s, titolo: '', appunti: '' }, dati.stile, dati.sfondo, dati.sfondoFile])
     if (vecchio?.chiave !== chiave) {
       const f = crea('iframe', { title: 'Anteprima del modello' }); f.chiave = chiave; strato.replaceChildren(f)
       const n = i; clearTimeout(salvo); salva().then(() => { if (f.isConnected) f.src = `/?p=${id}&scena=${n}&modo=mouse&anteprima=1` })
     }
-    aiuto.textContent = 'Anteprima vera: passa sui pezzi, trascinali, prova Smonta e Ricostruisci.'; if (s.tipo === 'pianta') aiuto.textContent = 'Anteprima vera: passa sulle US, scegli una fase, prova Smonta.'; return
+    aiuto.textContent = 'Anteprima vera: passa sui pezzi, trascinali, prova Smonta e Ricostruisci.'; if (s.tipo === 'pianta') aiuto.textContent = 'Anteprima vera: passa sulle US, scegli una fase, prova Smonta.';
+    const altro = { grafico: 'passa sui dati, prova Tabella.', tempo: 'passa sugli eventi, prova Evento dopo.', confronto: 'trascina il cursore da un lato all\'altro.', slide: 'prova Avvia e Da capo.' }[s.tipo]; if (altro) aiuto.textContent = `Anteprima vera: ${altro}`; return
   }
   if (note) return disegnaNote(aiuto)
   if (s.tipo === 'slide') {
     const [x, y, l] = SLIDE[s.posto]
-    const el = crea('div', { className: 'schermata slide' }, crea('div', { className: 'quadro' }, crea('img', { src: url(s.file), alt: s.titolo })))
+    const el = crea('div', { className: 'schermata slide' }, crea('div', { className: 'quadro' }, s.file ? crea('img', { src: url(s.file), alt: s.titolo }) : lavagna(s)))
     Object.assign(el.style, { left: `${x}%`, top: `${y}%` }); el.style.setProperty('--larghezza', l)
-    el.addEventListener('dblclick', () => { note = true; tutto() })
+    if (s.file) el.addEventListener('dblclick', () => { note = true; tutto() })
     strato.replaceChildren(sagoma(s.posto === 'destra' ? 18 : s.posto === 'sinistra' ? 82 : 50), el)
     aiuto.textContent = s.posto === 'centro' ? 'La slide ti copre: usala quando conta solo l\'immagine.' : `In video mettiti un po' a ${s.posto === 'destra' ? 'sinistra' : 'destra'}, come la sagoma.`; return
   }
@@ -258,6 +288,7 @@ function campo(nome, oggetto, chiave, { lungo = false, segnaposto = '', dopo, al
   if (allaFine) c.addEventListener('change', allaFine)
   return crea('label', {}, nome, c)
 }
+const q = { id, url, scene: () => dati.scene, campo, scegliFile, occupato, avviso, posti: (s, v) => posti(s, v), cambiato: () => cambiato(), rifai: () => cambiato({ ridisegna: true }), disegna: () => disegna(), tutto: () => tutto() }
 const posti = (s, voci) => crea('div', { className: 'scelte', role: 'group' }, ...voci.map(([k, t]) => crea('button', { textContent: t, ariaPressed: String(s.posto === k), onclick: () => { s.posto = k; cambiato({ ridisegna: true }) } })))
 const quante = v => { const n = v.punti?.length ?? 0; return n ? `Note sull'immagine (${n})` : 'Aggiungi note sull\'immagine' }
 
@@ -265,7 +296,7 @@ function pannelloScena() {
   const s = scena()
   $('aspetto').setAttribute('aria-pressed', String(vestito))
   if (vestito) return pannelloAspetto()
-  if (!s) return pannello.replaceChildren(crea('h2', { textContent: 'Presentazione vuota' }), crea('p', { textContent: 'Aggiungi la prima scena dalla colonna a sinistra. Ogni modifica viene salvata da sola.' }))
+  if (!s) return pannello.replaceChildren(crea('h2', { textContent: 'Presentazione vuota' }), crea('p', { textContent: 'Aggiungi la prima scena dalla colonna a sinistra, o parti da una bozza: è una traccia da riempire. Ogni modifica viene salvata da sola.' }), crea('div', { className: 'bozze' }, ...Object.entries(BOZZE).map(([k, b]) => crea('button', { onclick: () => { dati.scene = b.scene(); i = 0; cambiato({ ridisegna: true }) } }, b.nome, crea('small', { textContent: b.spiega })))))
   if (note) {
     const v = conPunti(), p = v.punti?.[punto]
     return pannello.replaceChildren(crea('h2', { textContent: 'Note sull\'immagine' }), ...(p ? [
@@ -274,7 +305,7 @@ function pannelloScena() {
     ] : [crea('p', { textContent: v.punti?.length ? 'Scegli una nota per modificarla, o clicca altrove per aggiungerne una.' : 'Clicca sull\'immagine nel punto da spiegare.' })]),
       crea('button', { className: 'forte', textContent: 'Fatto', onclick: () => { note = false; punto = null; tutto() } }))
   }
-  const testa = [campo('Titolo della scena', s, 'titolo', { segnaposto: 'Compare in alto a sinistra' })]
+  const testa = [campo('Titolo della scena', s, 'titolo', { segnaposto: 'Compare in alto a sinistra', dopo: s.righe && disegna }), ...(s.righe ? [campo('Righe, una per riga', { get righe() { return s.righe.join('\n') }, set righe(v) { s.righe = v.split('\n').filter(r => r.trim()) } }, 'righe', { lungo: true, segnaposto: 'Da due a cinque righe brevi', dopo: disegna })] : []), campo('Appunti per Jarvis', s, 'appunti', { lungo: true, segnaposto: 'Non si vedono in scena: Jarvis li usa per raccontarla', dopo: () => { if (!s.appunti) delete s.appunti } })]
   if (s.tipo === 'schermate') {
     const v = s.schermate[voce]
     pannello.replaceChildren(...testa, crea('button', { textContent: 'Aggiungi immagini', onclick: async () => aggiungiImmagini(await scegliFile({ accept: 'image/*', multiple: true })) }), crea('hr'), ...(v ? [
@@ -286,15 +317,18 @@ function pannelloScena() {
   } else if (s.tipo === 'slide') {
     pannello.replaceChildren(...testa, crea('label', {}, 'Dove sta la slide'), posti(s, [['sinistra', 'Sinistra'], ['destra', 'Destra'], ['centro', 'Grande']]),
       crea('button', { textContent: 'Applica a tutte le slide', onclick: () => { dati.scene.forEach(x => { if (x.tipo === 'slide') x.posto = s.posto }); cambiato({ ridisegna: true }); avviso('Fatto: tutte le slide hanno la stessa posizione.', 3000) } }),
-      crea('button', { textContent: quante(s), onclick: () => { note = true; punto = null; tutto() } }))
-  } else {
+      ...(VIDEO.test(s.file ?? '') ? pannelloVideo(q, s) : s.file ? [crea('button', { textContent: quante(s), onclick: () => { note = true; punto = null; tutto() } })] : []))
+  } else if (s.tipo === 'grafico') pannello.replaceChildren(...testa, ...pannelloGrafico(q, s))
+  else if (s.tipo === 'tempo') pannello.replaceChildren(...testa, ...pannelloTempo(q, s))
+  else if (s.tipo === 'confronto') pannello.replaceChildren(...testa, ...pannelloConfronto(q, s))
+  else {
     const parti = crea('div'), pianta = s.tipo === 'pianta'
     const spunta = (testo, spiega, vero, fn) => crea('label', { className: 'voce' }, crea('input', { type: 'checkbox', checked: vero, onchange: e => { fn(e.target.checked); cambiato({ ridisegna: true }) } }), crea('span', {}, crea('b', { textContent: testo }), crea('small', { textContent: spiega })))
     const extra = crea('div')
     if (pianta) fasiPianta(s, extra, spunta)
-    else extra.replaceChildren(...[spunta('Si può entrare', 'Ti rimpicciolisci e cammini fra le stanze', s.entra !== false, v => { if (v) delete s.entra; else s.entra = false }),
+    else extra.replaceChildren(...[crea('label', {}, 'Un\'unità del modello vale (metri)', crea('input', { type: 'number', min: 0.0001, step: 'any', value: s.metri ?? 1, title: 'Serve per le misure. 1 se il modello è in metri, 0,01 se è in centimetri, 0,001 se è in millimetri', onchange: e => { const v = +e.target.value; if (v > 0 && v !== 1) s.metri = v; else delete s.metri; cambiato({ ridisegna: true }) } })), !s.codice && spunta('Materiali veri', 'Le texture del modello invece dell\'ologramma. Con il rilievo e i pezzi ricostruiti nella stessa scena si passa da com\'è oggi a ricostruita', !!s.veri, v => { if (v) s.veri = true; else delete s.veri }), spunta('Si può entrare', 'Ti rimpicciolisci e cammini fra le stanze', s.entra !== false, v => { if (v) delete s.entra; else s.entra = false }),
       s.entra !== false && crea('label', {}, 'La tua altezza nel modello (metri)', crea('input', { type: 'number', min: 0.1, max: 50, step: 0.05, value: s.statura ?? 1.7, onchange: e => { const v = +e.target.value; if (v > 0) s.statura = v; else delete s.statura; cambiato({ ridisegna: true }) } }))].filter(Boolean))
-    pannello.replaceChildren(...testa, crea('label', {}, 'Dove sta il modello'), posti(s, [['sinistra', 'Sinistra'], ['centro', 'Centro'], ['destra', 'Destra']]), extra, crea('hr'),
+    pannello.replaceChildren(...testa, crea('label', {}, 'Dove sta il modello'), posti(s, [['sinistra', 'Sinistra'], ['centro', 'Centro'], ['destra', 'Destra']]), ...(pianta || !s.progetto || s.codice ? [] : [sceltaPezzi(q, s)]), extra, crea('hr'),
       crea('h2', { textContent: pianta ? 'Informazioni delle US' : 'Informazioni delle parti' }), crea('p', { textContent: 'Compaiono quando indichi un pezzo. Quello che scrivi qui non cambia i tuoi dati originali.' }),
       crea('button', { textContent: 'Allega una cartella di foto', title: 'Ogni foto va alla sua unità se il nome del file o della cartella la contiene, per esempio "US 12.jpg"', onclick: async () => allega(s, await unitaDi(s), null, true) }), crea('p', { textContent: 'Riconosco l\'unità dal nome del file o della cartella, per esempio "US 12.jpg".' }), parti)
     schedeParti(s, parti)
@@ -350,6 +384,7 @@ const frasiUtili = () => crea('details', {}, crea('summary', { textContent: 'Cos
   ['Scene', 'avanti, indietro, vai alla slide tre, ultima slide, torna a (titolo)'],
   ['Slide e immagini', 'punto uno, prossimo punto, mostra (titolo della nota), apri (titolo), ingrandisci, riduci, mostra tutte, chiudi'],
   ['Modello', 'smonta, rimonta, ricostruisci, gira, ferma, ingrandisci, vista dall\'alto, vista dal basso, vista frontale, vista di lato, azzera, unità sette, mostra (definizione)'],
+  ['Misure', 'misura la distanza, traccia un\'area; poi segna il punto, chiudi l\'area, togli il punto; misura questo, misura il perimetro, misura l\'area, misura l\'altezza, misura il volume, misura il modello, togli le misure'],
   ['Mentre indichi un pezzo', 'cos\'è questo, isola questo, togli questo, mostra tutto'],
   ['Foto, video e documenti', 'mostra le foto, avvia il video, apri il documento, ingrandisci, riduci, chiudi; pausa, riparti, da capo; pagina tre, capoverso due, prossimo capoverso, tutta la pagina, mostra (nome del segnalibro)'], ['Fasi', 'fase uno, mostra (nome della fase), tutte le fasi'],
   ['Per entrare nel modello', 'entra; poi avanti, indietro, a destra, a sinistra, sali, scendi, primo piano, girati, guarda a destra, esci. Per cambiare scena: prossima slide'],

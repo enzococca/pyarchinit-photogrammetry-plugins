@@ -14,27 +14,31 @@ export function leggiEm(doc) {
   if (!g?.nodes) throw new Error('em.json senza grafo')
   const fasi = new Map(), unita = new Map()
   for (const n of g.nodes) {
-    if (n.node_type === 'EpochNode') fasi.set(n.id, { id: n.id, nome: testo(n.name), periodo: testo(n.data?.periodo) || n.id, inizio: n.data?.start_time == null ? NaN : +n.data.start_time, fine: +n.data?.end_time, colore: n.data?.color ?? n.data?.fill_color })
+    if (n.node_type === 'EpochNode') fasi.set(n.id, { id: n.id, nome: testo(n.name), periodo: testo(n.data?.periodo) || n.id, inizio: n.data?.start_time == null ? NaN : +n.data.start_time, fine: +n.data?.end_time, ...(n.data?.ordine !== undefined && { ordine: +n.data.ordine }), colore: n.data?.color ?? n.data?.fill_color })
   }
   const tipi = /^(US|USVs|USVn|SF|VSF|RSF|serSU|serUSD|serUSVn|serUSVs|serVSF|USD|TSU|UL|USN|USNt)$/
   for (const n of g.nodes) {
     if (!tipi.test(n.node_type)) continue
     const d = n.data ?? {}, tipo = d.unita_tipo || n.node_type
-    unita.set(n.id, { id: n.id, nome: testo(n.name) || n.id, sigla: d.us ? `${tipo} ${d.us}` : testo(n.name), tipo,
+    unita.set(n.id, { id: n.id, nome: testo(n.name) || n.id, sigla: d.sigla ? d.sigla : d.us ? `${tipo} ${d.us}` : testo(n.name), tipo,
       definizione: d.definizione || d.d_stratigrafica || '', descrizione: testo(n.description), volume: d.volume ?? null,
-      ipotesi: [tipo, n.node_type].some(t => IPOTESI.has(String(t).toUpperCase())) || d.virtual === true, fisso: d.stato_di_fatto === true, velo: d.velo === true, fase: null, rapporti: {} })
+      ipotesi: [tipo, n.node_type].some(t => IPOTESI.has(String(t).toUpperCase())) || d.virtual === true, fisso: d.stato_di_fatto === true, velo: d.velo === true, fase: null, rapporti: {},
+      ...(d.codice && { codice: d.codice, spento: d.spento ?? '', voce: d.voce ?? null, livello: d.livello, targhe: d.targhe ?? [], ancora: d.ancora ?? null, voci: d.voci ?? null, usa: [], usato: [] }) })
   }
   // una fase senza data: allora conta per tutte l'ordine in cui sono scritte
   if ([...fasi.values()].some(f => !Number.isFinite(f.inizio))) [...fasi.values()].forEach((f, i) => { f.inizio = i })
+  const legami = [] // la rete: matrix e grafo S3DGraphy
   for (const e of g.edges ?? []) {
     const a = unita.get(e.source)
     if (a && e.edge_type === 'has_first_epoch') { a.fase ??= fasi.get(e.target) ?? null; continue }
     const b = unita.get(e.target), r = RAPPORTI[e.edge_type]
+    if (a?.usa && b?.usato && e.edge_type === 'lega') { a.usa.push(b.id); b.usato.push(a.id); legami.push({ da: a.id, a: b.id, tipo: e.data?.tipo ?? '' }); continue }
+    if (a?.usa && b?.usato && e.edge_type === 'uses') { a.usa.push(b.id); b.usato.push(a.id); continue }
     if (!a || !b || !r) continue
     ;(a.rapporti[r[0]] ??= []).push(b.sigla)
     ;(b.rapporti[r[1]] ??= []).push(a.sigla)
   }
-  return { nome: testo(g.name), unita: [...unita.values()] }
+  return { nome: testo(g.name), codice: g.codice ?? null, legami, unita: [...unita.values()] }
 }
 
 // Le unità da mostrare in una scena: quelle che hanno un proxy (scena.parti), con i testi
@@ -49,6 +53,17 @@ export function unitaDellaScena(doc, scena) {
   return em
 }
 
+// Originale e ricostruzione insieme, coi materiali veri: che cosa si vede in ogni vista.
+export const STRATI = { insieme: 'Insieme', oggi: "Com'è oggi", ricostruita: 'Ricostruita', trasparente: 'In trasparenza' }
+export const haStrati = (scena, unita) => !!scena.veri && unita.some(u => u.ipotesi) && unita.some(u => !u.ipotesi)
+export const siVede = (strato, unita) => (strato === 'oggi' ? !unita.ipotesi : strato === 'ricostruita' ? !!unita.ipotesi : true)
+export const dopoStrato = strato => ({ insieme: 'oggi', oggi: 'ricostruita' })[strato] ?? 'insieme'
+// Smontando, il rilievo resta a terra: si solleva la ricostruzione, tutta sopra i resti e poi pezzo per pezzo
+export function smontaSopra(parti, stacco) {
+  const passi = smonta(parti.filter(p => p.unita.ipotesi))
+  return new Map(parti.map(p => { const v = passi.get(p.id); return [p.id, v ? [v[0], v[1] + stacco, v[2]] : [0, 0, 0]] }))
+}
+
 // Spostamento di ogni parte nella vista smontata: in alto secondo la quota,
 // e in fuori se la parte è lontana dall'asse del monumento.
 // Lo stato di fatto non si muove: sono le unità a staccarsi da lui
@@ -60,6 +75,7 @@ export const smonta = parti => soloMobili(parti, pezzoPerPezzo)
 export const smontaPerPeriodo = parti => soloMobili(parti, perPeriodo)
 
 function pezzoPerPezzo(parti) {
+  if (parti.every(p => p.unita?.livello !== undefined)) return aPiani(parti)
   const min = Math.min(...parti.map(p => p.centro[1])), max = Math.max(...parti.map(p => p.centro[1]))
   const altezza = max - min || 1
   const cx = parti.reduce((s, p) => s + p.centro[0], 0) / parti.length
@@ -83,6 +99,12 @@ function perPeriodo(parti) {
   const ordine = [...periodi.keys()].sort((a, b) => periodi.get(a) - periodi.get(b))
   const y = parti.map(p => p.centro[1]), passo = (Math.max(...y) - Math.min(...y) || 1) * 0.6
   return new Map(parti.map(p => [p.id, [0, passo * (p.unita.fase ? ordine.indexOf(p.unita.fase.periodo) : ordine.length), 0]]))
+}
+
+// un edificio a livelli: ogni piano sale tutto insieme e i suoi pannelli si scostano
+function aPiani(parti) {
+  const lato = Math.max(...parti.map(p => Math.hypot(p.centro[0], p.centro[2]))), alto = Math.max(...parti.map(p => p.centro[1])), piani = Math.max(...parti.map(p => p.unita.livello)) || 1
+  return new Map(parti.map(p => { const d = Math.hypot(p.centro[0], p.centro[2]) || 1, f = d < lato * 0.1 ? 0 : (lato * 0.3) / d; return [p.id, [p.centro[0] * f, (alto * 0.75 * p.unita.livello) / piani, p.centro[2] * f]] }))
 }
 
 // Ordine di costruzione: per fase, poi dal basso; le ipotesi chiudono la loro fase

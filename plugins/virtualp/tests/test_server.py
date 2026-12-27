@@ -48,6 +48,16 @@ def test_create_read_save_trash(server):
     assert [p.name.startswith("prova-e-") for p in (server.presentations / ".cestino").iterdir()] == [True]
 
 
+def test_the_pieces_of_a_model(server):
+    ask(server, "POST", "/api/presentazioni", {"titolo": "p"})
+    for name in ("US%2010.glb", "US%202.glb", "nota.json"):
+        assert ask(server, "PUT", f"/api/presentazioni/p/modelli/m/EM/proxies/{name}", b"x")[0] == 201
+    assert json.loads(ask(server, "GET", "/api/presentazioni/p/modelli/m")[1]) == ["US 2", "US 10"]
+    assert json.loads(ask(server, "GET", "/api/presentazioni/p/modelli/other")[1]) == []
+    for bad in ("immagini", "modelli/..", "..%2fq%2fmodelli", "modelli/a/b"):
+        assert ask(server, "GET", f"/api/presentazioni/p/{bad}")[0] == 400, bad
+
+
 def test_refused(server):
     ask(server, "POST", "/api/presentazioni", {"titolo": "p"})
     assert ask(server, "POST", "/api/presentazioni", {"titolo": "q"}, header=False)[0] == 403

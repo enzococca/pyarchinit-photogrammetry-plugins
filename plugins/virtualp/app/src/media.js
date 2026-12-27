@@ -3,10 +3,19 @@ import { crea } from './archivio.js'
 import { Documento } from './documento.js'
 import { Lettore, leggiPagina } from './lettura.js'
 
-export const VIDEO = /\.(mp4|webm|m4v)$/i, PDF = /\.pdf$/i
-export const genere = m => (VIDEO.test(m.file) ? 'video' : PDF.test(m.file) ? 'pdf' : 'foto')
-const NOMI = { video: 'Video', pdf: 'Documento', foto: 'Foto' }
-const PICCOLO = 0.26, GRANDE = 0.72, limita = (v, a, b) => Math.min(b, Math.max(a, v))
+import { PDF, VIDEO } from './formati.js'
+export { PDF, VIDEO }
+export const genere = m => (m.codice ? 'codice' : VIDEO.test(m.file) ? 'video' : PDF.test(m.file) ? 'pdf' : 'foto')
+const NOMI = { video: 'Video', pdf: 'Documento', codice: 'Codice', foto: 'Foto' }
+const PICCOLO = 0.26, LEGGIBILE = 0.42, GRANDE = 0.72, limita = (v, a, b) => Math.min(b, Math.max(a, v))
+
+// Python a colori: commenti, testi, parole chiave
+const PEZZI = /(#.*$)|("""[\s\S]*?(?:"""|$)|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")|\b(def|class|if|elif|else|for|in|return|import|from|try|except|with|as|not|and|or|None|True|False|while|raise|pass|self)\b/g
+export function colora(t) {
+  const esce = []; let da = 0
+  for (const m of t.matchAll(PEZZI)) { if (m.index > da) esce.push(t.slice(da, m.index)); esce.push(crea('span', { className: m[1] ? 'nota' : m[2] ? 'testo' : 'chiave', textContent: m[0] })); da = m.index + m[0].length }
+  return [...esce, t.slice(da) || ' ']
+}
 
 export function miniature(media, url, apri) {
   return crea('div', { className: 'miniature' }, ...media.slice(0, 4).map((m, i) => {
@@ -44,11 +53,12 @@ export class Visore {
 
   apri(media, i, sigla) {
     if (!media?.length) return
-    if (!this.aperto) { this.larga = PICCOLO; this.posto = null }
+    const eraCodice = this.tipo === 'codice', codice = genere(media[0]) === 'codice'
+    if (!this.aperto || eraCodice !== codice) { this.larga = codice ? LEGGIBILE : PICCOLO; this.posto = null }
     Object.assign(this, { media, sigla }); return this.#mostra(limita(i, 0, media.length - 1))
   }
   scorri(d) { return this.#mostra((this.i + d + this.media.length) % this.media.length) }
-  #svuota() { this.lettore.ferma(); if (this.video) { this.video.pause(); this.video.removeAttribute('src'); this.video.load() } this.doc?.chiudi(); this.video = this.doc = this.foto = null; this.corpo.replaceChildren() }
+  #svuota() { this.lettore.ferma(); if (this.video) { this.video.pause(); this.video.removeAttribute('src'); this.video.load() } this.doc?.chiudi(); this.video = this.doc = this.foto = this.testo = null; this.corpo.replaceChildren() }
   #mostra(i) {
     this.#svuota(); this.i = i; const m = this.m, src = this.url(m.file)
     this.el.classList.add('aperto'); this.barra.hidden = this.tipo !== 'video'; this.segni.replaceChildren()
@@ -57,6 +67,10 @@ export class Visore {
       this.segni.append(...(m.segnalibri ?? []).slice(0, 6).map(s => { const b = crea('button', { textContent: s.titolo || `Pagina ${s.pagina}`, onclick: () => { this.segnalibro(s); b.blur() } }); b.dataset.hit = 'comando'; return b }))
       d.pronto.then(() => { if (this.doc === d) { this.corpo.querySelector('.attesa')?.remove(); this.#aggiorna() } }).catch(e => { console.error(e); const p = this.doc === d && this.corpo.querySelector('.attesa'); if (p) p.textContent = e.message })
       this.#aggiorna(); return d.pronto.catch(() => {})
+    }
+    if (this.tipo === 'codice') {
+      this.testo = crea('div', { className: 'codice' }, m.codice.nota && crea('p', { textContent: m.codice.nota }), crea('pre', {}, ...m.codice.righe.map(([n, t, forte]) => crea('div', { className: forte ? 'forte' : '' }, crea('i', { textContent: n }), ...colora(t)))))
+      this.colonne = Math.max(46, ...m.codice.righe.map(r => r[1].length + 6)); this.corpo.append(this.testo); return this.#aggiorna()
     }
     const f = this.tipo === 'video' ? (this.video = crea('video', { src, playsInline: true, preload: 'auto' })) : (this.foto = crea('img', { src, alt: m.titolo ?? '', draggable: false }))
     f.addEventListener(this.video ? 'loadedmetadata' : 'load', () => this.#aggiorna())
@@ -69,7 +83,7 @@ export class Visore {
   // --- comandi: restituiscono un testo solo se c'è qualcosa da spiegare
   pausa(ferma) { const v = this.video; if (!v) return 'Apri prima un video'; if (ferma ?? !v.paused) v.pause(); else this.#suona() }
   daCapo() { if (!this.video) return 'Apri prima un video'; this.video.currentTime = 0; this.#suona() }
-  ingrandisci(si) { if (!this.aperto) return; this.larga = si ? GRANDE : PICCOLO; if (si) this.prima = this.posto; this.posto = si ? null : this.prima ?? null; this.#aggiorna() }
+  ingrandisci(si) { if (!this.aperto) return; this.larga = si ? GRANDE : this.testo ? LEGGIBILE : PICCOLO; if (si) this.prima = this.posto; this.posto = si ? null : this.prima ?? null; this.#aggiorna() }
   async pagina(v) {
     const d = this.doc; if (!d) return 'Apri prima un documento'
     this.lettore.ferma(); await d.pronto; const n = typeof v === 'string' ? d.n + +v : v
@@ -110,6 +124,7 @@ export class Visore {
     const W = innerWidth, H = innerHeight, f = this.video ?? this.foto, grande = this.grande
     let w = this.larga * W, h
     if (this.doc) h = Math.min(H * 0.7, w * (grande ? 1.35 : 0.62))
+    else if (this.testo) { this.testo.style.fontSize = `${limita((w - 36) / this.colonne / 0.61, 9, 26)}px`; this.corpo.style.height = 'auto'; h = Math.min(H * (grande ? 0.72 : 0.5), this.testo.scrollHeight) }
     else { const a = (f?.videoWidth || f?.naturalWidth || 16) / (f?.videoHeight || f?.naturalHeight || 9); h = w / a; const max = H * (grande ? 0.72 : 0.34 + this.larga * 0.3); if (h > max) { h = max; w = Math.max(h * a, W * 0.2) } }
     this.el.style.width = `${w}px`; this.corpo.style.height = `${h}px`; this.el.classList.toggle('grande', grande)
     document.body.classList.toggle('con-riquadro', !grande && !this.posto)
