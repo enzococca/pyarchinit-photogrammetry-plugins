@@ -484,7 +484,7 @@
     },
     {
       "name": "virtualp",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "title": "VirtualP",
       "description": "Live presentations of an excavation in the browser: the reconstruction you take apart and rebuild with your hands or your voice, over the webcam, and a voice assistant (OpenAI) to talk with; prepared from the units of the project",
       "i18n": {
@@ -499,8 +499,8 @@
       "api": 1,
       "min_app": "2.5.7",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/virtualp-v0.2.1/ppg_virtualp-0.2.1-py3-none-any.whl",
-      "sha256": "54db652511d1d5d660bb04a2a968d6a57f630c2b8da78a2c56d4c949e122ddcc"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/virtualp-v0.3.0/ppg_virtualp-0.3.0-py3-none-any.whl",
+      "sha256": "faf626bd56906163a576c3915253bb269d620c0b85fbf349ad5591b7b71ea445"
     }
   ]
 }
