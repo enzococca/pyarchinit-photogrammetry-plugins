@@ -28,11 +28,12 @@ The application's own interface and voice commands are in Italian.
 | Gesture | 3D model |
 |---|---|
 | Index finger | highlights a unit |
-| Index and middle finger | show its form |
+| Index and middle finger | show its form; again, on the same part or on empty space, close it (or the ✕) |
 | Closing the hand on the unit you point at (pinch or fist) | takes it; open the hand to drop it |
 | Open hand twisting on itself, like a screw | turns the model; twist as many times as you like |
+| Closed fist, without having pointed at a part | holds the model: twist or move sideways to turn it, bend the wrist or move up and down to tilt it; open the hand and it stays there |
 | Two index fingers moving apart / together | take apart / put back, following the fingers (by period when there is more than one) |
-| Two closed hands (at least one of them pinching) | apart or together enlarge / shrink, side by side move everything |
+| Two closed hands, fists or pinching | apart or together enlarge / shrink, side by side move everything |
 | Finger held on a button | presses it |
 | Open hand, still | rest: does nothing |
 

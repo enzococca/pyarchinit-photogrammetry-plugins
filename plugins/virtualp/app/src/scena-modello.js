@@ -211,6 +211,7 @@ export class ScenaModello {
     const modo = g.modo ?? g.era
     if (this.immersa) return this.#manoDentro(g, modo)
     if (modo === 'torci') this.#torci(g.angolo)
+    else if (modo === 'tieni') this.#segui(g)
   }
   #sposta(dx, dy) { // un pixel della mano è un pixel del modello; il centro non esce mai dallo schermo
     const base = SCHERMO[this.dati.posto] ?? 0.5
@@ -220,9 +221,11 @@ export class ScenaModello {
   #manoDentro(g, modo) {
     if (modo === 'sposta') this.#cammina((g.dx / innerHeight) * 1.6, (-g.dy / innerHeight) * 1.6)
     else if (modo === 'torci') this.#torci(g.angolo)
+    else if (modo === 'tieni') this.#segui(g)
     if (g.azione) this.sali(g.azione === 'alto' ? 1 : -1)
   }
   #torci(angolo = 0) { this.rotazione = 0; this.dolce = 0; this.giro += angolo } // il modello segue il polso, grado per grado
+  #segui({ giro = 0, piega = 0 }) { this.#torci(giro); this.#inclina(this.piega + piega) } // il pugno tiene il modello
   #gira(dx, dy) { this.giro += dx * 0.008; this.#inclina(this.piega + dy * 0.004) }
   #inclina(v) { const [a, b] = this.immersa ? [-0.05, 0.9] : this.pianta ? [-0.2, Math.PI / 2] : [-1.1, 1.1]; this.piega = THREE.MathUtils.clamp(v, a, b) }
   #apri(v) { // una pianta si legge dall'alto; smontata, si guarda di sbieco
@@ -294,7 +297,7 @@ export class ScenaModello {
       // chiudendo la mano il dito scende: vale il pezzo indicato più a lungo nell'ultimo mezzo secondo
       const visti = p.mano && !p.soloPezzi ? this.visti.filter(v => ora - v.quando < 600 && Math.hypot(p.x - v.x, p.y - v.y) < 320) : [], volte = q => visti.filter(v => v.parte === q).length
       const mirato = visti.reduce((m, v) => (!m || volte(v.parte) >= volte(m.parte) ? v : m), null); this.visti = []
-      const t = mirato ? { parte: mirato.parte, punto: mirato.punto } : this.#sotto(p, 35)
+      const t = mirato ? { parte: mirato.parte, punto: mirato.punto } : p.soloPezzi ? null : this.#sotto(p, 35) // un pugno arrivato già chiuso tiene il modello intero
       const daMouse = this.immersa && !p.mano // col mouse, da dentro, trascinare serve a guardarsi intorno
       this.presa = { tipo: daMouse ? 'gira' : t ? 'pezzo' : p.mano && !p.testa ? 'vuoto' : 'gira', id: p.id, x: p.x, y: p.y, x0: p.x, y0: p.y, corsa: 0, soglia: p.mano ? 24 : 8, ...t }
       if (t) {
@@ -322,6 +325,10 @@ export class ScenaModello {
     let trovata = null, info = false
     for (const q of lista) { const t = this.#sotto(q, 60); if (t) { trovata = t.parte; info = (!q.mano && !this.immersa) || q.testa || q.info; this.mira = { punto: t.punto, px: q.mano ? { x: q.x, y: q.y } : null, quando: ora }; if (q.mano) this.visti = [...this.visti.filter(v => ora - v.quando < 700), { parte: t.parte, punto: t.punto, x: q.x, y: q.y, quando: ora }]; break } }
     if (trovata !== this.sguardo || info !== this.conInfo) { this.sguardo = trovata; this.conInfo = info; this.da = ora; this.guardata = false }
+    // due dita mostrano la scheda; rifacendo il gesto sullo stesso pezzo, o nel vuoto, si chiude
+    const due = lista.some(q => q.info), nuovo = due && ora - (this.dueDita ?? -1e9) > 600; if (due) this.dueDita = ora
+    if (nuovo) this.chiude = !!this.info
+    if (due && this.chiude && this.info && (!trovata || trovata === this.info)) { if (ora - this.da > (trovata ? 150 : 400)) { this.info = null; this.guardata = true; this.chiude = false } return }
     if (trovata && !this.guardata && ora - this.da > (this.mostrata?.unita.media.length ? 350 : 100)) { this.#scegli(trovata, info); this.guardata = true } // una volta sola: un dito fermo non annulla ciò che si chiede a voce
   }
 
@@ -600,6 +607,7 @@ export class ScenaModello {
     const foto = u.media.length ? miniature(u.media, this.url, i => this.visore.apri(u.media, i, u.sigla)) : null
     this.scheda.replaceChildren(...(tappa ? [crea('small', `${this.codice.percorso.titolo}, passo ${this.passo + 1} di ${this.tappe.length}`, 'tappa')] : []), crea('h2', tappa?.titolo ?? u.sigla), ...(tappa ? [crea('h3', u.sigla)] : u.definizione ? [crea('h3', u.definizione)] : []), crea('p', tappa?.testo ?? u.descrizione),
       ...(u.ipotesi ? [crea('p', u.spento || 'Parte ricostruita, non conservata', 'ipotesi')] : []), ...(foto ? [foto] : []), dl)
+    const via = crea('button', '✕', 'via'); via.dataset.hit = 'comando'; via.ariaLabel = 'Chiudi la scheda'; via.onclick = () => { this.info = null; this.chiude = false }; this.scheda.prepend(via)
     if (this.luce) this.scheda.querySelectorAll('h2, h3, dd').forEach(e => decifra(e, SEGNI))
   }
 

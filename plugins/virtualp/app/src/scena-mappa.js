@@ -142,7 +142,9 @@ export class ScenaMappa {
     if (g.modo === 'zoom') { if (this.base === null) { this.#ferma(); this.base = this.mappa.getZoom() } if (g.zoom !== undefined) this.mappa.jumpTo({ zoom: this.base + Math.log2(g.zoom) * 1.8 }); if (g.dx || g.dy) this.mappa.panBy([-g.dx, -g.dy], { duration: 0 }) }
     if (g.fine) { this.base = null; if (g.apertura === 1) this.voce('tappa', '+1') } // due indici che si allontanano: più vicino
   }
-  unaMano(g) { if (g.modo === 'torci' && this.mappa) { this.#ferma(); this.mappa.setBearing(this.mappa.getBearing() - (g.angolo * 180) / Math.PI) } }
+  unaMano(g) {
+    if (g.modo === 'torci' && this.mappa) { this.#ferma(); this.mappa.setBearing(this.mappa.getBearing() - (g.angolo * 180) / Math.PI) }
+  }
   rotella(d) { if (this.mappa) { this.#ferma(); this.mappa.jumpTo({ zoom: this.mappa.getZoom() - d * 0.003 }) } }
 
   // --- comandi

@@ -47,6 +47,7 @@ button { font: inherit; color: inherit; cursor: pointer }
 #scheda { position: fixed; right: 3vw; top: 50%; width: min(25vw, 400px); min-width: 270px; transform: translate(20px, -50%); opacity: 0; padding: 1.3em 1.4em 1.4em; background: var(--vetro); backdrop-filter: blur(14px); border-radius: 8px; border-top: 3px solid var(--colore, var(--ocra)); font-size: clamp(14px, 1.1vw, 19px); line-height: 1.45; transition: opacity .25s, transform .35s cubic-bezier(.2, .8, .2, 1); pointer-events: none }
 #scheda.aperta { opacity: 1; transform: translate(0, -50%) }
 #scheda.a-sinistra { right: auto; left: 3vw }
+#scheda .via { position: absolute; top: 12px; right: 28px; width: 42px; height: 42px; padding: 0; border: 1px solid var(--filo); border-radius: 50%; background: conic-gradient(var(--filo) calc(var(--attesa, 0) * 100%), transparent 0), rgb(11 20 24 / .5); color: inherit; font-size: 17px } #scheda .via:is(:hover, .indicata, :focus-visible) { border-color: var(--ocra) } #scheda .via + * { margin-right: 60px }
 #scheda h2 { font-size: 1.9em; line-height: 1.1; font-weight: 600 }
 #scheda h3 { font-size: 1.08em; font-weight: 600; margin: .15em 0 .6em }
 #scheda dl { display: grid; grid-template-columns: auto 1fr; gap: .25em 1em; margin-top: .9em; font-size: .92em; font-variant-numeric: tabular-nums }

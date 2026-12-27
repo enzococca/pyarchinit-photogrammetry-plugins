@@ -96,10 +96,10 @@ test('due indici: oltre il limite si riparte da lì, e tenerli fermi non cambia 
   p.muovi('indica', 2, 3.75); assert.ok(Math.abs(p.stato.apertura - 0.5) < 0.05)
   const q = prova(); q.stato.apertura = 1; q.muovi('indica', 4, 4); q.niente(16); assert.equal(q.stato.apertura, 1)
 })
-test('due mani chiuse mosse insieme spostano; ferme, o due pugni di chi parla, niente', () => {
+test('due mani chiuse mosse insieme spostano; ferme, niente', () => {
   const g = new DueMani(); let ora = 0, x = 0, zoom = 1; const passo = (sx, tipi) => { ora += 33; const r = g.aggiorna([0, 1].map(i => ({ x: 300 + i * 300 + sx, y: 400, px: 300 + i * 300 + sx, py: 400, palmo: 100, tipo: tipi[i] })), ora, { apertura: 0, zoom }); x += r.dx ?? 0; zoom = r.zoom ?? zoom }
   for (let i = 0; i < 30; i++) passo(i % 2 ? 4 : -4, ['pizzico', 'pugno']); assert.equal(x, 0); for (let i = 0; i <= 20; i++) passo(i * 10, ['pugno', 'pizzico']); assert.ok(x > 150 && x <= 205, x); assert.equal(zoom, 1)
-  for (const t of ['pugno', 'palmo', 'aperta']) { const p = prova(); p.muovi(t, 1.5, 6); p.muovi(t, 6, 1.5); assert.deepEqual(p.stato, { apertura: 0, zoom: 1 }) }
+  for (const t of ['palmo', 'aperta']) { const p = prova(); p.muovi(t, 1.5, 6); p.muovi(t, 6, 1.5); assert.deepEqual(p.stato, { apertura: 0, zoom: 1 }) }
 })
 function chiude() { const p = new Presa(); let ora = 1000; return (tipo, ms) => { let r; for (let t = 0; t < ms; t += 33) { ora += 33; r = p.aggiorna(tipo, ora) } return r } }
 test('chiudere la mano prende, col pizzico o col pugno; una lettura sbagliata non lascia, aprire sì', () => {
@@ -144,3 +144,39 @@ test('gesticolare, voltare piano la mano o tremare non gira', () => {
   const trema = torce(); for (let i = 0; i < 12; i++) trema.va(i % 2 ? 10 : 45, i % 2 ? 45 : 10, 150); assert.equal(trema.gradi, 0)
 })
 test('torcendo il palmo non sposta', () => { const m = torce(); m.va(5, 5, 1500); m.va(5, 150, 400); assert.ok(m.gradi > 90); assert.ok(!m.modi.has('sposta')) })
+
+import { UnaMano as Una } from '../src/gesti.js'
+const RAD = Math.PI / 180
+function pugno() { // la mano vera girata nello spazio: torto e piegato in gradi, x e y del palmo
+  const una = new Una(), s = { ora: 0, giro: 0, piega: 0, torci: 0, una }
+  s.va = (da, a, ms, { tipo = 'pugno', vuoto = 'a', altra, usata } = {}) => { for (let i = 0; i <= ms; i += 33) {
+    const k = i / ms, v = j => (da[j] ?? 0) + ((a[j] ?? 0) - (da[j] ?? 0)) * k, t = v(0) * RAD, p = v(1) * RAD, mondo = Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 }))
+    mondo[5] = { x: 0.03 * Math.cos(t), y: -0.08, z: -0.03 * Math.sin(t) }; mondo[17] = { x: -0.03 * Math.cos(t), y: -0.08, z: 0.03 * Math.sin(t) }; mondo[9] = { x: 0, y: -0.09 * Math.cos(p), z: -0.09 * Math.sin(p) }
+    const punti = Array.from({ length: 21 }, () => ({ x: 500, y: 500 })); punti[9] = { x: 500, y: 400 }; punti[5] = { x: 500 - 34 * Math.cos(t), y: 400 }; punti[17] = { x: 500 + 34 * Math.cos(t), y: 400 }
+    s.ora += 33; const e = una.aggiorna([{ id: 'a', x: 500 + v(2), y: 450 + v(3), palmo: 100, tipo, punti, mondo, destra: 1, usata }, ...(altra ? [{ id: 'b', x: 900, y: 450, tipo: altra }] : [])], s.ora, false, vuoto)
+    s.giro += (e.giro ?? 0) / RAD; s.piega += (e.piega ?? 0) / RAD; s.torci += (e.angolo ?? 0) / RAD } }
+  return s
+}
+test('il pugno tiene il modello: lo segue nei due versi, girando e inclinando', () => {
+  const p = pugno(); p.va([0], [0], 300); p.va([0], [40], 500); p.va([40], [40], 400); assert.ok(p.giro > 45 && p.giro < 62, p.giro); assert.ok(Math.abs(p.piega) < 3)
+  p.va([40], [0], 500); p.va([0], [0], 400); assert.ok(Math.abs(p.giro) < 10, p.giro)
+  const q = pugno(); q.va([0, 0], [0, 35], 500); q.va([0, 35], [0, 35], 400); assert.ok(q.piega > 33 && q.piega < 48, q.piega); q.va([0, 35], [0, -20], 700); assert.ok(q.piega < 0)
+  const r = pugno(); r.va([0, 0, 0, 0], [0, 0, 200, 100], 600); r.va([0, 0, 200, 100], [0, 0, 200, 100], 400); assert.ok(r.giro > 40 && r.piega > 12)
+  const lento = pugno(); lento.va([0], [40], 4000); assert.ok(lento.giro > 40, lento.giro)
+})
+test('aprendo la mano il modello resta lì, anche se il polso torna dritto', () => {
+  const p = pugno(); p.va([0], [50], 500); p.va([50], [50], 300); const g = p.giro; p.va([50], [-30], 500, { tipo: 'palmo', vuoto: null }); assert.ok(Math.abs(p.giro - g) < 3, `${g} ${p.giro}`); assert.equal(p.torci, 0)
+  p.va([-30], [20], 500); assert.ok(p.giro > g + 40) // si riprende
+})
+test('il pugno che trema, o con l altra mano chiusa, o dopo lo zoom, non gira', () => {
+  const p = pugno(); for (let i = 0; i < 20; i++) p.va([i % 2 ? 2 : -2, 0, i % 2 ? 4 : -4], [i % 2 ? -2 : 2, 0, i % 2 ? -4 : 4], 99); assert.ok(Math.abs(p.giro) < 6, p.giro)
+  const q = pugno(); q.va([0], [50], 500, { altra: 'pugno' }); assert.equal(q.giro, 0); q.va([0], [50], 500, { usata: true }); assert.equal(q.giro, 0)
+})
+test('mano aperta: raddrizzare il polso dopo una pausa non gira al contrario', () => {
+  const m = torce(); m.va(10, 10, 200); m.va(10, 130, 400); const g = m.gradi; assert.ok(g > 60); m.va(130, 130, 1200); m.va(130, 20, 450); assert.ok(m.gradi - g > -1 && m.gradi - g < 12, `${g} ${m.gradi}`)
+})
+test('due pugni ingrandiscono, e aprendo le mani non si torna indietro', () => {
+  const g = new DueMani(); let ora = 0, zoom = 1; const passo = (l, tipo) => { ora += 33; const r = g.aggiorna([0, 1].map(i => ({ x: 500 + (i ? l : -l), y: 400, px: 500 + (i ? l : -l), py: 400, palmo: 100, tipo })), ora, { apertura: 0, zoom }); zoom = r.zoom ?? zoom }
+  for (let i = 0; i < 12; i++) passo(100, 'pugno'); for (let i = 0; i <= 20; i++) passo(100 + i * 5, 'pugno'); assert.ok(zoom > 1.7, zoom); const z = zoom
+  for (let i = 0; i < 3; i++) passo(200 - i * 10, 'pugno'); for (let i = 0; i < 8; i++) passo(170, 'palmo'); assert.ok(zoom > z * 0.93, `${z} ${zoom}`)
+})

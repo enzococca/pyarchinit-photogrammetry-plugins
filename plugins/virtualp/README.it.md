@@ -25,11 +25,12 @@ i volumi delle unità reali ci stanno sopra come un velo. La scheda di un'unità
 | Gesto | Modello 3D |
 |---|---|
 | Indice | evidenzia un'unità |
-| Indice e medio | ne mostrano la scheda |
+| Indice e medio | ne mostrano la scheda; di nuovo, sullo stesso pezzo o nel vuoto, la chiudono (oppure la ✕) |
 | Chiudere la mano sul pezzo indicato (pizzico o pugno) | lo prende; aprendola si lascia |
 | Mano aperta che torce su se stessa, come avvitando | gira il modello; si può torcere più volte |
+| Pugno chiuso, senza aver indicato un pezzo | tiene il modello: torcendo o spostando di lato gira, piegando il polso o alzando e abbassando si inclina; aprendo la mano resta lì |
 | Due indici che si allontanano / avvicinano | smonta / rimonta, seguendo le dita (per periodi quando ce n'è più di uno) |
-| Due mani chiuse (almeno una col pizzico) | allontanandole o avvicinandole ingrandisce / rimpicciolisce, insieme sposta tutto |
+| Due mani chiuse, a pugno o in pizzico | allontanandole o avvicinandole ingrandisce / rimpicciolisce, insieme sposta tutto |
 | Dito fermo su un pulsante | lo preme |
 | Mano aperta e ferma | riposo: non fa niente |
 

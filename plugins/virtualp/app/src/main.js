@@ -100,6 +100,7 @@ function mettiPresenza(ora, dt) {
   if (come !== eraPresenza) { eraPresenza = come; if (come !== 'intera') accendiPersona(); if (scena) pulsanti(scena) }
   if (persona) persona.fonte.misura = come !== 'intera' || cerchio.k > 0
   cerchio.aggiorna(come, persona?.fonte.misure, dt, dentro)
+  puntatori.largo = dentro ? 0 : cerchio.k
   const ridotta = cerchio.k > 0; if (scena) scena.senzaPersona = come === 'nascosta'
   if (ridotta === document.body.classList.contains('ridotta')) return
   const quale = ridotta ? alPosto(look.sfondo, look.stile) : look.sfondo
@@ -261,7 +262,7 @@ function bottoni(voci) {
 
 // --- cosa c'è sotto il dito: i bersagli piccoli attirano il cursore della mano
 function bersaglio(p) {
-  let meglio = null, min = p.mano ? 30 : 0.5
+  let meglio = null, min = p.mano ? 44 : 0.5
   for (const el of document.querySelectorAll('[data-hit]')) {
     if (comandi.contains(el) && comandi.classList.contains('nascosti')) continue
     if (el.closest('#scheda:not(.aperta)')) continue
@@ -272,6 +273,7 @@ function bersaglio(p) {
     let d = Math.hypot(Math.max(r.left - p.x, 0, p.x - r.right), Math.max(r.top - p.y, 0, p.y - r.bottom))
     if (d < 30 && el.dataset.hit === 'punto') d -= 1 // un punto vince sulla schermata che lo contiene
     if (d < 1 && (el.dataset.hit === 'riquadro' || el.dataset.hit === 'pannello')) d += 0.4; else if (d < 1 && el.dataset.hit === 'capoverso') d += 0.2 // il riquadro cede a ciò che contiene
+    if (d > 30 && el.dataset.hit !== 'comando') continue // solo i pulsanti attirano da più lontano
     if (d < min) { min = d; meglio = el }
   }
   return meglio
@@ -297,9 +299,9 @@ function interazione(ora) {
   const carta = libero?.aperto ? { gesto: { apertura: 0, zoom: libero.larga * 3.75 }, dueMani: g => { if (g.modo === 'zoom' && g.zoom !== undefined) libero.scala(g.zoom / 3.75) } } : scena
   gesto = carta?.dueMani && look.gesti === 'tutti' ? due.aggiorna(puntatori.viste, ora, carta.gesto) : { modo: null }
   if (gesto.modo || gesto.fine) carta.dueMani(gesto)
-  if (gesto.modo === 'zoom' || gesto.modo === 'esplodi') { una.lascia(); solo = { modo: null }; stato.clear(); puntatori.fineFotogramma(); return } // le mani sono impegnate
-  if (look.gesti === 'indice' || scena?.presa) { una.lascia(); solo = { modo: null } }
-  else { solo = una.aggiorna(puntatori.viste, ora, look.gesti === 'tutti' && !!scena?.immersa); if (solo.azione) { annuncio = { testo: ANNUNCI[solo.azione], fino: ora + 1300 } } scena?.unaMano?.(solo) }
+  if (gesto.modo === 'zoom' || gesto.modo === 'esplodi') { una.lascia(); solo = { modo: null }; for (const m of puntatori.viste) m.usata = true; stato.clear(); puntatori.fineFotogramma(); return } // le mani sono impegnate
+  if (look.gesti === 'indice' || (scena?.presa && scena.presa.tipo !== 'vuoto')) { una.lascia(); solo = { modo: null } }
+  else { solo = una.aggiorna(puntatori.viste, ora, look.gesti === 'tutti' && !!scena?.immersa, scena?.presa?.tipo === 'vuoto' ? scena.presa.id : null); if (solo.azione) { annuncio = { testo: ANNUNCI[solo.azione], fino: ora + 1300 } } scena?.unaMano?.(solo) }
   for (const id of stato.keys()) if (!puntatori.attivi.has(id)) stato.delete(id)
   for (const q of puntatori.attivi.values()) {
     const p = q.mano && !q.testa && look.gesti !== 'tutti' ? { ...q, pizzico: false } : q
@@ -343,7 +345,7 @@ function cursori() {
   const mia = !insieme && puntatori.viste.find(m => m.id === solo.id), modello = scena?.apertoA !== undefined
   if (mia) {
     nota.textContent = annuncio?.testo && performance.now() < annuncio.fino ? annuncio.testo
-      : !modello ? '' : scena.occupata ? '' : solo.modo === 'sposta' ? 'Cammina' : solo.modo === 'torci' ? (scena.immersa ? 'Guardati intorno' : 'Gira') : ''
+      : !modello ? '' : scena.occupata ? '' : solo.modo === 'sposta' ? 'Cammina' : solo.modo === 'torci' ? (scena.immersa ? 'Guardati intorno' : 'Gira') : solo.modo === 'tieni' ? 'Tieni il modello' : ''
     nota.style.left = `${Math.min(innerWidth - 200, Math.max(200, mia.x))}px`; nota.style.top = `${Math.max(40, mia.y - mia.palmo * 1.5)}px`
   }
   nota.style.setProperty('--attesa', 0)

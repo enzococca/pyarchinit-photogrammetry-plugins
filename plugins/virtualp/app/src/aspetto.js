@@ -12,9 +12,10 @@ export const SFONDI = {
 export const PRESENZE = { intera: ['A figura intera', 'Mentre Jarvis spiega ti fai piccolo da solo, poi torni'], piccola: ['Piccolo, in basso a destra', 'Esci da un cerchio di luce e lasci libera la scena'], nascosta: ['Non ti si vede', 'Restano le tue mani: i gesti funzionano come sempre'] }
 export const TESTA = { no: ['Non usarla'], prospettiva: ['Muove il punto di vista', 'Girando la testa vedi il modello di lato'], puntatore: ['Punta senza mani', 'Il naso indica; occhi chiusi per mezzo secondo = conferma'] }
 export const COSA_FANNO = [
-  ['Indice', 'evidenzia il pezzo'], ['Indice e medio', 'mostrano la scheda'],
+  ['Indice', 'evidenzia il pezzo'], ['Indice e medio', 'mostrano la scheda; rifacendolo sullo stesso pezzo, o nel vuoto, si chiude'],
   ['Chiudi la mano sul pezzo che indichi', 'lo prendi e ti segue; apri la mano e lo lasci. Va bene pizzicare o chiudere il pugno'],
   ['Mano aperta che torce su se stessa', 'gira il modello, come avvitando: torci più volte per continuare. Destra e sinistra girano in versi opposti'],
+  ['Pugno chiuso, senza indicare un pezzo', 'tiene il modello: torci o sposta per girarlo, piega il polso o alza e abbassa per inclinarlo. Apri la mano e resta lì'],
   ['Due mani chiuse', 'allontanale o avvicinale per ingrandire e rimpicciolire, muovile insieme per spostare tutto'],
   ['Due indici', 'allontanali per smontare, avvicinali per rimontare'], ['Mano aperta ferma', 'riposo: non fa niente'],
   ['Ricostruzione e viste', 'con i pulsanti o a voce: "ricostruisci", "vista dall\'alto", "vista dal basso"'],

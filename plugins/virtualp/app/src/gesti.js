@@ -15,6 +15,7 @@ export class Filtro { // One Euro: fermo quando la mano è ferma, pronto quando 
 const POLSO = 0, POLLICE = 4, INDICE_BASE = 5, INDICE = 8, MIGNOLO_BASE = 17
 export const PIZZICO_ON = 0.28, PIZZICO_OFF = 0.22, RILASCIO = 0.12
 const POLLICE_CHIUSO = 0.55 // sulle foto: 0.30-0.51 accostato, 0.60-0.94 aperto
+export const CHIUSE = ['pugno', 'pizzico'] // da webcam si confondono: valgono uguale
 export const APERTE = ['palmo', 'dorso', 'piatta', 'quattro', 'aperta']
 
 // p: i punti in metri (worldLandmarks). In 3D un dito puntato verso la webcam resta un dito teso.
@@ -85,8 +86,42 @@ export function doppia(mani, i, aspect) {
 const CORSA = 3.5 // quanto allontanare gli indici per smontare tutto, in palmi
 const limita = (v, a, b) => Math.min(b, Math.max(a, v))
 
+// Per indicare in basso la mano uscirebbe dalla webcam: il polso sparisce prima che il dito arrivi ai pulsanti.
+// Perciò nella metà bassa il cursore corre più del dito. Se chi presenta è piccolo o nascosto (largo = 1) non deve
+// combaciare con la mano vera, e basta la parte centrale dell'inquadratura per arrivare dappertutto.
+export const CORRE = 1.45
+export const allarga = (p, s, largo, basso = true) => {
+  const y = basso && p.y > s.h / 2 ? s.h / 2 + (p.y - s.h / 2) * CORRE : p.y
+  return { x: p.x + (s.w / 2 + (p.x - s.w / 2) * CORRE - p.x) * largo, y: y + (s.h / 2 + (p.y - s.h * 0.4) * CORRE - y) * largo }
+}
+// oltre il bordo il cursore resta sul bordo, a portata dei pulsanti
+export const dentroSchermo = (p, s) => ({ x: Math.min(s.w - 4, Math.max(4, p.x)), y: Math.min(s.h * 0.985, Math.max(4, p.y)) })
+
+// Il viso, soprattutto la barba, a volte viene preso per un pugno. Una mano nata sul viso non conta finché resta lì ferma come un pugno:
+// appena si muove, si apre, indica o se ne allontana è una mano vera, e lo resta anche ferma a pugno davanti al viso.
+// salto: la mano seguita è sparita e al suo posto ne è comparsa un'altra; è come se nascesse adesso.
+export const riquadroViso = punti => {
+  const xs = punti.map(p => p.x), ys = punti.map(p => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys)
+  return { x0: x0 - (x1 - x0) * 0.12, x1: x1 + (x1 - x0) * 0.12, y0: y0 - (y1 - y0) * 0.1, y1: y1 + (y1 - y0) * 0.35 } // sotto, anche barba e collo
+}
+export function finta(m, c, viso, tipo, ora, salto = false) { // m: la mano seguita; c: centro del palmo, come viso in frazioni del video
+  const sopra = !!viso && c.x > viso.x0 && c.x < viso.x1 && c.y > viso.y0 && c.y < viso.y1
+  if (!sopra) { m.apertaDa = m.nata = null; m.finta ??= false; m.viaDa ??= ora; if (ora - m.viaDa > 120) m.finta = false; return m.finta }
+  m.viaDa = null
+  const largo = viso.x1 - viso.x0, qui = { x: (c.x - viso.x0) / largo, y: (c.y - viso.y0) / largo, ora }, lontano = da => Math.hypot(qui.x - da.x, qui.y - da.y) // rispetto al viso: la barba si muove con la testa
+  if (m.finta === undefined || (salto && !m.finta)) { m.finta = true; m.nata = qui; m.apertaDa = null }
+  if (m.finta) {
+    m.nata ??= qui
+    if (tipo === 'pugno' || tipo === 'riposo' || tipo === 'pizzico') m.apertaDa = null; else m.apertaDa ??= ora
+    if (lontano(m.nata) > 0.22 || (m.apertaDa !== null && ora - m.apertaDa > 250)) m.finta = false
+  }
+  return m.finta
+}
+// una mano appoggiata in basso o fuori di lato non sta indicando niente
+export const fuoriPortata = (p, s) => p.y > s.h * 1.06 || p.x < -s.w * 0.08 || p.x > s.w * 1.08
+
 // I gesti a due mani. mani: [{x, y (centro del palmo), px, py (punta), palmo, tipo}] in pixel.
-//   zoom:    due pizzichi; allontanare ingrandisce, avvicinare rimpicciolisce
+//   zoom:    due mani chiuse, a pugno o in pizzico; allontanare ingrandisce, avvicinare rimpicciolisce
 //   esplodi: due indici; allontanare smonta, avvicinare rimonta
 // Quando le mani si toccano MediaPipe spesso ne perde una: il gesto resta in attesa e riprende.
 export class DueMani {
@@ -102,12 +137,13 @@ export class DueMani {
     const dura = (nome, vero, ms) => { if (!vero) { delete this.#da[nome]; return false } return ora - (this.#da[nome] ??= ora) >= ms }
 
     if (this.modo === 'zoom') {
-      if (perse > 500 || dura('via', due && !chiuse, 140)) return this.#fine({})
+      if (perse > 500 || dura('via', due && !chiuse, 140)) { const v = this.storia.find(q => q.ora >= (this.ultimo ?? ora) - 150); return this.#fine(v ? { zoom: v.zoom } : {}) } // aprendo le mani si muovono: vale com'era un attimo prima
       if (!chiuse) return { modo: 'zoom' }
       // finché le mani sono quasi ferme non cambia niente; poi si parte da lì, senza scatti
       if (!this.mosse) { const v = Math.log(larghe / this.p0); if (Math.abs(v) < 0.06 && Math.hypot(mezzo.x - this.m0.x, mezzo.y - this.m0.y) < a.palmo * 0.2) return { modo: 'zoom' }; this.mosse = true; this.p0 *= Math.exp(limita(v, -0.06, 0.06)); this.m0 = mezzo }
       const dx = mezzo.x - this.m0.x, dy = mezzo.y - this.m0.y; this.m0 = mezzo
-      return { modo: 'zoom', zoom: limita((this.z0 * larghe) / this.p0, 0.4, 3), dx, dy }
+      const nuovo = limita((this.z0 * larghe) / this.p0, 0.4, 3); this.ultimo = ora; this.storia = [...this.storia.filter(q => ora - q.ora < 400), { ora, zoom: nuovo }]
+      return { modo: 'zoom', zoom: nuovo, dx, dy }
     }
     if (this.modo === 'esplodi') {
       if (tutte('indica', 'info')) {
@@ -122,7 +158,7 @@ export class DueMani {
       }
       return { modo: 'esplodi', apertura: this.ap }
     }
-    if (dura('zoom', chiuse && larghe > a.palmo * 1.3 && (a.tipo === 'pizzico' || b.tipo === 'pizzico'), 120)) { Object.assign(this, { modo: 'zoom', p0: larghe, m0: mezzo, z0: zoom, mosse: false }); this.#da = {}; return { modo: 'zoom', zoom } }
+    if (dura('zoom', chiuse && larghe > a.palmo * 0.6, due && (a.tipo === 'pizzico' || b.tipo === 'pizzico') ? 120 : 250)) { Object.assign(this, { modo: 'zoom', storia: [], ultimo: null, p0: larghe, m0: mezzo, z0: zoom, mosse: false }); this.#da = {}; return { modo: 'zoom', zoom } }
     if (dura('indici', tutte('indica'), 150)) {
       const scala = (a.palmo + b.palmo) / 2
       Object.assign(this, { modo: 'esplodi', scala, d0: punte / scala, a0: apertura, ap: apertura }); this.#da = {}
@@ -138,15 +174,20 @@ export class DueMani {
 // Vale il verso del primo giro; tornando indietro per riprendere la corsa il modello resta fermo, così si può torcere quante volte si vuole.
 // Destra e sinistra girano al contrario, come le mani vere. aggiorna() -> radianti di questo fotogramma, o null se non si sta torcendo.
 const TORCE = 0.95, RITORNO = 0.25, PAUSA = 700
+// quanto la mano è piegata verso la webcam o lontano: da piegata sembra più corta, e non deve parere un giro
+const piegata = m => { const a = m.mondo?.[POLSO], b = m.mondo?.[9]; return a ? Math.atan2(b.z - a.z, Math.hypot(b.x - a.x, b.y - a.y)) : 0 }
 export class Torsione {
-  attiva = false; #r = 0.68; #th = null; #da = null
-  lascia() { this.attiva = false; this.#th = this.#da = null }
+  attiva = false; larga = 0.68; prima = null; #th = null; #da = null
+  lascia() { this.attiva = false; this.#th = this.#da = this.prima = null }
+  misura(m, l, asse, n) { // -> [angolo, verso della mano]
+    const lato = (m.destra ?? 1) > 0 ? 1 : -1, c = (-lato * (n[0] * asse[1] - n[1] * asse[0]) * Math.cos(piegata(m))) / (l * l) // sullo schermo, che è a specchio
+    this.larga = Math.min(1, Math.max(0.5, Math.abs(c), this.larga + (0.68 - this.larga) * 0.01)) // ogni mano ha la sua larghezza
+    return [Math.acos(limita(c / this.larga, -1, 1)), lato]
+  }
   aggiorna(m, ora) {
     const p = m.punti, asse = [p[9].x - p[POLSO].x, p[9].y - p[POLSO].y], n = [p[MIGNOLO_BASE].x - p[INDICE_BASE].x, p[MIGNOLO_BASE].y - p[INDICE_BASE].y], l = Math.hypot(...asse)
     if (!(l > 8)) return this.attiva ? 0 : null
-    const lato = (m.destra ?? 1) > 0 ? 1 : -1, c = (-lato * (n[0] * asse[1] - n[1] * asse[0])) / (l * l) // sullo schermo, che è a specchio
-    this.#r = Math.min(1, Math.max(0.5, Math.abs(c), this.#r + (0.68 - this.#r) * 0.01)) // ogni mano ha la sua larghezza
-    const grezzo = Math.acos(limita(c / this.#r, -1, 1)), th = this.#th = this.#th === null ? grezzo : this.#th + (grezzo - this.#th) * (1 - Math.exp(-(ora - this.t) / 35)); this.t = ora
+    const [grezzo, lato] = this.misura(m, l, asse, n), th = this.#th = this.#th === null ? grezzo : this.#th + (grezzo - this.#th) * (1 - Math.exp(-(ora - this.t) / 35)); this.t = ora
     const qui = { th, x: m.x, y: m.y, t: ora }, riparti = () => { this.#da = qui; this.cima = qui; this.dir = 0 }
     if (!this.#da) { riparti(); return null }
     let corsa = 0
@@ -154,13 +195,43 @@ export class Torsione {
     else if ((th - this.cima.th) * this.dir > 0) { corsa = (th - this.cima.th) * this.dir; this.cima = qui }
     else if ((this.cima.th - th) * this.dir > RITORNO) { this.#da = this.cima; this.dir *= -1; corsa = Math.abs(th - this.#da.th); this.cima = qui }
     if (this.attiva) {
-      if (ora - this.cima.t > PAUSA) { this.attiva = false; riparti(); return null }
+      if (ora - this.cima.t > PAUSA) { this.attiva = false; this.prima = { th: this.inizio, verso: this.verso }; riparti(); return null }
       return this.dir === this.verso ? corsa * this.verso * lato : 0
     }
     if (ora - this.cima.t > 500) { riparti(); return null }
-    const ampia = Math.abs(this.cima.th - this.#da.th), ferma = Math.hypot(this.cima.x - this.#da.x, this.cima.y - this.#da.y) < l // chi gesticola sposta anche la mano
-    if (this.dir && ampia > TORCE && this.cima.t - this.#da.t < 1100 && ferma) { this.attiva = true; this.verso = this.dir; return ampia * this.verso * lato }
+    // raddrizzare il polso dopo una pausa è il ritorno, non un giro al contrario: per quello bisogna andare oltre il punto di partenza
+    const torna = this.prima && this.dir && this.dir !== this.prima.verso, ampia = torna ? (this.cima.th - this.prima.th) * this.dir : Math.abs(this.cima.th - this.#da.th), ferma = Math.hypot(this.cima.x - this.#da.x, this.cima.y - this.#da.y) < l // chi gesticola sposta anche la mano
+    if (this.dir && ampia > (torna ? 0.6 : TORCE) && this.cima.t - this.#da.t < 1100 && ferma) { this.attiva = true; this.verso = this.dir; this.inizio = this.#da.th; this.prima = null; return ampia * this.verso * lato }
     return null
+  }
+}
+
+// Il pugno chiuso nel vuoto tiene il modello, che lo segue finché la mano non si apre: torcendo o spostando di lato gira,
+// piegando il polso o alzando e abbassando si inclina. Aprendo la mano resta dov'è, e si può riprendere da capo.
+const giraAngolo = a => Math.atan2(Math.sin(a), Math.cos(a))
+export class Tenuta {
+  lascia() { this.p = null; this.storia = [] }
+  constructor() { this.lascia() }
+  // aprendosi la mano si muove: l'ultimo attimo non conta
+  apre() { const t = this.p?.t, e = { giro: 0, piega: 0 }; for (const q of this.storia) if (t - q.t < 170) { e.giro -= q.giro; e.piega -= q.piega } this.lascia(); return e }
+  aggiorna(m, ora) { // -> {giro, piega} in radianti di questo fotogramma
+    const w = m.mondo, qui = { x: m.x, y: m.y, t: ora, torto: null, su: null }
+    if (w) { // lo schermo è a specchio: verso la webcam vuol dire verso chi guarda
+      if (Math.hypot(w[17].x - w[5].x, w[17].z - w[5].z) > 0.015) qui.torto = Math.atan2(w[17].z - w[5].z, w[5].x - w[17].x)
+      qui.su = Math.atan2(w[0].z - w[9].z, Math.hypot(w[9].x - w[0].x, w[9].y - w[0].y))
+    }
+    const p = this.p
+    if (!p || ora - p.t > 300) { this.p = { ...qui, giro: 0, piega: 0, dato: { giro: 0, piega: 0 }, mosso: false }; return { giro: 0, piega: 0 } }
+    const passo = (a, b, max) => { const d = a === null || b === null ? 0 : giraAngolo(a - b); return Math.abs(d) > max ? 0 : d } // un salto è una lettura sbagliata
+    p.giro += passo(qui.torto, p.torto, 0.7) * 1.5 + ((qui.x - p.x) / m.palmo) * 0.45
+    p.piega += passo(qui.su, p.su, 0.5) * 1.3 + ((qui.y - p.y) / m.palmo) * 0.35
+    if (!p.mosso) { // il tremolio non muove niente; poi si parte da lì, senza scatti
+      if (Math.hypot(p.giro, p.piega) < 0.12) { Object.assign(p, qui); return { giro: 0, piega: 0 } }
+      p.mosso = true; p.dato = { giro: p.giro, piega: p.piega }
+    }
+    const k = 1 - Math.exp(-(ora - p.t) / 70), esce = { giro: (p.giro - p.dato.giro) * k, piega: (p.piega - p.dato.piega) * k }
+    p.dato.giro += esce.giro; p.dato.piega += esce.piega; Object.assign(p, qui); this.storia = [...this.storia.filter(q => ora - q.t < 300), { t: ora, ...esce }]
+    return esce
   }
 }
 
@@ -187,15 +258,24 @@ export class Presa {
 const FERMA = 220 // px/s: sotto, la mano è considerata ferma
 
 // I gesti a una mano. mani: [{id, x, y, tipo, punti}] in pixel. Restituisce {modo, dx, dy, azione, attesa, id}:
-//   mano che torce -> modo 'torci', con angolo in radianti
+//   mano aperta che torce -> modo 'torci', con angolo in radianti; pugno che tiene il modello -> modo 'tieni', con giro e piega
 //   solo dentro il modello: palmo -> modo 'sposta', con dx/dy in pixel; dorso -> azione 'basso'; piatta -> azione 'alto'
 export class UnaMano {
   #zero() { Object.assign(this, { id: null, tipo: null, modo: null, da: 0, fatto: false, p: null }) }
-  constructor() { this.torsione = new Torsione(); this.#zero(); this.zitta = 0 }
-  lascia() { this.#zero(); this.torsione.lascia() }
+  muta = 0
+  constructor() { this.torsione = new Torsione(); this.tenuta = new Tenuta(); this.#zero(); this.zitta = 0 }
+  lascia() { this.#zero(); this.torsione.lascia(); this.tenuta.lascia() }
 
   // dentro: solo nel modello la mano aperta cammina e cambia piano. Fuori, a parte torcere, una mano aperta è a riposo
-  aggiorna(mani, ora, dentro = false) {
+  // vuoto: la mano chiusa che non ha preso nessun pezzo, e quindi tiene il modello
+  aggiorna(mani, ora, dentro = false, vuoto = null) {
+    const pugno = vuoto && mani.find(q => q.id === vuoto)
+    if (vuoto) {
+      this.torsione.lascia(); this.#zero(); this.zitta = ora + 900; this.muta = ora + 900 // riaprendola il polso torna dritto: non è un altro giro
+      if (!pugno || pugno.usata || !CHIUSE.includes(pugno.tipo) || mani.some(q => q !== pugno && CHIUSE.includes(q.tipo))) return { modo: 'tieni', ...this.tenuta.apre(), id: vuoto } // l'altra mano si è chiusa: sta per ingrandire
+      return { modo: 'tieni', ...this.tenuta.aggiorna(pugno, ora), id: vuoto }
+    }
+    if (this.tenuta.p) return { modo: 'tieni', ...this.tenuta.apre(), id: null }
     const m = mani.find(q => q.id === this.id) ?? mani.find(q => APERTE.includes(q.tipo))
     if (!m) {
       // la mano che esce di scena trascinerebbe tutto con sé: si torna all'ultimo punto in cui era ferma
@@ -206,7 +286,8 @@ export class UnaMano {
     if (m.tipo !== this.tipo) { this.tipo = m.tipo; this.da = ora; this.fatto = false; this.modo = null; this.p = null }
 
     // di taglio la posa si legge male per un attimo: si smette solo se la mano ha davvero cambiato gesto
-    if (APERTE.includes(m.tipo) || m.tipo === 'riposo' || (this.torsione.attiva && ora - this.da < 220)) {
+    if (ora < this.muta) this.torsione.lascia()
+    else if (APERTE.includes(m.tipo) || m.tipo === 'riposo' || (this.torsione.attiva && ora - this.da < 220)) {
       const era = this.torsione.attiva, angolo = this.torsione.aggiorna(m, ora)
       if (angolo !== null) { this.modo = 'torci'; this.veloce = false; return { modo: 'torci', angolo, id: m.id } }
       if (era) { this.modo = null; this.p = null; this.fatto = true; this.zitta = ora + 500 } // finito di torcere, la posa in cui resta la mano non è un comando
