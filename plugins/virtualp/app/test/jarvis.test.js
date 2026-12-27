@@ -149,5 +149,16 @@ test('il rumore non interrompe: riduzione del rumore e soglia alta; la lingua sc
   const input = m.inviati[0].session.audio.input
   assert.deepEqual(input.noise_reduction, { type: 'far_field' })
   assert.equal(input.turn_detection.type, 'server_vad'); assert.ok(input.turn_detection.threshold >= 0.8)
-  assert.deepEqual(m.richieste.find(r => r[1] === 'jarvis/segreto')[2], { modello: 'gpt-realtime-2.1', lingua: 'en' })
+  assert.deepEqual(m.richieste.find(r => r[1] === 'jarvis/segreto')[2], { modello: 'gpt-realtime-2.1', lingua: 'en', dove: undefined, contesto: '' })
+})
+
+test('la visita: una tappa col microfono chiuso, finita quando si è sentita tutta', async () => {
+  const m = mondo(); await m.j.avvia('sempre'); m.canale.onopen(); m.inviati.length = 0; assert.ok(m.j.libero)
+  const p = m.j.racconta('La torre.', 'inglese'); assert.equal(m.traccia.enabled, false); assert.match(m.inviati[0].response.instructions, /in inglese[\s\S]*La torre\./); assert.equal(m.j.libero, false)
+  m.arriva({ type: 'response.created' }); m.arriva({ type: 'output_audio_buffer.started' }); m.arriva({ type: 'response.done', response: { status: 'completed', output: [{ type: 'message' }] } }); m.arriva({ type: 'output_audio_buffer.stopped' })
+  assert.equal(await p, true); m.j.finito(); assert.equal(m.traccia.enabled, true)
+  const q = m.j.racconta('Altro.', 'inglese'); m.j.zitto(); assert.equal(await q, false); const r = m.j.racconta('Ancora.', 'inglese'); m.j.ferma(); assert.equal(await r, false)
+})
+test('chi preme per parlare interrompe il racconto', async () => {
+  const m = mondo(); await m.j.avvia('tasto'); m.canale.onopen(); const p = m.j.racconta('La torre.', 'italiano'); m.arriva({ type: 'response.created' }); m.j.premi(); assert.equal(await p, 'interrotto'); assert.equal(m.j.libero, false)
 })

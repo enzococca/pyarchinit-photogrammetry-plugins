@@ -15,7 +15,9 @@ import time
 import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from .places import Places
 
 WEB = Path(__file__).parent / "web"
 TYPES = {".json": "application/json", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
@@ -237,6 +239,8 @@ class _Handler(BaseHTTPRequestHandler):
             path = urlsplit(self.path).path
             if path == "/api/jarvis" or path.startswith("/api/jarvis/"):
                 return self._jarvis(path[len("/api/jarvis/"):], read)
+            if path == "/api/luoghi":
+                return self._place(read)
             m = ROUTE.match(path)
             if m is None:
                 return self._static(path, read)
@@ -280,6 +284,23 @@ class _Handler(BaseHTTPRequestHandler):
         except OSError:
             self._json({"errore": "Errore nel salvataggio su disco"}, 500)
 
+    def _place(self, read: bool) -> None:
+        if self.headers.get("X-VirtualP") != "1":  # it asks a service of others: only for the application's pages
+            raise Refused(403, "Accesso non consentito")
+        if not read:
+            raise Refused(405, "Metodo non ammesso")
+        asked = parse_qs(urlsplit(self.path).query)
+        name = asked.get("q", [""])[0].strip()[:160]
+        if not name:
+            raise Refused(400, "Manca il nome del luogo")
+        try:
+            found = self.server.places.find(name, asked.get("vicino", [""])[0])
+        except (OSError, ValueError, KeyError):
+            raise Refused(502, "La ricerca dei luoghi non risponde: controlla la connessione") from None
+        if found is None:
+            raise Refused(404, f'Non trovo "{name}" sulla mappa')
+        self._json(found)
+
     def _jarvis(self, what: str, read: bool) -> None:
         jarvis = self.server.jarvis
         if jarvis is None:
@@ -297,7 +318,12 @@ class _Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             raise Refused(400, "Dati non leggibili")
         if what == "segreto":
-            return self._json(jarvis.secret(str(body.get("modello")), str(body.get("lingua"))))
+            return self._json(jarvis.secret(str(body.get("modello")), str(body.get("lingua")),
+                                            str(body.get("contesto") or ""), body.get("dove") == "costruttore"))
+        work = {"live": jarvis.live, "traduci": jarvis.translate, "cerca": jarvis.search, "visita": jarvis.tour,
+                "scrivi": jarvis.rewrite}.get(what)
+        if work is not None:
+            return self._json(work(body))
         if what == "strumento":
             return self._json(jarvis.run(str(body.get("nome")), body.get("argomenti")))
         if what == "vista":
@@ -376,11 +402,15 @@ class Server:
         self._httpd.server_close()
 
 
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 64  # a page asks for many files at once: with the usual 5 some were refused
+
+
 def serve(presentations: Path, web: Path = WEB, extra: Path | None = None, port: int = 0, jarvis=None) -> Server:
     """The application on 127.0.0.1 (``port`` 0: a free one), in a thread of its own."""
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), _Handler)
-    httpd.daemon_threads = True
+    httpd = _Server(("127.0.0.1", port), _Handler)
     httpd.archive = Archive(presentations)
     httpd.web, httpd.extra = Path(web), None if extra is None else Path(extra)
-    httpd.jarvis = jarvis
+    httpd.jarvis, httpd.places = jarvis, Places()
     return Server(httpd)

@@ -1,0 +1,1 @@
+import{t}from"./basedecoder-CbglVcam.js";var e=class extends t{decodeBlock(t){return t}};export{e as default};

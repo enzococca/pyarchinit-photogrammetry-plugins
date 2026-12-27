@@ -52,6 +52,11 @@ OBJ, STL, PLY, FBX), e si sceglie quali pezzi mostrare. Per cominciare ci sono s
 **Lettura ad alta voce**: con un PDF aperto «Leggi», `L` o «computer leggi» legge il capoverso scelto, o la pagina,
 con una voce italiana installata sul computer (il testo non esce da lì); «Basta leggere» o «smetti di leggere» la
 ferma.
+**Mappe**: una scena «Mappa» scende dalla regione al luogo, con rilievo ed edifici; può portare i dintorni con foto e
+testo, un'ortofoto (GeoTIFF o immagine) e il modello 3D posato al suo posto. «Più vicino», «Più lontano», «Intorno»
+(`I`), «Satellite». Serve internet.
+**Raccolta**: in «Aspetto», foto, reperti, piante, persone e PDF che non diventano slide: si chiedono a Jarvis mentre
+presenti.
 
 Il rilievo texturizzato richiede Open3D: l'applicazione impacchettata ce l'ha; con `pip` si installa
 `pyarchinit-photogrammetry[mesh]`.
@@ -68,7 +73,20 @@ zoom. Tasti: `S` smonta, `C` ricostruisce, `R` azzera, `H` nasconde i pulsanti, 
 Con una chiave OpenAI registrata nel programma (pannello *Assistente*) nella presentazione compare il pulsante
 **Jarvis**. Chiedigli dello scavo e risponde in italiano muovendo il modello: mostra le unità, smonta il monumento,
 cambia fase o scena, misura, passa dai resti alla ricostruzione, indica i dati di un grafico, apre gli allegati e
-legge le pagine dei PDF. Legge il progetto con gli stessi strumenti di sola lettura dell'assistente del programma
+legge le pagine dei PDF. Conosce tutta la presentazione, non solo la scena aperta, e se serve guarda lo schermo.
+
+- **«Portaci dalla Toscana a San Gimignano»**: apre la mappa e scende tappa per tappa.
+- **«Cerca sul web…»**, **«mostrami immagini di…»**: risposte con le fonti, immagini da Wikimedia Commons con autore
+  e licenza. Controllale: una ricerca può sbagliare.
+- **«Quanti vasi ci sono nell'US 12?»**: interroga in sola lettura il database PyArchInit collegato e, se glielo
+  chiedi, mostra la tabella. I dati personali degli inventari (compilatori, contatti) restano fuori.
+- **«Fai una visita guidata di tre minuti»**: racconta lui, muovendo scene e modello. «Ferma la visita», `Esc` o una
+  freccia la interrompono.
+- **«Traduci in inglese»** (`U`): sottotitoli per il pubblico straniero mentre parli, anche con la voce.
+- **Nel costruttore**: «aggiungi una slide sulla fondazione», «metti una mappa dall'Umbria ad Assisi», «annulla»:
+  scrive lui, tu vedi e correggi.
+
+Legge il progetto con gli stessi strumenti di sola lettura dell'assistente del programma
 (allineamento, marker, DEM, nuvole, modello) e le schede US, quindi puoi chiedergli di cercare problemi e proporre
 soluzioni.
 
@@ -86,23 +104,34 @@ costruttore scrivi tu, non si vedono: lui li usa per raccontarla.
 
 - **Microfono**: a tasto (`J`, il pulsante col mouse, o il dito fermo sopra) oppure sempre in ascolto.
 - **Lingua**: italiano, inglese, spagnolo, francese, tedesco o arabo; risponde in quella qualunque lingua parli.
-- **Voce**: modello completo o economico, scelto col pulsante prima di avviarlo.
+- **Voce**: modello completo, economico o **conversazione continua**, scelto col pulsante prima di avviarlo. Nella
+  conversazione continua (GPT-Live) il microfono è sempre aperto, si può interrompere parlando e si sceglie la voce;
+  costa di più e si chiude dopo dieci minuti di silenzio.
 - **Foto** e **Registra** (anche a voce): immagini e filmato della presentazione con la tua voce e la sua,
   salvati in `virtualp/registrazioni` nella cartella del progetto. Il browser cattura solo dopo un clic o un
   tasto, quindi se lo chiedi a voce compare **Avvia**. Quando il browser lo chiede, scegli la scheda della
   presentazione. Nell'audio del filmato non ci sono i suoni dei video e della lettura ad alta voce.
-- Jarvis si chiude dopo cinque minuti di silenzio; OpenAI chiude una conversazione dopo un'ora. Mentre è acceso,
+- Con gli altri due modelli Jarvis si chiude dopo cinque minuti di silenzio; OpenAI chiude una conversazione dopo un'ora. Mentre è acceso,
   le frasi vocali fisse sono sospese.
 
-**Cosa esce dal computer con Jarvis**: l'audio della stanza e ciò che legge del progetto, così com'è (nomi,
-testi, documenti, coordinate, nomi dei file), inviati a OpenAI e pagati a consumo sulla tua chiave. La chiave
+**Cosa esce dal computer con Jarvis**: l'audio della stanza, i testi della presentazione, la schermata quando la
+guarda e ciò che legge del progetto e del database, così com'è (nomi, testi, documenti, coordinate, nomi dei file),
+inviati a OpenAI e pagati a consumo sulla tua chiave. Con la traduzione accesa, anche la tua voce mentre parli al
+pubblico. La chiave
 resta nel programma; il browser riceve solo un segreto di breve durata.
 
 ## Cosa si scarica, cosa resta sul computer
 
 Il server risponde solo su `127.0.0.1`; webcam e microfono sono elaborati sul tuo computer (tranne con
-Jarvis, qui sopra). L'unico download è il
-modello vocale italiano (47 MB, Vosk, Apache 2.0), quando scegli **Scarica la voce**. Le presentazioni stanno nella
+Jarvis, qui sopra). Il modello vocale italiano (47 MB, Vosk, Apache 2.0) si scarica quando scegli **Scarica la
+voce**.
+
+Mappe e ricerche partono solo quando le usi, e i servizi vedono il tuo indirizzo di rete e ciò che chiedi: i nomi dei
+luoghi vanno a OpenStreetMap (Nominatim), le zone guardate a OpenFreeMap, Mapterhorn (rilievo) ed EOX (satellite), i
+dintorni e le immagini a Wikipedia e Wikimedia Commons. Il satellite è EOxCloudless: **solo per usi non commerciali**.
+Le fonti restano scritte sulla mappa: lasciale visibili.
+
+Le presentazioni stanno nella
 cartella `.ppg.files` del progetto, in `virtualp/`; senza le azioni di Jarvis che confermi, il plugin i tuoi dati
 li legge soltanto.
 

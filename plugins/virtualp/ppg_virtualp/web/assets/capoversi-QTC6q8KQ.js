@@ -1,0 +1,1 @@
+export{t as capoversi}from"./capoversi-Bdb404Jz.js";

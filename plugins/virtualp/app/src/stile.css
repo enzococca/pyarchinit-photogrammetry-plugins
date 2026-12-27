@@ -217,3 +217,29 @@ body.dentro:is([data-sfondo=webcam], [data-sfondo=sfocato]) { background: radial
 /* a destra c'è la colonna di Jarvis: l'ultimo evento non ci finisce sotto */
 body:not(.anteprima) .striscia { right: 15vw }
 body:not(.anteprima) .confronto b { bottom: auto; top: 14px }
+
+/* risposte dal database */
+#ricerca { position: fixed; right: 3vw; top: 10vh; width: min(40vw, 700px); max-height: 40vh; overflow: auto; box-sizing: border-box; padding: 1.1em 1.3em; z-index: 9; background: rgb(8 18 24 / .93); color: #f4f1ea; border: 1px solid rgb(var(--luce, 240 179 94) / .7); border-radius: 6px; font-size: clamp(14px, 1.15vw, 20px); pointer-events: auto }
+#ricerca button { flex: none; min-height: 36px; padding: 0 .9em; background: none; border: 1px solid rgb(var(--luce, 240 179 94) / .7); border-radius: 4px } #ricerca button:is(:hover, .indicata, :focus-visible) { background: rgb(var(--luce, 240 179 94) / .25) }
+/* sta dalla parte della scheda, che scende sotto: il modello resta libero */
+body:has(#scheda.a-sinistra) #ricerca { right: auto; left: 3vw } body:has(#ricerca:not([hidden])):not(.con-riquadro) #scheda { top: 53vh; max-height: 34vh; overflow: auto; box-sizing: border-box; transform: none }
+#ricerca header { display: flex; align-items: baseline; gap: 1em; margin-bottom: .7em } #ricerca h2 { flex: 1; margin: 0; font-size: 1.3em; font-weight: 600; color: rgb(var(--luce, 240 179 94)) }
+#ricerca table { width: 100%; border-collapse: collapse } #ricerca th { text-align: left; font-weight: 500; opacity: .75 } #ricerca :is(th, td) { padding: .35em .8em .35em 0; vertical-align: top; border-bottom: 1px solid rgb(255 255 255 / .12) } #ricerca td.numero { text-align: right; font-variant-numeric: tabular-nums } #ricerca p { margin: .7em 0 0; opacity: .8 }
+/* traduzione per il pubblico: sopra i pulsanti, sempre leggibile */
+#sottotitoli { position: fixed; left: 50%; bottom: 11vh; transform: translateX(-50%); width: min(76vw, 62em); margin: 0; text-align: center; font-size: clamp(20px, 2vw, 34px); line-height: 1.4; z-index: 12; pointer-events: none; text-wrap: balance }
+#sottotitoli span { padding: .15em .5em; background: rgb(0 0 0 / .78); color: #fff; box-decoration-break: clone; -webkit-box-decoration-break: clone }
+/* mappa: sta dietro chi presenta, ritagliato dal video */
+#mappa { position: fixed; inset: 0 } #mappa > div { width: 100%; height: 100% } #mappa[hidden] { display: none } .con-mappa #video { opacity: 0 } .con-mappa #sfondo { visibility: hidden } .con-mappa #velo { background: linear-gradient(to top, rgb(11 20 24 / .5), transparent 22%) }
+#mappa .maplibregl-ctrl-attrib { font-size: 11px; background: rgb(8 18 24 / .72); color: #dfe8ea } #mappa .maplibregl-ctrl-attrib a { color: inherit }
+.segno-mappa { padding: 0; border: 0; background: none; color: #fff; display: grid; justify-items: center; font: inherit } .segno-mappa i { order: 2; width: 14px; height: 14px; border-radius: 50% 50% 50% 0; rotate: -45deg; background: rgb(var(--luce, 240 179 94)); box-shadow: 0 0 0 2px rgb(8 18 24 / .8) }
+.segno-mappa span { max-width: 13em; margin-bottom: 5px; padding: .2em .6em; border-radius: 4px; background: rgb(8 18 24 / .84); font-size: clamp(12px, .95vw, 16px); line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap } .segno-mappa:is(.indicata, .scelto, :hover, :focus-visible) { z-index: 5 } .segno-mappa:is(.indicata, .scelto, :hover, :focus-visible) span { background: rgb(var(--luce, 240 179 94)); color: #0b1418 }
+#scheda .foto-luogo { width: 100%; max-height: 26vh; object-fit: cover; border-radius: 4px; margin: .5em 0 .7em } #scheda a { color: inherit }
+/* ricerche */
+#ricerca ul { margin: 0; padding-left: 1.1em; display: grid; gap: .5em; line-height: 1.4 } #ricerca .fonti { margin: 1em 0 0; padding: .7em 0 0 1.4em; border-top: 1px solid rgb(255 255 255 / .16); font-size: .82em; line-height: 1.5 } #ricerca a { color: rgb(var(--luce, 240 179 94)) } #ricerca small { opacity: .75 }
+#ricerca:has(.fonti) { max-height: 62vh } #ricerca.galleria { max-height: 78vh; width: min(46vw, 860px) } .foto-trovate { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px } .foto-trovate figure { margin: 0; min-width: 0; font-size: .74em; line-height: 1.35 } .foto-trovate figcaption :is(b, small) { display: block; overflow-wrap: anywhere } .foto-trovate figure:not(.intera) small { display: none } .foto-trovate figure:not(.intera) b { font-weight: 500; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#ricerca .foto-trovate button { width: 100%; padding: 0; border-color: transparent; line-height: 0; margin-bottom: 5px } .foto-trovate img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover } .foto-trovate .intera { grid-column: 1 / -1; order: -1 } .foto-trovate .intera img { aspect-ratio: auto; object-fit: contain; max-height: 56vh; background: #000 }
+body:not(.ritaglia, .con-mappa) #persona { visibility: hidden }
+/* raccolta: persone senza foto, copertine dei documenti; il documento sta sopra a tutto */
+#documento { z-index: 10 } .foto-trovate .iniziali { display: grid; place-items: center; width: 100%; aspect-ratio: 4 / 3; line-height: 1; font-size: 2.6em; font-weight: 600; color: rgb(var(--luce, 240 179 94)); background: rgb(var(--luce, 240 179 94) / .1) } .foto-trovate .intera .iniziali { aspect-ratio: 5 / 1 }
+.foto-trovate .carta img { object-fit: cover; object-position: top } .foto-trovate .volto img { object-fit: contain; background: #0b1418 } .foto-trovate .intera figcaption { font-size: 1.35em; line-height: 1.45 } #ricerca .foto-trovate .apri { width: auto; line-height: 1.2; padding: 0 .9em; margin: .6em 0 0; border-color: rgb(var(--luce, 240 179 94) / .7) }
+.foto-trovate.elenco { grid-template-columns: repeat(2, 1fr) } .foto-trovate.elenco figure:not(.intera) b { white-space: normal } .foto-trovate.elenco figure:not(.intera) small { display: block; overflow: hidden; max-height: 4.1em }

@@ -1,5 +1,6 @@
 // Dalle parole ai comandi. Senza browser e senza microfono: provato in test/voce.test.js
-export const CHIAVE = 'computer'
+import { LINGUE } from './lingue.js'
+export const CHIAVE = 'computer', JARVIS = 'jarvis' // "Jarvis, smonta" vale come "Computer, smonta"
 const UNITA = ['zero', 'uno', 'due', 'tre', 'quattro', 'cinque', 'sei', 'sette', 'otto', 'nove', 'dieci', 'undici', 'dodici', 'tredici', 'quattordici', 'quindici', 'sedici', 'diciassette', 'diciotto', 'diciannove']
 const DECINE = ['', '', 'venti', 'trenta', 'quaranta', 'cinquanta', 'sessanta', 'settanta', 'ottanta', 'novanta']
 export function inLettere(n) {
@@ -19,6 +20,7 @@ const OVUNQUE = [
   [['nascondi i pulsanti', 'nascondi pulsanti'], ['pulsanti', false]], [['mostra i pulsanti', 'mostra pulsanti'], ['pulsanti', true]],
   [['ingrandisci', 'più grande', 'ingrandisci questo', 'ingrandisci questa'], ['grandezza', 1]], [['più piccolo', 'più piccola', 'riduci'], ['grandezza', -1]],
   [['cosa posso dire', 'mostra le frasi', 'aiuto'], ['frasi', true]], [['nascondi le frasi', 'chiudi le frasi'], ['frasi', false]],
+  ...Object.entries(LINGUE).map(([k, l]) => [[`traduci in ${l}`, `sottotitoli in ${l}`], ['traduci', k]]), [['togli i sottotitoli', 'smetti di tradurre'], ['traduci', null]], [['ferma la visita', 'interrompi la visita'], ['visita', false]],
   [['azzera', 'resetta', 'ripristina', 'rimetti a posto'], ['azzera']],
 ]
 const MODELLO = [
@@ -176,7 +178,7 @@ export function suggerimenti(titoli, scena, indice = 0) {
 // Frase sentita -> {azione, frase} | {chiamato: true} (parola chiave senza comando chiaro) | null
 // modo 'parola': serve "computer" davanti. modo 'diretto': la frase intera dev'essere un comando.
 export function capisci(sentito, frasi, modo) {
-  let t = ` ${pulita(sentito.replaceAll('[unk]', ' ·'))} `
+  let t = ` ${pulita(sentito.replaceAll('[unk]', ' ·'))} `.replaceAll(` ${JARVIS} `, ` ${CHIAVE} `)
   const k = t.lastIndexOf(` ${CHIAVE} `), chiamato = k >= 0
   if (chiamato) t = t.slice(k + CHIAVE.length + 1)
   else if (modo === 'parola' || /\[unk\]/.test(sentito)) return null

@@ -65,3 +65,6 @@
 #pannello .elenco-pezzi { max-height: 320px; overflow: auto; border: 1px solid var(--riga); border-radius: 7px; padding: 4px } #pannello .pezzi .voce[hidden] { display: none } #pannello .pezzi .riga button { min-height: 32px; padding: 0 10px; font-size: 14px }
 #pannello fieldset > small { display: block; margin-top: 8px } #pannello fieldset > :is(button, label, .riga) { margin-top: 10px } #pannello .tappe { padding: 0; gap: 0 }
 .bozze { display: grid; gap: 8px } .costruttore .bozze button { display: grid; gap: 2px; padding: 10px 14px; text-align: left } .bozze small { font-weight: 400; color: var(--grigio); line-height: 1.35 }
+/* Jarvis sta sotto il palco, fra le due colonne */
+.costruttore #jarvis { right: 344px; bottom: 14px; z-index: 15 } .costruttore #jarvis button { color: #f3ede1; background-color: rgb(8 18 24 / .88) } .costruttore #jarvis-stato { color: #f3ede1; background: rgb(8 18 24 / .88) } .costruttore #jarvis button[aria-expanded=true] { border-color: var(--mattone) }
+.costruttore #jarvis-conferma { color: #f3ede1; background: rgb(8 18 24 / .96); z-index: 20 } .costruttore #jarvis-conferma button { color: #f3ede1 }

@@ -1,5 +1,8 @@
 // Le funzioni con cui Jarvis guarda e muove la presentazione. Senza browser: provate in test/jarvis-funzioni.test.js
 // contesto: { titoli(), indice(), tipo(), scena(), comando([nome, valore]) } - i comandi sono quelli della voce.
+import { CERCA_WEB } from './jarvis-costruttore.js'
+import { LINGUE } from './lingue.js'
+import { GENERI } from './raccolta.js'
 const testo = { type: 'string' }, numero = { type: 'integer' }, si = { type: 'boolean' }
 const tra = (...v) => ({ type: 'string', enum: v })
 const fn = (name, description, properties = {}, required = Object.keys(properties)) => ({ type: 'function', name, description, parameters: { type: 'object', properties, required } })
@@ -8,6 +11,14 @@ const NOME = { nome: { type: 'string', description: 'sigla (USM 7), numero o def
 export function funzioni() {
   return [
     fn('cosa_vedi', 'Cosa c’è adesso sullo schermo: scena, unità, fasi, allegato e pagina aperti, dati di un grafico, eventi, misure, appunti di chi presenta.'),
+    fn('guarda', 'I tuoi occhi: la schermata com’è adesso, in immagine e in testo. Da usare ogni volta che ti chiedono cosa vedi, cosa c’è sullo schermo, di descrivere o spiegare la schermata.'),
+    fn('cerca_nel_progetto', 'Cerca in tutta la presentazione, anche nelle scene non aperte: unità, rapporti, note, appunti, raccolta, testo dei PDF. Dice in quale scena si trova ogni cosa.', { domanda: { type: 'string', description: 'parole chiave' } }),
+    CERCA_WEB,
+    fn('raccolta', 'La raccolta di questa presentazione: foto dello scavo, reperti, piante, persone (chi ha scavato, i responsabili), pubblicazioni e relazioni. Le mostra al pubblico. Da usare per prima quando chiedono di vedere una di queste cose.', { genere: tra(...Object.keys(GENERI), 'tutto'), cosa: { type: 'string', description: 'poche parole precise: "pugnale", "muro perimetrale 2024", un cognome. Vuoto per tutto il genere' }, apri: { type: 'boolean', description: 'true solo se vogliono aprire o leggere un documento preciso' } }),
+    fn('immagini', 'Fa vedere fotografie di qualcosa che nella presentazione non c’è: un monumento, un oggetto, un personaggio. Da Wikimedia Commons, con autore e licenza.', { cosa: { type: 'string', description: 'poche parole precise, senza articoli' }, quante: { type: 'integer', description: '1 se ne vogliono una, altrimenti 6' } }),
+    fn('mappa', 'La carta geografica in 3D. Per "dove si trova", "partiamo dalla regione e arriviamo alla torre", "cosa c’è intorno". discesa: apre la mappa sulla prima tappa; avvicina e allontana: tappa dopo e tappa prima. vai: porta in un luogo nuovo. intorno: segna i luoghi notevoli vicini e te li descrive. satellite, disegno: tipo di carta. chiudi: torna alla presentazione.', { azione: tra('discesa', 'avvicina', 'allontana', 'vai', 'intorno', 'satellite', 'disegno', 'chiudi'), luoghi: { type: 'array', items: testo, description: 'nomi di luoghi veri, dal più grande al più piccolo: ["Toscana", "San Gimignano", "Torre Grossa"]. Se dicono solo l’arrivo aggiungi tu regione e città. Mai "la nostra torre": per quella basta modello true. Vuoto se non serve' }, modello: { type: 'boolean', description: 'true per posare il modello 3D della presentazione sull’ultimo luogo, quando la destinazione è ciò che si presenta' } }),
+    fn('visita', 'La visita guidata: racconti tu al pubblico, tappa per tappa, mentre scene e modelli si muovono da soli. Quando chiedono di presentare, raccontare o far visitare per qualche minuto. ferma: la interrompe.', { azione: tra('parti', 'ferma'), richiesta: { type: 'string', description: 'che cosa presentare e come, con le parole di chi presenta' }, minuti: { type: 'number', description: 'Quanto dura, in minuti e non in secondi: un minuto e mezzo è 1.5, trenta secondi sono 0.5. Se non lo dicono, 3.' } }),
+    fn('traduci', 'Per il pubblico straniero: traduce dal vivo ciò che dice chi presenta. sottotitoli: scritti in basso. voce: sottotitoli e voce tradotta. spegni: smette. Da quando è acceso anche tu parli in quella lingua.', { azione: tra('sottotitoli', 'voce', 'spegni'), lingua: { type: 'string', enum: Object.keys(LINGUE), description: 'en se non è detta' } }),
     fn('mostra_unita', 'Indica un’unità stratigrafica e ne apre la scheda; restituisce i suoi dati.', NOME),
     fn('isola', 'Lascia in vista solo l’unità.', NOME), fn('togli', 'Nasconde l’unità.', NOME),
     fn('mostra_tutto', 'Rimette in vista tutte le unità.'),
@@ -62,7 +73,7 @@ const AZIONI = {
     const s = c.scena(), n = s?.nomi ?? {}, q = s?.visore, u = (s?.info ?? s?.attiva)?.unita
     return { scena: c.titoli()[c.indice()], numero: c.indice() + 1, scene: c.titoli(), tipo: c.tipo(),
       unita: n.unita?.map(x => ({ sigla: x.sigla, definizione: x.definizione, fase: x.fase?.nome ?? null })), fasi: n.fasi,
-      indicata: u?.sigla ?? null, immagini: n.immagini, note: n.punti?.map(p => p.titolo), segnalibri: n.segnalibri?.map(x => x.titolo), dentro_il_modello: n.dentro, strato: s?.strato || undefined, misure: s?.metro?.dati || undefined, voci: n.voci?.map(v => v.dati), voce_indicata: s?.datoScelto?.titolo, appunti: c.appunti?.() || undefined,
+      indicata: u?.sigla ?? null, immagini: n.immagini, note: n.punti?.map(p => p.titolo), segnalibri: n.segnalibri?.map(x => x.titolo), dentro_il_modello: n.dentro, strato: s?.strato || undefined, misure: s?.metro?.dati || undefined, voci: n.voci?.map(v => v.dati), voce_indicata: s?.datoScelto?.titolo, tappe_della_mappa: n.tappe, luogo_sulla_mappa: n.tappe ? s.luogo : undefined, luoghi_vicini: n.segni?.length ? n.segni : undefined, appunti: c.appunti?.() || undefined,
       allegato: q?.aperto ? { tipo: q.tipo, titolo: q.m?.titolo ?? '', ...(q.doc ? { pagina: q.doc.n, pagine: q.doc.pagine } : {}) } : null }
   },
   async mostra_unita(c, { nome }) { const t = unita(c, nome); if (t.errore) return t; await manda(c, 'scheda', t.i); return { unita: scheda(t.u) } },
@@ -125,6 +136,21 @@ const AZIONI = {
   tabella: (c, { si }) => manda(c, 'tabella', !!si),
   foto: (c, { di }) => c.foto(di === 'programma' ? 'programma' : 'virtualp'),
   registra: (c, { si }) => c.registra(!!si),
+  async guarda(c) { return { ...await c.guarda(), nota: 'Le immagini della schermata seguono questo messaggio' } },
+  cerca_nel_progetto: (c, { domanda }) => c.cerca(String(domanda ?? '')),
+  cerca_web: (c, a) => c.cercaWeb(a), raccolta: (c, a) => c.raccolta(a), immagini: (c, a) => c.immagini(a), mappa: (c, a) => c.mappa(a),
+  visita: (c, a) => c.visita(a), traduci: (c, a) => c.traduci(a),
+}
+
+// per la visita guidata: porta davanti l'elemento di cui si parla, comunque si chiami. Restituisce se l'ha trovato
+export async function indica(c, titolo) {
+  const n = c.scena()?.nomi ?? {}
+  for (const t of [titolo, String(titolo).split(',')[0]]) {
+    for (const [voci, campi, comando, valore] of [[n.unita, ['sigla', 'nome', 'definizione'], 'scheda'], [n.voci, ['titolo'], 'voce'], [n.punti, ['titolo'], 'punto', p => p.dove], [n.immagini?.map(nome => ({ nome })), ['nome'], 'apri'], [n.tappe?.map(nome => ({ nome })), ['nome'], 'tappa'], [n.segni, ['titolo'], 'segno']]) {
+      const i = trova(voci ?? [], t, ...campi); if (i >= 0) { await manda(c, comando, valore ? valore(voci[i]) : i); return true }
+    }
+  }
+  return false
 }
 
 export async function esegui(contesto, nome, args = {}) {

@@ -10,6 +10,7 @@
 <body>
   <video id="video" playsinline muted></video>
   <canvas id="sfondo"></canvas>
+  <div id="mappa" hidden></div>
   <canvas id="persona"></canvas>
   <div id="velo"></div>
   <canvas id="tela"></canvas>
@@ -20,7 +21,10 @@
   <header id="titolo"></header>
   <nav id="fasi" aria-label="Fasi" hidden></nav>
   <div id="media"></div>
+  <div id="documento"></div>
   <nav id="comandi" aria-label="Comandi della presentazione"></nav>
+  <section id="ricerca" data-hit="pannello" aria-label="Risultati" hidden></section>
+  <p id="sottotitoli" aria-live="off" hidden></p>
   <canvas id="mani" aria-hidden="true"></canvas>
   <div id="cursori" aria-hidden="true"></div>
   <div id="gesto" aria-hidden="true"></div>
@@ -33,7 +37,7 @@
     <p>Presenta con le mani: indica per vedere le informazioni, unisci pollice e indice per afferrare.</p>
     <button id="nuova">Nuova presentazione</button>
     <ul id="elenco"></ul>
-    <p class="nota">Il video della webcam resta su questo computer.</p>
+    <p class="nota">Il video della webcam resta su questo computer. Con Jarvis acceso, l'audio della stanza, i dati della presentazione e del progetto, le schede del database e la schermata, quando la guarda, vanno a OpenAI; con la traduzione accesa anche la tua voce mentre parli al pubblico. Le mappe e le ricerche chiedono ciò che serve a OpenStreetMap, OpenFreeMap, Mapterhorn, EOX, Wikipedia e Wikimedia.</p>
   </section>
   <script type="module" src="/src/main.js"></script>
 </body>

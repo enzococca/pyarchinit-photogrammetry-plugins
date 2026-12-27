@@ -5,18 +5,33 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>VirtualP</title>
   <link rel="icon" href="data:,">
-  <script type="module" crossorigin src="/assets/index-Ddg_qMDw.js"></script>
-  <link rel="modulepreload" crossorigin href="/assets/three.core-DUxRCrtZ.js">
-  <link rel="modulepreload" crossorigin href="/assets/lettura-B6RXHxET.js">
-  <link rel="modulepreload" crossorigin href="/assets/media-BjixHaWq.js">
-  <link rel="modulepreload" crossorigin href="/assets/modello-dati-BUqdLvuT.js">
+  <script type="module" crossorigin src="/assets/index-CdTrMtTn.js"></script>
+  <link rel="modulepreload" crossorigin href="/assets/archivio-Btjq1hUx.js">
+  <link rel="modulepreload" crossorigin href="/assets/jarvis-comune-BL_qr4g7.js">
+  <link rel="modulepreload" crossorigin href="/assets/comandi-voce-CH-r6g6Q.js">
+  <link rel="modulepreload" crossorigin href="/assets/modello-dati-CEe8JatO.js">
+  <link rel="modulepreload" crossorigin href="/assets/luoghi-Cv1ruqK1.js">
+  <link rel="modulepreload" crossorigin href="/assets/tabella-be6WgGjh.js">
+  <link rel="modulepreload" crossorigin href="/assets/capoversi-Bdb404Jz.js">
+  <link rel="modulepreload" crossorigin href="/assets/preload-helper-CcJL2XWe.js">
+  <link rel="modulepreload" crossorigin href="/assets/documento-CTnqKNN_.js">
+  <link rel="modulepreload" crossorigin href="/assets/lettura-CSEQEheN.js">
+  <link rel="modulepreload" crossorigin href="/assets/media-Bb9mfcy-.js">
+  <link rel="modulepreload" crossorigin href="/assets/sfondi-BwIyCh5x.js">
+  <link rel="modulepreload" crossorigin href="/assets/three.core-GO-BQJRY.js">
+  <link rel="modulepreload" crossorigin href="/assets/three.module-D5Btr1sT.js">
+  <link rel="modulepreload" crossorigin href="/assets/jarvis-occhi-CH1jjsFa.js">
+  <link rel="modulepreload" crossorigin href="/assets/pianta-BZ3j_JmZ.js">
+  <link rel="modulepreload" crossorigin href="/assets/jarvis-progetto-0BymYOIS.js">
   <link rel="modulepreload" crossorigin href="/assets/gesti-Xi9qWHgp.js">
   <link rel="modulepreload" crossorigin href="/assets/vision_bundle-Dk1N25T8.js">
-  <link rel="stylesheet" crossorigin href="/assets/modello-dati-DH5ZuUHm.css">
+  <link rel="modulepreload" crossorigin href="/assets/GLTFLoader-CQgtlxSm.js">
+  <link rel="stylesheet" crossorigin href="/assets/sfondi-DoYKYirc.css">
 </head>
 <body>
   <video id="video" playsinline muted></video>
   <canvas id="sfondo"></canvas>
+  <div id="mappa" hidden></div>
   <canvas id="persona"></canvas>
   <div id="velo"></div>
   <canvas id="tela"></canvas>
@@ -27,7 +42,10 @@
   <header id="titolo"></header>
   <nav id="fasi" aria-label="Fasi" hidden></nav>
   <div id="media"></div>
+  <div id="documento"></div>
   <nav id="comandi" aria-label="Comandi della presentazione"></nav>
+  <section id="ricerca" data-hit="pannello" aria-label="Risultati" hidden></section>
+  <p id="sottotitoli" aria-live="off" hidden></p>
   <canvas id="mani" aria-hidden="true"></canvas>
   <div id="cursori" aria-hidden="true"></div>
   <div id="gesto" aria-hidden="true"></div>
@@ -40,7 +58,7 @@
     <p>Presenta con le mani: indica per vedere le informazioni, unisci pollice e indice per afferrare.</p>
     <button id="nuova">Nuova presentazione</button>
     <ul id="elenco"></ul>
-    <p class="nota">Il video della webcam resta su questo computer.</p>
+    <p class="nota">Il video della webcam resta su questo computer. Con Jarvis acceso, l'audio della stanza, i dati della presentazione e del progetto, le schede del database e la schermata, quando la guarda, vanno a OpenAI; con la traduzione accesa anche la tua voce mentre parli al pubblico. Le mappe e le ricerche chiedono ciò che serve a OpenStreetMap, OpenFreeMap, Mapterhorn, EOX, Wikipedia e Wikimedia.</p>
   </section>
 </body>
 </html>

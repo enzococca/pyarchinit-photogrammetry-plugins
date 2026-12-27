@@ -29,6 +29,15 @@ export async function filmato(id, f) {
   const file = `immagini/${pulito(f.name)}-${unico()}.${f.name.split('.').pop().toLowerCase()}`; await carica(id, file, f); return { file, titolo: pulito(f.name).replace(/[-_]+/g, ' ') }
 }
 
+// la prima pagina di un PDF come copertina. sorgente: File o indirizzo
+export async function copertina(id, sorgente) {
+  const pdfjs = await caricaPdf(), compito = pdfjs.getDocument({ ...(typeof sorgente === 'string' ? { url: sorgente } : { data: await sorgente.arrayBuffer() }), ...RISORSE_PDF })
+  try {
+    const pagina = await (await compito.promise).getPage(1), v = pagina.getViewport({ scale: 1 }), vista = pagina.getViewport({ scale: 700 / Math.max(v.width, v.height) }), tela = Object.assign(document.createElement('canvas'), { width: Math.round(vista.width), height: Math.round(vista.height) })
+    await pagina.render({ canvas: tela, viewport: vista }).promise; const b = await inBlob(tela, 'image/webp', 0.86), file = `immagini/copertina-${unico()}.${b.type === 'image/webp' ? 'webp' : 'png'}`; await carica(id, file, b); return file
+  } finally { compito.destroy() }
+}
+
 // PowerPoint o PDF: ogni pagina diventa una slide. avanza(testo) racconta a che punto siamo.
 export async function slide(id, file, avanza) {
   const nome = file.name.toLowerCase()

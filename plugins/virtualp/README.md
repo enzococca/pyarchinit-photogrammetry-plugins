@@ -54,6 +54,11 @@ timelines, charts from a table (typed, pasted from Excel or from a CSV), a 3D mo
 OBJ, STL, PLY, FBX), and choose which parts to show. Six drafts help you start.
 **Read aloud**: with a PDF open «Leggi», `L` or «computer leggi» reads the chosen paragraph, or the page, with an
 Italian voice installed on the computer (the text goes nowhere); «Basta leggere» or «smetti di leggere» stops it.
+**Maps**: a «Mappa» scene goes down from the region to the site, with relief and buildings; it can carry the places
+around with photos and texts, an orthophoto (GeoTIFF or image) and the 3D model standing where it belongs. «Più
+vicino» (closer), «Più lontano» (farther), «Intorno» (around, `I`), «Satellite». It needs the internet.
+**Collection**: under «Aspetto», photos, finds, plans, people and PDFs that do not become slides: ask Jarvis for them
+while you present.
 
 The textured survey model needs Open3D: the packaged application has it; with `pip`, install
 `pyarchinit-photogrammetry[mesh]`.
@@ -68,7 +73,21 @@ buttons, `F` full screen, `G` spin, `Esc` back.
 With an OpenAI key registered in the program (*Assistente* pane) a **Jarvis** button appears in the show. Ask it about
 the excavation and it answers in Italian while moving the model: it shows units, takes the monument apart, changes
 phase or scene, measures, goes from the remains to the reconstruction, points at the data of a chart, opens
-attachments and reads the PDF pages. It reads the project with the same read-only tools as the program's assistant
+attachments and reads the PDF pages. It knows the whole presentation, not only the open scene, and looks at the screen
+when needed.
+
+- **“Take us from Tuscany to San Gimignano”**: opens the map and goes down step by step.
+- **“Search the web for…”**, **“show me pictures of…”**: answers with their sources, pictures from Wikimedia Commons
+  with author and licence. Check them: a search can be wrong.
+- **“How many vessels are there in unit 12?”**: queries the connected PyArchInit database, read-only, and shows the
+  table if you ask. Personal data of the inventories (compilers, contacts) are left out.
+- **“Give a three-minute guided tour”**: it does the telling, moving scenes and model. «Ferma la visita», `Esc` or an
+  arrow stop it.
+- **“Translate into English”** (`U`): subtitles for a foreign audience while you speak, with a voice too.
+- **In the builder**: “add a slide about the foundation”, “put a map from Umbria to Assisi”, “undo”: it writes, you
+  see and correct.
+
+It reads the project with the same read-only tools as the program's assistant
 (alignment, markers, DEM, clouds, model) and the units' forms, so you can ask it to look for problems and suggest what
 to do.
 
@@ -85,23 +104,32 @@ scene, which you write in the builder, are not shown: it uses them to tell the s
 
 - **Microphone**: hold to talk (`J`, the button with the mouse, or a finger held on it) or always listening.
 - **Language**: Italian, English, Spanish, French, German or Arabic; it answers in that one whatever you speak.
-- **Voice**: complete or cheaper model, chosen with the button before starting.
+- **Voice**: complete model, cheaper one, or **«Conversazione continua»** (continuous conversation), chosen with the
+  button before starting. In the continuous one (GPT-Live) the microphone is always open, you can interrupt by
+  speaking and you choose the voice; it costs more and closes after ten minutes of silence.
 - **Foto** and **Registra** (or by voice): pictures and a film of the presentation with your voice and Jarvis's,
   saved in `virtualp/registrazioni` in the project's folder. The browser captures only after a click or a key, so
   when asked by voice an **Avvia** button appears. Choose the presentation's tab when the browser asks. Sounds of
   videos and of the read-aloud voice are not in the film's sound.
-- Jarvis stops after five minutes of silence; OpenAI closes a conversation after one hour. While it is on, the
+- With the other two models Jarvis stops after five minutes of silence; OpenAI closes a conversation after one hour. While it is on, the
   fixed spoken phrases are off.
 
-**What leaves your computer with Jarvis**: the room's audio and whatever it reads of the project, as they are
-(names, texts, documents, coordinates, file names), sent to OpenAI and paid per use on your key. The key stays in
+**What leaves your computer with Jarvis**: the room's audio, the texts of the presentation, the screen when it looks at
+it and whatever it reads of the project and of the database, as they are (names, texts, documents, coordinates, file
+names), sent to OpenAI and paid per use on your key. With the translation on, also your voice while you speak to the
+audience. The key stays in
 the program; the browser only gets a short-lived secret.
 
 ## What is downloaded, what stays on your computer
 
 The server answers on `127.0.0.1` only, and camera and microphone are processed on your computer (except with
-Jarvis, above). The only
-download is the Italian speech model (47 MB, Vosk, Apache 2.0), when you choose **Scarica la voce**.
+Jarvis, above). The Italian speech model (47 MB, Vosk, Apache 2.0) is downloaded when you choose **Scarica la voce**.
+
+Maps and searches start only when you use them, and the services see your network address and what you ask: names of
+places go to OpenStreetMap (Nominatim), the areas you look at to OpenFreeMap, Mapterhorn (relief) and EOX (satellite),
+the places around and the pictures to Wikipedia and Wikimedia Commons. The satellite is EOxCloudless: **non-commercial
+use only**. The sources stay written on the map: keep them visible.
+
 Presentations are kept in the project's `.ppg.files` folder, under `virtualp/`; apart from the actions of Jarvis you confirm, the plugin only
 reads your data.
 

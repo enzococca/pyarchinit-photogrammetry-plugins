@@ -1,0 +1,1 @@
+import{t}from"./basedecoder-CbglVcam.js";var e=class extends t{decodeBlock(t){let e=new DataView(t),n=[];for(let r=0;r<t.byteLength;++r){let t=e.getInt8(r);if(t<0){let i=e.getUint8(r+1);t=-t;for(let e=0;e<=t;++e)n.push(i);r+=1}else{for(let i=0;i<=t;++i)n.push(e.getUint8(r+i+1));r+=t+1}}return new Uint8Array(n).buffer}};export{e as default};

@@ -1,0 +1,1 @@
+export{n as RISORSE_PDF,r as pdfjs}from"./documento-CTnqKNN_.js";
