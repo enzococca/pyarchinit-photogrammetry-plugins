@@ -520,7 +520,7 @@ export class ScenaModello {
     t.uTaglio.value.x = mondo.z + alta * (this.spazi.tipo === 'sezione' ? -0.12 : 0.5) + (1 - e) * Math.max(this.largo, this.misura.y) * this.scalaV; t.uTaglio.value.z = alta * 0.05
     t.uSu.value.set(su.x, su.y, su.z, su.dot(mondo) + alta * 0.05)
     const f = this.figura, m = f.m; f.gruppo.visible = f.terra.visible = true
-    f.aggiorna({ k: e, piedi: mondo, alta, visibile: true, fonte: this.fonte, dt, ora, altoSchermo: 2 * (this.camera.position.z - mondo.z) * Math.tan((this.camera.fov * Math.PI) / 360) })
+    f.aggiorna({ k: e, piedi: mondo, alta, visibile: !this.senzaPersona, fonte: this.fonte, dt, ora, altoSchermo: 2 * (this.camera.position.z - mondo.z) * Math.tan((this.camera.fov * Math.PI) / 360) })
     f.terra.position.copy(piede); f.terra.position.y += h * 0.015; f.disco.scale.setScalar(h * 0.62 * e || 1e-4)
     f.fascio.scale.set(h * 0.2, h * (1 - m.parte) * 1.25 * e || 1e-4, h * 0.2); f.fascio.position.y = f.fascio.scale.y / 2
     f.punta(this.mira?.px, e > 0.95 && this.mira && ora - this.mira.quando < 120 && !this.visore.grande ? this.mira.punto : null, alta * 0.006)

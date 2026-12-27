@@ -19,6 +19,7 @@ const OVUNQUE = [
   [['torna all inizio', 'ricomincia'], ['scena', 0]], [['ultima slide', 'ultima scena'], ['scena', -1]],
   [['nascondi i pulsanti', 'nascondi pulsanti'], ['pulsanti', false]], [['mostra i pulsanti', 'mostra pulsanti'], ['pulsanti', true]],
   [['ingrandisci', 'più grande', 'ingrandisci questo', 'ingrandisci questa'], ['grandezza', 1]], [['più piccolo', 'più piccola', 'riduci'], ['grandezza', -1]],
+  [['nascondimi', 'nascondi la persona', 'togli la persona'], ['persona', 'nascosta']], [['mettimi in piccolo', 'fammi piccolo', 'fammi piccola', 'mettimi in basso'], ['persona', 'piccola']], [['figura intera', 'fammi vedere', 'torna grande', 'mostra la persona'], ['persona', 'intera']],
   [['cosa posso dire', 'mostra le frasi', 'aiuto'], ['frasi', true]], [['nascondi le frasi', 'chiudi le frasi'], ['frasi', false]],
   ...Object.entries(LINGUE).map(([k, l]) => [[`traduci in ${l}`, `sottotitoli in ${l}`], ['traduci', k]]), [['togli i sottotitoli', 'smetti di tradurre'], ['traduci', null]], [['ferma la visita', 'interrompi la visita'], ['visita', false]],
   [['azzera', 'resetta', 'ripristina', 'rimetti a posto'], ['azzera']],
@@ -169,6 +170,7 @@ export function suggerimenti(titoli, scena, indice = 0) {
     g.push(['Immagini', ['mostra tutte', 'chiudi tutte', ...(n.immagini?.filter(Boolean).slice(0, 3).map(t => `apri ${t}`) ?? []), 'ingrandisci', 'chiudi']])
     if (n.punti?.length) g.push(['Note', ['prossimo punto', 'punto uno', ...n.punti.filter(p => p.titolo).slice(0, 2).map(p => `mostra ${p.titolo}`)]])
   }
+  g.push(['Chi presenta', ['mettimi in piccolo', 'nascondimi', 'figura intera']])
   if (titoli.length > 1) g.push(['Cambiare scena', [...(indice < titoli.length - 1 ? ['prossima slide'] : []), ...(indice > 0 ? ['slide precedente'] : []), `vai alla slide ${inLettere(indice ? 1 : 2)}`]])
   // si mostra solo ciò che verrebbe capito davvero
   const vere = frasario(titoli, scena), viste = new Set()

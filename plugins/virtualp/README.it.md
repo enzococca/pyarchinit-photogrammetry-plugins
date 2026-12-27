@@ -36,6 +36,10 @@ i volumi delle unità reali ci stanno sopra come un velo. La scheda di un'unità
 Ricostruzione e viste dall'alto o dal basso si chiamano con i pulsanti o a voce. Da «Aspetto» si può scegliere «Solo
 indicare», o «Indicare e girare».
 
+**Tu sullo schermo**: «Tu in piccolo», `N` o «mettimi in piccolo» ti porta in basso a destra, dentro un cerchio di luce;
+ancora una volta («nascondimi») sparisci, poi torni («figura intera»). Le mani lavorano sempre a tutto schermo. Mentre
+Jarvis spiega ti fai piccolo da solo e poi torni. Come cominciare si sceglie in «Aspetto», alla voce «Quanto ti si
+vede»; senza la tua figura intera la stanza lascia il posto a uno sfondo.
 **Dentro il modello** («Entra», o `E`): si cammina fra le stanze con il palmo, si cambia piano con la mano piatta.
 **Piante per fasi**: nel costruttore si aggiungono i poligoni GeoJSON delle US, o un'immagine per fase.
 **Foto, video, PDF**: si allegano a un'unità nel costruttore; dalla scheda si aprono tenendo il dito sulla miniatura

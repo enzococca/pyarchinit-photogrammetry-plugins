@@ -46,6 +46,7 @@ export function funzioni() {
     fn('misura', 'Misura il modello o un’unità e restituisce i valori; "via" toglie le misure.', { cosa: tra('modello', 'tutto', 'altezza', 'perimetro', 'area', 'volume', 'via'), nome: { type: 'string', description: 'l’unità da misurare; senza, tutto il modello' } }, ['cosa']),
     fn('indica_dato', 'In un grafico, una linea del tempo o un confronto indica una voce, per titolo.', { titolo: testo }),
     fn('tabella', 'In un grafico mostra i numeri in tabella, o torna al grafico.', { si }),
+    fn('presenza', 'Quanto si vede in video chi presenta: a figura intera, piccola in basso a destra, o nascosta. Le mani funzionano sempre.', { come: tra('intera', 'piccola', 'nascosta') }),
     fn('foto', 'Salva un’immagine di quello che si vede: della presentazione (virtualp) o della vista aperta nel programma.', { di: tra('virtualp', 'programma') }),
     fn('registra', 'Avvia (si=true) o ferma e salva la registrazione della presentazione con le voci.', { si }),
   ]
@@ -111,6 +112,7 @@ const AZIONI = {
     const s = c.scena()?.nomi?.segnalibri ?? [], i = trova(s, titolo, 'titolo')
     return i < 0 ? manca(`Segnalibro non trovato. Ci sono: ${s.map(x => x.titolo).join(', ') || 'nessuno'}`) : manda(c, 'segnalibro', s[i].dove)
   },
+  presenza: (c, { come }) => manda(c, 'persona', come),
   entra: (c, { dentro }) => manda(c, 'entra', !!dentro),
   cammina: (c, { verso }) => manda(c, 'cammina', PASSI[verso] ?? [0, 0]),
   apri_immagine(c, { titolo }) {

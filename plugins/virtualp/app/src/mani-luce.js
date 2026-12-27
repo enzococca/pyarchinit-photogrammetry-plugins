@@ -2,12 +2,12 @@
 const OSSA = [[0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [5, 9, 10, 11, 12], [9, 13, 14, 15, 16], [13, 17, 18, 19, 20], [0, 17]]
 const TINTA = { ologramma: '125 230 255', codice: '70 255 140', spazio: '190 200 255' }
 
-export function disegnaMani(tela, stile, viste, gesto, ora, chiaro) {
+export function disegnaMani(tela, stile, viste, gesto, ora, chiaro, sempre) { // sempre: chi presenta non si vede per intero, le mani si disegnano in ogni stile
   const c = tela.getContext('2d'), w = innerWidth, h = innerHeight
   if (tela.width !== w || tela.height !== h) { tela.width = w; tela.height = h }
   c.clearRect(0, 0, w, h)
-  if (!TINTA[stile] || !viste.length) return
-  const col = a => `rgb(${chiaro ? '10 90 130' : TINTA[stile]} / ${a})`, t = ora / 1000
+  const tinta = TINTA[stile] ?? (sempre && '255 205 140'); if (!tinta || !viste.length) return
+  const col = a => `rgb(${chiaro ? '10 90 130' : tinta} / ${a})`, t = ora / 1000
   c.lineCap = c.lineJoin = 'round'
   for (const m of viste) {
     if (!m.punti) continue

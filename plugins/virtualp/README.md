@@ -39,6 +39,10 @@ The application's own interface and voice commands are in Italian.
 Rebuilding and the views from above or below are on the buttons, or by voice. In «Aspetto» you can choose «Solo
 indicare» (point only) or «Indicare e girare» (point and turn).
 
+**You on the screen**: «Tu in piccolo», `N` or «mettimi in piccolo» puts you small at the bottom right, inside a ring of
+light; once more («nascondimi») and you are gone, then back («figura intera»). Your hands keep working on the whole
+screen. While Jarvis is explaining you become small by yourself, and then come back. How you start is chosen under
+«Aspetto», «Quanto ti si vede»; without your full figure a background takes the place of the room.
 **Inside the model** («Entra», or `E`): walk through the rooms with your palm, change floor with the flat hand.
 **Plans by phase**: add GeoJSON polygons of the units, or an image per phase, in the builder.
 **Photos, videos, PDF**: attach them to a unit in the builder; on the card, hold a finger on the thumbnail (or `M`),

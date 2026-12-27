@@ -14,6 +14,7 @@ import { cercaWeb, immagini, mostraImmagini, mostraRaccolta, mostraRisposta } fr
 import { creaVisita } from './visita.js'
 import { DueMani, UnaMano } from './gesti.js'
 import { disegnaMani } from './mani-luce.js'
+import { alPosto, Cerchio, INVITO, Presenza } from './presenza.js'
 import { Puntatori } from './puntatori.js'
 import { ScenaConfronto } from './scena-confronto.js'
 import { ScenaGrafico } from './scena-grafico.js'
@@ -86,11 +87,30 @@ function immersione(dentro) {
   if (immersa !== eraImmersa) { eraImmersa = immersa; if (scena) { pulsanti(scena); insegna() } }
   if (luogo !== eraLuogo) { eraLuogo = luogo; if (scena) $('titolo').textContent = [anteprima ? '' : (fuori ?? deck.scene[indice]).titolo, luogo].filter(Boolean).join(' · ') }
 }
+// Quanto si vede chi presenta. In piccolo o nascosto la stanza lascia il posto a uno sfondo; le mani lavorano come prima.
+let presenza = null, cerchio = null, sfondi = {}, eraPresenza = ''
+const conVideo = () => !document.body.classList.contains('senza-video')
+function presenta(come) {
+  if (!conVideo()) return 'Serve la webcam: adesso non ti si vede'
+  presenza.scegli(come)
+}
+function mettiPresenza(ora, dt) {
+  if (!presenza || !conVideo()) return
+  const come = presenza.passo(ora, visita.attiva || !!(jarvis?.parla)), dentro = !!eraDentro
+  if (come !== eraPresenza) { eraPresenza = come; if (come !== 'intera') accendiPersona(); if (scena) pulsanti(scena) }
+  if (persona) persona.fonte.misura = come !== 'intera' || cerchio.k > 0
+  cerchio.aggiorna(come, persona?.fonte.misure, dt, dentro)
+  const ridotta = cerchio.k > 0; if (scena) scena.senzaPersona = come === 'nascosta'
+  if (ridotta === document.body.classList.contains('ridotta')) return
+  const quale = ridotta ? alPosto(look.sfondo, look.stile) : look.sfondo
+  document.body.classList.toggle('ridotta', ridotta); document.body.classList.toggle('ritaglia', look.ritaglia || ridotta)
+  if (quale !== document.body.dataset.sfondo) { document.body.dataset.sfondo = quale; sfondo = quale === 'quieto' ? { disegna() {} } : (sfondi[quale] ??= new Sfondo($('sfondo'), quale)); sfondo.w = 0 }
+}
 let accesa = null
 function accendiPersona() { // il ritaglio serve per gli sfondi e per entrare nel modello: si carica alla prima occasione
   if (accesa || document.body.classList.contains('senza-video')) return
   accesa = import('./persona.js').then(m => m.ritaglia(video, $('persona'), { ologramma: look.persona === 'ologramma', tinta: { codice: [0.2, 1, 0.5], spazio: [0.62, 0.7, 1] }[look.stile] ?? [0.35, 0.85, 1] }))
-    .then(f => { persona = f; f.fonte.piccola = eraDentro }).catch(e => { console.error(e); avviso(look.ritaglia ? 'Lo sfondo non riesce a ritagliarti dal video. Nel costruttore scegli "La tua stanza".' : 'Non riesco a ritagliarti dal video: dentro il modello vedi una figura di luce.', look.ritaglia ? 0 : 8000) })
+    .then(f => { persona = f; f.fonte.piccola = eraDentro }).catch(e => { console.error(e); if (presenza.ora !== 'nascosta') presenza.scegli('intera'); avviso(look.ritaglia ? 'Lo sfondo non riesce a ritagliarti dal video. Nel costruttore scegli "La tua stanza".' : 'Non riesco a ritagliarti dal video: dentro il modello vedi una figura di luce.', look.ritaglia ? 0 : 8000) })
 }
 
 // un documento della raccolta si apre sopra qualunque scena, e finché è aperto i comandi delle pagine sono i suoi
@@ -123,6 +143,7 @@ function esegui([nome, v], attendi = false) { // restituisce un testo solo se c'
   } else if (nome === 'frasi') mostraFrasi(v)
   else if (nome === 'visita') { if (!visita.ferma()) return 'Non c\'è una visita in corso' }
   else if (nome === 'traduci') { const t = perJarvis.traduci({ azione: v ? 'sottotitoli' : 'spegni', lingua: v }).then(r => r.errore); if (attendi) return t; t.then(t => t && dillo(t, 5000)) }
+  else if (nome === 'persona') return presenta(v)
   else if (nome === 'pulsanti') comandi.classList.toggle('nascosti', !v)
   else { const t = (libero?.aperto && DEL_DOCUMENTO[nome]?.(v)) || (libero?.aperto && nome in DEL_DOCUMENTO && nome !== 'scheda' ? undefined : scena?.voce(nome, v)); if (t === true) return; if (t?.then && attendi) return t; if (t?.then) t.then(t => t && dillo(t, 3000)); else return t }
 }
@@ -226,7 +247,7 @@ const visita = creaVisita({ jarvis: () => jarvis?.motore, mostra: mostraTappa, c
 
 function pulsanti(s) {
   if (visita.attiva) return bottoni([['Ferma la visita', () => visita.ferma(), true]])
-  bottoni([['Indietro', () => vai(indice - 1), indice > 0 && !anteprima], ...s.comandi.map(c => [...c, true]), ['Avanti', () => vai(indice + 1), indice < deck.scene.length - 1 && !anteprima]])
+  bottoni([['Indietro', () => vai(indice - 1), indice > 0 && !anteprima], ...s.comandi.map(c => [...c, true]), [INVITO[presenza?.ora ?? 'intera'], () => presenta(presenza.prossima), !anteprima && conVideo() && !!presenza], ['Avanti', () => vai(indice + 1), indice < deck.scene.length - 1 && !anteprima]])
 }
 function bottoni(voci) {
   comandi.replaceChildren(...voci.filter(v => v[2]).map(([testo, fn]) => {
@@ -335,13 +356,13 @@ function cursori() {
 let prima = performance.now()
 function ciclo(ora) {
   const dt = Math.min(0.05, (ora - prima) / 1000); prima = ora
-  sfondo.disegna(ora)
+  mettiPresenza(ora, dt); sfondo.disegna(ora)
   if (scena) immersione(scena.dentro ?? false)
-  try { if (look.ritaglia || eraDentro || scena?.geografica) persona?.(ora) } catch (e) { console.error(e); persona = null; avviso('Il ritaglio della persona si è fermato. Ricarica la pagina per riprovare.', 10000) }
+  try { if ((look.ritaglia || eraDentro || scena?.geografica || eraPresenza !== 'intera' || cerchio?.k > 0) && (cerchio?.serve ?? true)) persona?.(ora) } catch (e) { console.error(e); persona = null; avviso('Il ritaglio della persona si è fermato. Ricarica la pagina per riprovare.', 10000) }
   testa?.passo(ora)
   if (testa && scena && look.testa === 'prospettiva') scena.sguardoTesta = testa
   if (scena && eraDentro) scena.fonte = persona?.fonte
-  interazione(ora); cursori(); disegnaMani($('mani'), look.stile, puntatori.viste, gesto, ora, look.chiaro); scena?.aggiorna(ora, dt)
+  interazione(ora); cursori(); disegnaMani($('mani'), look.stile, puntatori.viste, gesto, ora, look.chiaro, cerchio?.k > 0); scena?.aggiorna(ora, dt)
 }
 
 addEventListener('keydown', e => {
@@ -381,6 +402,7 @@ addEventListener('keydown', e => {
   else if (k === 'j') jarvis?.giu(e)
   else if (k === 'c') scena?.costruisci?.()
   else if (k === 'r') scena?.reset()
+  else if (k === 'n' && !anteprima) { const t = presenta(presenza.prossima); if (t) avviso(t, 3000) }
   else if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()
 })
 addEventListener('keyup', e => { if (e.key.toLowerCase() === 'j') jarvis?.su() })
@@ -393,7 +415,8 @@ async function avvia(quale, webcam, prima = 0) {
   document.title = deck.titolo
   look = aspetto(deck)
   document.body.dataset.stile = look.stile; document.body.dataset.sfondo = look.sfondo; document.body.classList.toggle('chiaro', look.chiaro)
-  sfondo = new Sfondo($('sfondo'), look.sfondo, deck.sfondoFile && indirizzo(id, deck.sfondoFile))
+  sfondo = sfondi[look.sfondo] = new Sfondo($('sfondo'), look.sfondo, deck.sfondoFile && indirizzo(id, deck.sfondoFile))
+  presenza = new Presenza(look.presenza); cerchio = new Cerchio($('persona'), $('cerchio'))
   let acceso = false
   if (webcam) {
     try {
@@ -408,7 +431,7 @@ async function avvia(quale, webcam, prima = 0) {
   puntatori.mouse(document.body)
   renderer.setAnimationLoop(ciclo)
   vai(Math.min(prima, deck.scene.length - 1))
-  if (acceso && look.ritaglia) accendiPersona()
+  if (acceso && (look.ritaglia || look.presenza !== 'intera')) accendiPersona()
   if (!anteprima) jarvis = comandiJarvis({ api, contesto: perJarvis, funzioni: funzioni(), esegui: eseguiFunzione, fermaVisita: () => visita.ferma(), avviso, acceso: si => { // mentre c'è Jarvis, i comandi a frasi tacciono
     voce?.sospendi(si); $('voce').classList.toggle('muta', si); if (si) { scena?.voce?.('leggi', false); libero?.leggi(false) }
   } })
@@ -448,4 +471,4 @@ $('nuova').addEventListener('click', async () => {
 // il costruttore apre direttamente una scena: ?p=<id>&scena=<n>&modo=webcam|mouse
 if (domanda.get('p')) avvia(domanda.get('p'), domanda.get('modo') === 'webcam', +domanda.get('scena') || 0)
 else elenco()
-if (import.meta.env.DEV) window.__vp = { get scena() { return scena }, get indice() { return indice }, get jarvis() { return jarvis }, get visita() { return visita }, get traduzione() { return traduzione }, perJarvis, puntatori }
+if (import.meta.env.DEV) window.__vp = { get presenza() { return presenza }, get cerchio() { return cerchio }, get persona() { return persona }, get scena() { return scena }, get indice() { return indice }, get jarvis() { return jarvis }, get visita() { return visita }, get traduzione() { return traduzione }, perJarvis, puntatori }

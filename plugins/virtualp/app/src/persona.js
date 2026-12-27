@@ -38,7 +38,7 @@ export async function ritaglia(video, tela, { ologramma, tinta }) {
   g.pixelStorei(g.UNPACK_ALIGNMENT, 1)
   let ultimo = -1, media = null, byte, volta = 0
   // tela, nuova e misure servono a chi porta la figura dentro il modello; piccola: basta una definizione minore
-  const fonte = { tela, nuova: false, misure: null, piccola: false }
+  const fonte = { tela, nuova: false, misure: null, piccola: false, misura: false }
   const disegna = ora => {
     if (video.readyState < 2 || video.currentTime === ultimo) return
     ultimo = video.currentTime
@@ -53,7 +53,7 @@ export async function ritaglia(video, tela, { ologramma, tinta }) {
     const s = Math.max(w / video.videoWidth, h / video.videoHeight) // come object-fit: cover, a specchio
     g.uniform2f(u('k'), w / (video.videoWidth * s), h / (video.videoHeight * s)); g.uniform1f(u('t'), (ora / 1000) % 1000); g.uniform1f(u('righe'), 2.1 / d)
     g.viewport(0, 0, tela.width, tela.height); g.clearColor(0, 0, 0, 0); g.clear(g.COLOR_BUFFER_BIT); g.drawArrays(g.TRIANGLES, 0, 3); fonte.nuova = true
-    if (fonte.piccola && volta++ % 4 === 0) {
+    if ((fonte.piccola || fonte.misura) && volta++ % 4 === 0) {
       const q = misuraSagoma(media, m.width, m.height)
       if (q) { // dal video allo schermo: a specchio e ritagliato come object-fit: cover
         const fx = (video.videoWidth * s) / w, fy = (video.videoHeight * s) / h, su = y => Math.min(1, Math.max(0, 0.5 + (y - 0.5) * fy)), alto = su(q.alto), basso = su(q.basso)

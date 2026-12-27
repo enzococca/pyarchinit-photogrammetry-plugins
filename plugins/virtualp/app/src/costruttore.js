@@ -7,7 +7,7 @@ import { applica, contestoCostruttore, COSTRUISCE, riassunto, rivedi } from './j
 import { trovaTappe } from './luoghi.js'
 import { generi } from './raccolta.js'
 import { cercaWeb } from './ricerche.js'
-import { COSA_FANNO, DENTRO_FANNO, GESTI, SFONDI, STILI, TESTA, VOCE, aspetto } from './aspetto.js'
+import { PRESENZE, COSA_FANNO, DENTRO_FANNO, GESTI, SFONDI, STILI, TESTA, VOCE, aspetto } from './aspetto.js'
 import { allegati, copertina, filmato, immagine, modello, piante, slide } from './importa.js'
 import { unitaDellaScena } from './modello-dati.js'
 import { Documento } from './documento.js'
@@ -405,6 +405,7 @@ function pannelloAspetto() {
   pannello.replaceChildren(...[crea('h2', { textContent: 'Aspetto della presentazione' }), crea('p', { textContent: 'Vale per tutte le scene.' }),
     sceltaAmbito(), scelte('Stile', 'stile', STILI, a.stile), scelte('Sfondo dietro di te', 'sfondo', SFONDI, dati.sfondo === 'immagine' ? 'immagine' : a.sfondo),
     scelte('Come appari', 'persona', { naturale: ['Al naturale'], ologramma: ['Ologramma anche tu', 'Nel colore dello stile scelto'] }, a.persona),
+    scelte('Quanto ti si vede', 'presenza', PRESENZE, a.presenza),
     scelte('Voce', 'voce', VOCE, a.voce), a.voce !== 'no' && frasiUtili(), sceltaRaccolta(), scelte('Mani', 'gesti', GESTI, a.gesti), a.gesti === 'tutti' && gestiUtili(),
     scelte('Testa e occhi', 'testa', TESTA, a.testa), crea('button', { className: 'forte', textContent: 'Fatto', onclick: () => { vestito = false; tutto() } })].filter(Boolean))
 }

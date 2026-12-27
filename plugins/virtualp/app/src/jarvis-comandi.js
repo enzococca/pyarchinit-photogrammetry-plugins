@@ -124,6 +124,7 @@ export function comandiJarvis({ api, contesto, avviso, acceso, funzioni, esegui,
   return {
     get motore() { return jarvis() }, get continuo() { return modello === 'live' }, get lingua() { return lingua },
     // Jarvis parla, o ascolta una domanda col tasto: ciò che si sente non è per il pubblico
+    get parla() { return barra.dataset.stato === 'parla' },
     get occupato() { return barra.dataset.stato === 'parla' || (modo === 'tasto' && barra.dataset.stato === 'ti ascolto') },
     permessoTraduci: () => permesso('jarvis-avvisato-traduci', AVVISO_TRADUCI),
     sveglia() { if (!jarvis().acceso && (modello === 'live' || modo === 'sempre')) accendi() }, // chiamato per nome: col tasto non servirebbe
