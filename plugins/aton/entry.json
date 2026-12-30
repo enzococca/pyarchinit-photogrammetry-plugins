@@ -1,0 +1,7 @@
+{
+  "title": "ATON",
+  "description": "Publish the textured survey and the stratigraphic units to your own ATON server (CNR ISPC) and share the link with colleagues and clients; publishing again keeps the address",
+  "i18n": {"it": {"title": "ATON", "description": "Pubblica il rilievo con texture e le US sul tuo server ATON (CNR ISPC) e condividi il link con colleghi e committenti; ripubblicando l'indirizzo resta lo stesso"}},
+  "min_app": "2.4.0",
+  "requires": []
+}
