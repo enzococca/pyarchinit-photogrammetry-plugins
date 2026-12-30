@@ -77,7 +77,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        plugin: [plugins/anomalies, plugins/architecture, plugins/blender-em, plugins/conservation, plugins/corona, plugins/flightplan, plugins/geoarchaeology, plugins/geophysics, plugins/giornale-scavo, plugins/gis-archive, plugins/masonry, plugins/mesh-tools, plugins/photocad,
+        plugin: [plugins/anomalies, plugins/architecture, plugins/blender-em, plugins/conservation, plugins/corona, plugins/flightplan, plugins/geoarchaeology, plugins/geophysics, plugins/giornale-scavo, plugins/gis-archive, plugins/heriverse, plugins/masonry, plugins/mesh-tools, plugins/photocad,
                  plugins/powerlines, plugins/roboflow, plugins/samgeo, plugins/geoai, plugins/landscape, plugins/sentinel2, plugins/shipwreck, plugins/spirula,
                  plugins/terrain, plugins/terrio, plugins/underwater, plugins/virtualp, template]
     services:
