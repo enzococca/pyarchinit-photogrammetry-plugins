@@ -424,7 +424,7 @@
     },
     {
       "name": "terrain",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "title": "Terrain",
       "description": "Terrain analysis of the DEM with WhiteboxTools (downloaded once): streams and basins, topographic position, geomorphons, curvatures, daylight, nested depressions and mounds, viewshed; micro-relief maps for low walls, mounds and ditches (MorphoDEM); rain and flooding (lidar-rs, downloaded once); overlays, GeoTIFF, GeoPackage, QGIS, web site. Under GPL-3.0-or-later",
       "i18n": {
@@ -439,8 +439,8 @@
       "api": 1,
       "min_app": "1.3.4",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/terrain-v0.4.1/ppg_terrain-0.4.1-py3-none-any.whl",
-      "sha256": "7ceb0eaaef1e0a9bb7c6cb908ced2faeeb85476cf2ccba8424ddfb623e9f10c5"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/terrain-v0.4.2/ppg_terrain-0.4.2-py3-none-any.whl",
+      "sha256": "f02f6a207a41c45ee4ebb422cdb534e23ebdb884f5d674ff1f044a70cfa0141b"
     },
     {
       "name": "terrio",
