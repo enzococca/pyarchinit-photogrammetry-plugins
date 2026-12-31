@@ -324,7 +324,7 @@
     },
     {
       "name": "roboflow",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "title": "Roboflow",
       "description": "The objects a Roboflow model or Workflow knows, found in the orthomosaic tile by tile - on Roboflow's serverless API or on a local Inference server, where the tiles stay on the computer: proposals to check on the view, then stratigraphic units, classes of the dense cloud or a GeoPackage; the tiles where the model is unsure back to a Roboflow project to label",
       "i18n": {
@@ -339,8 +339,8 @@
       "api": 1,
       "min_app": "1.5.1",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/roboflow-v0.1.1/ppg_roboflow-0.1.1-py3-none-any.whl",
-      "sha256": "21f5e81ec51d4cd648b6a7db017fb93803c90da9357bafa035f6d1640a832adf"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/roboflow-v0.1.2/ppg_roboflow-0.1.2-py3-none-any.whl",
+      "sha256": "2808d8cab03a1b5c7bbc3708aa329cb899199999b8be205b36fafe57a5bdb1a0"
     },
     {
       "name": "samgeo",
