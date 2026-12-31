@@ -4,7 +4,7 @@
   "plugins": [
     {
       "name": "anomalies",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "title": "Anomaly map",
       "description": "The evidence layers of the register of the layers (crop marks, geophysics, relief) crossed on one grid: per source a robust z-score, a weighted concordance per target (walls, ditches), the cells where at least two sources agree as polygons, the check against the boreholes with its confusion table; GeoTIFF and GeoPackage, never on the web site unless asked",
       "i18n": {
@@ -19,8 +19,8 @@
       "api": 1,
       "min_app": "2.2.0",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/anomalies-v0.1.2/ppg_anomalies-0.1.2-py3-none-any.whl",
-      "sha256": "2bd3f571aa1615f512cf779815324a58db98f72d733d5d9d04e4caec409feffa"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/anomalies-v0.1.3/ppg_anomalies-0.1.3-py3-none-any.whl",
+      "sha256": "edbe745d8dcfdb56237a7fadb099af59ce315f96983d52d0c7192cae596e58aa"
     },
     {
       "name": "architecture",
