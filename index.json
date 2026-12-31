@@ -124,7 +124,7 @@
     },
     {
       "name": "geoai",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "title": "GeoAI",
       "description": "Learn segmentation from reviewed unit drawings with RGB and optional DEM, multispectral or thermal bands; validate on a separate area and apply models as proposals to review, export or turn into units",
       "i18n": {
@@ -139,8 +139,8 @@
       "api": 1,
       "min_app": "1.5.0",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/geoai-v0.3.0/ppg_geoai-0.3.0-py3-none-any.whl",
-      "sha256": "e3b3a0c3e46fb2f53f945c7a660455594ccc86cf2b17a89c4003aaeb526accbc"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/geoai-v0.3.1/ppg_geoai-0.3.1-py3-none-any.whl",
+      "sha256": "7c2ff0ef00bbb143c9bd224111ad7f24c1d41b229c4a505769ad3b9b091ef710"
     },
     {
       "name": "geoarchaeology",
