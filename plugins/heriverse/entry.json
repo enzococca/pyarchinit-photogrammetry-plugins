@@ -1,0 +1,12 @@
+{
+  "title": "Heriverse",
+  "description": "The EM project (matrix, unit proxies, survey) as the ZIP to upload to Heriverse (CNR ISPC) and publish the scene online; positions, authors and local paths are left out",
+  "i18n": {
+    "it": {
+      "title": "Heriverse",
+      "description": "Il progetto EM (matrice, proxy delle US, rilievo) come ZIP da caricare su Heriverse (CNR ISPC) per pubblicare la scena online; posizione, autori e percorsi locali restano fuori"
+    }
+  },
+  "min_app": "2.4.0",
+  "requires": []
+}

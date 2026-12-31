@@ -27,6 +27,8 @@ with `ppg plugins available`.
 | [`corona`](plugins/corona) - CORONA | Historical orthophotos and DEMs from the declassified CORONA KH-4, KH-4A and KH-4B stereo scans (USGS Earth Explorer NITF), over a box of a few km around the site, with [NASA Ames Stereo Pipeline](https://github.com/NeoGeographyToolkit/StereoPipeline) (downloaded once): fore/aft pairs found from the names, the panoramic camera adjusted and aligned to Copernicus GLO-30 or your own DEM, optional correction of the film distortion; orthophoto 2 m, DEMs 5 and 10 m, the difference from the reference, each with the NMAD measured on stable ground, in the register of the layers. Needs the program 2.2.0 |
 | [`giornale-scavo`](plugins/giornale-scavo) - Giornale di Scavo | The RTK points of the app Giornale di Scavo (iPhone, Android) from the ZIP of the site: targets on their markers as control or check points, heights and finds as 3D points, unit outlines as stratigraphic units; the unit forms with their relationships into PyArchInit |
 | [`virtualp`](plugins/virtualp) - VirtualP | Live presentations of an excavation in the browser: the reconstruction you take apart and rebuild with your hands or your voice, over the webcam; prepared from the units of the project |
+| [`aton`](plugins/aton) - ATON | Publish the textured survey and the stratigraphic units to your own [ATON](https://github.com/phoenixbf/aton) server (CNR ISPC) and share the link; publishing again keeps the address |
+| [`heriverse`](plugins/heriverse) - Heriverse | The EM project (matrix, unit proxies, survey) as the ZIP to upload to Heriverse (CNR ISPC); positions, authors and local paths are left out |
 
 ## Installing a plugin
 

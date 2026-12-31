@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ppg-heriverse"
+version = "0.1.0"
+description = "pyarchinit-photogrammetry plugin: the EM project (matrix, unit proxies, survey) as the ZIP Heriverse (CNR ISPC) imports to publish a scene online"
+readme = "README.md"
+license = "GPL-2.0-or-later"
+authors = [{ name = "Enzo Cocca", email = "enzo.ccc@gmail.com" }]
+requires-python = ">=3.10"
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/tree/main/plugins/heriverse"
+
+[project.entry-points."pyarchinit_photogrammetry.plugins"]
+heriverse = "ppg_heriverse:HeriversePlugin"
+
+[tool.setuptools]
+packages = ["ppg_heriverse"]
