@@ -204,7 +204,7 @@
     },
     {
       "name": "gis-archive",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "title": "GIS archive",
       "description": "Spot heights, contour lines, units, sections, stones, markers, DEM and orthomosaic of a project into a GeoPackage, PostgreSQL/PostGIS or SpatiaLite database",
       "i18n": {
@@ -219,8 +219,8 @@
       "api": 1,
       "min_app": "1.1.0",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/gis-archive-v0.1.4/ppg_gis_archive-0.1.4-py3-none-any.whl",
-      "sha256": "52f60d44e1337d50921697a41f17f6c4da2d58bbe420bfed78acf628a11adec1"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/gis-archive-v0.1.5/ppg_gis_archive-0.1.5-py3-none-any.whl",
+      "sha256": "df3acf0e416722bba5d54dfd6690b1974a332ea907232dd7fdd79bea227e4d1a"
     },
     {
       "name": "landscape",
