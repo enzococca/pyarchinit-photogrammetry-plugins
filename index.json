@@ -164,7 +164,7 @@
     },
     {
       "name": "geophysics",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "title": "Geophysics",
       "description": "Geophysical grids (magnetometry, resistivity, GPR slices, EM) imported, georeferenced, filtered, overlaid on the orthomosaic and DEM, exported; electrical resistivity tomography: readings of a resistivity meter inverted with pyGIMLi, sections in 2D and in the 3D view with the units and cores, exported as GeoTIFF, CSV, figures, GeoPackage",
       "i18n": {
@@ -179,8 +179,8 @@
       "api": 1,
       "min_app": "1.3.4",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/geophysics-v0.3.1/ppg_geophysics-0.3.1-py3-none-any.whl",
-      "sha256": "c12514d4a6a6b6a0dc4e70bd242f32b59164dc23d221f162533839a0d2806d8b"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/geophysics-v0.3.2/ppg_geophysics-0.3.2-py3-none-any.whl",
+      "sha256": "ea8117ad5c9435983b7acdcc01bfc7e48a134b43a75e168b7b8b40068a2201d4"
     },
     {
       "name": "giornale-scavo",
