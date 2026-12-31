@@ -7,7 +7,7 @@ def _italian() -> bool:
     try:
         from pyarchinit_photogrammetry.gui import i18n
 
-        return i18n.current() != "en"
+        return i18n.current() == "it"
     except Exception:  # the program without its interface
         return True
 

@@ -18,7 +18,7 @@ def t(it: str, en: str) -> str:
     try:
         from pyarchinit_photogrammetry.gui import i18n
 
-        return en if i18n.current() == "en" else it
+        return it if i18n.current() == "it" else en
     except Exception:
         return it
 
