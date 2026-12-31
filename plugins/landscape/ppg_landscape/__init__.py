@@ -28,7 +28,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 from . import environment
 from .texts import NAME, lang, layer_title, number, t
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 
 class LandscapePlugin(Plugin):

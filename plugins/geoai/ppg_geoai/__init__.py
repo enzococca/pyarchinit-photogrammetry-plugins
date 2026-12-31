@@ -12,7 +12,7 @@ from .texts import t
 
 from . import dataset, results
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 
 def plan_shown(context) -> bool:

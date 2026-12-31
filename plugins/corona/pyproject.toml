@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ppg-corona"
-version = "0.1.0"
+version = "0.1.1"
 description = "pyarchinit-photogrammetry plugin: historical orthophotos and DEMs from the declassified CORONA KH-4, KH-4A and KH-4B stereo scans, site by site, with NASA Ames Stereo Pipeline (downloaded once) and aligned to a modern DEM; the accuracy measured on stable ground and stated with every product"
 readme = "README.md"
 license = "GPL-2.0-or-later"

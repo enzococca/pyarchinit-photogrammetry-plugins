@@ -20,7 +20,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import t
 
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 WEB = Path(__file__).parent / "web"  # the application built from app/ (app/build.sh)
 EXAMPLE = Path(__file__).parent / "example"  # an invented tower: a presentation with model, plan and attachments
 

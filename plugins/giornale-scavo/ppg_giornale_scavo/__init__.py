@@ -14,7 +14,7 @@ from pyarchinit_photogrammetry.plugins import Plugin
 
 from .texts import t
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 
 class GiornaleScavoPlugin(Plugin):
