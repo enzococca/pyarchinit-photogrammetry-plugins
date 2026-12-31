@@ -224,7 +224,7 @@
     },
     {
       "name": "landscape",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "title": "Landscape through time",
       "description": "How the surveyed surface changes over the years with Landlab: soil creep and running water (SPACE erosion and deposition) on the DEM of the chunk, presets for a mudbrick tell, an earth slope, an exposed excavation; final surface, erosion and deposition, drainage area, snapshots, mass balance, a DEM version, comparison with a later phase. Scenarios, not predictions",
       "i18n": {
@@ -239,8 +239,8 @@
       "api": 1,
       "min_app": "1.3.4",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/landscape-v0.2.0/ppg_landscape-0.2.0-py3-none-any.whl",
-      "sha256": "3e2ee4aa0ae100f7422d2b9f001428679db4efab4fef08c57b9e8e3ec9e67197"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/landscape-v0.2.1/ppg_landscape-0.2.1-py3-none-any.whl",
+      "sha256": "a2bc4b3d874fd2525a6a8ee3bfed4cc078eaba226161bc03a873a29192c06efb"
     },
     {
       "name": "masonry",
