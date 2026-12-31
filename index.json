@@ -243,6 +243,26 @@
       "sha256": "df3acf0e416722bba5d54dfd6690b1974a332ea907232dd7fdd79bea227e4d1a"
     },
     {
+      "name": "heriverse",
+      "version": "0.1.0",
+      "title": "Heriverse",
+      "description": "The EM project (matrix, unit proxies, survey) as the ZIP to upload to Heriverse (CNR ISPC) and publish the scene online; positions, authors and local paths are left out",
+      "i18n": {
+        "it": {
+          "title": "Heriverse",
+          "description": "Il progetto EM (matrice, proxy delle US, rilievo) come ZIP da caricare su Heriverse (CNR ISPC) per pubblicare la scena online; posizione, autori e percorsi locali restano fuori"
+        }
+      },
+      "author": "Enzo Cocca",
+      "homepage": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/tree/main/plugins/heriverse",
+      "license": "GPL-2.0-or-later",
+      "api": 1,
+      "min_app": "2.4.0",
+      "requires": [],
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/heriverse-v0.1.0/ppg_heriverse-0.1.0-py3-none-any.whl",
+      "sha256": "ed0e51d3e62a62528de9499ae1fe739a2e3d2cd9257085bfa722d261b2b42328"
+    },
+    {
       "name": "landscape",
       "version": "0.2.1",
       "title": "Landscape through time",
