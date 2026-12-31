@@ -184,7 +184,7 @@
     },
     {
       "name": "giornale-scavo",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "title": "Giornale di Scavo",
       "description": "The RTK points of the app Giornale di Scavo (iPhone, Android) from the ZIP of the site: targets on their markers as control or check points, heights and finds as 3D points, unit outlines as stratigraphic units; from the antenna to the ground, in the system of the chunk; the unit forms with their relationships into PyArchInit",
       "i18n": {
@@ -199,8 +199,8 @@
       "api": 1,
       "min_app": "2.5.5",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/giornale-scavo-v0.2.0/ppg_giornale_scavo-0.2.0-py3-none-any.whl",
-      "sha256": "85ae82cba2cae1d15b67f1d6ff5b336c4a154ba80c541520289f3df261dd3bf1"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/giornale-scavo-v0.2.1/ppg_giornale_scavo-0.2.1-py3-none-any.whl",
+      "sha256": "05efee1e391479094d0a05d1d28ad4cc258f2a76f8b18e102d99725eb0e9ee19"
     },
     {
       "name": "gis-archive",
