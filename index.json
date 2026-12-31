@@ -84,7 +84,7 @@
     },
     {
       "name": "corona",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "title": "CORONA",
       "description": "Historical orthophotos and DEMs from the declassified CORONA KH-4, KH-4A and KH-4B stereo scans, one site at a time: the forward and aft frames paired, a box of a few km oriented with NASA Ames Stereo Pipeline (downloaded once; macOS and Linux, not Windows) and aligned to Copernicus GLO-30 or your own DEM. Each product carries the accuracy measured on stable ground",
       "i18n": {
@@ -99,8 +99,8 @@
       "api": 1,
       "min_app": "2.2.0",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/corona-v0.1.0/ppg_corona-0.1.0-py3-none-any.whl",
-      "sha256": "91e69e53942df0f0826b044b2e5f8b75cce85034f9eed85a03e352be1f940930"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/corona-v0.1.1/ppg_corona-0.1.1-py3-none-any.whl",
+      "sha256": "85548d68f6cae892f7be71dc712e139a4296a3cf307267b620edc66c21f7e795"
     },
     {
       "name": "flightplan",
