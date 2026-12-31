@@ -244,7 +244,7 @@
     },
     {
       "name": "masonry",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "title": "Masonry",
       "description": "Walls, buildings and stone towers recorded by their faces: elevations on planes, cylinders, tower sides and along walls traced on the plan (stretch by stretch); lean, bulge, sections and tower axis measured on the model; stones, courses and mortar with the type the measures suggest; USM relationships proposed for you to check; plates at scale, DXF, IFC 4.3 walls in the project's IFC, PyArchInit",
       "i18n": {
@@ -259,8 +259,8 @@
       "api": 1,
       "min_app": "1.7.0",
       "requires": [],
-      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/masonry-v0.3.1/ppg_masonry-0.3.1-py3-none-any.whl",
-      "sha256": "e7f5b6de8584669d018d0bf253622cd34594af2faf4b7ef83dba71a4b0603936"
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/masonry-v0.3.2/ppg_masonry-0.3.2-py3-none-any.whl",
+      "sha256": "ddb13d864c5d24748c69d68b1b80094df548ff4c2e1bcfa23ec950e3a2a95b9a"
     },
     {
       "name": "mesh-tools",
