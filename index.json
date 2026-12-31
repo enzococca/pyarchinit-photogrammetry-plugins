@@ -43,6 +43,26 @@
       "sha256": "dab8dde6a0499eb504b06a152d9e5fc194e73730ad0ad15593f9a474890441cc"
     },
     {
+      "name": "aton",
+      "version": "0.1.0",
+      "title": "ATON",
+      "description": "Publish the textured survey and the stratigraphic units to your own ATON server (CNR ISPC) and share the link with colleagues and clients; publishing again keeps the address",
+      "i18n": {
+        "it": {
+          "title": "ATON",
+          "description": "Pubblica il rilievo con texture e le US sul tuo server ATON (CNR ISPC) e condividi il link con colleghi e committenti; ripubblicando l'indirizzo resta lo stesso"
+        }
+      },
+      "author": "Enzo Cocca",
+      "homepage": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/tree/main/plugins/aton",
+      "license": "GPL-2.0-or-later",
+      "api": 1,
+      "min_app": "2.4.0",
+      "requires": [],
+      "wheel": "https://github.com/enzococca/pyarchinit-photogrammetry-plugins/releases/download/aton-v0.1.0/ppg_aton-0.1.0-py3-none-any.whl",
+      "sha256": "691467eea8611f81bb9cf9f46f3a0886f1cd13df33eb89686ad52e3b50a032d3"
+    },
+    {
       "name": "blender-em",
       "version": "0.6.2",
       "title": "Blender and EMtools",
